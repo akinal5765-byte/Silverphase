@@ -3,8 +3,8 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// One field workflow for direct cable arrivals and user-selected vendor
-/// transfers. Original files go through the existing library transaction;
+/// One field workflow for live arrivals and manually selected originals.
+/// Original files go through the existing library transaction;
 /// the film recipe is part of the new edit rather than baked into the file.
 struct MobileTetherCaptureView: View {
     @Environment(\.dismiss) private var dismiss
@@ -18,6 +18,7 @@ struct MobileTetherCaptureView: View {
     @State private var ftpInbox: URL?
     @State private var ftpGeneration = UUID()
     @State private var filmID = MobileCameraRecipe.defaultFilmID
+    @State private var browsingUSB = false
     @State private var choosingPhotos = false
     @State private var choosingFiles = false
     @State private var latest: MobilePhoto?
@@ -28,7 +29,7 @@ struct MobileTetherCaptureView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section(T("Film for new arrivals", "接收时套用的胶片", "接收時套用的膠片")) {
+                Section(T("Film for imports", "导入时套用的胶片", "匯入時套用的膠片")) {
                     Picker(T("Film", "胶片", "膠片"), selection: $filmID) {
                         ForEach(StockCatalog.shared.filmsForPicker) { Text($0.displayName).tag($0.id) }
                     }
@@ -49,13 +50,19 @@ struct MobileTetherCaptureView: View {
                         .disabled(ftp != nil || receiving || document.isInteractionLocked)
                         .accessibilityIdentifier("tether.usb-start")
                     }
+                    Button(T("Browse Camera Card", "浏览相机卡", "瀏覽相機記憶卡"), systemImage: "rectangle.grid.2x2") {
+                        error = nil
+                        browsingUSB = true
+                    }
+                    .disabled(receiver.isRunning || ftp != nil || receiving || document.isInteractionLocked)
+                    .accessibilityIdentifier("tether.usb-browse")
                     Text(receiver.status).foregroundStyle(.secondary)
                 } header: {
-                    Text(T("Direct cable", "有线直连", "有線直連"))
+                    Text(T("USB connection", "USB 有线连接", "USB 有線連線"))
                 } footer: {
-                    Text(T("Connect a compatible USB camera in photo-transfer mode. Shoot on the camera after it is ready; no remote shutter.",
-                           "以照片传输模式连接兼容 USB 相机。显示就绪后在相机上按快门；手机不会遥控快门。",
-                           "以照片傳輸模式連接相容的 USB 相機。顯示就緒後在相機上按快門；手機不會遙控快門。"))
+                    Text(T("Connect a compatible camera in photo-transfer mode. Browse stored photos, or start live receive and shoot on the camera.",
+                           "以照片传输模式连接兼容相机。可浏览卡内照片，也可开启实时接收后在相机上拍摄。",
+                           "以照片傳輸模式連接相容的相機。可瀏覽記憶卡照片，也可開啟即時接收後在相機上拍攝。"))
                 }
                 Section {
                     if let ftp, let ftpHost {
@@ -72,11 +79,11 @@ struct MobileTetherCaptureView: View {
                         .accessibilityIdentifier("tether.ftp-start")
                     }
                 } header: {
-                    Text(T("Wi-Fi direct · Sony ARW", "Wi-Fi 直传 · Sony ARW", "Wi-Fi 直傳 · Sony ARW"))
+                    Text(T("Wi-Fi FTP receive · Sony ARW", "Wi-Fi FTP 接收 · Sony ARW", "Wi-Fi FTP 接收 · Sony ARW"))
                 } footer: {
-                    Text(T("Configure the camera for passive FTP and automatic RAW upload on the same trusted Wi-Fi network. FTP is not encrypted. Keep this screen open and update the camera password on each start.",
-                           "相机和手机连接同一个可信 Wi-Fi，打开相机的被动 FTP 和 RAW 自动传输。FTP 不加密，请保持此页面在前台，每次启动后在相机里更新密码。",
-                           "相機與手機連到同一個可信 Wi-Fi，開啟相機的被動 FTP 和 RAW 自動傳輸。FTP 不加密，請讓此頁面保持在前景，每次啟動後在相機裡更新密碼。"))
+                    Text(T("Use passive FTP on the same trusted Wi-Fi network. Choose files on the camera, or enable automatic RAW upload. FTP is not encrypted. Keep this screen open and update the camera password on each start.",
+                           "相机和手机连接同一个可信 Wi-Fi，打开相机的被动 FTP。可在相机上选图发送，或启用 RAW 自动传输。FTP 不加密，请保持此页面在前台，每次启动后在相机里更新密码。",
+                           "相機與手機連到同一個可信 Wi-Fi，開啟相機的被動 FTP。可在相機上選取照片後傳送，或啟用 RAW 自動傳輸。FTP 不加密，請讓此頁面保持在前景，每次啟動後在相機裡更新密碼。"))
                 }
                 Section {
                     Button(T("Choose from Photos", "从照片选择", "從照片選擇"), systemImage: "photo") { choosingPhotos = true }
@@ -84,11 +91,11 @@ struct MobileTetherCaptureView: View {
                     Button(T("Choose from Files", "从文件选择", "從檔案選擇"), systemImage: "folder") { choosingFiles = true }
                         .accessibilityIdentifier("tether.files")
                 } header: {
-                    Text(T("Vendor app handoff", "厂商应用接力", "廠商 App 接力"))
+                    Text(T("Photos and Files", "照片与文件", "照片與檔案"))
                 } footer: {
-                    Text(T("Use the camera maker's app to send originals to Photos or Files, then select them here. This does not pair the camera over Wi-Fi.",
-                           "先用相机厂商应用传送原片至「照片」或「文件」，再在这里选入。这里不会直接配对 Wi-Fi 相机。",
-                           "先用相機廠商 App 傳送原片至「照片」或「檔案」，再在這裡選入。這裡不會直接配對 Wi-Fi 相機。"))
+                    Text(T("Choose originals from a card reader or compatible storage in Files, or photo files transferred by another app.",
+                           "在「文件」中可从读卡器或兼容存储设备选入原片，也可选入其他应用已传到手机的照片。",
+                           "可在「檔案」中從讀卡機或相容儲存裝置選取原檔，也可選取其他 App 已傳至手機的照片。"))
                 }
                 .disabled(receiver.isRunning || ftp != nil || receiving || document.isInteractionLocked)
                 if receiving { ProgressView(T("Importing original…", "正在导入原片…", "正在匯入原檔…")) }
@@ -108,7 +115,7 @@ struct MobileTetherCaptureView: View {
                 }
                 if let error { Text(error).foregroundStyle(.red) }
             }
-            .navigationTitle(T("Tethered Shooting", "联机拍摄", "連線拍攝"))
+            .navigationTitle(T("Camera Import", "从相机导入", "從相機匯入"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -121,9 +128,9 @@ struct MobileTetherCaptureView: View {
         .onDisappear { receiver.stop(); stopFTP() }
         .onChange(of: scenePhase) { _, phase in if phase == .background { receiver.stop(); stopFTP() } }
         .task(id: ftpGeneration) { await drainFTP() }
-        .task(id: latest?.id) {
+        .task(id: browsingUSB ? nil : latest?.id) {
             preview = nil
-            guard let photo = latest else { return }
+            guard !browsingUSB, let photo = latest else { return }
             do {
                 let result = try await document.developCameraPhoto(photo, animate: false)
                 guard !Task.isCancelled, latest?.id == photo.id else { return }
@@ -138,6 +145,16 @@ struct MobileTetherCaptureView: View {
             switch result {
             case .success(let urls): Task { await receive(urls, film: film) }
             case .failure(let error): self.error = error.localizedDescription
+            }
+        }
+        .sheet(isPresented: $browsingUSB, onDismiss: { receiver.stop() }) {
+            let film = filmID
+            MobileTetherCardBrowser(receiver: receiver, error: error, receiving: receiving,
+                                    canImport: !document.isInteractionLocked) {
+                error = nil
+                receiver.start(mode: .browse) { url, name in
+                    await receive([url], names: [url: name], film: film)
+                }
             }
         }
         .sheet(isPresented: $choosingPhotos) {
@@ -269,6 +286,129 @@ struct MobileTetherCaptureView: View {
             error = T("The original was not added to the library.", "原片没有加入图库。", "原檔沒有加入圖庫。")
         }
         return document.photos.count > previous
+    }
+}
+
+private struct MobileTetherCardBrowser: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    let receiver: MobileTetherReceiver
+    let error: String?
+    let receiving: Bool
+    let canImport: Bool
+    let start: () -> Void
+
+    private let columns = [GridItem(.adaptive(minimum: 110), spacing: 12)]
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                VStack(spacing: 6) {
+                    Text(receiver.status).font(.subheadline).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("tether.card-status")
+                    if receiver.isImportingSelection {
+                        ProgressView(value: Double(receiver.batchFinished), total: Double(receiver.batchTotal))
+                    }
+                    if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+                }
+                .frame(maxWidth: .infinity)
+                .padding()
+
+                if !receiver.isRunning {
+                    ContentUnavailableView {
+                        Label(T("Connect a Camera", "连接相机", "連接相機"), systemImage: "cable.connector")
+                    } actions: {
+                        Button(T("Start USB Connection", "连接 USB 相机", "連接 USB 相機"), action: start)
+                            .disabled(scenePhase != .active || receiving || !canImport)
+                    }
+                } else if !receiver.catalogReady {
+                    ContentUnavailableView {
+                        Label(T("Waiting for Camera", "等待相机", "等待相機"), systemImage: "camera")
+                    } description: {
+                        Text(T("Connect a data cable and choose the camera’s photo-transfer mode.",
+                               "请连接数据线，并在相机上选择照片传输模式。",
+                               "請接上傳輸線，並在相機上選擇照片傳輸模式。"))
+                    }
+                } else if receiver.cardPhotos.isEmpty {
+                    ContentUnavailableView(T("No Supported Photos", "没有可导入的照片", "沒有可匯入的照片"),
+                                           systemImage: "photo.on.rectangle.angled")
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: columns, spacing: 12) {
+                            ForEach(receiver.cardPhotos) { photo in
+                                tile(photo)
+                            }
+                        }
+                        .padding(.horizontal)
+                    }
+                    .accessibilityIdentifier("tether.card-grid")
+                }
+            }
+            .navigationTitle(T("Camera Card", "相机卡", "相機記憶卡"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(receiver.isImportingSelection
+                           ? T("Stop", "停止", "停止")
+                           : T("Done", "完成", "完成")) {
+                        receiver.stop()
+                        dismiss()
+                    }
+                    .disabled(receiving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(T("Import (\(receiver.selected.count))",
+                             "导入（\(receiver.selected.count)）",
+                             "匯入（\(receiver.selected.count)）")) {
+                        receiver.importSelection()
+                    }
+                    .disabled(receiver.selected.isEmpty || receiver.isImportingSelection || receiving || !canImport)
+                    .accessibilityIdentifier("tether.card-import")
+                }
+            }
+        }
+        .interactiveDismissDisabled(receiving || receiver.isImportingSelection)
+        .task { if scenePhase == .active, canImport, !receiver.isRunning { start() } }
+    }
+
+    private func tile(_ photo: MobileTetherReceiver.CardPhoto) -> some View {
+        let selected = receiver.selected.contains(photo.id)
+        let imported = receiver.imported.contains(photo.id)
+        return Button {
+            receiver.toggleSelection(photo.id)
+        } label: {
+            VStack(spacing: 5) {
+                RoundedRectangle(cornerRadius: 9)
+                    .fill(.quaternary)
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        if let image = receiver.thumbnails[photo.id] {
+                            Image(decorative: image, scale: 1).resizable().scaledToFit()
+                        } else {
+                            Image(systemName: "photo").foregroundStyle(.secondary)
+                        }
+                    }
+                    .clipShape(.rect(cornerRadius: 9))
+                    .overlay(alignment: .topTrailing) {
+                        if selected || imported {
+                            Image(systemName: imported ? "checkmark.circle" : "checkmark.circle.fill")
+                                .font(.title3.bold())
+                                .foregroundStyle(.white, Color.accentColor)
+                                .padding(5)
+                                .background(.black.opacity(0.65), in: .circle)
+                                .padding(4)
+                        }
+                    }
+                Text(photo.name).font(.caption).lineLimit(1).truncationMode(.middle)
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(imported || receiver.isImportingSelection)
+        .accessibilityLabel(photo.name)
+        .accessibilityValue(imported ? T("Imported", "已导入", "已匯入") : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .onAppear { receiver.showThumbnail(photo.id) }
+        .onDisappear { receiver.hideThumbnail(photo.id) }
     }
 }
 #endif

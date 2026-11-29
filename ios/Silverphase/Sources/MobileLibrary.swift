@@ -680,7 +680,7 @@ struct MobileLibrary: View {
                     }
 #if DEBUG
                     Section {
-                        Button(T("Tethered Shooting", "联机拍摄", "連線拍攝"), systemImage: "cable.connector") { showingTether = true }
+                        Button(T("Camera Import", "从相机导入", "從相機匯入"), systemImage: "camera.on.rectangle") { showingTether = true }
                             .disabled(document.isInteractionLocked)
                             .accessibilityIdentifier("library.tether")
                     }

@@ -1,9 +1,10 @@
 #if SILVERPHASE_APP && DEBUG
-// Foreground USB still-photo receiver. The photographer presses the camera's
-// own shutter. This does not send PTP control commands or delete camera files.
+// Foreground read-only USB access. Browse stored photos or receive new shots;
+// neither mode modifies the camera card or controls the shutter.
 import CoreGraphics
 import Foundation
 import ImageCaptureCore
+import ImageIO
 import Observation
 import UniformTypeIdentifiers
 
@@ -23,14 +24,82 @@ private struct TetherMainEvent<Value>: @unchecked Sendable {
     }
 }
 
+/// Pure session selection policy. Camera handles do not survive reconnects.
+struct MobileTetherCardSelection {
+    private(set) var selected: Set<String> = []
+    private(set) var imported: Set<String> = []
+    private(set) var total = 0
+    private(set) var finished = 0
+    private(set) var succeeded = 0
+    var isImporting: Bool { finished < total }
+
+    mutating func toggle(_ id: String) {
+        guard !isImporting, !imported.contains(id) else { return }
+        if selected.remove(id) == nil { selected.insert(id) }
+    }
+
+    mutating func removed(_ id: String) {
+        selected.remove(id)
+        imported.remove(id)
+    }
+
+    mutating func begin(availableIDs: [String]) -> [String] {
+        guard !isImporting else { return [] }
+        let ids = availableIDs.filter { selected.contains($0) }
+        guard !ids.isEmpty else { return [] }
+        total = ids.count
+        finished = 0
+        succeeded = 0
+        return ids
+    }
+
+    mutating func record(_ id: String, imported success: Bool) {
+        guard isImporting else { return }
+        finished += 1
+        if success {
+            succeeded += 1
+            // The card item may have vanished while the library copy finished.
+            if selected.remove(id) != nil { imported.insert(id) }
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class MobileTetherReceiver: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDelegate {
     private(set) var status = T("USB receive is off.", "USB 接收已关闭。", "USB 接收已關閉。")
     private(set) var isRunning = false
+    private(set) var catalogReady = false
+
+    enum Mode { case receive, browse }
+
+    struct CardPhoto: Identifiable {
+        let id: String
+        let name: String
+        let date: Date?
+    }
+
+    private(set) var mode: Mode = .receive
+    private(set) var cardPhotos: [CardPhoto] = []
+    private(set) var thumbnails: [String: CGImage] = [:]
+    private var selection = MobileTetherCardSelection()
+    var selected: Set<String> { selection.selected }
+    var imported: Set<String> { selection.imported }
+    var batchTotal: Int { selection.total }
+    var batchFinished: Int { selection.finished }
+    var isImportingSelection: Bool { selection.isImporting }
+
+    @ObservationIgnored private var cardFiles: [String: ICCameraFile] = [:]
+    @ObservationIgnored private var visiblePhotos: [String] = []
+    @ObservationIgnored private var thumbnailOrder: [String] = []
+    @ObservationIgnored private var unavailableThumbnails: Set<String> = []
+    @ObservationIgnored private var allowThumbnailRequests = true
+    @ObservationIgnored private var thumbnailID: UUID?
+    @ObservationIgnored private var thumbnailDeadline: Task<Void, Never>?
 
     private struct Download {
         let id: UUID
+        let itemID: String
         let generation: UUID
         let cameraID: ObjectIdentifier
         let folder: URL
@@ -42,17 +111,17 @@ final class MobileTetherReceiver: NSObject, ICDeviceBrowserDelegate, ICCameraDev
     @ObservationIgnored private var browser: ICDeviceBrowser?
     @ObservationIgnored private var camera: ICCameraDevice?
     @ObservationIgnored private var generation = UUID()
-    @ObservationIgnored private var catalogReady = false
     @ObservationIgnored private var seen: Set<String> = []
     @ObservationIgnored private var pending: [ICCameraFile] = []
     @ObservationIgnored private var transfer: Download?
     @ObservationIgnored private var downloadProgress: Progress?
     @ObservationIgnored private var deadline: Task<Void, Never>?
-    @ObservationIgnored private var onFile: (@MainActor (URL, String) async -> Void)?
+    @ObservationIgnored private var onFile: (@MainActor (URL, String) async -> Bool)?
     @ObservationIgnored private var received = 0
 
-    func start(onFile: @escaping @MainActor (URL, String) async -> Void) {
+    func start(mode: Mode = .receive, onFile: @escaping @MainActor (URL, String) async -> Bool) {
         guard !isRunning else { return }
+        self.mode = mode
         generation = UUID()
         received = 0
         let id = generation
@@ -120,10 +189,16 @@ final class MobileTetherReceiver: NSObject, ICDeviceBrowserDelegate, ICCameraDev
 
     private func releaseCamera() {
         let old = camera
+        downloadProgress?.cancel()
         camera = nil
         catalogReady = false
         pending = []
         seen = []
+        cardFiles = [:]; cardPhotos = []
+        thumbnails = [:]; visiblePhotos = []; thumbnailOrder = []; unavailableThumbnails = []
+        selection = MobileTetherCardSelection()
+        allowThumbnailRequests = true
+        thumbnailDeadline?.cancel(); thumbnailDeadline = nil; thumbnailID = nil
         old?.delegate = nil
         old?.requestCloseSession()
     }
@@ -132,9 +207,9 @@ final class MobileTetherReceiver: NSObject, ICDeviceBrowserDelegate, ICCameraDev
         guard camera === device else { return }
         releaseCamera()
         if isRunning {
-            status = T("Camera disconnected. Reconnect it to keep receiving.",
-                       "相机已断开，重新连接即可继续接收。",
-                       "相機已中斷連線，重新連接即可繼續接收。")
+            status = T("Camera disconnected. Reconnect to continue.",
+                       "相机已断开，请重新连接。",
+                       "相機已中斷連線，請重新連接。")
         }
     }
 
@@ -152,22 +227,33 @@ final class MobileTetherReceiver: NSObject, ICDeviceBrowserDelegate, ICCameraDev
         if file.ptpObjectHandle != 0 { return "ptp:\(file.ptpObjectHandle)" }
         // Some devices don't expose an object handle. This key includes
         // capture time and byte count so a camera can reuse a filename.
-        return "file:\(file.originalFilename ?? file.name ?? ""):\(file.creationDate?.timeIntervalSince1970 ?? 0):\(file.fileSize)"
+        let parent = file.parentFolder.map { String(describing: ObjectIdentifier($0)) } ?? ""
+        return "file:\(parent):\(file.originalFilename ?? file.name ?? ""):\(file.creationDate?.timeIntervalSince1970 ?? 0):\(file.fileSize)"
     }
 
     private func markCatalogReady(_ device: ICCameraDevice) {
         guard isRunning, device === camera, !catalogReady else { return }
-        // Do not replay older card contents when connecting or reconnecting.
-        seen = Set((device.mediaFiles ?? []).compactMap { ($0 as? ICCameraFile).map(Self.key) })
+        let files = (device.mediaFiles ?? []).compactMap { $0 as? ICCameraFile }
         catalogReady = true
-        status = T("Connected. Use the camera’s shutter to receive new photos.",
-                   "已连接。按相机快门即可接收新照片。",
-                   "已連接。按相機快門即可接收新照片。")
+        if mode == .browse {
+            addCardFiles(files)
+            status = T("Select the photos to import.", "请选择要导入的照片。", "請選擇要匯入的照片。")
+        } else {
+            // Do not replay older card contents when connecting or reconnecting.
+            seen = Set(files.map(Self.key))
+            status = T("Connected. Use the camera’s shutter to receive new photos.",
+                       "已连接。按相机快门即可接收新照片。",
+                       "已連接。按相機快門即可接收新照片。")
+        }
         downloadNext()
     }
 
     private func receive(_ items: [ICCameraItem], from device: ICCameraDevice) {
         guard isRunning, catalogReady, device === camera else { return }
+        if mode == .browse {
+            addCardFiles(items.compactMap { $0 as? ICCameraFile })
+            return
+        }
         for case let file as ICCameraFile in items {
             guard Self.filename(file) != nil, seen.insert(Self.key(file)).inserted else { continue }
             pending.append(file)
@@ -175,11 +261,138 @@ final class MobileTetherReceiver: NSObject, ICDeviceBrowserDelegate, ICCameraDev
         downloadNext()
     }
 
+    private func addCardFiles(_ files: [ICCameraFile]) {
+        for file in files where Self.filename(file) != nil { cardFiles[Self.key(file)] = file }
+        publishCardFiles()
+    }
+
+    private func publishCardFiles() {
+        cardPhotos = cardFiles.compactMap { id, file in
+            Self.filename(file).map { CardPhoto(id: id, name: $0, date: file.creationDate) }
+        }.sorted { a, b in
+            let aDate = a.date ?? .distantPast, bDate = b.date ?? .distantPast
+            if aDate != bDate { return aDate > bDate }
+            if a.name != b.name { return a.name > b.name }
+            return a.id < b.id
+        }
+    }
+
+    private func removedCardFiles(_ items: [ICCameraItem], from device: ICCameraDevice) {
+        guard isRunning, catalogReady, device === camera, mode == .browse else { return }
+        for case let file as ICCameraFile in items {
+            let id = Self.key(file)
+            cardFiles[id] = nil
+            selection.removed(id)
+            thumbnails[id] = nil
+            thumbnailOrder.removeAll { $0 == id }
+            unavailableThumbnails.remove(id)
+        }
+        publishCardFiles()
+    }
+
+    func toggleSelection(_ id: String) {
+        guard isRunning, catalogReady, mode == .browse, cardFiles[id] != nil else { return }
+        selection.toggle(id)
+    }
+
+    func importSelection() {
+        guard isRunning, catalogReady, mode == .browse, !isImportingSelection else { return }
+        // Follow the display order instead of the nondeterministic Set order.
+        let ids = selection.begin(availableIDs: cardPhotos.map(\.id))
+        guard !ids.isEmpty else { return }
+        pending.append(contentsOf: ids.compactMap { cardFiles[$0] })
+        downloadNext()
+    }
+
+    func showThumbnail(_ id: String) {
+        guard mode == .browse, cardFiles[id] != nil, !visiblePhotos.contains(id) else { return }
+        visiblePhotos.append(id)
+        loadNextThumbnail()
+    }
+
+    func hideThumbnail(_ id: String) {
+        visiblePhotos.removeAll { $0 == id }
+        trimThumbnails()
+    }
+
+    private func loadNextThumbnail() {
+        guard isRunning, catalogReady, mode == .browse, !isImportingSelection, allowThumbnailRequests, transfer == nil,
+              thumbnailID == nil, let camera,
+              let id = visiblePhotos.first(where: {
+                  cardFiles[$0] != nil && thumbnails[$0] == nil && !unavailableThumbnails.contains($0)
+              }), let file = cardFiles[id] else { return }
+        let request = UUID(), cameraID = ObjectIdentifier(camera)
+        thumbnailID = request
+        thumbnailDeadline = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            guard let self, self.thumbnailID == request else { return }
+            // The framework has no per-thumbnail cancel API. Do not queue
+            // more thumbnail work behind a request that has stopped answering.
+            self.allowThumbnailRequests = false
+            self.finishThumbnail(request, item: id, cameraID: cameraID, image: nil)
+        }
+        file.requestThumbnailData(options: nil) { [weak self] bytes, error in
+            // The framework returns the camera thumbnail, not the full original.
+            // Bound the decoded surface in case a camera returns a larger JPEG.
+            let image: CGImage? = {
+                guard error == nil, let bytes, bytes.count <= 4 * 1024 * 1024,
+                      let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil }
+                let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                               kCGImageSourceCreateThumbnailWithTransform: true,
+                               kCGImageSourceThumbnailMaxPixelSize: 320] as CFDictionary
+                // Thumbnail JPEG orientation is optional; preserve the camera result
+                // when it did not attach an orientation.
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+            }()
+            Task { @MainActor in self?.finishThumbnail(request, item: id, cameraID: cameraID, image: image) }
+        }
+    }
+
+    private func finishThumbnail(_ request: UUID, item id: String, cameraID: ObjectIdentifier, image: CGImage?) {
+        guard thumbnailID == request, camera.map(ObjectIdentifier.init) == cameraID else { return }
+        thumbnailID = nil
+        thumbnailDeadline?.cancel(); thumbnailDeadline = nil
+        if cardFiles[id] != nil {
+            if let image {
+                thumbnails[id] = image
+                thumbnailOrder.append(id)
+                trimThumbnails()
+            } else { unavailableThumbnails.insert(id) }
+        }
+        // Even if the camera never answers a thumbnail request, a selected
+        // import can proceed after the deadline. Ignore stale callbacks.
+        downloadNext()
+    }
+
+    private func trimThumbnails() {
+        guard thumbnailOrder.count > 96 else { return }
+        let visible = Set(visiblePhotos)
+        while thumbnailOrder.count > 96,
+              let index = thumbnailOrder.firstIndex(where: { !visible.contains($0) }) {
+            thumbnails[thumbnailOrder.remove(at: index)] = nil
+        }
+    }
+
+    private func recordImport(_ itemID: String, succeeded: Bool) {
+        guard mode == .browse, isImportingSelection else { return }
+        selection.record(itemID, imported: succeeded)
+        if !isImportingSelection {
+            status = T("Imported \(selection.succeeded) of \(batchTotal) photos.",
+                       "已导入 \(selection.succeeded)／\(batchTotal) 张照片。",
+                       "已匯入 \(selection.succeeded)／\(batchTotal) 張照片。")
+        }
+    }
+
     private func downloadNext() {
-        guard isRunning, catalogReady, transfer == nil, let camera else { return }
+        guard isRunning, catalogReady, transfer == nil, thumbnailID == nil, let camera else { return }
+        defer { if transfer == nil { loadNextThumbnail() } }
         while !pending.isEmpty {
             let file = pending.removeFirst()
-            guard let name = Self.filename(file) else { continue }
+            let itemID = Self.key(file)
+            guard let name = Self.filename(file), mode == .receive || cardFiles[itemID] != nil else {
+                recordImport(itemID, succeeded: false)
+                continue
+            }
             let id = UUID()
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("silverphase-usb-\(id)", isDirectory: true)
             let ext = URL(fileURLWithPath: name).pathExtension
@@ -190,9 +403,10 @@ final class MobileTetherReceiver: NSObject, ICDeviceBrowserDelegate, ICCameraDev
                 status = T("Could not reserve local space for the camera file.",
                            "无法为相机原片准备本地存储空间。",
                            "無法為相機原片準備本機儲存空間。")
+                recordImport(itemID, succeeded: false)
                 continue
             }
-            transfer = Download(id: id, generation: generation, cameraID: ObjectIdentifier(camera),
+            transfer = Download(id: id, itemID: itemID, generation: generation, cameraID: ObjectIdentifier(camera),
                                 folder: folder, localName: target, originalName: name, expectedBytes: file.fileSize)
             status = T("Receiving \(name)…", "正在接收 \(name)…", "正在接收 \(name)…")
             deadline = Task { @MainActor [weak self] in
@@ -253,6 +467,7 @@ final class MobileTetherReceiver: NSObject, ICDeviceBrowserDelegate, ICCameraDev
                            "未能完整接收 \(download.originalName)。",
                            "未能完整接收 \(download.originalName)。")
             }
+            if isCurrent { recordImport(download.itemID, succeeded: false) }
             retire(download)
             return
         }
@@ -261,13 +476,16 @@ final class MobileTetherReceiver: NSObject, ICDeviceBrowserDelegate, ICCameraDev
             // rejects the file, but a callback already reading it may finish.
             if let self, self.generation == download.generation, self.isRunning,
                self.camera.map(ObjectIdentifier.init) == download.cameraID {
-                await onFile(url, download.originalName)
+                let succeeded = await onFile(url, download.originalName)
                 if self.generation == download.generation, self.isRunning,
                    self.camera.map(ObjectIdentifier.init) == download.cameraID {
-                    self.received += 1
-                    self.status = T("Received \(self.received) photos. Ready for the next shot.",
-                                    "已接收 \(self.received) 张照片，可以继续拍摄。",
-                                    "已接收 \(self.received) 張照片，可以繼續拍攝。")
+                    if self.mode == .browse { self.recordImport(download.itemID, succeeded: succeeded) }
+                    else if succeeded {
+                        self.received += 1
+                        self.status = T("Received \(self.received) photos. Ready for the next shot.",
+                                        "已接收 \(self.received) 张照片，可以继续拍摄。",
+                                        "已接收 \(self.received) 張照片，可以繼續拍攝。")
+                    }
                 }
             }
             if let self { self.retire(download) }
@@ -318,7 +536,9 @@ final class MobileTetherReceiver: NSObject, ICDeviceBrowserDelegate, ICCameraDev
         TetherMainEvent.deliver((camera, items)) { [weak self] event in self?.receive(event.1, from: event.0) }
     }
 
-    nonisolated func cameraDevice(_ camera: ICCameraDevice, didRemove items: [ICCameraItem]) {}
+    nonisolated func cameraDevice(_ camera: ICCameraDevice, didRemove items: [ICCameraItem]) {
+        TetherMainEvent.deliver((camera, items)) { [weak self] event in self?.removedCardFiles(event.1, from: event.0) }
+    }
     nonisolated func cameraDevice(_ camera: ICCameraDevice, didRenameItems items: [ICCameraItem]) {}
     nonisolated func cameraDeviceDidChangeCapability(_ camera: ICCameraDevice) {}
     nonisolated func cameraDevice(_ camera: ICCameraDevice, didReceivePTPEvent eventData: Data) {}
