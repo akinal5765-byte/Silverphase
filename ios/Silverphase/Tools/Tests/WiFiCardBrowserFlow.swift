@@ -1,0 +1,60 @@
+import Foundation
+func T(_ en: String, _ zh: String, _ zhHant: String) -> String { en }
+struct MobileTetherWiFiPhoto: Sendable, Identifiable { let id: UInt32; let name: String; let byteCount: Int }
+actor MobileTetherWiFiSession {
+    var page = 0
+    var failedOnSecond = false
+    static func connect(host: String) async throws -> MobileTetherWiFiSession { Self() }
+    func nextPage() async throws -> [MobileTetherWiFiPhoto] {
+        defer { page += 1 }
+        if page == 0 { return [.init(id: 1, name: "A.ARW", byteCount: 3), .init(id: 2, name: "B.ARW", byteCount: 3), .init(id: 3, name: "C.ARW", byteCount: 3)] }
+        return []
+    }
+    func thumbnail(_ photo: MobileTetherWiFiPhoto) async throws -> Data { Data() }
+    func download(_ photo: MobileTetherWiFiPhoto, to destination: URL) async throws {
+        if photo.id == 2, !failedOnSecond {
+            failedOnSecond = true
+            try Data([1, 2]).write(to: destination)
+        } else { try Data([1, 2, 3]).write(to: destination) }
+    }
+    func close() async {}
+}
+@main struct Flow {
+    @MainActor static func spinUntil(_ condition: () -> Bool) async {
+        for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(2)) }
+        precondition(condition())
+    }
+
+    @MainActor static func main() async {
+        let state = MobileTetherWiFiCardState()
+        state.connect("8.8.8.8")
+        precondition(state.error != nil && !state.connected)
+        state.connect("192.168.1.2")
+        await spinUntil { state.photos.count == 3 }
+        var imports: [String] = []
+        var staged: [URL] = []
+        precondition(imports.isEmpty && state.selected.isEmpty)
+        state.toggle(2); state.toggle(3)
+        state.importSelection { url, name in
+            precondition((try? Data(contentsOf: url)) == Data([1, 2, 3]))
+            imports.append(name); staged.append(url)
+            return true
+        }
+        await spinUntil { !state.importing }
+        precondition(imports == ["C.ARW"] && state.selected == [2])
+        precondition(state.batchProgress?.finished == 2 && state.batchProgress?.succeeded == 1)
+        precondition(!FileManager.default.fileExists(atPath: staged[0].path))
+        state.importSelection { url, name in
+            imports.append(name); staged.append(url)
+            return true
+        }
+        await spinUntil { !state.importing }
+        precondition(imports == ["C.ARW", "B.ARW"] && state.selected.isEmpty && state.imported == [2, 3])
+        precondition(staged[0].deletingLastPathComponent() != staged[1].deletingLastPathComponent())
+        state.loadMore()
+        await spinUntil { !state.hasMore && !state.loadingPage }
+        state.disconnect()
+        precondition(!state.connected && state.photos.isEmpty && state.imported.isEmpty)
+        print("Wi-Fi browser flow assertions passed")
+    }
+}

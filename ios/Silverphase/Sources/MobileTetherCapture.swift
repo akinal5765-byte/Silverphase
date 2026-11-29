@@ -19,6 +19,7 @@ struct MobileTetherCaptureView: View {
     @State private var ftpGeneration = UUID()
     @State private var filmID = MobileCameraRecipe.defaultFilmID
     @State private var browsingUSB = false
+    @State private var browsingWiFi = false
     @State private var choosingPhotos = false
     @State private var choosingFiles = false
     @State private var latest: MobilePhoto?
@@ -86,6 +87,21 @@ struct MobileTetherCaptureView: View {
                            "相機與手機連到同一個可信 Wi-Fi，開啟相機的被動 FTP。可在相機上選取照片後傳送，或啟用 RAW 自動傳輸。FTP 不加密，請讓此頁面保持在前景，每次啟動後在相機裡更新密碼。"))
                 }
                 Section {
+                    Button(T("Browse Camera over Wi-Fi", "通过 Wi-Fi 浏览相机", "透過 Wi-Fi 瀏覽相機"),
+                           systemImage: "wifi") {
+                        error = nil
+                        browsingWiFi = true
+                    }
+                    .disabled(receiver.isRunning || ftp != nil || receiving || document.isInteractionLocked)
+                    .accessibilityIdentifier("tether.wifi-browse")
+                } header: {
+                    Text(T("Wi-Fi card browser · Experimental", "Wi-Fi 选图 · 实验功能", "Wi-Fi 選圖 · 實驗功能"))
+                } footer: {
+                    Text(T("Join the camera’s Wi-Fi in Settings. On compatible cameras, select originals from the card without a vendor app.",
+                           "先在系统设置里连上相机 Wi-Fi。兼容相机可直接从卡中选原片，无需厂商 App。",
+                           "先在系統設定中連上相機 Wi-Fi。相容相機可直接從記憶卡選取原檔，不需廠商 App。"))
+                }
+                Section {
                     Button(T("Choose from Photos", "从照片选择", "從照片選擇"), systemImage: "photo") { choosingPhotos = true }
                         .accessibilityIdentifier("tether.photos")
                     Button(T("Choose from Files", "从文件选择", "從檔案選擇"), systemImage: "folder") { choosingFiles = true }
@@ -128,9 +144,9 @@ struct MobileTetherCaptureView: View {
         .onDisappear { receiver.stop(); stopFTP() }
         .onChange(of: scenePhase) { _, phase in if phase == .background { receiver.stop(); stopFTP() } }
         .task(id: ftpGeneration) { await drainFTP() }
-        .task(id: browsingUSB ? nil : latest?.id) {
+        .task(id: browsingUSB || browsingWiFi ? nil : latest?.id) {
             preview = nil
-            guard !browsingUSB, let photo = latest else { return }
+            guard !browsingUSB, !browsingWiFi, let photo = latest else { return }
             do {
                 let result = try await document.developCameraPhoto(photo, animate: false)
                 guard !Task.isCancelled, latest?.id == photo.id else { return }
@@ -155,6 +171,13 @@ struct MobileTetherCaptureView: View {
                 receiver.start(mode: .browse) { url, name in
                     await receive([url], names: [url: name], film: film)
                 }
+            }
+        }
+        .sheet(isPresented: $browsingWiFi) {
+            let film = filmID
+            MobileTetherWiFiCardBrowser(canImport: !document.isInteractionLocked) { url, name in
+                guard scenePhase != .background else { return false }
+                return await receive([url], names: [url: name], film: film)
             }
         }
         .sheet(isPresented: $choosingPhotos) {

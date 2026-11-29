@@ -45,7 +45,7 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Silverphase receives original photos directly from your camera on your local network.</string>
+	<string>Silverphase browses and imports original photos from your camera on your local network.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_ftp._tcp.</string>
