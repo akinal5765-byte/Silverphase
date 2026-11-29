@@ -189,6 +189,8 @@ final class MobileTetherReceiver: NSObject, ICDeviceBrowserDelegate, ICCameraDev
 
     private func releaseCamera() {
         let old = camera
+        // ImageCaptureCore may reuse its device object after reconnecting.
+        if old != nil { generation = UUID() }
         downloadProgress?.cancel()
         camera = nil
         catalogReady = false
@@ -422,9 +424,9 @@ final class MobileTetherReceiver: NSObject, ICDeviceBrowserDelegate, ICCameraDev
                 self.deadline = nil
                 if self.generation == download.generation, self.camera.map(ObjectIdentifier.init) == download.cameraID {
                     self.stop()
-                    self.status = T("Camera transfer timed out. Reconnect and start receiving again.",
-                                    "相机传输超时，请重新连接并开始接收。",
-                                    "相機傳輸逾時，請重新連接並開始接收。")
+                    self.status = T("Camera transfer timed out. Reconnect and try again.",
+                                    "相机传输超时，请重新连接后重试。",
+                                    "相機傳輸逾時，請重新連接後重試。")
                 }
                 try? FileManager.default.removeItem(at: download.folder)
                 self.downloadNext()
