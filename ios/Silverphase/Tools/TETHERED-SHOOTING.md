@@ -100,8 +100,8 @@ reconnect. No source photo or personal log belongs in the repository.
   显示加入相机自身 Wi-Fi 的提示，应用诊断出现 PTP/IP；用户观察到约
   16 MB/s，切到后台仍在传。这不是持续后台、锁屏或所有机型的保证。
   诊断文字没有确认具体索尼命令，原始 ARW 字节尚未对照。
-- **权限与连接分开看：** 「查找附近设备」的转述不够区分蓝牙和本地网络授权；
-  加入相机热点则是另一项系统操作。索尼明确说明 Creators’ App 用蓝牙建立
+- **权限与连接分开看：** 截图中的「查找附近设备」是 iOS 本地网络授权，
+  不是蓝牙权限。加入相机热点是另一项系统操作。索尼明确说明 Creators’ App 用蓝牙建立
   导入用的 Wi-Fi，但没有公开这一步的设备专用交互。能发现相机、能入网、
   能开会话、能读取卡，是四个不同的结果。
 - **Silverphase 状态：** 当前 Debug 入口从用户提供的 IP 开始，不发现或配对
@@ -121,9 +121,9 @@ reconnect. No source photo or personal log belongs in the repository.
   after switching apps. This does not establish sustained background,
   locked-screen, or cross-model support. The commands and ARW byte equality
   remain unverified.
-- **Separate permissions and steps:** A paraphrase about finding nearby
-  devices does not distinguish Bluetooth from Local Network permission;
-  joining the camera hotspot is another system action. Sony confirms that
+- **Separate permissions and steps:** The screenshot shows the iOS Local
+  Network permission prompt, not Bluetooth permission. Joining the camera
+  hotspot is another system action. Sony confirms that
   Creators’ App uses Bluetooth to establish Wi-Fi for import, but does not
   publicly document the device-specific exchange. Discovery, Wi-Fi join,
   a successful session, and a readable card are separate outcomes.
