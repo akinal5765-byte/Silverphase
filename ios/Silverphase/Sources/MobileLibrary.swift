@@ -1,8 +1,10 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import UIKit
 
 struct MobileLibrary: View {
     @Bindable var document: MobileDocument
+    @Environment(\.accessibilityReduceMotion) private var reducePhotoTransitionMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var searchFocused: Bool
@@ -13,6 +15,17 @@ struct MobileLibrary: View {
     @State private var phoneHingeClosed: Bool?
     @State private var showingSearch = false
     @State private var rawOnly = false
+    @State private var formatFilter: String?
+    @State private var detail: LibraryPhotoDetailRequest?
+    @State private var detailID = UUID()
+    @State private var detailGridBackdrop: UIImage?
+    @State private var detailGridTiles: [UUID: CGRect] = [:]
+    @State private var capturedGridTiles: [UUID: CGRect] = [:]
+    @State private var detailEditor: LibraryEditorRequest?
+    @State private var detailCopy: MobileSettingsCopyRequest?
+    @State private var detailExport: LibraryExportRequest?
+    @State private var detailInfo: MobilePhoto?
+    @State private var detailDelete: MobilePhoto?
     @State private var photoInfo: MobilePhoto?
     @State private var minimumRating = 0
     @State private var flagFilter = "all"
@@ -26,7 +39,7 @@ struct MobileLibrary: View {
 #else
     private let showingTether = false
 #endif
-    @State private var cameraReturnPhotoID: UUID?
+    @State private var cameraDetail: LibraryPhotoDetailRequest?
     @State private var visiblePhotoID: UUID?
     @State private var legacyPhotoDates: [UUID: (date: Date?, day: Int?)] = [:]
     @State private var settings: MobilePagePresentation?
@@ -36,46 +49,47 @@ struct MobileLibrary: View {
     @State private var copyRequest: MobileSettingsCopyRequest?
     @State private var deleting: Set<UUID> = []
     @State private var cellFrames: [UUID: CGRect] = [:]
+    @State private var gridCache = LibraryGridCache()
+    @State private var legacyDatesRevision: UInt64 = 0
 
-    private var filtered: [MobilePhoto] {
-        document.photos.filter {
-            $0.rating >= minimumRating && (flagFilter == "all" || $0.flag == flagFilter) &&
-            (!rawOnly || isRAW($0)) && (search.isEmpty || $0.name.localizedStandardContains(search))
-        }.sorted {
-            let lhs = $0.libraryDate ?? legacyPhotoDates[$0.id]?.date ?? .distantPast
-            let rhs = $1.libraryDate ?? legacyPhotoDates[$1.id]?.date ?? .distantPast
-            return newestFirst ? lhs > rhs : lhs < rhs
-        }
+    private var gridSnapshot: LibraryGridCache.Snapshot {
+        // Read the array to subscribe to record mutations even on cache hits.
+        let records = document.photos
+        let key = LibraryGridCache.Key(documentID: ObjectIdentifier(document), photosRevision: document.libraryPhotosRevision, dateRevision: legacyDatesRevision,
+                                       newestFirst: newestFirst, minimumRating: minimumRating, flag: flagFilter,
+                                       rawOnly: rawOnly, format: formatFilter, search: search)
+        return gridCache.snapshot(records: records, key: key, date: {
+            $0.libraryDate ?? legacyPhotoDates[$0.id]?.date ?? .distantPast
+        }, format: Self.format(of:), isRAW: isRAW)
     }
-    private var selected: [MobilePhoto] { document.photos.filter { document.selectedPhotoIDs.contains($0.id) } }
+    private var filtered: [MobilePhoto] { gridSnapshot.photos }
+    private var selected: [MobilePhoto] {
+        let ids = document.selectedPhotoIDs
+        guard !ids.isEmpty else { return [] }
+        return document.photos.filter { ids.contains($0.id) }
+    }
     private var headerPhoto: MobilePhoto? {
-        let photos = filtered
-        return photos.first { $0.id == visiblePhotoID } ?? photos.first
+        let snapshot = gridSnapshot
+        return visiblePhotoID.flatMap { snapshot.indexes[$0] }.map { snapshot.photos[$0] } ?? snapshot.photos.first
     }
-    private var legacyPhotoIDs: [UUID] {
-        document.photos.filter { $0.libraryDate == nil }.map(\.id)
-    }
+    private var legacyPhotoIDs: [UUID] { gridSnapshot.legacyDateIDs }
     private var canHandleCameraShortcut: Bool {
         MobileCameraLaunch.shared.pending && scenePhase == .active && !document.isInteractionLocked &&
             document.libraryReadError == nil && (editor != nil || !document.editorVisible) &&
             !showingTether && !pickingPhotos && !importing && settings == nil && about == nil && exportRequest == nil &&
-            copyRequest == nil && photoInfo == nil && deleting.isEmpty
+            copyRequest == nil && photoInfo == nil && detail == nil && deleting.isEmpty
     }
-    private var newestPhoto: MobilePhoto? {
-        document.photos.reversed().max {
-            ($0.libraryDate ?? legacyPhotoDates[$0.id]?.date ?? .distantPast) <
-            ($1.libraryDate ?? legacyPhotoDates[$1.id]?.date ?? .distantPast)
-        }
-    }
+    private var newestPhoto: MobilePhoto? { gridSnapshot.newestPhoto }
 
     private func cameraThumbnail(for photo: MobilePhoto) -> URL {
         let preview = document.libraryPreviewURL(photo)
         return FileManager.default.fileExists(atPath: preview.path) ? preview : document.url(for: photo)
     }
 
-    var body: some View {
-        let photos = filtered
-        NavigationStack {
+    private var libraryGrid: some View {
+        let snapshot = gridSnapshot
+        let photos = snapshot.photos
+        return NavigationStack {
             ScrollView {
                 if let issue = document.libraryReadError {
                     ContentUnavailableView(T("The library cannot be read right now", "图库暂时无法读取", "圖庫暫時無法讀取"), systemImage: "externaldrive.badge.exclamationmark", description: Text(issue + T("\nOriginals and records are safe. Restart and try again.",
@@ -105,9 +119,10 @@ struct MobileLibrary: View {
                         .padding(.horizontal, EditorDesign.unit)
                         .coordinateSpace(name: "library.grid")
                         .onPreferenceChange(LibraryCellFrames.self) { cellFrames = $0 }
+                        .onPreferenceChange(DetailGridTileFrames.self) { detailGridTiles = $0 }
                         .background {
                             LibrarySelectionGesture(enabled: document.isSelectingPhotos && !document.isInteractionLocked,
-                                ids: photos.map(\.id), frames: cellFrames, selection: document.selectedPhotoIDs,
+                                ids: snapshot.ids, frames: cellFrames, selection: document.selectedPhotoIDs,
                                 commit: { document.selectAllPhotos(Array($0)) })
                         }
                 }
@@ -145,14 +160,16 @@ struct MobileLibrary: View {
                 showingCamera = true
             }
         }
-        .onChange(of: photos.map(\.id)) { _, ids in document.restrictPhotoSelection(to: ids) }
-        .fullScreenCover(isPresented: $showingCamera, onDismiss: {
-            if let cameraReturnPhotoID {
-                visiblePhotoID = cameraReturnPhotoID
-                self.cameraReturnPhotoID = nil
-            }
-        }) {
-            MobileCameraView(initialHingeClosed: phoneHingeClosed, libraryThumbnail: newestPhoto.map(cameraThumbnail(for:)),
+        .onChange(of: snapshot.ids) { _, ids in document.restrictPhotoSelection(to: ids) }
+    }
+
+    var body: some View {
+        let presentations = libraryGrid
+        .fullScreenCover(isPresented: $showingCamera) {
+            MobileCameraView(initialHingeClosed: phoneHingeClosed, thumbnailForPhoto: { id in
+                                 document.libraryPhoto(withID: id).map(cameraThumbnail(for:))
+                             }, libraryPhotoID: newestPhoto?.id, isReviewingPhoto: cameraDetail != nil,
+                             containsPhoto: { id in document.libraryPhoto(withID: id) != nil },
                              mirrorsFrontCamera: document.preferences.values.mirrorsFrontCamera,
                              prefersRAW: Binding(get: { document.preferences.values.prefersRAW },
                                                  set: { document.preferences.values.prefersRAW = $0 }),
@@ -171,17 +188,18 @@ struct MobileLibrary: View {
                 try await document.developCameraPhoto(photo, animate: animate)
             }, savePhoto: { photo in
                 try await document.saveCameraPhotoToPhotos(photo)
-            }, returnToLibrary: { id in
-                if !filtered.contains(where: { $0.id == id }) {
-                    rawOnly = false
-                    minimumRating = 0
-                    flagFilter = "all"
-                    search = ""
-                    showingSearch = false
-                }
-                cameraReturnPhotoID = id
-                showingCamera = false
+            }, reviewPhoto: { id in
+                let ids = document.photos.reversed().sorted {
+                    ($0.libraryDate ?? legacyPhotoDates[$0.id]?.date ?? .distantPast) >
+                    ($1.libraryDate ?? legacyPhotoDates[$1.id]?.date ?? .distantPast)
+                }.map(\.id)
+                guard ids.contains(id) else { return }
+                detailID = id
+                cameraDetail = LibraryPhotoDetailRequest(id: id, ids: ids)
             })
+            .fullScreenCover(item: $cameraDetail) { request in
+                detailPage(request, fromCamera: true).interactiveDismissDisabled()
+            }
         }
 #if DEBUG
         .fullScreenCover(isPresented: $showingTether, onDismiss: {
@@ -201,18 +219,19 @@ struct MobileLibrary: View {
         }
         .sheet(item: $copyRequest) { MobileCopySettingsSheet(document: document, request: $0) }
         .sheet(item: $exportRequest) { request in
-            NavigationStack {
-                ScrollView { MobileExportPanel(document: document, filteredIDs: request.ids, fixedIDs: request.ids) }
-                    .mobilePageBackground()
-                    .navigationTitle(T("Export Photos", "导出成片", "匯出成片")).navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button(T("Done", "完成", "完成")) { exportRequest = nil }.disabled(document.isInteractionLocked).accessibilityIdentifier("library.export-done") } }
-                    .disabled(document.isInteractionLocked)
-                    .overlay { notification(covered: document.exported != nil) }
-                    .sheet(isPresented: shareBinding) { shareSheet }
-            }
-            .presentationBackground(MobileStyle.canvas)
-            .interactiveDismissDisabled(document.isInteractionLocked)
+            exportPage(request) { exportRequest = nil }
         }
+        .fullScreenCover(item: $detail, onDismiss: returnToDetailPhoto, content: detailPresentation)
+        .onChange(of: availableFormats) { _, formats in
+            if let formatFilter, !formats.contains(formatFilter) { self.formatFilter = nil }
+        }
+        return presentations
+#if DEBUG
+        .task(id: document.photos.isEmpty) {
+            if ProcessInfo.processInfo.arguments.contains("--photo-detail-ui-regression"),
+               detail == nil, let first = filtered.first { showDetail(first) }
+        }
+#endif
         .sheet(isPresented: $pickingPhotos) {
             LibraryPhotoPicker(isPresented: $pickingPhotos,
                 onStart: { document.beginPhotoImport(total: $0) },
@@ -234,22 +253,7 @@ struct MobileLibrary: View {
             }
         }
         .mobileInformationPages(document: document, settings: $settings, about: $about)
-        .sheet(item: $photoInfo) { photo in
-            NavigationStack {
-                Form {
-                    LabeledContent(T("File name", "文件名", "檔案名"), value: photo.name)
-                    LibraryFormatBadge(identifier: photo.sourceTypeIdentifier, original: document.url(for: photo))
-                    if !photo.exifSummary.isEmpty { Text(photo.exifSummary).foregroundStyle(.secondary) }
-                }
-                .mobilePageBackground()
-                .navigationTitle(T("Photo Info", "照片信息", "照片資訊"))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button(T("Done", "完成", "完成")) { photoInfo = nil } }
-                }
-            }
-            .presentationBackground(MobileStyle.canvas)
-        }
+        .sheet(item: $photoInfo) { photo in infoPage(photo) }
         .alert(T("Remove from Library?", "从图库删除照片？", "從圖庫刪除照片？"), isPresented: Binding(get: { !deleting.isEmpty }, set: { if !$0 { deleting = [] } }),
                presenting: deleting.isEmpty ? nil : deleting) { ids in
             Button(T("Cancel", "取消", "取消"), role: .cancel) { deleting = [] }
@@ -257,8 +261,135 @@ struct MobileLibrary: View {
         } message: { ids in
             Text(T("This deletes the in-app originals and edit records for \(ids.count) photos. It cannot be undone; Photos and the sources you imported from are not affected.", "将删除 \(ids.count) 张照片的应用内原文件和编辑记录。此操作无法撤销，系统相册和导入来源不受影响。", "將刪除 \(ids.count) 張照片的應用內原檔案和編輯記錄。此操作無法還原，系統相簿和導入來源不受影響。"))
         }
-        .overlay { notification(covered: showingCamera || showingTether || editor != nil || exportRequest != nil || pickingPhotos || importing || settings != nil || about != nil || copyRequest != nil || photoInfo != nil) }
+        .overlay { notification(covered: showingCamera || showingTether || detail != nil || editor != nil || exportRequest != nil || pickingPhotos || importing || settings != nil || about != nil || copyRequest != nil || photoInfo != nil) }
     }
+    private static func format(of photo: MobilePhoto) -> String? {
+        let stored = URL(fileURLWithPath: photo.filename).pathExtension.lowercased()
+        let named = URL(fileURLWithPath: photo.name).pathExtension.lowercased()
+        let preferred = photo.sourceTypeIdentifier.flatMap(UTType.init)?.preferredFilenameExtension
+        let suffix = !stored.isEmpty ? stored : preferred ?? named
+        guard !suffix.isEmpty else { return nil }
+        switch suffix { case "jpeg", "jpe": return "JPG"; case "tif": return "TIFF"; default: return suffix.uppercased() }
+    }
+
+    private var availableFormats: [String] {
+        gridSnapshot.formats
+    }
+
+    private func showDetail(_ photo: MobilePhoto) {
+        guard !document.isInteractionLocked else { return }
+        searchFocused = false
+        detailID = photo.id
+        capturedGridTiles = detailGridTiles
+        // Keep a single, screen-sized image of the live grid in memory for
+        // photo-only pull-down. Never write these photos to disk or a log.
+        if !reducePhotoTransitionMotion,
+           let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive })?.keyWindow {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = min(1.25, window.traitCollection.displayScale)
+            format.opaque = true
+            detailGridBackdrop = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+            }
+        }
+        let ids = gridSnapshot.ids
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            detail = LibraryPhotoDetailRequest(id: photo.id, ids: ids.contains(photo.id) ? ids : [photo.id])
+        }
+    }
+
+    private func returnToDetailPhoto() {
+        // If the destination tile is already visible, keep the real grid
+        // exactly where the pull-down snapshot ended instead of jumping to top.
+        let size = detailGridBackdrop?.size ?? phoneWindowSize
+        let screen = CGRect(origin: .zero, size: size)
+        if let target = detailGridTiles[detailID], screen.contains(target) {
+            // No scrolling necessary.
+        } else {
+            visiblePhotoID = detailID
+        }
+        detailGridBackdrop = nil
+        capturedGridTiles = [:]
+    }
+
+    private func closeDetail() { detail = nil }
+
+    private func finishPhotoPull() {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { closeDetail() }
+    }
+
+    @ViewBuilder
+    private func detailPresentation(_ request: LibraryPhotoDetailRequest) -> some View {
+        // SwiftUI's zoom applies to the whole cover and installs its own
+        // pan-to-dismiss recognizer. The canvas owns pull-down instead.
+        detailPage(request).interactiveDismissDisabled()
+    }
+
+    private func detailPage(_ request: LibraryPhotoDetailRequest, fromCamera: Bool = false) -> some View {
+        let dismissDetail: () -> Void = {
+            if fromCamera { cameraDetail = nil }
+            else { finishPhotoPull() }
+        }
+        return MobilePhotoDetail(document: document, photoIDs: request.ids, initialHingeClosed: phoneHingeClosed,
+                          initialWindowSize: phoneWindowSize, photoID: $detailID,
+                          gridBackdrop: fromCamera ? nil : detailGridBackdrop,
+                          gridTarget: fromCamera ? nil : capturedGridTiles[detailID],
+                          entryTarget: fromCamera ? nil : capturedGridTiles[request.id], entryPhotoID: request.id,
+                          backLabel: fromCamera ? T("Back to Camera", "返回相机", "返回相機")
+                                               : T("Back to Library", "返回图库", "返回圖庫"),
+                          onPullDismiss: dismissDetail,
+                          onEdit: { detailEditor = LibraryEditorRequest(firstID: $0.id, ids: nil) },
+                          onExport: { detailExport = LibraryExportRequest(ids: [$0.id]) },
+                          onInfo: { detailInfo = $0 },
+                          onCopy: { detailCopy = MobileSettingsCopyRequest(source: $0, groups: document.copyGroups) },
+                          onDelete: { detailDelete = $0 })
+        .fullScreenCover(item: $detailEditor, onDismiss: { document.closeEditor() }) { editor in
+            MobileEditor(document: document, batchIDs: nil, returnToLibrary: { detailEditor = nil })
+                .task { document.openEditor(editor.firstID, ids: [editor.firstID]) }
+        }
+        .sheet(item: $detailInfo) { photo in infoPage(photo) }
+        .sheet(item: $detailExport) { export in exportPage(export) { detailExport = nil } }
+        .sheet(item: $detailCopy) { MobileCopySettingsSheet(document: document, request: $0) }
+        .alert(T("Remove from Library?", "从图库删除照片？", "從圖庫刪除照片？"),
+               isPresented: Binding(get: { detailDelete != nil }, set: { if !$0 { detailDelete = nil } }),
+               presenting: detailDelete) { photo in
+            Button(T("Cancel", "取消", "取消"), role: .cancel) { detailDelete = nil }
+            Button(T("Delete", "删除", "刪除"), role: .destructive) {
+                detailDelete = nil
+                document.removePhotos([photo.id])
+                dismissDetail()
+            }
+        } message: { _ in
+            Text(T("This deletes the in-app original and edits, not the source you imported from.",
+                   "只删除图库里的原片副本和编辑，不影响导入来源。", "只刪除圖庫裡的原檔副本和編輯，不影響匯入來源。"))
+        }
+        .overlay { notification(covered: detailEditor != nil || detailInfo != nil || detailExport != nil || detailCopy != nil || detailDelete != nil) }
+    }
+
+    private func exportPage(_ request: LibraryExportRequest, onDone: @escaping () -> Void) -> some View {
+        NavigationStack {
+            ScrollView { MobileExportPanel(document: document, filteredIDs: request.ids, fixedIDs: request.ids) }
+                .mobilePageBackground()
+                .navigationTitle(T("Export Photos", "导出成片", "匯出成片")).navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button(T("Cancel", "取消", "取消"), action: onDone).disabled(document.isInteractionLocked).accessibilityIdentifier("library.export-done") } }
+                .disabled(document.isInteractionLocked)
+                .overlay { notification(covered: document.exported != nil) }
+                .sheet(isPresented: shareBinding) { shareSheet }
+        }
+        .presentationBackground(MobileStyle.canvas)
+        .interactiveDismissDisabled(document.isInteractionLocked)
+    }
+
+    private func infoPage(_ photo: MobilePhoto) -> some View {
+        MobilePhotoInfoPage(photo: photo, originalURL: document.url(for: photo),
+                            thumbnailURL: cameraThumbnail(for: photo))
+    }
+
     @ViewBuilder private var libraryTopBar: some View {
         if !document.isSelectingPhotos {
             VStack(alignment: .leading, spacing: EditorDesign.unit) {
@@ -315,6 +446,7 @@ struct MobileLibrary: View {
         }
         guard !Task.isCancelled else { return }
         legacyPhotoDates.merge(dates, uniquingKeysWith: { _, new in new })
+        legacyDatesRevision &+= 1
     }
 
     private var searchBar: some View {
@@ -358,7 +490,7 @@ struct MobileLibrary: View {
         let aspect = squareThumbnails ? 1 : displayedSize.width / max(1, displayedSize.height)
         return Button {
             if document.isSelectingPhotos { document.togglePhotoSelection(photo.id) }
-            else { open([photo]) }
+            else { showDetail(photo) }
         } label: {
             Color.clear.aspectRatio(1, contentMode: .fit)
                 .overlay {
@@ -399,6 +531,12 @@ struct MobileLibrary: View {
                                 .accessibilityHidden(true)
                             }
                             .frame(width: tile.size.width, height: tile.size.height)
+                            .background {
+                                GeometryReader { proxy in
+                                    Color.clear.preference(key: DetailGridTileFrames.self,
+                                                           value: [photo.id: proxy.frame(in: .global)])
+                                }
+                            }
                     }
                 }
                 .contentShape(Rectangle())
@@ -449,7 +587,7 @@ struct MobileLibrary: View {
         return type?.conforms(to: .rawImage) == true
     }
 
-    private var hasFilters: Bool { rawOnly || minimumRating > 0 || flagFilter != "all" }
+    private var hasFilters: Bool { formatFilter != nil || rawOnly || minimumRating > 0 || flagFilter != "all" }
 
     @ToolbarContentBuilder private var libraryToolbar: some ToolbarContent {
         if !document.isSelectingPhotos {
@@ -480,7 +618,7 @@ struct MobileLibrary: View {
                 let all = selected.count == filtered.count && !filtered.isEmpty
                 Button {
                     if all { document.clearPhotoSelection() }
-                    else { document.selectAllPhotos(filtered.map(\.id)) }
+                    else { document.selectAllPhotos(gridSnapshot.ids) }
                 } label: {
                     Label(all ? T("Clear selection", "清空选择", "清空選擇") : T("Select all", "全选", "全選"), systemImage: all ? "xmark.square" : "checkmark.rectangle.stack")
                 }
@@ -513,7 +651,14 @@ struct MobileLibrary: View {
                             if showingSearch { searchFocused = true }
                             else { showingSearch = true }
                         }
-                        Toggle(T("RAW only", "仅显示 RAW", "僅顯示 RAW"), isOn: $rawOnly)
+                        Toggle(T("RAW only", "仅显示 RAW", "僅顯示 RAW"), isOn: Binding(
+                            get: { rawOnly }, set: { rawOnly = $0; if $0 { formatFilter = nil } }))
+                        Menu(T("Format", "格式", "格式"), systemImage: "doc") {
+                            filterOption(T("All formats", "所有格式", "所有格式"), selected: formatFilter == nil && !rawOnly) { formatFilter = nil; rawOnly = false }
+                            ForEach(availableFormats, id: \.self) { format in
+                                filterOption(format, selected: formatFilter == format) { formatFilter = format; rawOnly = false }
+                            }
+                        }.accessibilityIdentifier("library.format-filter").disabled(availableFormats.isEmpty)
                         Menu(T("Rating", "星级", "星級"), systemImage: "star") {
                             ForEach(0...5, id: \.self) { rating in
                                 filterOption(rating == 0 ? T("All ratings", "全部星级", "全部星級") : T("At least \(rating) stars", "至少 \(rating) 星", "至少 \(rating) 星"), selected: minimumRating == rating) {
@@ -529,7 +674,7 @@ struct MobileLibrary: View {
                         }.accessibilityIdentifier("library.flag-filter")
                         if hasFilters {
                             Button(T("Clear filters", "清除筛选", "清除篩選"), systemImage: "arrow.counterclockwise") {
-                                rawOnly = false; minimumRating = 0; flagFilter = "all"
+                                rawOnly = false; formatFilter = nil; minimumRating = 0; flagFilter = "all"
                             }
                         }
                     }
@@ -604,6 +749,17 @@ struct MobileLibrary: View {
             Button(T("Clear flag", "清除旗标", "清除旗標")) { document.markPhotos(ids, flag: "none") }
         }
     }
+}
+private struct DetailGridTileFrames: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+
+private struct LibraryPhotoDetailRequest: Identifiable {
+    let id: UUID
+    let ids: [UUID]
 }
 private enum LibraryThumbnailSize: String, CaseIterable {
     case small = "小", medium = "中", large = "大"
@@ -717,5 +873,79 @@ private struct LibraryFormatBadge: View {
                     MobileImageMetadata.storedTypeIdentifier(original)
                 }.value
             }
+    }
+}
+
+
+/// Stores collection work outside SwiftUI's layout updates. A new filter can
+/// reuse the chronological ordering, while a frame/selection change needs neither.
+@MainActor final class LibraryGridCache {
+    struct Key: Equatable {
+        let documentID: ObjectIdentifier
+        let photosRevision: UInt64
+        let dateRevision: UInt64
+        let newestFirst: Bool
+        let minimumRating: Int
+        let flag: String
+        let rawOnly: Bool
+        let format: String?
+        let search: String
+
+        fileprivate var order: Order {
+            Order(documentID: documentID, photosRevision: photosRevision, dateRevision: dateRevision, newestFirst: newestFirst)
+        }
+    }
+
+    fileprivate struct Order: Equatable {
+        let documentID: ObjectIdentifier
+        let photosRevision: UInt64
+        let dateRevision: UInt64
+        let newestFirst: Bool
+    }
+
+    struct Snapshot {
+        let photos: [MobilePhoto]
+        let formats: [String]
+        let legacyDateIDs: [UUID]
+        let newestPhoto: MobilePhoto?
+        let ids: [UUID]
+        let indexes: [UUID: Int]
+    }
+
+    private var ordering: Order?
+    private var ordered: [MobilePhoto] = []
+    private var formatList: [String] = []
+    private var legacyDateIDs: [UUID] = []
+    private var newest: MobilePhoto?
+    private var formatsKey: (documentID: ObjectIdentifier, revision: UInt64)?
+    private var last: (key: Key, value: Snapshot)?
+
+    func snapshot(records: [MobilePhoto], key: Key, date: (MobilePhoto) -> Date,
+                  format: (MobilePhoto) -> String?, isRAW: (MobilePhoto) -> Bool) -> Snapshot {
+        if let last, last.key == key { return last.value }
+        if formatsKey?.documentID != key.documentID || formatsKey?.revision != key.photosRevision {
+            formatList = Set(records.compactMap(format)).sorted()
+            legacyDateIDs = records.filter { $0.libraryDate == nil }.map(\.id)
+            formatsKey = (key.documentID, key.photosRevision)
+        }
+        if ordering != key.order {
+            let dated = records.map { ($0, date($0)) }
+            ordered = dated.sorted { lhs, rhs in
+                key.newestFirst ? lhs.1 > rhs.1 : lhs.1 < rhs.1
+            }.map { $0.0 }
+            newest = dated.reversed().max(by: { $0.1 < $1.1 })?.0
+            ordering = key.order
+        }
+        let photos = ordered.filter { photo in
+            photo.rating >= key.minimumRating && (key.flag == "all" || photo.flag == key.flag) &&
+                (!key.rawOnly || isRAW(photo)) && (key.format == nil || format(photo) == key.format) &&
+                (key.search.isEmpty || photo.name.localizedStandardContains(key.search))
+        }
+        let ids = photos.map(\.id)
+        let indexes = ids.enumerated().reduce(into: [UUID: Int]()) { $0[$1.element] = $1.offset }
+        let value = Snapshot(photos: photos, formats: formatList, legacyDateIDs: legacyDateIDs,
+                             newestPhoto: newest, ids: ids, indexes: indexes)
+        last = (key, value)
+        return value
     }
 }

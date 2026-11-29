@@ -194,7 +194,11 @@ import OSLog
 
     private func prepareLaunch() async {
 #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--neutral-close-regression") {
+        if ProcessInfo.processInfo.arguments.contains("--gallery-native-comparison") {
+            await document.runGalleryNativeComparison()
+        } else if ProcessInfo.processInfo.arguments.contains("--gallery-jpeg-comparison") {
+            await document.runGalleryJPEGComparison()
+        } else if ProcessInfo.processInfo.arguments.contains("--neutral-close-regression") {
             MobileLibraryChecks.neutralPickerLifecycle()
         } else if ProcessInfo.processInfo.arguments.contains("--compact-editor-ui-regression") {
             MobileSmokeChecks.prepareCompactPhoneUI(document)
@@ -319,30 +323,12 @@ struct MobileEditor: View {
     @State private var importing = false
     @State private var pickingPhotos = false
     @State private var exporting = false
-    @State private var about: MobilePagePresentation?
-    @State private var settings: MobilePagePresentation?
     @State private var format = MobileExportFormat.jpeg
     @State private var dockFraction = 0.42
     @State private var systemBarFrame: CGRect?
     @State private var panelDragStart: Double?
     @GestureState private var panelDragging = false
     @State private var phoneHingeClosed: Bool?
-
-    private var aboutBinding: Binding<Bool> {
-        Binding {
-            about != nil
-        } set: { visible in
-            about = visible ? .init(folded: phoneHingeClosed == true) : nil
-        }
-    }
-
-    private var settingsBinding: Binding<Bool> {
-        Binding {
-            settings != nil
-        } set: { visible in
-            settings = visible ? .init(folded: phoneHingeClosed == true) : nil
-        }
-    }
 
     @State private var phoneWindowSize = CGSize.zero
     private var compactPhoneEditor: Bool {
@@ -400,6 +386,7 @@ struct MobileEditor: View {
                     } else {
                     PhotoCanvas(canvas: document.canvasState, image: document.neutralPreview ?? (document.showOriginal ? document.original : document.image),
                                 fitInsets: canvasFit,
+                                prefersDuoFill: systemProcessToolbar,
                                 detail: document.pickingNeutral ? nil : (document.showOriginal ? document.originalDetailTile : document.detailTile),
                                 onViewport: document.requestDetail,
                                 onOriginalViewport: document.requestOriginalDetail,
@@ -466,7 +453,7 @@ struct MobileEditor: View {
             .background(MobileStyle.canvas.ignoresSafeArea())
             }
             .modifier(ProcessToolbar(stage: stage, document: document, inspector: $inspector,
-                                     materials: $materials, exporting: $exporting, about: aboutBinding, settings: settingsBinding,
+                                     materials: $materials, exporting: $exporting,
                                      importing: $importing, pickingPhotos: $pickingPhotos, enabled: systemProcessToolbar))
             }
             }
@@ -520,7 +507,6 @@ struct MobileEditor: View {
             .sheet(isPresented: Binding(get: { document.exported != nil }, set: { if !$0 { document.clearExport() } })) {
                 if let url = document.exported { ActivitySheet(urls: document.exportedFiles.isEmpty ? [url] : document.exportedFiles) }
             }
-            .mobileInformationPages(document: document, settings: $settings, about: $about)
             .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in document.schedule() }
             .onChange(of: document.preferences.values) { _, _ in document.schedule() }
             .onChange(of: stage) { _, stage in document.cropEditing = stage == .geometry }
@@ -544,7 +530,7 @@ struct MobileEditor: View {
         .overlay {
             MobileNotificationCenter(notification: document.currentNotification,
                                      excludedFrame: verticalSystemBar ? systemBarFrame : nil,
-                                     isCovered: document.exported != nil || pickingPhotos || importing || settings != nil || about != nil,
+                                     isCovered: document.exported != nil || pickingPhotos || importing,
                                      dismiss: document.dismissNotification)
         }
     }
@@ -597,6 +583,7 @@ struct MobileEditor: View {
                 } else {
                     PhotoCanvas(canvas: document.canvasState,
                                 image: document.neutralPreview ?? (document.showOriginal ? document.original : document.image),
+                                prefersDuoFill: systemProcessToolbar,
                                 detail: document.pickingNeutral ? nil : (document.showOriginal ? document.originalDetailTile : document.detailTile),
                                 onViewport: document.requestDetail, onOriginalViewport: document.requestOriginalDetail,
                                 nativeSize: document.showOriginal ? document.originalNativeOutputSize : document.nativeOutputSize,
@@ -647,7 +634,7 @@ struct MobileEditor: View {
                     exporting = true; inspector = true; materials = false
                 }.disabled(document.current == nil || document.isInteractionLocked || document.delivering).accessibilityIdentifier("editor.export")
                 NativeEditorMenu(document: document, inspector: $inspector, materials: $materials,
-                                 exporting: $exporting, about: aboutBinding, settings: settingsBinding,
+                                 exporting: $exporting,
                                  importing: $importing, pickingPhotos: $pickingPhotos)
             }.compactHorizontalAxis()
         }
@@ -686,7 +673,6 @@ struct MobileEditor: View {
                 ChromeButton(title: T("Open Photo", "打开照片", "開啟照片"), symbol: "plus") { openImport() }.accessibilityIdentifier("import.menu")
                     .contextMenu {
                         Button(T("Reset This Photo", "重置当前照片", "重設目前照片"), systemImage: "arrow.counterclockwise") { document.reset() }.disabled(document.current == nil)
-                        Button(T("About Silverphase", "关于 Silverphase", "關於 Silverphase"), systemImage: "info.circle") { about = .init(folded: phoneHingeClosed == true) }
                     }
             }
             ChromeButton(title: T("Undo", "撤销", "還原"), symbol: "arrow.uturn.backward", enabled: document.canUndo) { document.undo() }.accessibilityIdentifier("editor.undo")
@@ -704,7 +690,7 @@ struct MobileEditor: View {
                 exporting.toggle(); inspector = true; materials = false
             }
             NativeEditorMenu(document: document, inspector: $inspector, materials: $materials,
-                             exporting: $exporting, about: aboutBinding, settings: settingsBinding,
+                             exporting: $exporting,
                              importing: $importing, pickingPhotos: $pickingPhotos)
                 .labelStyle(.iconOnly).frame(width: EditorDesign.hitSize, height: EditorDesign.hitSize)
         }.auditEditorBounds("top.trailing-actions")
@@ -889,6 +875,7 @@ struct PhotoCanvas: View {
     @Bindable var canvas: MobileCanvasState
     let image: CGImage?
     var fitInsets = EdgeInsets()
+    var prefersDuoFill = false
     var detail: MobileDetailTile?
     var onViewport: ((MobileViewport) -> Void)?
     var onOriginalViewport: ((MobileViewport) -> Void)?
@@ -921,7 +908,8 @@ struct PhotoCanvas: View {
                 let w = max(1, geometry.size.width - fitInsets.leading - fitInsets.trailing)
                 let h = max(1, geometry.size.height - fitInsets.top - fitInsets.bottom)
                 let logicalSize = onNeutral == nil && nativeSize.width > 0 && nativeSize.height > 0 ? nativeSize : CGSize(width: image.width, height: image.height)
-                let factor = min(w / logicalSize.width, h / logicalSize.height)
+                let factor = MobilePhotoFit.scale(image: logicalSize, available: CGSize(width: w, height: h),
+                                                  duo: prefersDuoFill && onNeutral == nil)
                 let iw = logicalSize.width * factor, ih = logicalSize.height * factor
                 let nativeScale = CGFloat(MobilePreviewPolicy.nativeZoom(nativeLongEdge: Double(max(nativeSize.width, nativeSize.height)),
                     fitLongEdgePoints: Double(max(iw, ih)), displayScale: Double(displayScale)))
@@ -1141,11 +1129,16 @@ struct MobileAbout: View {
 private actor MobileThumbnailLoader {
     static let shared = MobileThumbnailLoader()
     private let cache = NSCache<NSString, CGImage>()
+    private let artworkCache = NSCache<NSString, CGImage>()
 
-    init() { cache.totalCostLimit = 16 * 1024 * 1024 }
+    init() {
+        cache.totalCostLimit = 16 * 1024 * 1024
+        artworkCache.totalCostLimit = 24 * 1024 * 1024
+    }
 
-    func thumbnail(at url: URL, key: String) -> CGImage? {
+    func thumbnail(at url: URL, key: String, artworkPixels: Int? = nil) -> CGImage? {
         guard !Task.isCancelled else { return nil }
+        let cache = artworkPixels == nil ? cache : artworkCache
         let cacheKey = key as NSString
         if let image = cache.object(forKey: cacheKey) { return image }
         return autoreleasepool {
@@ -1153,14 +1146,20 @@ private actor MobileThumbnailLoader {
                 return nil
             }
             var options: [CFString: Any] = [
-                kCGImageSourceThumbnailMaxPixelSize: 192,
+                kCGImageSourceThumbnailMaxPixelSize: artworkPixels ?? 192,
                 kCGImageSourceCreateThumbnailWithTransform: true
             ]
-            // Prefer the camera's embedded thumbnail. Only decode the source
-            // if no embedded image is available, and do it one file at a time.
-            let embedded = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-            options[kCGImageSourceCreateThumbnailFromImageIfAbsent] = true
-            guard let image = embedded ?? CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            let embedded: CGImage?
+            if artworkPixels != nil {
+                // Decode from the bundled cover, not a small embedded preview.
+                options[kCGImageSourceCreateThumbnailFromImageAlways] = true
+                embedded = nil
+            } else {
+                embedded = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+                options[kCGImageSourceCreateThumbnailFromImageIfAbsent] = true
+            }
+            guard !Task.isCancelled,
+                  let image = embedded ?? CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
                 return nil
             }
             cache.setObject(image, forKey: cacheKey, cost: image.bytesPerRow * image.height)
@@ -1173,14 +1172,15 @@ struct FilmstripThumbnail: View {
     let url: URL
     var fillsFrame = false
     var version = 0
+    var artworkPixels: Int? = nil
     @State private var image: CGImage?
-    private var thumbnailKey: String { "\(url.absoluteString)#\(version)" }
+    private var thumbnailKey: String { "\(url.absoluteString)#\(version)#\(artworkPixels ?? 0)" }
     var body: some View {
         Group {
             if let image { Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: fillsFrame ? .fill : .fit) }
             else { Image(systemName: "photo").foregroundStyle(.secondary) }
         }.task(id: thumbnailKey, priority: .utility) {
-            let result = await MobileThumbnailLoader.shared.thumbnail(at: url, key: thumbnailKey)
+            let result = await MobileThumbnailLoader.shared.thumbnail(at: url, key: thumbnailKey, artworkPixels: artworkPixels)
             if !Task.isCancelled { image = result }
         }
     }

@@ -12,7 +12,7 @@
 <p align="center">
   简体中文 · <a href="README.en.md">English</a> ·
   <a href="https://akinal5765-byte.github.io/Silverphase/">官网</a> · <a href="#下载">下载</a> · <a href="#也试试-layerlight">Layerlight</a> · <a href="#效果案例">效果案例</a> · <a href="#胶片封面">胶片封面</a> · <a href="#编辑流程">编辑流程</a> ·
-  <a href="#版本记录">版本记录</a> · <a href="docs/README.md">文档</a>
+  <a href="#版本记录">版本记录</a> · <a href="docs/README.zh-CN.md">文档</a>
 </p>
 
 Silverphase 是一间在设备上运行的**开源数字暗房**，适用于 **macOS、iPhone 和 iPad**。
@@ -28,9 +28,9 @@ Silverphase 是一间在设备上运行的**开源数字暗房**，适用于 **m
 | 平台 | 下载入口 | 系统要求 |
 |---|---|---|
 | macOS | [1.4.0（构建 7）](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.0) · Apple Silicon DMG | macOS 15 或更高 |
-| iPhone／iPad | [App Store](https://apps.apple.com/cn/app/id6829987567) · [TestFlight 测试版](https://testflight.apple.com/join/uwY3ZYJp) | iOS／iPadOS 18 或更高 |
+| iPhone／iPad | [App Store](https://apps.apple.com/app/id6829987567) · [TestFlight 测试版](https://testflight.apple.com/join/uwY3ZYJp) | iOS／iPadOS 18 或更高 |
 
-macOS 可在「设置 → 软件更新」检查新版。GitHub DMG 使用 ad-hoc 签名，未经 Apple 公证。[安装与校验指南](docs/BINARY-RELEASES.md)
+macOS 可在「设置 → 软件更新」检查新版。GitHub DMG 使用 ad-hoc 签名，未经 Apple 公证。[安装与校验指南](docs/BINARY-RELEASES.zh-CN.md)
 
 iPhone 和 iPad 的可安装版本以 App Store 和 TestFlight 各自显示为准。
 
@@ -116,25 +116,20 @@ CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素*
 
 ### iPhone 与 iPad
 
-可从「照片」或「文件」导入，也可直接拍摄。支持本地图库、评分与旗标、批量编辑与导出，并为常规 iPhone、iPhone Duo 和 iPad 提供各自的布局。[iOS 指南](ios/README.md) · [平台控制与设备限制](ios/CONTROL-AUDIT.md)
+可从「照片」或「文件」导入，也可直接拍摄。支持本地图库、评分与旗标、批量编辑与导出，并为常规 iPhone、iPhone Duo 和 iPad 提供各自的布局。[iOS 指南](ios/README.zh-CN.md) · [平台控制与设备限制](ios/CONTROL-AUDIT.md) · [真实照片界面截图](screenshots/ios/2026-11-27/README.md)
 
 ## 版本记录
 
-**macOS 1.4.0（构建 7）** 带来重新设计的封面、自定义片边文字和更温和的导出色域压缩。[发布说明](modern_UI/Spektrafilm/releases/1.4.0.md) · [升级时保留旧编辑](docs/MACOS-IDENTITY-UPGRADE.md)。
+| 版本 | 平台 | 构建 | 主要改动 | 说明 |
+|---|---|---:|---|---|
+| 1.4.0 | macOS | 7 | 新胶片封面、自定义片边文字、更温和的导出色域压缩。 | [发布说明](modern_UI/Spektrafilm/releases/1.4.0.md) · [迁移指南](docs/MACOS-IDENTITY-UPGRADE.md) |
+| 1.4.0 | iOS / iPadOS | 12 | 独立看图页、原片对比、按格式筛选、大图库浏览优化、Duo 腰平滑动选片。 | [版本说明](ios/releases/1.4.0.md) |
+| 1.3.1 | macOS | 6 | 测光和胶片曝光移到「胶片」，补齐 Fotufilm 封面与来源角标，并调整部分配置的 DIR。 | [源码与验证](modern_UI/Spektrafilm/releases/1.3.1.md) |
+| 1.3.1 | iOS / iPadOS | 11 | 同步测光、胶片曝光和 Fotufilm 改动。 | [源码与验证](ios/releases/1.3.1.md) |
+| 1.3.0 | macOS | 5 | 入片调整、相机预览亮度匹配、XMP 星级和共享引擎更新。 | [发布说明与 5219 验证](modern_UI/Spektrafilm/releases/1.3.0.md) |
+| 1.3.0 | iOS / iPadOS | 10 | 加入入片调整、相机亮度匹配、XMP 星级和 29 款实验胶片。 | [源码与验证](ios/releases/1.3.0.md) |
 
-1.3.1 在 macOS 和 iOS／iPadOS 上将测光与胶片曝光移到「胶片」，为 29 款公开 Fotufilm 配置补齐封面和来源标识，并降低其中 17 款的 DIR 边缘过冲。
-
-| 平台 | 1.3.1 源码记录 |
-|---|---|
-| macOS（构建 6） | [改动与验证](modern_UI/Spektrafilm/releases/1.3.1.md) |
-| iOS／iPadOS（构建 11） | [改动与验证](ios/releases/1.3.1.md) |
-
-| 平台 | 1.3.0 发布说明 |
-|---|---|
-| macOS（构建 5） | [GitHub Release](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.3.0) · [改动与 5219 验证](modern_UI/Spektrafilm/releases/1.3.0.md) |
-| iOS／iPadOS（构建 10） | [GitHub Release](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.3.0) · [源码与验证记录](ios/releases/1.3.0.md) |
-
-1.3.0 在两端加入入片调整、受支持 RAW 的相机预览亮度匹配，以及 JPEG、PNG 和 TIFF 的 XMP 星级。共享目录加入 29 款实验胶片，并更新光谱适配、DIR、印相中性滤色和颗粒柔化。已有照片会保留旧影调设置。
+[所有 GitHub 发布](https://github.com/akinal5765-byte/Silverphase/releases) · [下载安装与渠道说明](docs/BINARY-RELEASES.zh-CN.md)。
 
 ## 文档与构建
 
@@ -152,7 +147,7 @@ SILVERPHASE_LOCAL_MATERIALS=0 xcodebuild \
 open build/DerivedData/Build/Products/Debug/Silverphase.app
 ```
 
-iOS 工程、真机签名及模拟器命令见 [iOS 构建指南](ios/README.md)。了解应用结构和验证方式，请看[文档索引](docs/README.md)、[共享引擎架构](ARCHITECTURE.md)和[验证指南](modern_UI/Spektrafilm/VALIDATION.md)。反馈问题或参与开发，请到 [Issues](https://github.com/akinal5765-byte/Silverphase/issues) 或查看[贡献指南](CONTRIBUTING.md)。
+iOS 工程、真机签名及模拟器命令见 [iOS 构建指南](ios/README.zh-CN.md)。了解应用结构和验证方式，请看[文档索引](docs/README.zh-CN.md)、[共享引擎架构](ARCHITECTURE.zh-CN.md)和[验证指南](modern_UI/Spektrafilm/VALIDATION.md)。反馈问题或参与开发，请到 [Issues](https://github.com/akinal5765-byte/Silverphase/issues) 或查看[贡献指南](CONTRIBUTING.zh-CN.md)。
 
 ## 致谢与许可
 

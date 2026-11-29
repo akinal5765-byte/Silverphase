@@ -39,6 +39,7 @@ source_phase = obj('sources', f'isa = PBXSourcesBuildPhase; buildActionMask = 21
 script_phase = obj('engine', 'isa = PBXShellScriptBuildPhase; buildActionMask = 2147483647; alwaysOutOfDate = 1; files = (); inputPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "bash \\\"$SRCROOT/Tools/build-engine.sh\\\"";')
 app_info = plistlib.loads((root / 'Info.plist').read_bytes())
 debug_info = plistlib.dumps({**app_info,
+    'NSCameraUsageDescription': '拍摄照片或在联机拍摄时接收外接相机原片，以所选胶片显影。',
     'NSLocalNetworkUsageDescription': 'Silverphase receives original photos directly from your camera on your local network.',
     'NSBonjourServices': ['_ftp._tcp.'],
 }, sort_keys=False)
