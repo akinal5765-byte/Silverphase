@@ -62,8 +62,8 @@ the system photo library.
 ## Wi-Fi direct card browsing: experimental, read-only
 
 This is different from FTP. Use it only with a compatible camera that offers
-a standard PTP/IP session on its local Wi-Fi. Compatibility with the α7R V
-and its current firmware has not been tested.
+a standard PTP/IP session on its local Wi-Fi. Direct card browsing on the α7R V is not verified: the manual-IP test
+opened a PTP/IP session but failed at the first storage-list operation.
 
 1. Enable the camera's documented smartphone transfer connection. On a
    Sony α7R V with compatible firmware, choose **Connect only via Wi-Fi**.
@@ -77,8 +77,9 @@ and its current firmware has not been tested.
    The app only requests original files for the explicit selection. It does
    not read or sync ratings or protection, change camera settings, delete
    card files, trigger the shutter, or display live view.
-4. If the camera refuses the session, use USB card browsing or camera-side
-   FTP selection. FTP success does not establish wireless card support.
+4. If the session opens but the card does not load, use Photos or Files, a
+   compatible USB connection, or camera-side FTP selection. An open session
+   or a successful FTP transfer does not establish wireless card support.
    Keep the app in the foreground and reconnect after an interruption.
 
 Before claiming model support, record the firmware, verify a real catalogue
@@ -90,6 +91,61 @@ reconnect. No source photo or personal log belongs in the repository.
 [CIPA PTP/IP specification](https://www.cipa.jp/std/documents/e/DC-X005.pdf) ·
 [ZENCHE PTP/IP reference](https://github.com/Tauber01/ZENCHE/blob/main/docs/PTPIP_PROTOCOL.md) ·
 [SonyPhotoTransfer](https://github.com/Morning-Sea/SonyPhotoTransfer)
+
+## α7R V wireless comparison · α7R V 无线对照
+
+### 中文
+
+- **已观察到：** 同一台 α7R V 用 ImageBridge 首次连接和重连都成功。iOS
+  显示加入相机自身 Wi-Fi 的提示，应用诊断出现 PTP/IP；用户观察到约
+  16 MB/s，切到后台仍在传。这不是持续后台、锁屏或所有机型的保证。
+  诊断文字没有确认具体索尼命令，原始 ARW 字节尚未对照。
+- **权限与连接分开看：** 「查找附近设备」的转述不够区分蓝牙和本地网络授权；
+  加入相机热点则是另一项系统操作。索尼明确说明 Creators’ App 用蓝牙建立
+  导入用的 Wi-Fi，但没有公开这一步的设备专用交互。能发现相机、能入网、
+  能开会话、能读取卡，是四个不同的结果。
+- **Silverphase 状态：** 当前 Debug 入口从用户提供的 IP 开始，不发现或配对
+  蓝牙设备，也不代用户加入热点。实测卡在 `GetStorageIDs`，不足以区分连接
+  模式差异和响应格式差异。不更改解析校验、超时或猜测厂商指令。
+- **下一次验收：** 记录机身固件；首次用 App 内用户授权的连接流程，不借
+  Creators’ App 打开热点。分别记录发现／配对、加入 Wi-Fi、打开会话、
+  存储列表和缩略图结果。取一张已知 RAW-only 照片，比较长度与 SHA-256；
+  关机再开机复测重连。不要提交照片、Wi-Fi 名称、凭据或地址。仅浏览和导入，
+  不增加遥控、写回、星标或连拍状态同步。
+
+### English
+
+- **Observed:** On the same α7R V, ImageBridge connected and reconnected.
+  iOS showed the camera hotspot join prompt, and the app mentioned PTP/IP
+  in diagnostics. The tester saw roughly 16 MB/s and transfer continued
+  after switching apps. This does not establish sustained background,
+  locked-screen, or cross-model support. The commands and ARW byte equality
+  remain unverified.
+- **Separate permissions and steps:** A paraphrase about finding nearby
+  devices does not distinguish Bluetooth from Local Network permission;
+  joining the camera hotspot is another system action. Sony confirms that
+  Creators’ App uses Bluetooth to establish Wi-Fi for import, but does not
+  publicly document the device-specific exchange. Discovery, Wi-Fi join,
+  a successful session, and a readable card are separate outcomes.
+- **Silverphase status:** The current Debug flow starts at a user-supplied IP.
+  It does not discover or pair Bluetooth accessories, or join their hotspots.
+  The test failed at `GetStorageIDs`; this alone cannot distinguish a
+  connection-mode difference from a response-format difference. Do not
+  relax parsing, extend the timeout, or guess vendor commands.
+- **Next hardware gate:** Record firmware. Start from user-authorized
+  in-app setup without using Creators’ App to activate the hotspot.
+  Record discovery/pairing, Wi-Fi join, session, storage listing, and
+  thumbnails separately. Compare the length and SHA-256 of one known
+  RAW-only photo against the card copy and reconnect after a power cycle.
+  Keep photos, network names, credentials, and addresses out of Git.
+  Keep native scope to browsing and import, without remote control,
+  writeback, ratings, or burst-state synchronization.
+
+[Sony: Importing camera images](https://helpguide.sony.net/di-app/ca/v1/en/contents/CA_import_from_camera.html) ·
+[Apple: Bluetooth permission](https://support.apple.com/zh-cn/102267) ·
+[Apple: Local Network permission](https://support.apple.com/zh-cn/102229) ·
+[Apple: Wi-Fi configuration](https://developer.apple.com/documentation/networkextension/wi-fi-configuration) ·
+[ImageBridge compatibility](https://imcfix.com/imagebridge/support.html)
 
 ## Photos and Files: card reader, external storage, or vendor handoff
 
