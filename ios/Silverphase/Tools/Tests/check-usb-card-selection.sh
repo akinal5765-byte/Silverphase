@@ -43,6 +43,6 @@ card = MobileTetherCardSelection()  // New card/session: reused handles are new.
 precondition(card.begin(availableIDs: available).isEmpty)
 card.toggle("first")
 precondition(card.begin(availableIDs: available) == ["first"])
-print("12 USB card selection checks passed")
+print("USB card selection checks passed")
 SWIFT
 swift "$work/check.swift"

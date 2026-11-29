@@ -42,8 +42,8 @@ the system photo library.
    allow Local Network access. Leave this screen open and unlocked.
 2. Configure the camera to use plain **FTP**, passive mode, the on-screen IP
    address, port **2121**, username **silverphase**, and the current session
-   password. Use the root directory and enable automatic original RAW transfer
-   while shooting. The password changes each time the receiver is started.
+   password. Use the root directory. Either select existing photos for FTP transfer on the
+   camera, or enable automatic original RAW transfer while shooting. The password changes each time the receiver is started.
    FTP is not encrypted. Do not use a public network or forward the port.
 3. The receiver stages complete Sony **.ARW** originals (up to 256 MiB),
    checks declared RAW extents and ignores byte-identical retransmissions.
@@ -58,6 +58,20 @@ the system photo library.
    shutter and live view are not included.
 
 [Example camera setup: Sony α7R V FTP help](https://helpguide.sony.net/di/ftp_2230/v1/en/contents/image_transfer.html)
+
+## Wireless card browsing: not in this build
+
+FTP receives files the camera sends; it cannot display a remote card.
+Wi-Fi card browsing is a separate read-only transport under evaluation.
+Before enabling it in the app, validate on an α7R V with its exact firmware:
+join the camera's documented wireless connection normally, load a real
+card catalogue and a thumbnail, then download a selected full-size ARW
+and compare its SHA-256 against the card original. Check reconnection
+after interruption. Do not change camera protection, ratings, or files.
+A successful upload to the FTP receiver does not cover this test.
+
+[ZENCHE PTP/IP reference](https://github.com/Tauber01/ZENCHE/blob/main/docs/PTPIP_PROTOCOL.md) ·
+[SonyPhotoTransfer reference](https://github.com/Morning-Sea/SonyPhotoTransfer)
 
 ## Photos and Files: card reader, external storage, or vendor handoff
 
