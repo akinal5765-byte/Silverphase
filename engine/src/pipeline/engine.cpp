@@ -1062,9 +1062,10 @@ bool negative_for(spk_session* session, const Tier& tier, Progress* progress, Im
     // Every tier's node applies the frame's one EV (RFC-015 P.1).
     const CameraParams& camera = session->params.camera;
     // No readback, sort or seven-method analysis when its result is unused.
-    if (camera.auto_exposure && !ensure_meter(session, error)) return false;
+    const bool meter = session->params.film_render.colour_active && camera.auto_exposure;
+    if (meter && !ensure_meter(session, error)) return false;
     session->pipeline->set_auto_exposure_ev(
-        camera.auto_exposure ? std::optional<double>(session->meter.evs.of(camera.auto_exposure_method))
+        meter ? std::optional<double>(session->meter.evs.of(camera.auto_exposure_method))
                              : std::nullopt);
     Image negative;
     if (!run_film_for(session, source, negative, progress, error)) return false;
@@ -1378,6 +1379,10 @@ Json film_mismatch_warning(const PrintLut& lut, const std::string& film) {
 // negative for `tier`, and leave the table on the device ready to index.
 const PrintLut* prepare_lut(spk_session* session, const char* print_stock, const Tier& tier,
                             Image& negative, gpu::BufferRef& table, std::string& error) {
+    if (!session->params.film_render.colour_active) {
+        error = "Print LUT rendering requires Film Colour";
+        return nullptr;
+    }
     spk_engine* engine = session->engine;
     const std::string stock = (print_stock && *print_stock) ? print_stock
                                                             : session->params.print_stock;
@@ -1716,6 +1721,10 @@ spk_status spk_render_digital_intermediate(spk_session* session, spk_result* out
     std::lock_guard<std::mutex> guard(session->lock);
     g_error.clear();
     std::memset(out, 0, sizeof *out);
+    if (!session->params.film_render.colour_active) {
+        g_error = "Digital Intermediate export requires Film Colour";
+        return SPK_ERR_USER;
+    }
     if (session->params.film.info.is_positive()) {
         g_error = "a slide film has no orange mask and no negative to reverse, so it has no "
                   "Digital Intermediate";

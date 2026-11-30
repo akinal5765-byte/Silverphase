@@ -141,12 +141,9 @@ static float3 sample_frame(device const float* f, float fx, float fy, uint fw, u
 }
 
 // ① + ② + the fog of ③: raw exposure on the film canvas.
-kernel void spk_overscan_canvas(device const float* frame [[buffer(0)]],
-                                device const float* P [[buffer(1)]],
-                                device const uint* n [[buffer(2)]],
-                                device float* out [[buffer(3)]],
-                                uint3 tid [[thread_position_in_grid]]) {
-    const uint i = tid.x;
+template <bool neutral>
+static void overscan_canvas(device const float* frame, device const float* P,
+                            device const uint* n, device float* out, uint i) {
     if (i >= n[0]) return;
     const uint cw = uint(P[P_CW]);
     const float2 st = canvas_to_film(float(i % cw), float(i / cw), P);
@@ -158,6 +155,11 @@ kernel void spk_overscan_canvas(device const float* frame [[buffer(0)]],
         float shift = 0.0f;
         if (P[P_PAIR_ADV] > 0.0f && st.x > P[P_GS0] + 0.5f * (P[P_GW] + P[P_PAIR_ADV])) { shift = P[P_PAIR_ADV]; sg.x -= shift; }
         const float cov = penumbra(gate_sdf(sg, P), P[P_PENUMBRA]);
+        if (neutral) {
+            // A restrained stock-tinted rebate, not a colour transform on
+            // the picture. The hole/backing shader finishes this apron.
+            e += (1.0f - cov) * 0.12f * float3(P[P_BASE_R], P[P_BASE_G], P[P_BASE_B]);
+        }
         if (cov > 0.0f) {
             const float px = P[P_PX];
             float fx, fy;
@@ -201,6 +203,23 @@ kernel void spk_overscan_canvas(device const float* frame [[buffer(0)]],
     out[3u * i] = e.x;
     out[3u * i + 1u] = e.y;
     out[3u * i + 2u] = e.z;
+}
+
+
+kernel void spk_overscan_canvas(device const float* frame [[buffer(0)]],
+                                device const float* P [[buffer(1)]],
+                                device const uint* n [[buffer(2)]],
+                                device float* out [[buffer(3)]],
+                                uint i [[thread_position_in_grid]]) {
+    overscan_canvas<false>(frame, P, n, out, i);
+}
+
+kernel void spk_neutral_overscan_canvas(device const float* frame [[buffer(0)]],
+                                        device const float* P [[buffer(1)]],
+                                        device const uint* n [[buffer(2)]],
+                                        device float* out [[buffer(3)]],
+                                        uint i [[thread_position_in_grid]]) {
+    overscan_canvas<true>(frame, P, n, out, i);
 }
 
 // ③: a rasterised imprint (coverage, canvas-aligned) added as exposure.

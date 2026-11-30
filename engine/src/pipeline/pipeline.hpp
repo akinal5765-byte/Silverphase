@@ -588,6 +588,9 @@ private:
     /// typing is plumbing, not a fix. **Plumbed and not yet verified**: step 5
     /// is where a band first reaches a node, and where a pitch taken from one
     /// would first bend every grain size and blur radius in the picture.
+    bool neutral_film(const Image& in, Image& out, std::string& error);
+    bool neutral_print(const Image& in, Image& out, std::string& error);
+    bool neutral_grain(const Image& in, Image& out, std::string& error);
     bool film_prefix(const Image& in, const FrameShape& frame, Image& cur, std::string& error);
     bool film_segment(const Image& in, Image& out, std::string& error);
     /// The print side's split. Its prefix is the enlarger's live-mutable
@@ -765,6 +768,7 @@ private:
 
         gpu::BufferRef tc_b_matrix;
         gpu::BufferRef xyz_to_rgb;
+        gpu::BufferRef neutral_input_to_output;
         gpu::BufferRef output_matrix;
         gpu::BufferRef edr_params;
         gpu::BufferRef edr_lut;

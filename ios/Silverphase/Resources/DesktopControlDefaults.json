@@ -113,6 +113,7 @@
     "enlarger_diffusion_strength" : 0.5,
     "exposure_compensation_ev" : 0,
     "extended_dynamic_range" : true,
+    "film_colour_active" : true,
     "film_format_mm" : 36,
     "film_stock" : "kodak_portra_400",
     "glare_active" : true,

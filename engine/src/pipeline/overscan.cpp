@@ -2101,7 +2101,9 @@ bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
                                                : gpu_->alloc(canvas.bytes(), error);
         if (!canvas.buf) return false;
         const uint32_t n[1] = {uint32_t(canvas.pixels())};
-        if (!gpu_->dispatch("spk_overscan_canvas",
+        const char* canvas_kernel = params_.film_render.colour_active
+            ? "spk_overscan_canvas" : "spk_neutral_overscan_canvas";
+        if (!gpu_->dispatch(canvas_kernel,
                             {gpu::Arg::buf(in.buf), gpu::Arg::buf(pb), gpu::Arg::inline_bytes(n, 1),
                              gpu::Arg::buf(canvas.buf)},
                             canvas.pixels(), error)) return false;

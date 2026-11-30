@@ -156,6 +156,7 @@ struct FilmSection: View {
                      menu: { AnyView(exposureMenu) }) {
             VStack(alignment: .leading, spacing: 0) {
                 RailRows {
+                    ToggleRow(label: T("Film Colour", "胶片色彩", "膠片色彩"), isOn: param(\.filmColourActive))
                     PillMenu(label: L(.cameraMetering), options: AEMethod.offered, title: { L($0.key) },
                              selection: Binding(get: { session.aeMethod },
                                                 set: { session.aeMethod = $0 }))
