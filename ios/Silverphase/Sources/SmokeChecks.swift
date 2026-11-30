@@ -372,6 +372,49 @@ enum MobileSmokeChecks {
             func require(_ condition: Bool, _ message: String) throws {
                 guard condition else { throw MobileFailure.message(message) }
             }
+            let panLimits = MobilePhotoPan.limits(image: CGSize(width: 160, height: 120),
+                                                 viewport: CGSize(width: 200, height: 150), scale: 2)
+            try require(panLimits == CGSize(width: 60, height: 45)
+                        && MobilePhotoPan.limits(image: CGSize(width: 210, height: 150),
+                                                 viewport: CGSize(width: 200, height: 150), scale: 1) == .zero,
+                        "Editor pan clamps each oversized axis and does not move the fitted Duo crop")
+            let coast = MobilePhotoPan.Coast(start: .zero, velocity: CGSize(width: 1000, height: -100),
+                                             limits: panLimits, rate: MobilePhotoPan.decelerationRate.rawValue)
+            let firstFrame = coast.sample(1 / 120)
+            let laterFrame = coast.sample(1 / 60)
+            let stopFrame = coast.sample(10)
+            try require(!firstFrame.finished && firstFrame.offset.width > 0
+                        && laterFrame.offset.width > firstFrame.offset.width
+                        && stopFrame.finished && stopFrame.offset == CGSize(width: 60, height: -45),
+                        "Editor pan coasts from release velocity and settles at the image bounds")
+            let singleAxis = MobilePhotoPan.Coast(start: .zero, velocity: CGSize(width: 0, height: 55),
+                                                   limits: CGSize(width: 0, height: 200),
+                                                   rate: MobilePhotoPan.decelerationRate.rawValue)
+            try require(singleAxis.sample(0).offset == .zero && singleAxis.sample(10).finished
+                        && (25...30).contains(singleAxis.sample(10).offset.height),
+                        "An unclamped coast settles without a fixed-duration jump")
+            try require(MobilePhotoPan.Coast(start: .zero, velocity: .zero, limits: panLimits,
+                                             rate: MobilePhotoPan.decelerationRate.rawValue).sample(0).finished,
+                        "A drag that stops before release does not start momentum")
+            checks.append("shared-editor-pan-bounds-and-coast")
+            let dragOrigin = CGSize(width: 20, height: -10)
+            let dragEnd = MobilePhotoPan.dragOffset(origin: dragOrigin, translation: CGSize(width: 100, height: 25), limits: panLimits)
+            let lastDragFrame = MobilePhotoPan.dragOffset(origin: dragOrigin, translation: CGSize(width: 100, height: 25), limits: panLimits)
+            try require(dragEnd == lastDragFrame && dragEnd == CGSize(width: 60, height: 15),
+                        "Drag release and last live frame share the exact same clamped transform")
+            let reference = CGSize(width: 300, height: 400)
+            try require(MobilePhotoFit.comparisonPlane(original: CGSize(width: 3024, height: 4032), in: reference) == reference
+                        && MobilePhotoFit.comparisonPlane(original: CGSize(width: 400, height: 200), in: reference) == CGSize(width: 300, height: 150),
+                        "Original comparison preserves the editor transform and does not stretch a different crop")
+            let transitionTile = CGRect(x: 0, y: 0, width: 0.75, height: 1)
+            let covered = MobileViewport(rect: CGRect(x: 0.49, y: 0, width: 0.25, height: 1),
+                zoom: 2, pixelLongEdge: 2400, previewLongEdge: 1200)
+            var uncovered = covered
+            uncovered.rect.origin.x = 0.51
+            try require(covered.isCovered(by: transitionTile) && !uncovered.isCovered(by: transitionTile),
+                        "Editor chooses one whole raster and never displays a partial tile")
+            checks.append("editor-stable-drag-compare-and-overscan-handoff")
+
             let pickerSize = CGSize(width: 350, height: 56)
             let processPicker = ProcessSegmentsHost(size: pickerSize, vertical: false)
             var previousLabelPixels: Data?
@@ -527,6 +570,25 @@ enum MobileSmokeChecks {
                 MobilePreviewPolicy.nativeZoom(nativeLongEdge: 600, fitLongEdgePoints: 400, displayScale: 3) == 0.5,
                 "自动适屏/1:1未按实际屏幕像素计算")
             checks.append("viewport detail tiles preserve exact pixels and adaptive interaction policy respects bounds")
+
+            let fullCanvas = CGRect(x: 0, y: 0, width: 1_000, height: 700)
+            let inspectorFit = CGRect(x: 0, y: 50, width: 650, height: 550)
+            let zoomedPhoto = CGRect(x: -200, y: -300, width: 1_400, height: 1_400)
+            let clipped = MobileViewport.visibleRect(displayed: zoomedPhoto, clip: fullCanvas)
+            let previous = MobileViewport.visibleRect(displayed: zoomedPhoto, clip: inspectorFit)
+            let demand = MobileViewport(rect: clipped, zoom: 4, pixelLongEdge: 6_336, previewLongEdge: 1_600)
+            let formerTile = previous.insetBy(dx: -previous.width * 0.15, dy: -previous.height * 0.15)
+            try require(clipped.contains(previous) && clipped.width > previous.width && clipped.height > previous.height
+                        && !demand.isCovered(by: formerTile) && demand.isCovered(by: clipped),
+                        "detail covers the full bleed under the inspector; a stale fit-only tile cannot create a seam")
+            let padded = clipped.insetBy(dx: -clipped.width * 0.15, dy: -clipped.height * 0.15)
+            var panned = demand
+            panned.rect = MobileViewport.visibleRect(displayed: zoomedPhoto.offsetBy(dx: -20, dy: 0), clip: fullCanvas)
+            try require(panned.isCovered(by: padded), "short pans retain the native tile inside its overscan")
+            panned.rect = MobileViewport.visibleRect(displayed: zoomedPhoto.offsetBy(dx: -250, dy: 0), clip: fullCanvas)
+            try require(!panned.isCovered(by: padded), "long pans fall back to an entire fit image instead of showing both tiers")
+            let noPhoto = MobileViewport.visibleRect(displayed: zoomedPhoto.offsetBy(dx: -2_000, dy: 0), clip: fullCanvas)
+            try require(noPhoto == .zero, "no full-resolution tile is requested for an off-canvas image")
             let stripedEngine = MobileEngine()
             for grain in [false, true] {
                 var settings = base; settings["grain_active"] = .bool(grain)

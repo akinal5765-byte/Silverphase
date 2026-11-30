@@ -1221,7 +1221,7 @@ struct MobilePhoto: Codable, Identifiable {
     }
     private func originalSatisfies(_ tile: MobileDetailTile, _ request: MobileViewport) -> Bool {
         let edge = max(Double(tile.image.width) / tile.rect.width, Double(tile.image.height) / tile.rect.height)
-        return tile.rect.contains(request.rect) && (tile.nativeSize != nil || edge >= request.pixelLongEdge * 0.999)
+        return request.isCovered(by: tile.rect) && (tile.nativeSize != nil || edge >= request.pixelLongEdge * 0.999)
     }
     private var currentDetailDemand: MobileViewport? {
         guard var request = viewport else { return nil }
@@ -1230,7 +1230,7 @@ struct MobilePhoto: Codable, Identifiable {
         return request
     }
     private func satisfies(_ tile: MobileDetailTile, _ request: MobileViewport) -> Bool {
-        guard tile.rect.contains(request.rect) else { return false }
+        guard request.isCovered(by: tile.rect) else { return false }
         let nativeEdge = max(nativeOutputSize.width, nativeOutputSize.height)
         if request.pixelLongEdge >= nativeEdge * 0.995 { return tile.nativeSize != nil }
         let edge = max(Double(tile.image.width) / tile.rect.width, Double(tile.image.height) / tile.rect.height)

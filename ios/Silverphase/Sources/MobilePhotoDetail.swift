@@ -1316,6 +1316,7 @@ private struct DetailZoomCanvas: UIViewRepresentable {
             minimumZoomScale = 1
             maximumZoomScale = 6
             bouncesZoom = true
+            decelerationRate = MobilePhotoPan.decelerationRate
             showsVerticalScrollIndicator = false
             showsHorizontalScrollIndicator = false
             contentInsetAdjustmentBehavior = .never

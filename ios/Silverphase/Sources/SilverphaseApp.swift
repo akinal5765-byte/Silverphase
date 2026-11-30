@@ -371,8 +371,7 @@ struct MobileEditor: View {
                 let showsPanel = inspector && document.current != nil
                 let fit = plan.imageInsets(showInspector: showsPanel)
                 let bleed = geometry.safeAreaInsets
-                // The photo fills the window; only its fit rectangle and the
-                // floating controls respect the navigation container's insets.
+                // Fit reserves controls; pixel zoom uses the full screen.
                 let canvasFit = EdgeInsets(top: fit.top + bleed.top, leading: fit.leading + bleed.leading,
                                            bottom: fit.bottom + bleed.bottom, trailing: fit.trailing + bleed.trailing)
                 ZStack(alignment: .topLeading) {
@@ -382,13 +381,14 @@ struct MobileEditor: View {
                             .id(document.selection)
                             .ignoresSafeArea(.container, edges: .all)
                     } else {
-                    PhotoCanvas(canvas: document.canvasState, image: document.neutralPreview ?? (document.showOriginal ? document.original : document.image),
+                    PhotoCanvas(canvas: document.canvasState, image: document.neutralPreview ?? document.image,
+                                originalImage: document.original,
                                 fitInsets: canvasFit,
                                 prefersDuoFill: systemProcessToolbar,
                                 detail: document.pickingNeutral ? nil : (document.showOriginal ? document.originalDetailTile : document.detailTile),
                                 onViewport: document.requestDetail,
                                 onOriginalViewport: document.requestOriginalDetail,
-                                nativeSize: document.showOriginal ? document.originalNativeOutputSize : document.nativeOutputSize,
+                                nativeSize: document.nativeOutputSize,
                                 zoomRequest: document.canvasZoomRequest, wantsNative: document.canvasWantsNative,
                                 comparison: document.showOriginal, onCompare: document.compareCanvas,
                                 development: document.development, developmentRunning: document.developmentRunning,
@@ -573,6 +573,10 @@ struct MobileEditor: View {
         GeometryReader { geometry in
             let photos = showsPhotoStrip && document.photos.count > 1
             let plan = CompactPhoneLayout(size: geometry.size, fraction: dockFraction, showsPhotos: photos)
+            let fit = plan.imageInsets(size: geometry.size, showInspector: inspector && document.current != nil)
+            let bleed = geometry.safeAreaInsets
+            let canvasFit = EdgeInsets(top: fit.top + bleed.top, leading: fit.leading + bleed.leading,
+                                       bottom: fit.bottom + bleed.bottom, trailing: fit.trailing + bleed.trailing)
             ZStack(alignment: .topLeading) {
                 if stage == .geometry, let source = document.cropSourceImage, let photo = document.current {
                     MobileCropCanvas(image: source, geometry: photo.geometry.value, sourceSize: document.geometrySourceSize,
@@ -580,18 +584,20 @@ struct MobileEditor: View {
                         .ignoresSafeArea(.container, edges: [.top, .bottom])
                 } else {
                     PhotoCanvas(canvas: document.canvasState,
-                                image: document.neutralPreview ?? (document.showOriginal ? document.original : document.image),
+                                image: document.neutralPreview ?? document.image,
+                                originalImage: document.original,
+                                fitInsets: canvasFit,
                                 prefersDuoFill: systemProcessToolbar,
                                 detail: document.pickingNeutral ? nil : (document.showOriginal ? document.originalDetailTile : document.detailTile),
                                 onViewport: document.requestDetail, onOriginalViewport: document.requestOriginalDetail,
-                                nativeSize: document.showOriginal ? document.originalNativeOutputSize : document.nativeOutputSize,
+                                nativeSize: document.nativeOutputSize,
                                 zoomRequest: document.canvasZoomRequest, wantsNative: document.canvasWantsNative,
                                 comparison: document.showOriginal, onCompare: document.compareCanvas,
                                 development: document.development, developmentRunning: document.developmentRunning,
                                 onPrintNegative: document.printNegative, onDevelopmentFinished: document.finishDevelopment,
                                 onNeutral: document.pickingNeutral ? { document.pickNeutral($0) } : nil)
                         .id(document.selection)
-                        .ignoresSafeArea(.container, edges: [.top, .bottom])
+                        .ignoresSafeArea(.container, edges: .all)
                 }
                 if document.current == nil { emptyEditor.frame(maxWidth: .infinity, maxHeight: .infinity) }
                 if inspector, document.current != nil {
@@ -866,12 +872,87 @@ struct MobileEditor: View {
     var nativeMode = false
     var pixelScale: CGFloat?
     var offset = CGSize.zero
-    func reset(native: Bool = false) { scale = 1; nativeMode = native; pixelScale = nil; offset = .zero }
+    private(set) var isCoasting = false
+    @ObservationIgnored private var panLink: CADisplayLink?
+    @ObservationIgnored private var dragOrigin: CGSize?
+    private(set) var isDragging = false
+
+    func reset(native: Bool = false) {
+        stopPan()
+        endDrag()
+        scale = 1; nativeMode = native; pixelScale = nil; offset = .zero
+    }
+
+    func stopPan() {
+        guard let panLink else { return }
+        panLink.invalidate()
+        self.panLink = nil
+        isCoasting = false
+    }
+
+    func updateDrag(translation: CGSize, limits: CGSize) {
+        if dragOrigin == nil {
+            stopPan()
+            dragOrigin = offset
+            isDragging = true
+        }
+        guard let dragOrigin else { return }
+        offset = MobilePhotoPan.dragOffset(origin: dragOrigin, translation: translation, limits: limits)
+    }
+
+    func endDrag() {
+        dragOrigin = nil
+        isDragging = false
+    }
+
+    func releaseDrag(translation: CGSize, velocity: CGSize, limits: CGSize, reduceMotion: Bool) {
+        guard let dragOrigin else { return }
+        let end = MobilePhotoPan.dragOffset(origin: dragOrigin, translation: translation, limits: limits)
+        endDrag()
+        finishPan(at: end, velocity: velocity, limits: limits, reduceMotion: reduceMotion)
+    }
+
+    func finishPan(at end: CGSize, velocity: CGSize, limits: CGSize, reduceMotion: Bool) {
+        stopPan()
+        offset = MobilePhotoPan.clamped(end, to: limits)
+        guard !reduceMotion, velocity.width.isFinite, velocity.height.isFinite else { return }
+        let coast = MobilePhotoPan.Coast(start: offset, velocity: velocity, limits: limits,
+                                         rate: MobilePhotoPan.decelerationRate.rawValue)
+        guard !coast.sample(0).finished else { return }
+        let driver = PanFrameDriver(canvas: self, coast: coast)
+        let link = CADisplayLink(target: driver, selector: #selector(PanFrameDriver.tick(_:)))
+        panLink = link
+        isCoasting = true
+        link.add(to: .main, forMode: .common)
+    }
+
+    @MainActor private final class PanFrameDriver: NSObject {
+        private weak var canvas: MobileCanvasState?
+        private let coast: MobilePhotoPan.Coast
+        private let start = CACurrentMediaTime()
+
+        init(canvas: MobileCanvasState, coast: MobilePhotoPan.Coast) {
+            self.canvas = canvas
+            self.coast = coast
+        }
+
+        @objc func tick(_ link: CADisplayLink) {
+            guard let canvas else { link.invalidate(); return }
+            let frame = coast.sample(link.targetTimestamp - start)
+            canvas.offset = frame.offset
+            if frame.finished { canvas.stopPan() }
+        }
+    }
+}
+
+private enum PhotoCanvasDemand: Equatable {
+    case processed(MobileViewport), original(MobileViewport)
 }
 
 struct PhotoCanvas: View {
     @Bindable var canvas: MobileCanvasState
     let image: CGImage?
+    var originalImage: CGImage?
     var fitInsets = EdgeInsets()
     var prefersDuoFill = false
     var detail: MobileDetailTile?
@@ -887,15 +968,17 @@ struct PhotoCanvas: View {
     var onPrintNegative: (() -> Void)?
     var onDevelopmentFinished: ((UUID?) -> Void)?
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var onNeutral: ((CGPoint) -> Void)? = nil
     @GestureState private var magnification: CGFloat = 1
-    @GestureState private var drag = CGSize.zero
+    @GestureState private var dragActive = false
+    @State private var motionNativeSize: CGSize?
     @GestureState private var comparing = false
     private func canvasAccessibilityValue(pixelLongEdge: Double) -> String {
         let transform = "\(canvas.nativeMode ? "native" : "manual");\(canvas.scale);\(canvas.offset.width);\(canvas.offset.height)"
 #if DEBUG
         if (ProcessInfo.processInfo.arguments.contains("--interaction-ui-regression") || ProcessInfo.processInfo.arguments.contains("--compact-editor-ui-regression")), let image {
-            return transform + ";image:" + String(describing: ObjectIdentifier(image)) + String(format: ";pixels:%.2f", pixelLongEdge)
+            return transform + ";image:" + String(describing: ObjectIdentifier(image)) + String(format: ";pixels:%.2f", pixelLongEdge) + (canvas.isCoasting ? ";coasting" : ";settled")
         }
 #endif
         return transform
@@ -903,63 +986,146 @@ struct PhotoCanvas: View {
     var body: some View {
         GeometryReader { geometry in
             if let image {
-                let w = max(1, geometry.size.width - fitInsets.leading - fitInsets.trailing)
-                let h = max(1, geometry.size.height - fitInsets.top - fitInsets.bottom)
-                let logicalSize = onNeutral == nil && nativeSize.width > 0 && nativeSize.height > 0 ? nativeSize : CGSize(width: image.width, height: image.height)
+                let windowFit = !canvas.nativeMode && canvas.pixelScale == nil && canvas.scale <= 1
+                let viewportInsets = onNeutral != nil || windowFit ? fitInsets : EdgeInsets()
+                let w = max(1, geometry.size.width - viewportInsets.leading - viewportInsets.trailing)
+                let h = max(1, geometry.size.height - viewportInsets.top - viewportInsets.bottom)
+                let reference = motionNativeSize ?? nativeSize
+                let logicalSize = onNeutral == nil && reference.width > 0 && reference.height > 0 ? reference : CGSize(width: image.width, height: image.height)
+                let displayedImage = comparison ? originalImage ?? image : image
                 let factor = MobilePhotoFit.scale(image: logicalSize, available: CGSize(width: w, height: h),
-                                                  duo: prefersDuoFill && onNeutral == nil)
+                                                  duo: prefersDuoFill && onNeutral == nil && !windowFit)
                 let iw = logicalSize.width * factor, ih = logicalSize.height * factor
-                let nativeScale = CGFloat(MobilePreviewPolicy.nativeZoom(nativeLongEdge: Double(max(nativeSize.width, nativeSize.height)),
+                let nativeScale = CGFloat(MobilePreviewPolicy.nativeZoom(nativeLongEdge: Double(max(reference.width, reference.height)),
                     fitLongEdgePoints: Double(max(iw, ih)), displayScale: Double(displayScale)))
                 // Native mode is a constraint, not an asynchronously copied
                 // canvas.scale value. Swapping preview tiers must preserve 1:1.
                 let currentScale = canvas.nativeMode ? nativeScale : canvas.pixelScale.map { $0 * nativeScale } ?? canvas.scale
                 let baseScale = currentScale
                 let totalScale = baseScale * magnification
-                let dx = canvas.offset.width + drag.width, dy = canvas.offset.height + drag.height
-                let displayed = CGRect(x: fitInsets.leading + w / 2 + dx - iw * totalScale / 2,
-                                       y: fitInsets.top + h / 2 + dy - ih * totalScale / 2,
-                                       width: iw * totalScale, height: ih * totalScale)
-                let visible = displayed.intersection(CGRect(x: fitInsets.leading, y: fitInsets.top, width: w, height: h))
-                let requested = MobileViewport(rect: visible.isNull ? .zero : CGRect(x: (visible.minX - displayed.minX) / displayed.width,
-                    y: (visible.minY - displayed.minY) / displayed.height, width: visible.width / displayed.width, height: visible.height / displayed.height),
-                    zoom: Double(totalScale), pixelLongEdge: Double(max(iw, ih) * totalScale * displayScale), previewLongEdge: max(image.width, image.height),
-                    pixelSize: CGSize(width: iw * totalScale * displayScale, height: ih * totalScale * displayScale))
+                let viewportSize = CGSize(width: w, height: h)
+                let fittedSize = CGSize(width: iw, height: ih)
+                let restingLimits = MobilePhotoPan.limits(image: fittedSize, viewport: viewportSize, scale: baseScale)
+                let liveLimits = MobilePhotoPan.limits(image: fittedSize, viewport: viewportSize, scale: totalScale)
+                let offset = MobilePhotoPan.clamped(canvas.offset, to: liveLimits)
+                let dx = offset.width, dy = offset.height
+                // One position/scale for the editing surface across press, release,
+                // and tile publication. Compare a differently shaped original
+                // without stretching it or refitting the editing plane.
+                // A higher-quality original tile must not resize the base
+                // image during an active compare; its fit raster defines the
+                // original plane consistently for every detail tier.
+                let originalSize = CGSize(width: displayedImage.width, height: displayedImage.height)
+                let plane = comparison
+                    ? MobilePhotoFit.comparisonPlane(original: originalSize, in: fittedSize)
+                    : fittedSize
+                let displayed = CGRect(x: viewportInsets.leading + w / 2 + dx - plane.width * totalScale / 2,
+                                       y: viewportInsets.top + h / 2 + dy - plane.height * totalScale / 2,
+                                       width: plane.width * totalScale, height: plane.height * totalScale)
+                // Hit-testing, render demand and placement share the same clip.
+                let clip = windowFit && magnification == 1
+                    ? CGRect(x: viewportInsets.leading, y: viewportInsets.top, width: w, height: h)
+                    : CGRect(origin: .zero, size: geometry.size)
+                let visible = MobileViewport.visibleRect(displayed: displayed, clip: clip)
+                let requested = MobileViewport(rect: visible,
+                    zoom: Double(totalScale), pixelLongEdge: Double(max(plane.width, plane.height) * totalScale * displayScale),
+                    previewLongEdge: max(displayedImage.width, displayedImage.height),
+                    pixelSize: CGSize(width: plane.width * totalScale * displayScale, height: plane.height * totalScale * displayScale))
+                // As in the gallery, move the display immediately but only
+                // ask the renderer for a new viewport once motion settles.
+                let demand: PhotoCanvasDemand? = !dragActive && !canvas.isDragging && !canvas.isCoasting && magnification == 1
+                    ? (comparison ? .original(requested) : .processed(requested)) : nil
                 ZStack {
-                    Image(decorative: image, scale: 1).resizable().frame(width: iw, height: ih)
+                    // Do not alpha-blend two independent resamplings.
+                    Group {
+                        if let detail, requested.isCovered(by: detail.rect), !windowFit {
+                            Image(decorative: detail.image, scale: 1).resizable()
+                                .frame(width: plane.width * detail.rect.width, height: plane.height * detail.rect.height)
+                                .position(x: (w - plane.width) / 2 + plane.width * detail.rect.midX,
+                                          y: (h - plane.height) / 2 + plane.height * detail.rect.midY)
+                        } else {
+                            Image(decorative: displayedImage, scale: 1).resizable()
+                                .frame(width: plane.width, height: plane.height)
+                                .position(x: w / 2, y: h / 2)
+                        }
+                    }
+                    .frame(width: w, height: h)
+                    .transaction { transaction in
+                        transaction.animation = nil
+                        transaction.disablesAnimations = true
+                    }
                     if let development, !comparison, onNeutral == nil {
                         MobileDevelopmentView(assets: development, running: developmentRunning) { onDevelopmentFinished?(development.id) }
                             .id(development.id).frame(width: iw, height: ih).allowsHitTesting(false)
                     }
-                    if let detail {
-                        Image(decorative: detail.image, scale: 1).resizable()
-                            .frame(width: iw * detail.rect.width, height: ih * detail.rect.height)
-                            .position(x: (w - iw) / 2 + iw * detail.rect.midX, y: (h - ih) / 2 + ih * detail.rect.midY)
-                    }
                 }
                     .frame(width: w, height: h).contentShape(Rectangle())
                     .scaleEffect(totalScale)
-                    .offset(x: canvas.offset.width + drag.width, y: canvas.offset.height + drag.height)
-                    .position(x: fitInsets.leading + max(1, geometry.size.width - fitInsets.leading - fitInsets.trailing) / 2,
-                              y: fitInsets.top + max(1, geometry.size.height - fitInsets.top - fitInsets.bottom) / 2)
+                    .offset(x: dx, y: dy)
+                    .position(x: viewportInsets.leading + w / 2, y: viewportInsets.top + h / 2)
                     .gesture(MagnifyGesture().updating($magnification) { value, state, _ in state = value.magnification }
-                        .onChanged { _ in if canvas.nativeMode { canvas.scale = baseScale; canvas.pixelScale = 1; canvas.nativeMode = false } }
+                        .onChanged { _ in
+                            if motionNativeSize == nil { motionNativeSize = reference }
+                            canvas.stopPan(); canvas.endDrag()
+                            if canvas.nativeMode { canvas.scale = baseScale; canvas.pixelScale = 1; canvas.nativeMode = false }
+                        }
                         .onEnded { value in
+                            if windowFit && onNeutral == nil {
+                                let full = geometry.size
+                                let fullFactor = MobilePhotoFit.scale(image: logicalSize, available: full, duo: prefersDuoFill)
+                                let requestedFullScale = factor * value.magnification / max(1e-6, fullFactor)
+                                // Transfer the same screen-point zoom to the
+                                // full canvas, keeping the center where bounds allow.
+                                guard requestedFullScale > 1 else {
+                                    if !comparison && !comparing { motionNativeSize = nil }
+                                    return
+                                }
+                                let fullFitted = CGSize(width: logicalSize.width * fullFactor, height: logicalSize.height * fullFactor)
+                                let fullNative = CGFloat(MobilePreviewPolicy.nativeZoom(nativeLongEdge: Double(max(reference.width, reference.height)),
+                                    fitLongEdgePoints: Double(max(fullFitted.width, fullFitted.height)), displayScale: Double(displayScale)))
+                                canvas.scale = min(max(8, fullNative), requestedFullScale)
+                                canvas.pixelScale = canvas.scale / fullNative
+                                canvas.offset = MobilePhotoPan.clamped(
+                                    CGSize(width: viewportInsets.leading + w / 2 - full.width / 2,
+                                           height: viewportInsets.top + h / 2 - full.height / 2),
+                                    to: MobilePhotoPan.limits(image: fullFitted, viewport: full, scale: canvas.scale))
+                                canvas.nativeMode = false
+                                if !comparison && !comparing { motionNativeSize = nil }
+                                return
+                            }
                             canvas.scale = min(max(8, nativeScale), max(min(1, nativeScale), baseScale * value.magnification))
                             canvas.pixelScale = canvas.scale / nativeScale; canvas.nativeMode = false
                             if canvas.scale <= 1 { canvas.offset = .zero; if nativeScale > 1 { canvas.pixelScale = nil } }
+                            if !comparison && !comparing { motionNativeSize = nil }
                         })
-                    .simultaneousGesture(DragGesture().updating($drag) { value, state, _ in if baseScale > 1 { state = value.translation } }
-                        .onEnded { value in if baseScale > 1 { canvas.offset.width += value.translation.width; canvas.offset.height += value.translation.height } })
+                    .simultaneousGesture(DragGesture(coordinateSpace: .named("photoCanvas"))
+                        .updating($dragActive) { _, state, _ in state = true }
+                        .onChanged { value in
+                            guard baseScale > 1, magnification == 1 else { return }
+                            if motionNativeSize == nil { motionNativeSize = reference }
+                            canvas.updateDrag(translation: value.translation, limits: restingLimits)
+                        }
+                        .onEnded { value in
+                            canvas.releaseDrag(translation: value.translation, velocity: value.velocity,
+                                               limits: restingLimits, reduceMotion: reduceMotion || comparing || magnification != 1)
+                            if !canvas.isCoasting && !comparison { motionNativeSize = nil }
+                        })
                     .simultaneousGesture(LongPressGesture(minimumDuration: 0.25, maximumDistance: 8)
                         .sequenced(before: DragGesture(minimumDistance: 0))
                         .updating($comparing) { value, state, _ in
                             if case .second(true, _) = value { state = true }
                         })
                     .onChange(of: comparing) { _, held in
-                        if !held || onNeutral == nil { onCompare?(held) }
+                        guard !held || onNeutral == nil else { return }
+                        if held {
+                            if motionNativeSize == nil { motionNativeSize = reference }
+                            canvas.stopPan()
+                        } else if !comparison && !canvas.isDragging && !canvas.isCoasting && magnification == 1 {
+                            motionNativeSize = nil
+                        }
+                        onCompare?(held)
                     }
-                    .onDisappear { onCompare?(false) }
+                    .onDisappear { canvas.stopPan(); canvas.endDrag(); onCompare?(false) }
                     .accessibilityAction(named: comparison ? T("End original comparison", "结束原图对比", "結束原圖對比") : T("View original", "查看原图", "查看原圖")) { onCompare?(!comparison) }
                     .accessibilityHint(T("Hold the canvas to see the original and release to return to the processed result; double-tap switches between fit and native pixels", "按住画布查看原图，松开恢复处理结果；双击切换适屏和原始像素", "按住畫布查看原圖，鬆開恢復處理結果；按兩下切換適屏和原始像素"))
                     .accessibilityIdentifier("editor.canvas")
@@ -968,23 +1134,51 @@ struct PhotoCanvas: View {
                     .simultaneousGesture(SpatialTapGesture(count: 2, coordinateSpace: .named("photoCanvas"))
                         .exclusively(before: SpatialTapGesture(count: 1, coordinateSpace: .named("photoCanvas")))
                         .onEnded { event in
-                        if case .first = event { canvas.reset(native: !canvas.nativeMode && baseScale <= 1.01); return }
+                        if case .first = event { canvas.reset(native: windowFit); return }
                         guard case .second(let tap) = event else { return }
                         let point = tap.location
                         if development != nil, onNeutral == nil { onPrintNegative?(); return }
                         guard let onNeutral else { return }
-                        let w = max(1, geometry.size.width - fitInsets.leading - fitInsets.trailing)
-                        let h = max(1, geometry.size.height - fitInsets.top - fitInsets.bottom)
-                        let factor = min(w / CGFloat(image.width), h / CGFloat(image.height))
-                        let iw = CGFloat(image.width) * factor, ih = CGFloat(image.height) * factor
-                        let rect = CGRect(x: fitInsets.leading + (w - iw) / 2, y: fitInsets.top + (h - ih) / 2, width: iw, height: ih)
-                        guard rect.contains(point) else { return }
-                        onNeutral(CGPoint(x: (point.x - rect.minX) / iw, y: (point.y - rect.minY) / ih))
+                        guard displayed.contains(point) else { return }
+                        onNeutral(CGPoint(x: (point.x - displayed.minX) / displayed.width,
+                                          y: (point.y - displayed.minY) / displayed.height))
                     })
-                    .onChange(of: onNeutral != nil) { _, _ in canvas.reset() }
-                    .onChange(of: comparison) { _, comparing in if comparing { onOriginalViewport?(requested) } }
-                    .onChange(of: requested, initial: true) { _, request in
-                        if comparison { onOriginalViewport?(request) } else { onViewport?(request) }
+                    .onChange(of: onNeutral != nil) { _, _ in canvas.reset(); motionNativeSize = nil }
+                    .onChange(of: magnification) { _, value in
+                        if value == 1 && !comparison && !comparing && !canvas.isDragging && !canvas.isCoasting {
+                            motionNativeSize = nil
+                        }
+                    }
+                    .onChange(of: comparison) { _, held in
+                        if held {
+                            if motionNativeSize == nil { motionNativeSize = reference }
+                            canvas.stopPan()
+                        } else if !canvas.isDragging && !canvas.isCoasting { motionNativeSize = nil }
+                    }
+                    .onChange(of: canvas.isCoasting) { _, coasting in
+                        if !coasting && !canvas.isDragging && !comparison && !comparing { motionNativeSize = nil }
+                    }
+                    .onChange(of: dragActive) { _, active in
+                        guard !active else { return }
+                        // A cancelled gesture need not deliver onEnded. After
+                        // the current turn, keep its last presented offset.
+                        Task { @MainActor in
+                            guard !dragActive, canvas.isDragging else { return }
+                            canvas.endDrag()
+                            if !comparison && !canvas.isCoasting { motionNativeSize = nil }
+                        }
+                    }
+                    .onChange(of: reduceMotion) { _, reduced in if reduced { canvas.stopPan() } }
+                    .onChange(of: restingLimits) { _, limits in
+                        canvas.stopPan()
+                        canvas.offset = MobilePhotoPan.clamped(canvas.offset, to: limits)
+                    }
+                    .onChange(of: demand, initial: true) { _, demand in
+                        switch demand {
+                        case .processed(let request): onViewport?(request)
+                        case .original(let request): onOriginalViewport?(request)
+                        case nil: break
+                        }
                     }
             }
         }.coordinateSpace(name: "photoCanvas").clipped()

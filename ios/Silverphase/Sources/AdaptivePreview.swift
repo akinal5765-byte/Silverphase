@@ -9,6 +9,24 @@ struct MobileViewport: Equatable, Sendable {
     var previewLongEdge: Int
     var pixelSize = CGSize.zero
     var needsDetail: Bool { !rect.isEmpty && !rect.isNull && pixelLongEdge > Double(previewLongEdge) * 1.15 }
+
+    /// The editor paints outside its initial fit insets, including behind
+    /// translucent controls. Request every pixel that survives the canvas clip.
+    static func visibleRect(displayed: CGRect, clip: CGRect) -> CGRect {
+        let visible = displayed.intersection(clip)
+        guard !visible.isNull, !visible.isEmpty else { return .zero }
+        return CGRect(x: (visible.minX - displayed.minX) / displayed.width,
+                      y: (visible.minY - displayed.minY) / displayed.height,
+                      width: visible.width / displayed.width, height: visible.height / displayed.height)
+    }
+
+    func isCovered(by tile: CGRect) -> Bool {
+        // Tile extents round out to original pixels. Allow only arithmetic
+        // noise when checking the independently normalised boundaries.
+        !rect.isNull && !rect.isEmpty && tile.insetBy(dx: -1e-9, dy: -1e-9).contains(rect)
+    }
+
+
 }
 
 enum MobilePreviewPolicy {
