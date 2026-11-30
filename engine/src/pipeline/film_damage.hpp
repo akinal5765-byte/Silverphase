@@ -16,6 +16,8 @@ struct Options { bool dust = false; bool scratches = false; uint32_t seed = 0; }
 // An artistic response, not measured emulsion properties. Handling damage is
 // not an inherent ISO/stock attribute; only the look of a trace adapts here.
 enum class Response { colour_negative, reversal, silver_bw };
+// Explicit format, never inferred from the cropped aspect ratio or emulsion.
+enum class Format : uint32_t { super8 = 8, mm16 = 16, still35 = 35, medium = 120 };
 struct Mark {
     float x, y;                    // centre / start of scratch, mm
     float half_width, span;        // dust half-height / scratch length, mm
@@ -63,15 +65,26 @@ inline float tent_coverage(float lo, float hi, float centre, float radius) {
 }
 }  // namespace detail
 
-inline Layout make_layout(Gate gate, Options options, Response response) {
+inline Layout make_layout(Gate gate, Options options, Response response,
+                          Format format = Format::still35) {
     Layout layout;
     if (!detail::valid_axis(gate.width_mm) || !detail::valid_axis(gate.height_mm))
         return layout;
 
-    const float frame_area = gate.width_mm * gate.height_mm;
+    // Calibratable artistic presets, not measurements. Small frames show
+    // handling marks more prominently; avoid area-proportional counts, which
+    // make large formats look dirtier. Geometry still uses physical mm.
+    const uint32_t salt = uint32_t(format) * 0xad90777du;
+    const int specks = format == Format::super8 ? 34 : format == Format::mm16 ? 26 :
+                      format == Format::still35 ? 19 : 14;
+    const int scratch_candidates = format == Format::super8 ? 4 :
+                                   format == Format::mm16 ? 3 : 2;
+    const float scratch_chance = format == Format::super8 ? .86f :
+                                 format == Format::mm16 ? .76f :
+                                 format == Format::still35 ? .58f : .47f;
     if (options.dust) {
-        detail::Random rng{options.seed ^ 0x673ea981u};
-        const int count = std::clamp(int(frame_area * .034f + .5f), 8, 180);
+        detail::Random rng{options.seed ^ salt ^ 0x673ea981u};
+        const int count = specks + int(rng.next() * 5.f) - 2;
         layout.dust.reserve(std::size_t(count));
         for (int i = 0; i < count; ++i) {
             const float x = rng.next() * gate.width_mm;
@@ -91,20 +104,36 @@ inline Layout make_layout(Gate gate, Options options, Response response) {
         }
     }
     if (options.scratches) {
-        detail::Random rng{options.seed ^ 0x25fa7283u};
-        const int count = 1 + int(rng.next() * 2.f);
-        layout.scratches.reserve(std::size_t(count));
-        for (int i = 0; i < count; ++i) {
+        detail::Random rng{options.seed ^ salt ^ 0x25fa7283u};
+        layout.scratches.reserve(std::size_t(scratch_candidates) * 2);
+        for (int i = 0; i < scratch_candidates; ++i) {
+            if (rng.next() >= scratch_chance) continue;
             const float x = (.08f + rng.next() * .84f) * gate.width_mm;
-            const float y = (-.12f + rng.next() * .90f) * gate.height_mm;
-            const float width = .009f + .021f * rng.next();
-            const float span = (.12f + .63f * rng.next()) * gate.height_mm;
+            const float y = (.06f + rng.next() * .83f) * gate.height_mm;
+            const float width = .009f + .016f * rng.next();
+            const float length_draw = rng.next();
+            // Length in mm, not a fraction of frame height. Only use a
+            // fraction as an artistic upper bound for the default scan look.
+            const float span = std::min(.45f + 4.15f * length_draw * length_draw,
+                                        gate.height_mm * .56f);
             const float polarity = rng.next();
             const float opacity = .045f + .095f * rng.next();
             const float drift = (rng.next() - .5f) * .09f;
             const float sign = polarity < (response == Response::reversal ? .77f : .32f)
                                    ? -1.f : 1.f;
-            layout.scratches.push_back({x, y, width, span, opacity * sign, drift});
+            const float broken = rng.next();
+            const float split = .38f + rng.next() * .20f;
+            if (span > 1.2f && broken < .62f) {
+                const float gap = .07f + .08f * broken;
+                const float second = split + gap;
+                layout.scratches.push_back({x, y, width, span * split,
+                                            opacity * sign, drift * split});
+                layout.scratches.push_back({x + drift * second, y + span * second,
+                                            width * .80f, span * (1.f - second),
+                                            opacity * sign * .68f, drift * (1.f - second)});
+            } else {
+                layout.scratches.push_back({x, y, width, span, opacity * sign, drift});
+            }
         }
     }
     return layout;
