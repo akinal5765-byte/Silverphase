@@ -38,7 +38,7 @@ struct CopySettingsDialog: View {
                 }
                 Rectangle().fill(Theme.ruleSoft).frame(height: Theme.Metric.rule)
                 HStack(alignment: .top, spacing: Theme.Metric.space20) {
-                    let groups = ClipboardGroup.offered.filter { $0 != .crop || request.offered.contains(.cropRatio) }
+                    let groups = ClipboardGroup.offered.filter { !request.offered.isDisjoint(with: $0.items) }
                     groupColumn(groups.indices.filter { $0.isMultiple(of: 2) }.map { groups[$0] })
                     groupColumn(groups.indices.filter { !$0.isMultiple(of: 2) }.map { groups[$0] })
                 }
@@ -67,15 +67,16 @@ struct CopySettingsDialog: View {
         VStack(alignment: .leading, spacing: Theme.Metric.space8) {
             ForEach(groups) { group in
                 VStack(alignment: .leading, spacing: Theme.Metric.space4) {
-                    option(group)
+                    let children = group.items.filter(request.offered.contains)
+                    option(group, children: children)
                     if expanded == group {
                         ScrollView {
                             VStack(alignment: .leading, spacing: Theme.Metric.space4) {
-                                ForEach(group.items) { item in itemRow(item) }
+                                ForEach(children) { item in itemRow(item) }
                             }
                             .padding(.leading, Theme.Metric.space8)
                         }
-                        .frame(height: min(CGFloat(group.items.count) *
+                        .frame(height: min(CGFloat(children.count) *
                             (Theme.Metric.rowHeight + Theme.Metric.space8), 220))
                         .accessibilityLabel(group.title)
                     }
@@ -85,8 +86,8 @@ struct CopySettingsDialog: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
-    private func option(_ group: ClipboardGroup) -> some View {
-        let members = Set(group.items)
+    private func option(_ group: ClipboardGroup, children: [ClipboardItem]) -> some View {
+        let members = Set(children)
         let checked = members.isSubset(of: items)
         let mixed = !checked && !members.isDisjoint(with: items)
         return HStack(spacing: Theme.Metric.space4) {
@@ -103,7 +104,7 @@ struct CopySettingsDialog: View {
             }
             .buttonStyle(.plain)
             .accessibilityHidden(true)
-            if group.items.count > 1 {
+            if children.count > 1 {
                 Button {
                     expanded = expanded == group ? nil : group
                 } label: {

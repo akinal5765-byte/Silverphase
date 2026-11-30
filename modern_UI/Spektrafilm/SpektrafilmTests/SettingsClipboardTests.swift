@@ -13,10 +13,10 @@ final class SettingsClipboardTests: XCTestCase {
     }
 
     func testRememberedLegacyGroupsMigrateToProcessStages() {
-        XCTAssertEqual(ClipboardGroup.fromStored(["filmAndPaper"]), [.film, .print, .output])
-        XCTAssertEqual(ClipboardGroup.fromStored(["filmEffects"]), [.camera, .film, .development])
+        XCTAssertEqual(ClipboardGroup.fromStored(["filmAndPaper"]), [.film, .filmEdge, .print, .output])
+        XCTAssertEqual(ClipboardGroup.fromStored(["filmEffects"]), [.camera, .film, .filmEdge, .development])
         XCTAssertEqual(ClipboardGroup.fromStored(["printEffects"]), [.print, .output])
-        XCTAssertEqual(ClipboardGroup.fromStored(["exposure", "whiteBalance", "scenePlacement"]), [.camera, .film, .print])
+        XCTAssertEqual(ClipboardGroup.fromStored(["exposure", "whiteBalance", "scenePlacement"]), [.camera, .film, .filmEdge, .print])
         XCTAssertEqual(ClipboardGroup.fromStored(["output", "development", "unknown"]), [.output, .development])
     }
 
@@ -48,7 +48,40 @@ final class SettingsClipboardTests: XCTestCase {
         XCTAssertEqual(ClipboardItem.fromStored(["camera", "item.grain"]),
                        Set(ClipboardGroup.camera.items + [.grain]))
         XCTAssertEqual(ClipboardItem.fromStored(["filmAndPaper"]),
-                       Set([ClipboardGroup.film, .print, .output].flatMap(\.items)))
+                       Set([ClipboardGroup.film, .filmEdge, .print, .output].flatMap(\.items)))
+    }
+
+    @MainActor func testCopyChoicesReuseInspectorCopyAndHideUnavailablePrep() {
+        let labels: [(ClipboardItem, String)] = [
+            (.prepExposure, CameraSection.Copy.prepExposure),
+            (.prepDetail, CameraSection.Copy.prepDetail),
+            (.prepVibrance, CameraSection.Copy.prepVibrance),
+            (.lensFilter, CameraSection.Copy.lensFilter),
+            (.whiteBalance, CameraSection.Copy.whiteBalance),
+            (.colourSeparation, L(.developmentColorSeparation)),
+            (.paperGrade, PrintProfileSection.Copy.paperGrade),
+            (.preflash, L(.printPreflash)),
+            (.scannerSharpening, ScanOutputSection.Copy.scanSharpening),
+        ]
+        for (item, title) in labels { XCTAssertEqual(item.title, title) }
+        XCTAssertEqual(ClipboardGroup.filmEdge.title, InspectorStage.filmEdge.title)
+        let r = SettingsCopyRequest(settings: Sidecar(), sourceName: "flat.tif", items: ClipboardItem.offered,
+                                    sourceSize: nil, supportsCameraMatch: false, isPair: false)
+        XCTAssertFalse(r.items.contains(.matchCameraPreview))
+        XCTAssertFalse(r.items.contains(.scenePlacement))
+        XCTAssertFalse(r.items.contains(.legacyTone))
+        XCTAssertTrue(r.items.contains(.prepDetail))
+    }
+
+    func testPreflashDoesNotChangeTheLegacyMasterSwitchOrGlare() {
+        var s = source()
+        s.params.printEffects = false
+        s.params.glareActive = true
+        let t = target()
+        let out = SettingsClip(items: [.preflash], settings: s, sourceName: "src").applied(to: t)
+        XCTAssertEqual(out.params.preflashExposure, s.params.preflashExposure)
+        XCTAssertEqual(out.params.printEffects, t.params.printEffects)
+        XCTAssertEqual(out.params.glareActive, t.params.glareActive)
     }
 
     // MARK: - the model, walked
@@ -258,30 +291,33 @@ final class SettingsClipboardTests: XCTestCase {
 
     // MARK: - settings, not solved numbers
 
-    func testCameraBrightnessPasteTransfersTheSwitchAndKeepsOffsetsLocal() {
+    func testCameraBrightnessAndManualExposureAreIndependentChoices() {
         var original = source()
         original.params.cameraTone.matchesCameraBrightness = true
         original.params.cameraTone.matchedCameraExposure = 0.8
         original.params.cameraTone.prepExposure = -0.2
-        XCTAssertEqual(original.params.cameraTone.effectivePrepExposure, 0.6, accuracy: 1e-9)
+        original.params.cameraTone.prepVibrance = 31
+        original.params.cameraTone.prepDetail = 12
 
-        let on = SettingsClip(groups: [.camera], settings: original, sourceName: "src").applied(to: target())
+        var t = target()
+        t.params.cameraTone.prepExposure = 0.1
+        t.params.cameraTone.prepDetail = 6
+        let matching = SettingsClip(items: [.matchCameraPreview], settings: original, sourceName: "src")
+        var on = matching.applied(to: t)
         XCTAssertEqual(on.params.cameraTone.matchesCameraBrightness, true)
         XCTAssertNil(on.params.cameraTone.matchedCameraExposure)
-        XCTAssertEqual(on.params.cameraTone.effectivePrepExposure, 0, accuracy: 1e-9)
+        XCTAssertEqual(on.params.cameraTone.prepExposure, 0.1)
+        XCTAssertEqual(matching.applied(to: t, supportsCameraMatch: false), t)
 
-        var adjusted = on
-        adjusted.params.cameraTone.matchedCameraExposure = 1.2
-        adjusted.params.cameraTone.prepExposure = 0.1
-        let repasted = SettingsClip(groups: [.camera], settings: original, sourceName: "src").applied(to: adjusted)
-        XCTAssertEqual(repasted.params.cameraTone.prepExposure, 0.1)
-        XCTAssertEqual(repasted.params.cameraTone.matchedCameraExposure, 1.2)
+        on.params.cameraTone.matchedCameraExposure = 1.2
+        let exposure = SettingsClip(items: [.prepExposure], settings: original, sourceName: "src").applied(to: on)
+        XCTAssertEqual(exposure.params.cameraTone.prepExposure, -0.2)
+        XCTAssertEqual(exposure.params.cameraTone.matchedCameraExposure, 1.2)
 
-        original.params.cameraTone.matchesCameraBrightness = nil
-        let off = SettingsClip(groups: [.camera], settings: original, sourceName: "src").applied(to: repasted)
-        XCTAssertNil(off.params.cameraTone.matchesCameraBrightness)
-        XCTAssertNil(off.params.cameraTone.matchedCameraExposure)
-        XCTAssertEqual(off.params.cameraTone.effectivePrepExposure, 1.3, accuracy: 1e-9)
+        let colour = SettingsClip(items: [.prepVibrance], settings: original, sourceName: "src").applied(to: t)
+        XCTAssertEqual(colour.params.cameraTone.prepVibrance, 31)
+        XCTAssertEqual(colour.params.cameraTone.prepDetail, 6)
+        XCTAssertEqual(colour.params.cameraTone.prepExposure, 0.1)
     }
 
     func testAsShotWhiteBalancePastesTheWordNotTheSourcesKelvin() {

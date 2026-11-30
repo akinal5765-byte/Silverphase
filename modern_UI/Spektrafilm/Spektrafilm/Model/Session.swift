@@ -4264,10 +4264,14 @@ final class Session: CanvasHost {
 
     func requestCopySettings() {
         guard canRequestCopySettings, let url = selection else { return }
-        let size = clipboardSize(for: url)
-        let offered = size == nil ? ClipboardItem.offered.subtracting([.cropRatio]) : ClipboardItem.offered
-        copySettingsRequest = SettingsCopyRequest(settings: sidecar, sourceName: url.lastPathComponent,
-            items: clipboardItems.intersection(offered), sourceSize: size)
+        copySettingsRequest = makeSettingsCopyRequest(for: url)
+    }
+
+    private func makeSettingsCopyRequest(for url: URL, readCropSize: Bool = true) -> SettingsCopyRequest {
+        SettingsCopyRequest(settings: sidecar, sourceName: url.lastPathComponent, items: clipboardItems,
+                            sourceSize: readCropSize ? clipboardSize(for: url) : nil,
+                            supportsCameraMatch: canMatchCameraBrightness,
+                            isPair: url.pathExtension.lowercased() == HalfFramePair.fileExtension)
     }
 
     private func clipboardSize(for url: URL) -> CGSize? {
@@ -4284,7 +4288,7 @@ final class Session: CanvasHost {
         guard !batchExporting, let request = copySettingsRequest, request.id == requestID else { return }
         let selected = items.intersection(request.offered)
         guard !selected.isEmpty else { return }
-        clipboardItems = request.offered.contains(.cropRatio) ? selected : selected.union(clipboardItems.intersection([.cropRatio]))
+        clipboardItems = selected.union(clipboardItems.subtracting(request.offered))
         clipboard = SettingsClip(items: selected, settings: request.settings, sourceName: request.sourceName, sourceSize: request.sourceSize)
         let selectedGroups = Set(selected.map(\.group))
         status = T("Copied \(selectedGroups.count) groups from \(request.sourceName).", "已从 \(request.sourceName) 复制 \(selectedGroups.count) 组设置。", "已從 \(request.sourceName) 拷貝 \(selectedGroups.count) 組設定。")
@@ -4304,12 +4308,10 @@ final class Session: CanvasHost {
     /// Take the ticked groups from the frame on the canvas (RFC-027 §3).
     func copySettings() {
         guard canCopySettings, let url = selection else { return }
-        let size = clipboardItems.contains(.cropRatio) ? clipboardSize(for: url) : nil
-        let offered = size == nil ? ClipboardItem.offered.subtracting([.cropRatio]) : ClipboardItem.offered
-        let selected = clipboardItems.intersection(offered)
-        guard !selected.isEmpty else { return }
-        clipboard = SettingsClip(items: selected, settings: sidecar,
-                                 sourceName: url.lastPathComponent, sourceSize: size)
+        let request = makeSettingsCopyRequest(for: url, readCropSize: clipboardItems.contains(.cropRatio))
+        guard !request.items.isEmpty else { return }
+        clipboard = SettingsClip(items: request.items, settings: request.settings,
+                                 sourceName: request.sourceName, sourceSize: request.sourceSize)
         status = T("Copied \(clipboardGroups.count) of \(ClipboardGroup.allCases.count) groups from \(url.lastPathComponent).", "已从 \(url.lastPathComponent) 复制 \(clipboardGroups.count)/\(ClipboardGroup.allCases.count) 组设置。", "已從 \(url.lastPathComponent) 拷貝 \(clipboardGroups.count)/\(ClipboardGroup.allCases.count) 組設定。")
     }
 
@@ -4336,7 +4338,7 @@ final class Session: CanvasHost {
     private func pasteLive(_ clip: SettingsClip) -> Bool {
         let previous = sidecar
         let size = clip.cropRatio != nil ? selection.flatMap { clipboardSize(for: $0) } : nil
-        let next = pastedSidecar(clip, to: previous, sourceSize: size)
+        let next = pastedSidecar(clip, to: previous, sourceSize: size, url: selection)
         guard next != previous else { return false }
         pushUndo()
         let cropChanged = next.geometry != previous.geometry
@@ -4398,7 +4400,7 @@ final class Session: CanvasHost {
         var current = Sidecar()
         if let saved = Sidecar.load(for: url) { current = saved }
         else if size != nil, let seed = ImageDecoder.initialHasselbladGeometry(url) { current.geometry = seed }
-        var next = pastedSidecar(clip, to: current, sourceSize: size)
+        var next = pastedSidecar(clip, to: current, sourceSize: size, url: url)
         guard next != current else { return false }
         next.state = .stale
         do {
@@ -4412,12 +4414,13 @@ final class Session: CanvasHost {
         return true
     }
 
-    private func pastedSidecar(_ clip: SettingsClip, to target: Sidecar, sourceSize: CGSize?) -> Sidecar {
-        let next = clip.applied(to: target, targetSize: sourceSize)
+    private func pastedSidecar(_ clip: SettingsClip, to target: Sidecar, sourceSize: CGSize?, url: URL?) -> Sidecar {
+        let supportsCameraMatch = url.map { ImageDecoder.rawExtensions.contains($0.pathExtension.lowercased()) } ?? false
+        let next = clip.applied(to: target, targetSize: sourceSize, supportsCameraMatch: supportsCameraMatch)
         if next.geometry != target.geometry, let sourceSize,
            !fitsFilmImageSize(next.params, geometry: next.geometry, source: sourceSize) {
             // Skip an oversized crop without discarding other selected settings.
-            return clip.applied(to: target)
+            return clip.applied(to: target, supportsCameraMatch: supportsCameraMatch)
         }
         return next
     }

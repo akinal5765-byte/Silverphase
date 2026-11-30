@@ -39,6 +39,10 @@
 import SwiftUI
 
 struct PrintProfileSection: View {
+    @MainActor enum Copy {
+        static var paperGrade: String { T("Paper Grade", "相纸等级", "相紙等級") }
+    }
+
     /// Rows of the print well on screen before it scrolls. **Odd** — see
     /// `StockList.visibleRows`, and `testStockListShowsAnOddNumberOfRows`.
     static let wellRows = 12
@@ -139,7 +143,7 @@ struct PrintProfileSection: View {
                                 format: { String(format: "%+.2f", $0) },
                                 disabled: session.params.scanFilm || filmIsPositive || session.digitalIntermediateActive)
                     if StockCatalog.canonicalID(session.params.printStock) == "ilford_multigrade_iv_rc" {
-                        PillMenu(label: T("Paper Grade", "相纸等级", "相紙等級"),
+                        PillMenu(label: Copy.paperGrade,
                                  options: PaperGrade.allCases,
                                  title: { $0.rawValue },
                                  selection: Binding(get: { session.params.paperGrade },

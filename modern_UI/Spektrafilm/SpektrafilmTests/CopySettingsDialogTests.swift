@@ -46,6 +46,7 @@ final class CopySettingsDialogTests: XCTestCase {
     func testPartialChoicePersistsAndIsUsedByQuickCopy() throws {
         let s = Session()
         s.selection = URL(fileURLWithPath: "/tmp/source.tif")
+        s.clipboardGroups = [.film, .output]
         s.requestCopySettings()
         let request = try XCTUnwrap(s.copySettingsRequest)
         s.confirmCopySettings(requestID: request.id, items: [.grain, .scannerSharpening])
