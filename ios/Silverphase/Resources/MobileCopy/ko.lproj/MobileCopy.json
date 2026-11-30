@@ -292,6 +292,8 @@
   "MobileExport|photo.jpg": "사진.jpg",
   "MobileExport|{1} photos selected": "사진 {1}장 선택됨",
   "MobileExport|{1} quality · %": "{1} 화질 · %",
+  "MobileFailure|There isn’t enough memory to finish processing this photo. Try a smaller output size.": "이 사진을 처리할 메모리가 부족합니다. 출력 크기를 줄여 다시 시도하세요.",
+  "MobileFailure|This photo couldn’t be processed. Try opening it again.": "이 사진을 처리할 수 없습니다. 다시 열어 보세요.",
   "MobileFilmstrip| · Pick": " · 선택",
   "MobileFilmstrip| · Reject": " · 제외",
   "MobileFilmstrip|All flags": "모든 플래그",

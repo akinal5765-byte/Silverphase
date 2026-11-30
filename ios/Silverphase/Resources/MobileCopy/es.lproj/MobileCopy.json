@@ -296,6 +296,8 @@
   "MobileExport|{1} photos selected": "Fotos seleccionadas: {1}",
   "MobileExport|{1} photos selected|one:1": "Foto seleccionada: {1}",
   "MobileExport|{1} quality · %": "Calidad de {1} · %",
+  "MobileFailure|There isn’t enough memory to finish processing this photo. Try a smaller output size.": "No hay memoria suficiente para procesar esta foto. Prueba con un tamaño de salida menor.",
+  "MobileFailure|This photo couldn’t be processed. Try opening it again.": "No se pudo procesar esta foto. Vuelve a abrirla e inténtalo de nuevo.",
   "MobileFilmstrip| · Pick": " · Marcada",
   "MobileFilmstrip| · Reject": " · Rechazada",
   "MobileFilmstrip|All flags": "Todas las marcas",

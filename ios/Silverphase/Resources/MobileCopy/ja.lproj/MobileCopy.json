@@ -292,6 +292,8 @@
   "MobileExport|photo.jpg": "photo.jpg",
   "MobileExport|{1} photos selected": "{1}枚を選択中",
   "MobileExport|{1} quality · %": "{1}品質（%）",
+  "MobileFailure|There isn’t enough memory to finish processing this photo. Try a smaller output size.": "この写真の処理に必要なメモリが足りません。出力サイズを小さくしてお試しください。",
+  "MobileFailure|This photo couldn’t be processed. Try opening it again.": "この写真を処理できませんでした。開き直してお試しください。",
   "MobileFilmstrip| · Pick": "・採用",
   "MobileFilmstrip| · Reject": "・不採用",
   "MobileFilmstrip|All flags": "すべてのフラグ",
