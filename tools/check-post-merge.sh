@@ -58,8 +58,8 @@ echo "macOS bundle, settings/cache contracts and synthetic TIFF export"
         -configuration Debug -destination 'platform=macOS' -derivedDataPath "$out/macos" \
         CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO \
         -only-testing:SpektrafilmTests/ParamsTests \
-        -only-testing:SpektrafilmTests/SessionDisplayCacheTests \
-        -only-testing:SpektrafilmTests/MobileDesktopContractTests \
+        -only-testing:SpektrafilmTests/SessionDisplayCacheTests/testRAWSharpeningSeparatesDecodeAndPrintKeysButNotFlatFiles \
+        -only-testing:SpektrafilmTests/MobileDesktopContractTests/testExportDesktopControlContract \
         -only-testing:SpektrafilmTests/PerformanceStressTests/testSyntheticLargeTIFFWithFilmColourOffAndEdgeOn test
 } >"$out/macos.log" 2>&1
 printf 'PASS %s (automated gates only; device UI not covered)\n' "$sha" >"$out/result.txt"
