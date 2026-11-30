@@ -152,18 +152,23 @@ struct FilmSection: View {
     /// The film's own parameters, on the right rail.
     private var paramSection: some View {
         PanelSection(L(.sectionFilm), key: "film",
-                     blockTitle: T("Metering & Exposure", "测光与曝光", "測光與曝光"),
-                     menu: { AnyView(exposureMenu) }) {
+                     blockTitle: T("Film Rendering", "胶片呈现", "膠片呈現")) {
             VStack(alignment: .leading, spacing: 0) {
                 RailRows {
-                    PillMenu(label: L(.cameraMetering), options: AEMethod.offered, title: { L($0.key) },
-                             selection: Binding(get: { session.aeMethod },
-                                                set: { session.aeMethod = $0 }))
-                        .disabled(session.halfFramePair != nil)
-                    ScrubSlider(label: L(.filmExposure),
-                                value: Binding(get: { session.params.exposureCompensationEV },
-                                               set: { var p = session.params; p.exposureCompensationEV = $0; session.params = p }),
-                                range: -4...4, snap: 1 / 3, format: { String(format: "%+.2f EV", $0) })
+                    ToggleRow(label: T("Film Colour", "胶片色彩", "膠片色彩"), isOn: param(\.filmColourActive))
+                }
+                InspectorSubblock(title: T("Metering & Exposure", "测光与曝光", "測光與曝光"),
+                                  menu: { AnyView(exposureMenu) }) {
+                    RailRows {
+                        PillMenu(label: L(.cameraMetering), options: AEMethod.offered, title: { L($0.key) },
+                                 selection: Binding(get: { session.aeMethod },
+                                                    set: { session.aeMethod = $0 }))
+                            .disabled(session.halfFramePair != nil)
+                        ScrubSlider(label: L(.filmExposure),
+                                    value: Binding(get: { session.params.exposureCompensationEV },
+                                                   set: { var p = session.params; p.exposureCompensationEV = $0; session.params = p }),
+                                    range: -4...4, snap: 1 / 3, format: { String(format: "%+.2f EV", $0) })
+                    }
                 }
                 InspectorSubblock(title: T("Frame", "画幅", "畫幅"), menu: { AnyView(formatMenu) }) {
                     RailRows {

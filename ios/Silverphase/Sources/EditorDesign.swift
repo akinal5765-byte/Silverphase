@@ -98,17 +98,20 @@ extension View {
 }
 
 /// Same image, title and subtitle baselines for every card; no white inversion.
+enum BrowserCardKind { case material, photo }
+
 struct BrowserCard<Artwork: View>: View {
     let title: String?
     let subtitle: String
     let width: CGFloat
     let selected: Bool
+    let kind: BrowserCardKind
     var stock: Stock? = nil
     var compact = false
     @ViewBuilder let artwork: () -> Artwork
     private var artworkWidth: CGFloat { width - EditorDesign.cardInset * 2 }
     private var artworkHeight: CGFloat {
-        stock == nil ? EditorDesign.artworkHeight + (title == nil ? 14 : 0) : artworkWidth / EditorDesign.materialArtworkAspect
+        kind == .material ? artworkWidth / EditorDesign.materialArtworkAspect : EditorDesign.artworkHeight + 14
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -129,7 +132,7 @@ struct BrowserCard<Artwork: View>: View {
         .padding(EditorDesign.cardInset)
         .frame(width: width, height: compact
                ? artworkHeight + EditorDesign.cardInset * 2 + (title == nil ? 16 : 30)
-               : EditorDesign.cardHeight + (stock == nil ? 0 : max(0, artworkHeight - EditorDesign.artworkHeight)),
+               : EditorDesign.cardHeight + (kind == .material ? max(0, artworkHeight - EditorDesign.artworkHeight) : 0),
                alignment: .topLeading)
         .modifier(BrowserSelection(selected: selected))
     }

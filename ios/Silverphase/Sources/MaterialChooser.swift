@@ -117,6 +117,14 @@ struct MaterialChooser: View {
         .onChange(of: startsWithPaper) { _, value in paper = value; filter = .all }
     }
     @ViewBuilder private var materialItems: some View {
+        if !paper && showsNoFilmColour {
+            specialCard(MobileFilmColourChoice.title, subtitle: MobileFilmColourChoice.detail,
+                        symbol: MobileFilmColourChoice.symbol,
+                        selected: document.value("film_colour_active")?.boolValue == false) { document.setFilm(nil) }
+                .id(MobileFilmColourChoice.id)
+                .accessibilityIdentifier("materials.stock.no-film-colour")
+                .accessibilityAddTraits(document.value("film_colour_active")?.boolValue == false ? .isSelected : [])
+        }
         if paper && filter == .all && query.isEmpty {
             specialCard(T("No Print Profile", "不使用相纸", "不使用相紙"), subtitle: T("Scan film directly", "直接扫描胶片", "直接掃描膠片"), symbol: "film", selected: document.value("scan_film")?.boolValue == true) { document.setPaper(nil) }
             specialCard(T("Digital Intermediate", "数字中间片", "數位中間片"), subtitle: "Cineon Log", symbol: "film.stack", selected: document.value("digital_intermediate")?.boolValue == true && document.value("scan_film")?.boolValue != true) {
@@ -131,7 +139,7 @@ struct MaterialChooser: View {
                 if vertical {
                     materialRow(stock.displayName, subtitle: subtitle(stock), selected: isSelected(stock), stock: stock) { artwork(stock) }
                 } else {
-                    BrowserCard(title: shortName(stock.displayName), subtitle: subtitle(stock), width: EditorDesign.materialCardWidth, selected: isSelected(stock), stock: stock) { artwork(stock) }
+                    BrowserCard(title: shortName(stock.displayName), subtitle: subtitle(stock), width: EditorDesign.materialCardWidth, selected: isSelected(stock), kind: .material, stock: stock) { artwork(stock) }
                 }
             }.buttonStyle(.plain).id(stock.id)
             .accessibilityLabel(stock.name + ", " + subtitle(stock))
@@ -170,8 +178,12 @@ struct MaterialChooser: View {
     private var selectedFilmIsPositive: Bool {
         document.value("film_stock")?.stringValue.flatMap { catalog.stock($0) }?.isPositive == true
     }
+    private var showsNoFilmColour: Bool {
+        filter == .all && MobileFilmColourChoice.matches(query)
+    }
     private func isSelected(_ stock: Stock) -> Bool {
-        document.value(paper ? "print_stock" : "film_stock")?.stringValue == stock.id && (!paper || (document.value("scan_film")?.boolValue != true && document.value("digital_intermediate")?.boolValue != true))
+        guard paper || document.value("film_colour_active")?.boolValue != false else { return false }
+        return document.value(paper ? "print_stock" : "film_stock")?.stringValue == stock.id && (!paper || (document.value("scan_film")?.boolValue != true && document.value("digital_intermediate")?.boolValue != true))
     }
     private func shortName(_ name: String) -> String {
         for prefix in ["Kodak Professional ", "Kodak ", "Fujifilm ", "Fuji ", "Ilford ", "CineStill "] where name.hasPrefix(prefix) { return String(name.dropFirst(prefix.count)) }
@@ -182,6 +194,10 @@ struct MaterialChooser: View {
         return [kind, stock.speedLabel].compactMap { $0 }.joined(separator: " · ")
     }
     private func reveal(_ proxy: ScrollViewProxy) {
+        if !paper, showsNoFilmColour, document.value("film_colour_active")?.boolValue == false {
+            proxy.scrollTo(MobileFilmColourChoice.id, anchor: vertical ? .top : .leading)
+            return
+        }
         let id = document.value(paper ? "print_stock" : "film_stock")?.stringValue
         if let id, stocks.contains(where: { $0.id == id }) { proxy.scrollTo(id, anchor: .center) }
         else if let first = stocks.first { proxy.scrollTo(first.id, anchor: vertical ? .top : .leading) }
@@ -200,7 +216,7 @@ struct MaterialChooser: View {
                     Image(systemName: symbol).font(.system(size: EditorDesign.glyphSize)).frame(maxWidth: .infinity, maxHeight: .infinity).background(MobileStyle.well)
                 }
             } else {
-                BrowserCard(title: title, subtitle: subtitle, width: EditorDesign.materialCardWidth, selected: selected) {
+                BrowserCard(title: title, subtitle: subtitle, width: EditorDesign.materialCardWidth, selected: selected, kind: .material) {
                     Image(systemName: symbol).font(.system(size: EditorDesign.glyphSize)).frame(maxWidth: .infinity, maxHeight: .infinity).background(MobileStyle.well)
                 }
             }
