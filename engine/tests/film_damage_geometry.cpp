@@ -51,6 +51,36 @@ int main() {
     check(!geometry(negative.scratches.front(), next.scratches.front()),
           "regenerate redistributes scratches");
 
+    // Compare actual gate sizes at one output resolution. The chosen
+    // format is stable for an edit and must not be inferred from its crop.
+    constexpr Gate small{5.8f, 5.8f / 1.5f}, medium{56.f, 56.f / 1.5f};
+    const auto super8 = make_layout(small, both, Response::colour_negative, Format::super8);
+    const auto larger = make_layout(medium, both, Response::colour_negative, Format::medium);
+    check(super8.dust.size() > negative.dust.size() && negative.dust.size() > larger.dust.size(),
+          "smaller format has more specks for this aesthetic preset");
+    check(std::abs(super8.dust.front().x / small.width_mm -
+                   negative.dust.front().x / gate.width_mm) > 1e-5f,
+          "changing format gives a distinct layout even with the same seed");
+    float max_short = 0.f;
+    bool found_gap = false, found_empty = false;
+    for (uint32_t seed = 0; seed < 256; ++seed) {
+        const auto l = make_layout(gate, {false, true, seed}, Response::colour_negative);
+        found_empty |= l.scratches.empty();
+        for (size_t i = 0; i < l.scratches.size(); ++i) {
+            const auto& m = l.scratches[i];
+            max_short = std::max(max_short, m.span);
+            if (i > 0) {
+                const auto& previous = l.scratches[i-1];
+                found_gap |= std::abs(m.x - previous.x) < .09f &&
+                             m.y > previous.y + previous.span &&
+                             m.y - (previous.y + previous.span) < .7f;
+            }
+        }
+    }
+    check(max_short > 2.f && max_short <= 4.6f + 1e-6f && max_short / gate.height_mm < .2f,
+          "35 mm reference preset avoids frame-long scratches");
+    check(found_empty && found_gap, "not every 35 mm frame is scratched; gaps are possible");
+
     const Raster frame{0, 0, 36, 24, 288, 192};
     const Raster crop{5, 3, 20, 17, 120, 112};
     for (uint32_t y = 0; y < crop.height; ++y)
