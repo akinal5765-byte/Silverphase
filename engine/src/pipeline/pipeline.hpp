@@ -333,6 +333,9 @@ public:
     bool run_film(const Image& in, Image& out, Progress* progress, std::string& error);
     // `Tap.CMY_FILM` -> `Tap.RGB_OUT`.
     bool run_print(const Image& cmy, Image& out, Progress* progress, std::string& error);
+    bool pack_film_edge_composite(const Image& picture, const Image& scanned_edge,
+                                  uint32_t stride, const gpu::BufferRef& dest,
+                                  std::string& error);
 
     // The reference's per-input meter: what `preprocess.auto_exposure` does
     // when no session EV was set (a standalone pipeline, `warm_up`), on a

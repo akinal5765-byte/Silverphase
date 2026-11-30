@@ -89,6 +89,30 @@ def main():
         gains = packed[unclipped].astype(np.float32) / 65535.0 / source[unclipped]
         assert np.max(np.ptp(gains, axis=1)) < 0.002, "grain shifts hue before clipping"
         assert edged.shape[0] * edged.shape[1] > clean.shape[0] * clean.shape[1]
+        # Exercise the stock tint, edge imprints and holes, not merely the size.
+        # One orientation carries the two long ribbons on the sides; the other
+        # carries them on top and bottom. The filed carrier is thinner.
+        for src in (source, np.ascontiguousarray(source.transpose(1, 0, 2))):
+            for mode in ("strip", "filed"):
+                recipe = common | {"overscan_active": True, "overscan_format": "135",
+                                   "overscan_mode": mode, "overscan_edge_text": "KODAK PORTRA 400",
+                                   "overscan_camera_seed": 123, "overscan_frame_seed": 412}
+                with engine.open(src, recipe) as session:
+                    normal, _ = session.render("full")
+                    session.set_params({"film_colour_active": False})
+                    neutral, _ = session.render("full", reprint=True)
+                    again, _ = session.render("full", reprint=True)
+                assert normal.shape == neutral.shape and np.array_equal(again, neutral)
+                h, w = normal.shape[:2]
+                percent = 6 if mode == "strip" else 2
+                left, top = max(w * percent // 100, 1), max(h * percent // 100, 1)
+                # Separate Metal packing kernels can differ by one code value.
+                difference = np.abs(normal.astype(np.int32) - neutral.astype(np.int32))
+                side_ribbons = difference[:, :left].max() <= 1 and difference[:, -left:].max() <= 1
+                top_ribbons = difference[:top].max() <= 1 and difference[-top:].max() <= 1
+                assert side_ribbons or top_ribbons, ("scanned ribbon changed", src.shape, mode)
+                assert not np.array_equal(normal[h//3:2*h//3, w//3:2*w//3],
+                                          neutral[h//3:2*h//3, w//3:2*w//3])
         all_fx = dict(grain_active=True, halation_active=True, overscan_active=True)
         assert np.array_equal(image(**all_fx), image(**all_fx, striped=True, strip_rows=32))
     print("PASS: candidate default toggle, neutral pixels, independent effects, and render entry-point parity")

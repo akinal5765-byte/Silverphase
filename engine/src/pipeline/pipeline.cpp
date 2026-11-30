@@ -2440,8 +2440,8 @@ bool Pipeline::neutral_film(const Image& in, Image& out, std::string& error) {
         if (!matmul3(cur, baked_.neutral_input_to_output, next, error)) return false;
         cur = std::move(next);
     }
-    // Reuse the actual gate, edge legends, fog/leaks and date imprint. The
-    // apron is drawn separately from the picture; only the edge gets base tint.
+    // Keep the exact gate coordinates and the picture's physical edge
+    // effects. The final pack step supplies the normally scanned apron.
     SPK_NODE(node_overscan(cur, out, error));
     return true;
 }

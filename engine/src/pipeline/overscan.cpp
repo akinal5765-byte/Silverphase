@@ -2223,4 +2223,23 @@ bool Pipeline::node_overscan_light(const Image& in, Image& out, std::string& err
                           in.pixels(), error);
 }
 
+// The picture and the normal film scan are in the same output encoding.
+bool Pipeline::pack_film_edge_composite(const Image& picture, const Image& scanned_edge,
+                                        uint32_t stride, const gpu::BufferRef& dest,
+                                        std::string& error) {
+    if (!overscan_.valid || picture.w != overscan_.canvas_w || picture.h != overscan_.canvas_h ||
+        scanned_edge.w != picture.w || scanned_edge.h != picture.h) {
+        error = "overscan: picture and scanned edge must share one gate layout";
+        return false;
+    }
+    std::vector<float> P;
+    overscan_params_block(P);
+    auto layout = gpu_->upload(P.data(), P.size() * sizeof(float), error);
+    const uint32_t meta[3] = {uint32_t(picture.pixels()), picture.w, stride};
+    return layout && gpu_->dispatch("spk_pack_film_edge_composite",
+                        {gpu::Arg::buf(picture.buf), gpu::Arg::buf(scanned_edge.buf),
+                         gpu::Arg::buf(layout), gpu::Arg::inline_bytes(meta, 3), gpu::Arg::buf(dest)},
+                        picture.pixels(), error);
+}
+
 }  // namespace spk
