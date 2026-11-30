@@ -5,8 +5,11 @@ This branch adds the portable marks generator and CPU reference, not a shipping 
 ## Product behavior
 
 - In Scan, offer **Dust** and **Scratches** (off by default), plus **Regenerate**. Do not expose an amount slider. Store the seed with the edit so reopen and undo restore the same marks. Switching either effect must not move the other.
-- Derive physical scale and density from film gate size. Get negative/reversal/silver monochrome response from explicit stock metadata, not from the stock label. The current strength and polarity curves are artistic starting points, not measured stock data. Changing stock can change the tone of the same marks without reseeding them.
+- Treat format and emulsion separately. The Super 8, 16 mm, still 35 mm and 120 reference presets vary relative size and frequency using the pre-crop film gate plus a format-specific seed salt. Changing format gives a different layout, but preview, export and crop keep it stable. Explicit stock metadata supplies negative/reversal/silver monochrome response independently.
+- Model normal still scans with short marks in physical millimetres and occasional gaps. A 36 × 24 mm reference gate limits a default scratch to 4.6 mm; some seeds have no scratch. Longer transport damage exists but is not the normal still preset. This is an artistic prototype, not measured stock data or a match to Dehancer assets.
 - Keep the marks inside the image gate, not on the simulated edge. Preserve them when Film Color is disabled. Do not add them to the unedited comparison image or the negative/DI outputs.
+
+[Dehancer’s published method](https://www.dehancer.com/learn/articles/dehancer-film-damage) combines real-film samples with generation and transformations and uses 8/16/35/65 mm profiles. Our 120 preset is not its 65 mm profile and this experiment is procedural only. [Kodak’s handling guide](https://www.kodak.com/en/motion/page/handling-of-processed-film/) describes the equipment damage that can cause continuous longitudinal scratches.
 
 ## Rendering contract
 
