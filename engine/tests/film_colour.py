@@ -64,11 +64,23 @@ def main():
             session.set_params({"film_colour_active": False})
             clean, _ = session.render("full", reprint=True)
             np.testing.assert_allclose(clean[:, :, :3] / 65535.0, source, rtol=0, atol=2e-4)
-            session.set_params({"print_contrast": 1.3, "exposure_compensation_ev": 1})
+            session.set_params({"print_contrast": 1.3, "auto_exposure": True})
             ignored, _ = session.render("full", reprint=True)
-            assert np.array_equal(ignored, clean), "darkroom controls leaked into neutral base"
-            session.set_params({"print_contrast": 1.0, "exposure_compensation_ev": 0,
-                                "film_colour_active": True})
+            assert np.array_equal(ignored, clean), "paper contrast/auto meter affected neutral base"
+            session.set_params({"auto_exposure": False, "exposure_compensation_ev": 1})
+            bright, _ = session.render("full", reprint=True)
+            np.testing.assert_allclose(bright[:, :, :3] / 65535.0, np.minimum(2 * source, 1),
+                                       rtol=0, atol=2e-4)
+            session.set_params({"exposure_compensation_ev": 0, "camera_prep_exposure_ev": -1})
+            prepared, _ = session.render("full", reprint=True)
+            np.testing.assert_allclose(prepared[:, :, :3] / 65535.0, 0.5 * source,
+                                       rtol=0, atol=2e-4)
+            session.set_params({"camera_prep_exposure_ev": 0, "camera_prep_saturation": -70,
+                                "camera_local_tone_darks": 35})
+            adjusted, _ = session.render("full", reprint=True)
+            assert not np.array_equal(adjusted, clean), "spatial prep/saturation disappeared"
+            session.set_params({"print_contrast": 1.0, "camera_prep_saturation": 0,
+                                "camera_local_tone_darks": 0, "film_colour_active": True})
             restored, _ = session.render("full", reprint=True)
             assert np.array_equal(restored, implicit), "restoring colour did not restore the look"
 

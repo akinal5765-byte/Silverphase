@@ -667,6 +667,9 @@ bool Pipeline::build(const Params& params, std::string& error) {
     if (!params_.film_render.colour_active) {
         node_count_ = 1 + (params_.io.input_cctf_decoding ? 1 : 0)
             + (params_.io.geometry.is_identity() ? 0 : 1) + 1
+            + (local_camera_tone_wanted() ? 1 : 0)
+            + (camera_tone_wanted() ? 1 : 0)
+            + (params_.camera.exposure_compensation_ev != 0.0 ? 1 : 0)
             + (params_.film_render.halation.active ? 2 : 0)
             + (params_.film_render.grain.active ? 1 : 0)
             + (overscan_wanted() ? 2 : (params_.film_render.date_imprint.active ? 1 : 0))
@@ -2132,9 +2135,10 @@ bool Pipeline::film_prefix(const Image& in, const FrameShape& frame, Image& cur,
     SPK_NODE(node_geometry(cur, next, error)); cur = next;
     if (params_.film_render.colour_active) {
         SPK_NODE(node_auto_exposure(cur, next, error)); cur = next;
-        // Local tone needs one shared base for the entire metered frame.
-        if (local_camera_tone_wanted()) { SPK_NODE(node_local_camera_tone(cur, next, error)); cur = next; }
     }
+    // Prep belongs to the photograph, not the negative or paper response.
+    // Keep its whole-frame base in both colour and neutral rendering.
+    if (local_camera_tone_wanted()) { SPK_NODE(node_local_camera_tone(cur, next, error)); cur = next; }
 
     // `preprocess.crop_rescale`: at the shipped defaults its only job is to
     // fix the film's pixel pitch, which every micrometre-specified effect
@@ -2430,6 +2434,12 @@ bool Pipeline::neutral_grain(const Image& in, Image& out, std::string& error) {
 
 bool Pipeline::neutral_film(const Image& in, Image& out, std::string& error) {
     Image cur = in, next;
+    if (camera_tone_wanted()) {
+        SPK_NODE(node_camera_tone(cur, next, error)); cur = std::move(next);
+    }
+    if (params_.camera.exposure_compensation_ev != 0.0) {
+        SPK_NODE(node_exposure(cur, next, error)); cur = std::move(next);
+    }
     // Halo works on linear RGB instead of film exposure on this path. Its
     // existing per-channel spread and stock physical scale still apply.
     SPK_NODE(node_headroom(cur, next, error)); cur = std::move(next);
