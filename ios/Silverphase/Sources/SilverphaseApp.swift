@@ -832,9 +832,23 @@ struct MobileEditor: View {
             }.padding(.leading, EditorDesign.contentInset).padding(.trailing, EditorDesign.unit).frame(height: EditorDesign.panelHeader)
             Rectangle().fill(MobileStyle.rule).frame(height: 1)
             if compactPhoneEditor && materials && !exporting {
-                MaterialChooser(document: document, startsWithPaper: stage == .print, vertical: ordinaryPhone,
-                                locksMaterialKind: ordinaryPhone)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                if ordinaryPhone && stage == .film {
+                    let noColour = document.value("film_colour_active")?.boolValue == false
+                    let selected = document.value("film_stock")?.stringValue.map(StockCatalog.canonicalID)
+                    MobileFilmPickerGrid(stocks: StockCatalog.shared.filmsForPicker,
+                                         selectedID: noColour ? nil : selected,
+                                         cancel: { materials = false }, select: { document.setFilm($0) },
+                                         identifier: "editor.film-picker",
+                                         noFilmColourSelected: noColour,
+                                         selectNoFilmColour: { document.setFilm(nil) },
+                                         embeddedInEditor: true)
+                        .disabled(document.current == nil || document.delivering || document.isInteractionLocked)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                } else {
+                    MaterialChooser(document: document, startsWithPaper: stage == .print, vertical: ordinaryPhone,
+                                    locksMaterialKind: ordinaryPhone)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                }
             }
             else if exporting { ScrollView { exportPanel }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped() }
             else {

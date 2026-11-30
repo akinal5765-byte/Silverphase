@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum MobileMaterialFilter: String, CaseIterable, Identifiable {
     case all = "全部", positive = "正片", negative = "负片", monochrome = "黑白", experimental = "实验", favorites = "收藏", recent = "最近"
@@ -231,6 +232,11 @@ struct PhoneMaterialModule: View {
     let paper: Bool
     let choose: () -> Void
 
+    private var noColour: Bool { !paper && document.value("film_colour_active")?.boolValue == false }
+    private var controlsAvailable: Bool {
+        document.current != nil && !document.delivering && !document.isInteractionLocked
+    }
+
     private var stock: Stock? {
         document.value(paper ? "print_stock" : "film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }
     }
@@ -241,36 +247,68 @@ struct PhoneMaterialModule: View {
         paper && (positive || document.value("scan_film")?.boolValue == true || document.value("digital_intermediate")?.boolValue == true)
     }
     private var name: String {
+        if noColour { return MobileFilmColourChoice.title }
         if paper && positive { return T("Positive film, direct scan", "正片直接扫描", "正片直接掃描") }
         if paper && document.value("scan_film")?.boolValue == true { return T("No Print Profile", "不使用相纸", "不使用相紙") }
         if paper && document.value("digital_intermediate")?.boolValue == true { return T("Digital Intermediate", "数字中间片", "數位中間片") }
         return stock?.displayName ?? (paper ? T("Choose Paper", "选择相纸", "選擇相紙") : T("Choose Film", "选择胶片", "選擇膠片"))
     }
     private var subtitle: String {
+        if noColour { return MobileFilmColourChoice.detail }
         if bypassesPaper { return T("Scan film directly", "直接扫描胶片", "直接掃描膠片") }
         guard let stock else { return paper ? T("Print material", "印相材料", "印相材料") : T("Light-sensitive material", "感光材料", "感光材料") }
         let kind = stock.isMonochrome ? T("B&W", "黑白", "黑白") : stock.isPaper ? T("Paper", "相纸", "相紙") : stock.isPositive ? T("Positive", "正片", "正片") : T("Negative", "负片", "負片")
         return [kind, stock.speedLabel].compactMap { $0 }.joined(separator: " · ")
     }
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if paper {
+            entry
+        } else {
+            entry
+                .gesture(PhoneFilmSwipeGesture(step: stepFilm))
+                .accessibilityHint(T("Swipe left or right to switch films.", "左右滑动切换胶片。", "左右滑動切換膠片。"))
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: stepFilm(1)
+                    case .decrement: stepFilm(-1)
+                    @unknown default: break
+                    }
+                }
+        }
+    }
+
+    private func stepFilm(_ direction: Int) {
+        guard controlsAvailable else { return }
+        let films = StockCatalog.shared.filmsForPicker
+        guard !films.isEmpty else { return }
+        let current = stock.flatMap { material in films.firstIndex { $0.id == material.id } }
+        let next = current.map { $0 + direction } ?? (direction > 0 ? 0 : films.count - 1)
+        guard films.indices.contains(next) else { return }
+        document.setFilm(films[next])
+    }
+
+    private var entry: some View {
         Button {
             document.endParameterInteraction()
             choose()
         } label: {
             HStack(spacing: 12) {
                 Group {
-                    if !bypassesPaper, let url = stock?.packagingArtworkURL {
+                    if !noColour, !bypassesPaper, let url = stock?.packagingArtworkURL {
                         FilmstripThumbnail(url: url, fillsFrame: true)
                     } else {
-                        Image(systemName: paper ? "photo" : "film")
+                        Image(systemName: noColour ? MobileFilmColourChoice.symbol : (paper ? "photo" : "film"))
                             .frame(maxWidth: .infinity, maxHeight: .infinity).background(MobileStyle.well)
                     }
                 }
                 .frame(width: 64, height: 64 / EditorDesign.materialArtworkAspect).clipped()
-                .fotufilmBadge(for: stock)
+                .fotufilmBadge(for: noColour ? nil : stock)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(paper ? T("Current paper", "当前相纸", "目前相紙") : T("Current film", "当前胶片", "目前膠片")).font(EditorDesign.help).foregroundStyle(.secondary)
+                    HStack(spacing: 4) {
+                        Text(paper ? T("Current paper", "当前相纸", "目前相紙") : T("Current film", "当前胶片", "目前膠片"))
+                        if !paper { Image(systemName: "arrow.left.and.right").accessibilityHidden(true) }
+                    }.font(EditorDesign.help).foregroundStyle(.secondary)
                     Text(name).font(EditorDesign.selectedValue).foregroundStyle(.primary).lineLimit(2)
                     Text(subtitle).font(EditorDesign.help).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -286,9 +324,46 @@ struct PhoneMaterialModule: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel((paper ? T("Paper, ", "相纸，", "相紙，") : T("Film, ", "胶片，", "膠片，"))
-                            + name + (stock?.isFotufilm == true ? ", Fotufilm" : "")
+                            + name + (!noColour && stock?.isFotufilm == true ? ", Fotufilm" : "")
                             + (paper && positive ? "" : T(", change", "，更换", "，更換")))
         .accessibilityIdentifier(paper ? "editor.change-paper" : "editor.change-film")
-        .disabled(document.current == nil || document.delivering || document.isInteractionLocked || (paper && positive))
+        .disabled(!controlsAvailable || (paper && positive))
+    }
+}
+
+
+// A vertical drag belongs to the inspector’s scroll view. A recognised
+// horizontal drag takes the touch from the button instead of also opening it.
+private struct PhoneFilmSwipeGesture: UIGestureRecognizerRepresentable {
+    let step: (Int) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = true
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        guard pan.state == .ended else { return }
+        let delta = pan.translation(in: pan.view)
+        guard abs(delta.x) >= 36, abs(delta.x) > 1.4 * abs(delta.y) else { return }
+        step(delta.x < 0 ? 1 : -1)
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
+            let delta = pan.translation(in: pan.view)
+            return abs(delta.x) > 1.4 * abs(delta.y)
+        }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other is UIPanGestureRecognizer && other.view is UIScrollView
+        }
     }
 }

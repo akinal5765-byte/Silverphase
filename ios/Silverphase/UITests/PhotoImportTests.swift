@@ -448,7 +448,7 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 6))
         XCTAssertLessThan(abs(title.frame.midY - buttonFrame.midY), 170,
                           "The film picker should open near its top toolbar button, not as a bottom sheet")
-        let firstCard = app.buttons["photo-detail.film-stock.kodak_portra_400"]
+        let firstCard = app.buttons["photo-detail.film-stock.no-film-colour"]
         XCTAssertTrue(firstCard.waitForExistence(timeout: 5))
         XCTAssertEqual(title.frame.minX, firstCard.frame.minX, accuracy: 3,
                        "Title and card grid share the same horizontal inset")
@@ -1259,7 +1259,7 @@ final class PhotoImportTests: XCTestCase {
                        "iPad library recovers its existing landscape behaviour after camera dismissal")
     }
 
-    @MainActor func testOrdinaryPhonePortraitAndVerticalMaterials() throws {
+    @MainActor func testOrdinaryPhoneFilmEntrySwipesAndOpensInPlaceGrid() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
@@ -1272,22 +1272,35 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(app.buttons["photo-detail.edit"].waitForExistence(timeout: 6)); app.buttons["photo-detail.edit"].tap()
         XCTAssertTrue(app.images["editor.canvas"].waitForExistence(timeout: 15))
         app.processStage("film").tap()
-        app.buttons["editor.change-film"].tap()
-        let list = app.scrollViews["materials.vertical-list"]
-        XCTAssertTrue(list.waitForExistence(timeout: 5))
-        let stockButtons = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "materials.stock."))
-        let before = stockButtons.allElementsBoundByIndex.filter(\.isHittable).map(\.identifier)
-        list.swipeUp()
-        let after = stockButtons.allElementsBoundByIndex.filter(\.isHittable).map(\.identifier)
-        XCTAssertFalse(before.isEmpty); XCTAssertNotEqual(before, after, "Vertical swiping changes visible material rows")
-        app.buttons["搜索材料"].tap()
-        app.textFields["materials.search"].tap(); app.textFields["materials.search"].typeText("Gold 200")
-        let gold = app.buttons["materials.stock.kodak_gold_200"]
+        let entry = app.buttons["editor.change-film"]
+        let grid = app.scrollViews["editor.film-picker-grid"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        let original = entry.label
+        entry.swipeLeft()
+        XCTAssertNotEqual(entry.label, original, "A horizontal swipe selects an adjacent film")
+        XCTAssertFalse(grid.exists, "Swiping must not open the picker")
+        entry.swipeRight()
+        XCTAssertEqual(entry.label, original)
+        entry.tap()
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.images["editor.canvas"].exists, "The grid replaces the existing inspector body")
+        XCTAssertFalse(app.buttons["editor.film-picker-close"].exists, "No additional picker window")
+        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "editor.film-picker-stock."))
+        let visible = cards.allElementsBoundByIndex.filter(\.isHittable)
+        XCTAssertTrue(visible.count >= 2)
+        XCTAssertGreaterThan(Set(visible.map { Int($0.frame.midX.rounded()) }).count, 1, "The chooser uses multiple columns")
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "Standard iPhone inline film grid"; capture.lifetime = .keepAlways; add(capture)
+        let search = app.textFields["editor.film-picker-search"]
+        search.tap(); search.typeText("Gold 200")
+        let gold = app.buttons["editor.film-picker-stock.kodak_gold_200"]
         XCTAssertTrue(gold.waitForExistence(timeout: 3)); gold.tap()
-        XCTAssertTrue(list.exists, "Keep the material list open for comparing live previews")
-        XCTAssertEqual(gold.value as? String, "已选中")
+        XCTAssertTrue(grid.exists, "Keep the grid open for comparing live previews")
+        XCTAssertTrue(gold.isSelected)
         app.buttons["editor.material-done"].tap()
-        XCTAssertTrue(app.buttons["editor.change-film"].label.contains("Gold 200"))
+        XCTAssertTrue(entry.label.contains("Gold 200"))
+        let list = app.scrollViews["materials.vertical-list"]
+        let stockButtons = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "materials.stock."))
         app.processStage("print").tap()
         app.buttons["editor.change-paper"].tap()
         XCTAssertTrue(list.waitForExistence(timeout: 3))
@@ -1333,7 +1346,7 @@ final class PhotoImportTests: XCTestCase {
         app.processStage("film").tap()
         XCTAssertEqual(app.staticTexts["inspector.title"].label, "胶片")
         app.buttons["editor.change-film"].tap()
-        XCTAssertTrue(app.scrollViews["materials.vertical-list"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.scrollViews["editor.film-picker-grid"].waitForExistence(timeout: 3))
         capture("portrait-materials")
         app.buttons["editor.material-done"].tap()
         app.buttons["editor.panel-collapse"].tap()
@@ -1418,7 +1431,7 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["inspector.title"].label, "胶片")
         XCTAssertFalse(app.buttons["editor.material-toggle"].exists)
         app.buttons["editor.change-film"].tap()
-        XCTAssertTrue(app.scrollViews["materials.vertical-list"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.scrollViews["editor.film-picker-grid"].waitForExistence(timeout: 3))
         app.buttons["editor.material-done"].tap()
         XCTAssertEqual(app.staticTexts["inspector.title"].label, "胶片")
         XCTAssertEqual(canvas.value as? String, fit)
