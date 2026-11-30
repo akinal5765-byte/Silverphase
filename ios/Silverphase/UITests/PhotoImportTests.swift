@@ -1308,15 +1308,49 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(gold.isSelected)
         app.buttons["editor.material-done"].tap()
         XCTAssertTrue(entry.label.contains("Gold 200"))
-        let list = app.scrollViews["materials.vertical-list"]
-        let stockButtons = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "materials.stock."))
-        app.processStage("print").tap()
-        app.buttons["editor.change-paper"].tap()
-        XCTAssertTrue(list.waitForExistence(timeout: 3))
-        let paper = try XCTUnwrap(stockButtons.allElementsBoundByIndex.first(where: \.isHittable))
-        paper.tap(); XCTAssertTrue(list.exists)
-        XCTAssertEqual(paper.value as? String, "已选中")
+        // The special first card is part of the same geometry as the stock cards.
+        entry.tap()
+        let firstStock = app.buttons["editor.film-picker-stock.agfa_agfachrome_100_fotufilm"]
+        XCTAssertTrue(firstStock.waitForExistence(timeout: 5)); firstStock.tap()
         app.buttons["editor.material-done"].tap()
+        to.press(forDuration: 0.05, thenDragTo: from)
+        XCTAssertTrue(entry.label.contains("不套用胶片色彩"), entry.label)
+        XCTAssertFalse(grid.exists)
+        let colourOff = XCTAttachment(screenshot: app.screenshot())
+        colourOff.name = "Film deck on No Film Colour"; colourOff.lifetime = .keepAlways; add(colourOff)
+        from.press(forDuration: 0.05, thenDragTo: to)
+        XCTAssertTrue(entry.label.contains("Agfachrome 100"), entry.label)
+
+        entry.tap()
+        app.textFields["editor.film-picker-search"].tap()
+        app.textFields["editor.film-picker-search"].typeText("Gold 200")
+        XCTAssertTrue(gold.waitForExistence(timeout: 5)); gold.tap()
+        app.buttons["editor.material-done"].tap()
+
+        app.processStage("print").tap()
+        let paperEntry = app.buttons["editor.change-paper"]
+        let paperGrid = app.scrollViews["materials.paper-grid"]
+        XCTAssertTrue(paperEntry.waitForExistence(timeout: 5))
+        let originalPaper = paperEntry.label
+        let paperFrom = paperEntry.coordinate(withNormalizedOffset: CGVector(dx: 0.70, dy: 0.33))
+        let paperTo = paperEntry.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.33))
+        paperTo.press(forDuration: 0.05, thenDragTo: paperFrom)
+        XCTAssertNotEqual(paperEntry.label, originalPaper)
+        XCTAssertFalse(paperGrid.exists)
+        paperEntry.tap()
+        XCTAssertTrue(paperGrid.waitForExistence(timeout: 5))
+        let papers = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "materials.stock."))
+        let visiblePapers = papers.allElementsBoundByIndex.filter(\.isHittable)
+        XCTAssertGreaterThan(Set(visiblePapers.map { Int($0.frame.midX.rounded()) }).count, 1)
+        let intermediate = app.buttons["materials.stock.digital-intermediate"]
+        XCTAssertTrue(intermediate.waitForExistence(timeout: 5)); intermediate.tap()
+        XCTAssertTrue(paperGrid.exists)
+        app.buttons["editor.material-done"].tap()
+        XCTAssertTrue(paperEntry.label.contains("数字中间片"), paperEntry.label)
+        paperTo.press(forDuration: 0.05, thenDragTo: paperFrom)
+        XCTAssertTrue(paperEntry.label.contains("不使用相纸"), paperEntry.label)
+        let paperOff = XCTAttachment(screenshot: app.screenshot())
+        paperOff.name = "Paper deck on No Print Profile"; paperOff.lifetime = .keepAlways; add(paperOff)
         XCUIDevice.shared.orientation = .landscapeRight
         XCTAssertGreaterThan(app.frame.height, app.frame.width, "Editing remains portrait")
         let pixels = try XCTUnwrap(UIImage(data: XCUIScreen.main.screenshot().pngRepresentation))

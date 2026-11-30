@@ -846,7 +846,7 @@ struct MobileEditor: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
                 } else {
                     MaterialChooser(document: document, startsWithPaper: stage == .print, vertical: ordinaryPhone,
-                                    locksMaterialKind: ordinaryPhone)
+                                    locksMaterialKind: ordinaryPhone, grid: ordinaryPhone && stage == .print)
                         .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
                 }
             }
