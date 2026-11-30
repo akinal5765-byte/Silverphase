@@ -90,13 +90,13 @@ final class PhotoImportTests: XCTestCase {
 
     @MainActor func testVersionHistoryShowsInstalledVersionAndEarlierRecords() {
         let app = XCUIApplication()
-        app.launchArguments = ["--library-ui-regression", "-AppleLanguages", "(en)", "-mobile.language", "english"]
+        app.launchArguments = ["--about-ui", "-AppleLanguages", "(en)", "-mobile.language", "english"]
         app.launch()
         defer { app.terminate() }
         let menu = app.buttons["library.menu"]
         XCTAssertTrue(menu.waitForExistence(timeout: 15))
         menu.tap()
-        let about = app.buttons["library.about"]
+        let about = app.buttons.matching(NSPredicate(format: "label == %@", "About Silverphase")).firstMatch
         XCTAssertTrue(about.waitForExistence(timeout: 8))
         about.tap()
         let installed = app.staticTexts["about.version"]
