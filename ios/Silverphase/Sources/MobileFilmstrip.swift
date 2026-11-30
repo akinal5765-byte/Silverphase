@@ -181,6 +181,7 @@ struct MobileCopySettingsSheet: View {
     @State private var items: Set<MobileClipboardItem>
     @State private var expanded: Set<MobileClipboardGroup> = []
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(document: MobileDocument, request: MobileSettingsCopyRequest, applyIDs: Set<UUID>? = nil) {
         self.document = document; self.request = request; self.applyIDs = applyIDs
@@ -190,25 +191,24 @@ struct MobileCopySettingsSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Text(applyIDs.map { T("Applies the selected edits from \(request.source.name) to \($0.count) photos in this batch.", "从 \(request.source.name) 应用所选编辑项到本批 \($0.count) 张照片。", "從 \(request.source.name) 應用所選編輯項到本批 \($0.count) 張照片。") } ?? T("Copies the selected parameters from \(request.source.name). Pasting changes only those settings.", "从 \(request.source.name) 复制所选参数。粘贴时只改动这些设置。", "從 \(request.source.name) 複製所選參數。貼上時只會更改這些設定。")).font(.subheadline)
-                    HStack {
-                        Button(T("Select all", "全选", "全選")) { items = request.offered }
-                        Spacer()
-                        Button(T("Clear", "清除", "清除")) { items = [] }
-                    }.buttonStyle(.borderless)
+                    overview
                 }
-                Section(T("Parameter scope", "参数范围", "參數範圍")) {
+                Section {
                     ForEach(MobileClipboardGroup.allCases) { group in
                         let children = group.items.filter(request.offered.contains)
                         if !children.isEmpty {
                             groupRow(group, children: children)
+                                .listRowInsets(copyRowInsets)
                             if expanded.contains(group) {
-                                ForEach(children) { item in itemRow(item) }
+                                ForEach(children) { item in
+                                    itemRow(item).listRowInsets(copyRowInsets)
+                                }
                             }
                         }
                     }
                 }
             }
+            .listSectionSpacing(.compact)
             .mobilePageBackground()
             .navigationTitle(applyIDs == nil ? T("Copy Edits", "复制编辑项", "複製編輯項") : T("Apply Edits to Batch", "批量应用编辑项", "批量應用編輯項")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -226,17 +226,62 @@ struct MobileCopySettingsSheet: View {
         }.tint(.primary).presentationDetents([.large]).presentationBackground(MobileStyle.canvas).preferredColorScheme(.dark)
     }
 
+    private let copyRowInsets = EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 16)
+
+    private var overview: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) { sourceName; Spacer(minLength: 0); selectionActions }
+            VStack(alignment: .leading, spacing: 4) {
+                sourceName
+                selectionActions
+            }
+        }
+        .listRowInsets(copyRowInsets)
+    }
+
+    private var sourceName: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(request.source.name)
+                .font(.subheadline.weight(.medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if let applyIDs {
+                Text(T("\(applyIDs.count) photos selected", "已选 \(applyIDs.count) 张照片", "已選 \(applyIDs.count) 張照片"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityHint(applyIDs.map {
+            T("Applies the selected edits from \(request.source.name) to \($0.count) photos in this batch.", "从 \(request.source.name) 应用所选编辑项到本批 \($0.count) 张照片。", "從 \(request.source.name) 應用所選編輯項到本批 \($0.count) 張照片。")
+        } ?? T("Copies the selected parameters from \(request.source.name). Pasting changes only those settings.", "从 \(request.source.name) 复制所选参数。粘贴时只改动这些设置。", "從 \(request.source.name) 複製所選參數。貼上時只會更改這些設定。"))
+    }
+
+    private var selectionActions: some View {
+        HStack(spacing: 12) {
+            Button(T("Select all", "全选", "全選")) { items = request.offered }
+                .frame(minWidth: 44, minHeight: 44)
+            Button(T("Clear", "清除", "清除")) { items = [] }
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .font(.subheadline)
+        .buttonStyle(.borderless)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
     private func groupRow(_ group: MobileClipboardGroup, children: [MobileClipboardItem]) -> some View {
         let members = Set(children)
         let checked = members.isSubset(of: items)
         let partial = !checked && !members.isDisjoint(with: items)
-        return HStack(spacing: 12) {
+        return HStack(spacing: 4) {
             if children.count > 1 {
                 Button {
-                    if expanded.contains(group) { expanded.remove(group) } else { expanded.insert(group) }
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.87)) {
+                        if expanded.contains(group) { expanded.remove(group) } else { expanded.insert(group) }
+                    }
                 } label: {
-                    Image(systemName: expanded.contains(group) ? "chevron.down" : "chevron.right")
+                    Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
+                        .rotationEffect(.degrees(expanded.contains(group) ? 90 : 0))
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -246,7 +291,8 @@ struct MobileCopySettingsSheet: View {
             } else {
                 Color.clear.frame(width: 44, height: 1).accessibilityHidden(true)
             }
-            choiceRow(title: group.title, detail: group.detail,
+            choiceRow(title: group.title, hint: group.detail,
+                      count: children.count > 1 ? (members.intersection(items).count, members.count) : nil,
                       state: checked ? .checked : (partial ? .mixed : .empty),
                       identifier: "clipboard.group." + group.id) {
                 if checked { items.subtract(members) } else { items.formUnion(members) }
@@ -260,9 +306,8 @@ struct MobileCopySettingsSheet: View {
                          identifier: "clipboard.item." + item.id) {
             if checked { items.remove(item) } else { items.insert(item) }
         }
-        // Both rows share the form inset; indent past the parent’s
-        // 44 pt disclosure target and 12 pt gap.
-        .padding(.leading, 64)
+        // Indent one step past the parent’s disclosure target.
+        .padding(.leading, 56)
     }
 
     private enum CheckState {
@@ -285,21 +330,23 @@ struct MobileCopySettingsSheet: View {
         }
     }
 
-    private func choiceRow(title: String, detail: String? = nil, state: CheckState,
-                           identifier: String, action: @escaping () -> Void) -> some View {
+    private func choiceRow(title: String, hint: String? = nil, count: (Int, Int)? = nil,
+                           state: CheckState, identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
-                        .font(detail == nil ? .subheadline : .body)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let detail {
-                        Text(detail).font(.caption).foregroundStyle(.secondary)
-                            .multilineTextAlignment(.leading)
-                    }
-                }
+                Text(title)
+                    .font(hint == nil ? .subheadline : .body)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
                 Spacer(minLength: 0)
+                if let (selected, total) = count {
+                    Text(verbatim: "\(selected)/\(total)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .accessibilityHidden(true)
+                }
                 Image(systemName: state.symbol)
                     .font(.system(size: 22))
                     .foregroundStyle(state == .empty ? Color.secondary : MobileStyle.accent)
@@ -312,7 +359,7 @@ struct MobileCopySettingsSheet: View {
         .buttonStyle(.borderless)
         .accessibilityLabel(title)
         .accessibilityValue(state.accessibilityValue)
-        .accessibilityHint(detail ?? "")
+        .accessibilityHint(hint ?? "")
         .accessibilityAddTraits(state == .checked ? [.isSelected] : [])
         .accessibilityIdentifier(identifier)
     }
