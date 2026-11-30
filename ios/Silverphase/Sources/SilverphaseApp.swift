@@ -1211,9 +1211,10 @@ struct MobileAbout: View {
                     NavigationLink(T("Open-source Licences & Credits", "开源许可与署名", "開源授權與署名")) {
                         licenceDetails
                     }
-                    NavigationLink(T("What’s New", "版本更新", "版本更新")) {
+                    NavigationLink(T("Version History", "版本记录", "版本記錄")) {
                         releaseNotes
                     }
+                    .accessibilityIdentifier("about.version-history")
                     NavigationLink(T("Support & Privacy", "支持与隐私", "支援與隱私")) {
                         Form { MobileSupportSection() }
                             .mobilePageBackground()
@@ -1274,23 +1275,61 @@ struct MobileAbout: View {
 
     private var releaseNotes: some View {
         Form {
-            Section(T("Camera & Film", "相机与胶片", "相機與膠片")) {
-                Text(T("Adjust tone, detail and colour before exposure. Supported RAWs can use the camera preview to match their starting brightness.",
-                       "在胶片曝光前调整影调、细节和色彩。受支持的 RAW 可按相机预览匹配起始亮度。",
-                       "在膠片曝光前調整影調、細節和色彩。支援的 RAW 可按相機預覽比對起始亮度。"))
-            }
-            Section(T("Materials & Export", "材料与导出", "材料與匯出")) {
-                Text(T("Experimental includes 29 Fotufilm profiles adapted by Noah Haasis’s Negs under CC BY-SA 4.0. The shared engine also updates colour separation, grain softness and neutral print filtration.",
-                       "「实验」包含由 Noah Haasis 的 Negs 转换的 29 款 Fotufilm 配置，采用 CC BY-SA 4.0 授权。共享引擎同时更新色彩分离、颗粒柔化和中性印相滤色。",
-                       "「實驗」包含由 Noah Haasis 的 Negs 轉換的 29 款 Fotufilm 配置，採用 CC BY-SA 4.0 授權。共用引擎同時更新色彩分離、顆粒柔化和中性印相濾色。"))
-                Text(T("JPEG, PNG and TIFF exports include the library star rating.",
-                       "JPEG、PNG 和 TIFF 导出包含图库星级。",
-                       "JPEG、PNG 和 TIFF 匯出包含圖庫星級。"))
+            ForEach(releaseHistory) { release in
+                Section {
+                    ForEach(release.notes.indices, id: \.self) { index in
+                        Text(release.notes[index])
+                    }
+                } header: {
+                    let number = release.version
+                    Text(T("Version \(number)", "版本 \(number)", "版本 \(number)"))
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("release-history.version." + number)
+                }
             }
         }
         .mobilePageBackground()
-        .navigationTitle(T("What’s New in 1.3.0", "1.3.0 版本更新", "1.3.0 版本更新"))
+        .navigationTitle(T("Version History", "版本记录", "版本記錄"))
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private struct ReleaseEntry: Identifiable {
+        let version: String
+        let notes: [String]
+        var id: String { version }
+    }
+
+    // New versions belong at the top. Keep earlier release notes as history.
+    private var releaseHistory: [ReleaseEntry] {
+        [
+            ReleaseEntry(version: "1.4.0", notes: [
+                T("Browse and compare photos in the library before opening the editor. Filter by file format and browse large collections more smoothly.",
+                  "在图库直接浏览照片、对比原片，需要时再打开编辑器。支持按文件格式筛选，浏览大型图库更流畅。",
+                  "在圖庫直接瀏覽照片、比對原片，需要時再開啟編輯器。支援依檔案格式篩選，瀏覽大型圖庫更流暢。"),
+                T("On iPhone Duo, swipe through film stocks and see the preview update as you go in waist-level mode. Unfolded landscape has its own film browser.",
+                  "iPhone Duo 腰平取景时可滑动选片并实时查看预览。展开横屏时有独立的选片区域。",
+                  "iPhone Duo 腰平取景時可滑動選片並即時查看預覽。展開橫向時有獨立的選片區域。"),
+                T("Supported iPhones can use higher ProMotion refresh rates when needed.",
+                  "支持 ProMotion 的 iPhone 可按需使用更高刷新率。",
+                  "支援 ProMotion 的 iPhone 可視需要使用更高更新率。"),
+            ]),
+            ReleaseEntry(version: "1.3.1", notes: [
+                T("Metering and manual film exposure are grouped under Film. The 29 Fotufilm profiles have covers and source badges.",
+                  "测光和手动胶片曝光统一放在「胶片」中。29 款 Fotufilm 配置均有封面和来源角标。",
+                  "測光和手動膠片曝光統一放在「膠片」中。29 款 Fotufilm 設定檔都有封面和來源標記。"),
+            ]),
+            ReleaseEntry(version: "1.3.0", notes: [
+                T("Adjust tone, detail and colour before exposure. Supported RAWs can use the camera preview to match their starting brightness.",
+                  "在胶片曝光前调整影调、细节和色彩。受支持的 RAW 可按相机预览匹配起始亮度。",
+                  "在膠片曝光前調整影調、細節和色彩。支援的 RAW 可按相機預覽比對起始亮度。"),
+                T("Experimental includes 29 Fotufilm profiles adapted by Noah Haasis’s Negs under CC BY-SA 4.0. The shared engine also updates colour separation, grain softness and neutral print filtration.",
+                  "「实验」包含由 Noah Haasis 的 Negs 转换的 29 款 Fotufilm 配置，采用 CC BY-SA 4.0 授权。共享引擎同时更新色彩分离、颗粒柔化和中性印相滤色。",
+                  "「實驗」包含由 Noah Haasis 的 Negs 轉換的 29 款 Fotufilm 設定檔，採用 CC BY-SA 4.0 授權。共用引擎同時更新色彩分離、顆粒柔化和中性印相濾色。"),
+                T("JPEG, PNG and TIFF exports include the library star rating.",
+                  "JPEG、PNG 和 TIFF 导出包含图库星级。",
+                  "JPEG、PNG 和 TIFF 匯出包含圖庫星級。"),
+            ]),
+        ]
     }
 
     private var licenceDetails: some View {
