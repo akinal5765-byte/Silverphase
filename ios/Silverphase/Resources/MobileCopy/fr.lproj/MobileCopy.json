@@ -875,5 +875,9 @@
   "SilverphaseApp|View original": "Afficher l’original",
   "SilverphaseApp|View process parameters": "Afficher les réglages de traitement",
   "SilverphaseApp|Waiting for a photo": "En attente d’une photo",
-  "SilverphaseApp|Zoom to Fit": "Adapter à la fenêtre"
+  "SilverphaseApp|Zoom to Fit": "Adapter à la fenêtre",
+  "SilverphaseApp|The app is now available in eight languages.": "L’app est désormais disponible en huit langues.",
+  "SilverphaseApp|Choose exactly which edit settings to copy to another photo.": "Choisissez les réglages de retouche à copier sur une autre photo.",
+  "SilverphaseApp|On standard iPhones, swipe to switch films and papers, or tap to browse the full selection.": "Sur un iPhone standard, balayez pour changer de pellicule ou de papier, ou touchez pour afficher toutes les options.",
+  "SilverphaseApp|Turn off film colour while keeping grain, halation and film borders.": "Désactivez le rendu couleur de la pellicule tout en conservant le grain, les halos et les bords de film."
 }

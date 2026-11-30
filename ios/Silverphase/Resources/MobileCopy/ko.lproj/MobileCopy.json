@@ -860,5 +860,9 @@
   "SilverphaseApp|View original": "원본 보기",
   "SilverphaseApp|View process parameters": "처리 단계 설정 보기",
   "SilverphaseApp|Waiting for a photo": "사진 대기 중",
-  "SilverphaseApp|Zoom to Fit": "화면에 맞추기"
+  "SilverphaseApp|Zoom to Fit": "화면에 맞추기",
+  "SilverphaseApp|The app is now available in eight languages.": "앱이 이제 8개 언어를 지원합니다.",
+  "SilverphaseApp|Choose exactly which edit settings to copy to another photo.": "다른 사진으로 복사할 편집 설정을 항목별로 선택할 수 있습니다.",
+  "SilverphaseApp|On standard iPhones, swipe to switch films and papers, or tap to browse the full selection.": "일반 iPhone에서는 좌우로 쓸어넘겨 필름과 인화지를 바꾸거나 탭하여 전체 목록을 볼 수 있습니다.",
+  "SilverphaseApp|Turn off film colour while keeping grain, halation and film borders.": "필름 색감을 끄고도 입자, 할레이션, 필름 테두리를 유지할 수 있습니다."
 }
