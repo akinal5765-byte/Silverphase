@@ -861,26 +861,41 @@ struct MobilePhoto: Codable, Identifiable {
         endParameterInteraction()
         set(key, value)
     }
-    func setFilm(_ film: Stock) {
+    func setFilm(_ film: Stock?) {
         endParameterInteraction()
-        let wasPositive = value("film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true
-        edit { Self.applyFilm(film, to: &$0.recipe, wasPositive: wasPositive) }
+        edit { Self.applyFilmSelection(film, to: &$0.recipe) }
     }
-    func setLibraryFilm(_ film: Stock, for id: UUID) {
-        guard film.isFilm, !isInteractionLocked, !editorVisible,
+    func setLibraryFilm(_ film: Stock?, for id: UUID) {
+        guard film?.isFilm != false, !isInteractionLocked, !editorVisible,
               let index = photos.firstIndex(where: { $0.id == id }) else { return }
         let before = photos[index]
         var after = before
-        let oldID = before.recipe["film_stock"]?.stringValue ?? MobileProcessContract.defaults["film_stock"]?.stringValue
-        guard oldID != film.id else { return }
-        let wasPositive = oldID.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true
-        Self.applyFilm(film, to: &after.recipe, wasPositive: wasPositive)
+        Self.applyFilmSelection(film, to: &after.recipe)
+        guard before.recipe != after.recipe else { return }
         photos[index] = after
         if !save() { photos[index] = before; return }
         undoStack.append([id: MobileEditSnapshot(before)])
         if undoStack.count > 100 { undoStack.removeFirst() }
         redoStack = []
     }
+
+    nonisolated static func applyFilmSelection(_ film: Stock?, to recipe: inout [String: WireValue]) {
+        guard let film else {
+            // Retain the stock and paper for physical effects and restoration.
+            recipe["film_colour_active"] = .bool(false)
+            return
+        }
+        let oldID = recipe["film_stock"]?.stringValue
+            ?? MobileProcessContract.defaults["film_stock"]?.stringValue
+        if oldID != film.id {
+            let wasPositive = oldID.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true
+            applyFilm(film, to: &recipe, wasPositive: wasPositive)
+        }
+        if recipe["film_colour_active"]?.boolValue == false {
+            recipe["film_colour_active"] = .bool(true)
+        }
+    }
+
     nonisolated static func applyCapturedRecipe(_ captured: MobileCameraRecipe, to recipe: inout [String: WireValue]) throws {
         if let id = captured.filmID {
             guard let stock = StockCatalog.shared.stock(id), stock.isFilm else {
@@ -928,7 +943,7 @@ struct MobilePhoto: Codable, Identifiable {
         let keys: [String]
         switch stage {
         case .camera: keys = ["_temperature", "_tint", "_whiteBalancePreset", "_lens", "camera_filter", "camera_diffusion_active", "camera_diffusion_family", "camera_diffusion_strength", "camera_diffusion_range", "_placementHighlight", "_placementShadow"] + MobileProcessContract.cameraToneKeys + [MobileCameraPrep.match] + MobileCameraPrep.resultKeys
-        case .film: keys = ["auto_exposure", "auto_exposure_method", "exposure_compensation_ev", MobileSimulationSize.key, "film_format_mm", "_filmFrame", "_filmSide", "_sideLengthMM", "_sideUnit", "grain_active", "grain_sublayers_active", "_grainAmount", "grain_amount", "grain_size_scale", "_grainSoftness", "grain_softness", "halation_active", "antihalation_mode", "halation_headroom_ev", "halation_amount", "halation_scatter_amount"]
+        case .film: keys = ["film_colour_active", "auto_exposure", "auto_exposure_method", "exposure_compensation_ev", MobileSimulationSize.key, "film_format_mm", "_filmFrame", "_filmSide", "_sideLengthMM", "_sideUnit", "grain_active", "grain_sublayers_active", "_grainAmount", "grain_amount", "grain_size_scale", "_grainSoftness", "grain_softness", "halation_active", "antihalation_mode", "halation_headroom_ev", "halation_amount", "halation_scatter_amount"]
         case .development: keys = ["density_curve_gamma", "dir_couplers_active", "dir_couplers_amount"]
         case .print: keys = ["_printBrightnessStops", "print_exposure", "print_contrast", "_paperGrade", "y_filter_shift", "m_filter_shift", "preflash_exposure", "_printEffects", "enlarger_diffusion_active", "enlarger_diffusion_family", "enlarger_diffusion_strength", "enlarger_diffusion_range"]
         case .output: keys = ["_scannerActive", "_scannerStrength", "scanner_sharpening_amount", "glare_active", "glare_amount", "extended_dynamic_range"]

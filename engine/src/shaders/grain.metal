@@ -137,3 +137,34 @@ kernel void spk_grain_layer_one(device const float* cmy [[buffer(0)]],
         out[3u * i + ch] = layer_draw(rng, d, lp[4u * col + 1u], lp[4u * col + 2u], lp[4u * col + 3u]);
     }
 }
+
+// Neutral-path proxy only: stock scale stays in the physical sampler, but its
+// sensitometric and print curves never touch the photograph's channels.
+kernel void spk_neutral_grain_density(device const float* rgb [[buffer(0)]],
+                                      constant const float* luma [[buffer(1)]],
+                                      constant const float* caps [[buffer(2)]],
+                                      constant const uint* n [[buffer(3)]],
+                                      device float* density [[buffer(4)]],
+                                      uint i [[thread_position_in_grid]]) {
+    if (i >= n[0]) return;
+    const uint k = 3u * i;
+    const float3 c = float3(rgb[k], rgb[k + 1u], rgb[k + 2u]);
+    const float y = max(dot(c, float3(luma[0], luma[1], luma[2])), 0.0f);
+    // Smooth 0..1 driver that leaves headroom for an HDR source.
+    const float d = y / (0.18f + y);
+    for (uint ch = 0u; ch < 3u; ++ch) density[k + ch] = caps[ch] * d;
+}
+
+kernel void spk_neutral_grain_apply(device const float* rgb [[buffer(0)]],
+                                    device const float* density [[buffer(1)]],
+                                    device const float* grained [[buffer(2)]],
+                                    constant const uint* n [[buffer(3)]],
+                                    device float* out [[buffer(4)]],
+                                    uint i [[thread_position_in_grid]]) {
+    if (i >= n[0]) return;
+    const uint k = 3u * i;
+    const float delta = ((grained[k] - density[k]) + (grained[k + 1u] - density[k + 1u]) +
+                         (grained[k + 2u] - density[k + 2u])) / 3.0f;
+    const float gain = exp2(clamp(delta * 3.3219281f, -2.0f, 2.0f));
+    for (uint ch = 0u; ch < 3u; ++ch) out[k + ch] = rgb[k + ch] * gain;
+}

@@ -27,7 +27,7 @@ struct MobileFilmstrip: View {
                         } label: {
                             BrowserCard(title: nil,
                                         subtitle: (photo.rating > 0 ? String(repeating: "★", count: photo.rating) : T("Unrated", "未评分", "未評分")) + (photo.flag == "pick" ? T(" · Pick", " · 保留", " · 保留") : photo.flag == "reject" ? T(" · Reject", " · 淘汰", " · 淘汰") : ""),
-                                        width: 80, selected: photo.id == document.selection) {
+                                        width: 80, selected: photo.id == document.selection, kind: .photo) {
                                 FilmstripThumbnail(url: document.url(for: photo))
                                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.15))
                             }

@@ -462,7 +462,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
     // --- RFC-028: the Digital Intermediate --------------------------------
     // It replaces the paper exactly as `scan_film` does, and `scan_film` wins.
     // A positive has no mask and no paper, so the switch means nothing there.
-    di_active_ = params_.io.digital_intermediate && !params_.io.scan_film && !film.info.is_positive();
+    di_active_ = params_.film_render.colour_active && params_.io.digital_intermediate && !params_.io.scan_film && !film.info.is_positive();
     if (di_active_) {
         if (!di_constants(*colour_, *blob_, params_, tc_lut_host_, baked_.tc_lut_side, tc_b_host_,
                           film_sensitivity_, di_, error)) return false;
@@ -532,6 +532,16 @@ bool Pipeline::build(const Params& params, std::string& error) {
         if (!baked_.xyz_to_rgb) return false;
     }
 
+    if (!params_.film_render.colour_active &&
+        params_.io.input_color_space != params_.io.output_color_space) {
+        Mat3 m;
+        if (!colour_->matrix_RGB_to_RGB(params_.io.input_color_space, params_.io.output_color_space,
+                                        "CAT02", m, error)) return false;
+        double row[9]; transposed(m, row);
+        baked_.neutral_input_to_output = gpu_->upload_persistent_f32(row, 9, error);
+        if (!baked_.neutral_input_to_output) return false;
+    }
+
     // --- the output transfer function's near-identity matrix ---------------
     {
         Mat3 m;
@@ -547,7 +557,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
     // CCTF encoding. Each print profile carries its measured native-Y ->
     // extended-Y table. No table means no calibrated EDR; never substitute
     // another paper.
-    if (params_.print_render.edr_enabled && !params_.io.scan_film && !di_active_) {
+    if (params_.film_render.colour_active && params_.print_render.edr_enabled && !params_.io.scan_film && !di_active_) {
         const EdrToneMap& edr = params_.print.data.edr_tone_map;
         if (!edr.available()) {
             error = "print profile '" + params_.print.info.stock + "' has no calibrated EDR tone map";
@@ -654,6 +664,17 @@ bool Pipeline::build(const Params& params, std::string& error) {
     built_ = true;
     node_count_ += (params_.film_render.overscan.active || params_.film_render.date_imprint.active) ? 1 : 0;
     node_count_ += params_.film_render.overscan.active ? 2 : 0;
+    if (!params_.film_render.colour_active) {
+        node_count_ = 1 + (params_.io.input_cctf_decoding ? 1 : 0)
+            + (params_.io.geometry.is_identity() ? 0 : 1) + 1
+            + (local_camera_tone_wanted() ? 1 : 0)
+            + (camera_tone_wanted() ? 1 : 0)
+            + (params_.camera.exposure_compensation_ev != 0.0 ? 1 : 0)
+            + (params_.film_render.halation.active ? 2 : 0)
+            + (params_.film_render.grain.active ? 1 : 0)
+            + (overscan_wanted() ? 2 : (params_.film_render.date_imprint.active ? 1 : 0))
+            + (params_.io.output_cctf_encoding ? 1 : 0);
+    }
     return true;
 }
 
@@ -2112,8 +2133,11 @@ bool Pipeline::film_prefix(const Image& in, const FrameShape& frame, Image& cur,
     SPK_NODE(node_input_cast(in, cur, error));
     SPK_NODE(node_decode_input(cur, next, error)); cur = next;
     SPK_NODE(node_geometry(cur, next, error)); cur = next;
-    SPK_NODE(node_auto_exposure(cur, next, error)); cur = next;
-    // Local tone needs one shared base for the entire metered frame.
+    if (params_.film_render.colour_active) {
+        SPK_NODE(node_auto_exposure(cur, next, error)); cur = next;
+    }
+    // Prep belongs to the photograph, not the negative or paper response.
+    // Keep its whole-frame base in both colour and neutral rendering.
     if (local_camera_tone_wanted()) { SPK_NODE(node_local_camera_tone(cur, next, error)); cur = next; }
 
     // `preprocess.crop_rescale`: at the shipped defaults its only job is to
@@ -2385,7 +2409,62 @@ const char* Pipeline::class_name(StageClass klass) {
 }
 const size_t Pipeline::kPrintStageCount = sizeof(kPrintStages) / sizeof(kPrintStages[0]);
 
+// Use a scalar density proxy to drive the same grain sampler, then apply
+// only its density deviation as a luminance gain. No film/print colour curves
+// are applied to the picture, and an achromatic gain preserves RGB ratios.
+bool Pipeline::neutral_grain(const Image& in, Image& out, std::string& error) {
+    const auto& grain = params_.film_render.grain;
+    if (!grain.active || grain.amount == 0.0) { out = in; return true; }
+    const uint32_t n[1] = {uint32_t(in.pixels())};
+    const float limits[3] = {float(params_.film.density_max[0]), float(params_.film.density_max[1]),
+                             float(params_.film.density_max[2])};
+    const float luma[3] = {float(rgb_to_xyz_ae_.m[1][0]), float(rgb_to_xyz_ae_.m[1][1]), float(rgb_to_xyz_ae_.m[1][2])};
+    Image proxy, realised;
+    if (!alloc_like(in, proxy, error)) return false;
+    if (!gpu_->dispatch("spk_neutral_grain_density",
+                        {gpu::Arg::buf(in.buf), gpu::Arg::inline_bytes(luma, 3),
+                         gpu::Arg::inline_bytes(limits, 3), gpu::Arg::inline_bytes(n, 1),
+                         gpu::Arg::buf(proxy.buf)}, in.pixels(), error)) return false;
+    SPK_NODE(node_grain(proxy, realised, error));
+    if (!alloc_like(in, out, error)) return false;
+    return gpu_->dispatch("spk_neutral_grain_apply",
+                          {gpu::Arg::buf(in.buf), gpu::Arg::buf(proxy.buf), gpu::Arg::buf(realised.buf),
+                           gpu::Arg::inline_bytes(n, 1), gpu::Arg::buf(out.buf)}, in.pixels(), error);
+}
+
+bool Pipeline::neutral_film(const Image& in, Image& out, std::string& error) {
+    Image cur = in, next;
+    if (camera_tone_wanted()) {
+        SPK_NODE(node_camera_tone(cur, next, error)); cur = std::move(next);
+    }
+    if (params_.camera.exposure_compensation_ev != 0.0) {
+        SPK_NODE(node_exposure(cur, next, error)); cur = std::move(next);
+    }
+    // Halo works on linear RGB instead of film exposure on this path. Its
+    // existing per-channel spread and stock physical scale still apply.
+    SPK_NODE(node_headroom(cur, next, error)); cur = std::move(next);
+    SPK_NODE(node_halation(cur, next, error)); cur = std::move(next);
+    if (!neutral_grain(cur, next, error)) return false;
+    cur = std::move(next);
+    if (baked_.neutral_input_to_output) {
+        if (!matmul3(cur, baked_.neutral_input_to_output, next, error)) return false;
+        cur = std::move(next);
+    }
+    // Keep the exact gate coordinates and the picture's physical edge
+    // effects. The final pack step supplies the normally scanned apron.
+    SPK_NODE(node_overscan(cur, out, error));
+    return true;
+}
+
+bool Pipeline::neutral_print(const Image& in, Image& out, std::string& error) {
+    Image cur = in, next;
+    SPK_NODE(node_overscan_light(cur, next, error)); cur = std::move(next);
+    SPK_NODE(node_cctf(cur, out, error));
+    return true;
+}
+
 bool Pipeline::film_segment(const Image& in, Image& out, std::string& error) {
+    if (!params_.film_render.colour_active) return neutral_film(in, out, error);
     // The straight-line chain, unchanged in every node and in every order; the
     // stages are the same calls grouped at the class boundaries.
     Chain cur;
@@ -2660,6 +2739,7 @@ bool Pipeline::band_into(const Image& band, const BandRead& read, Image& plane,
 
 bool Pipeline::run_film_striped(const Image& in, Image& out, Progress* progress,
                                std::string& error) {
+    if (!params_.film_render.colour_active) return run_film(in, out, progress, error);
     if (!built_) { error = "pipeline was not built"; return false; }
     progress_ = progress;
     if (progress_) { progress_->total_nodes = node_count_; progress_->fired = 0; }
@@ -2721,6 +2801,12 @@ bool Pipeline::run_print(const Image& cmy, Image& out, Progress* progress, std::
         error = "run_print was called before any run_film, so the film's pixel pitch is unknown";
         return false;
     }
+    if (!params_.film_render.colour_active) {
+        const bool ok = neutral_print(cmy, out, error);
+        if (ok && progress_) progress_->done = true;
+        progress_ = nullptr;
+        return ok;
+    }
     if (!print_prefix(error)) { progress_ = nullptr; return false; }
     if (!prepare_contrast_mask(cmy, error)) { progress_ = nullptr; return false; }
     const bool ok = print_segment(cmy, out, error);
@@ -2733,6 +2819,7 @@ bool Pipeline::run_print(const Image& cmy, Image& out, Progress* progress, std::
 
 bool Pipeline::run_print_striped(const Image& cmy, Image& out, Progress* progress,
                                  std::string& error) {
+    if (!params_.film_render.colour_active) return run_print(cmy, out, progress, error);
     if (!built_) { error = "pipeline was not built"; return false; }
     progress_ = progress;
     if (pixel_size_um_ <= 0.0) {

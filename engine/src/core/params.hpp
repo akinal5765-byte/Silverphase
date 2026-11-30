@@ -215,6 +215,7 @@ struct DateImprintParams {
 };
 
 struct FilmRenderParams {
+    bool colour_active = true;
     double density_curve_gamma = 1.0;
     OverscanParams overscan;
     DateImprintParams date_imprint;

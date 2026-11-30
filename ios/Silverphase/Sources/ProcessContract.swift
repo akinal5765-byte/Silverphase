@@ -16,6 +16,7 @@ enum MobileProcessContract {
     static var defaults: [String: WireValue] { (try? loaded.get().wire) ?? [:] }
     static var frames: [Frame] { (try? loaded.get().ui.frames) ?? [] }
     static let clientDefaults: [String: WireValue] = [
+        "film_colour_active": .bool(true),
         "_grainAmount": .double(1), "_grainSoftness": .double(1), "_scannerActive": .bool(false), "_scannerStrength": .double(1),
         "_filmFrame": .string("135"), "_filmSide": .string("short"), "_sideLengthMM": .double(24), "_sideUnit": .string("mm"),
         "_dateOrder": .string("japan"), "_dateWithData": .bool(false), "_whiteBalancePreset": .string("asShot"),
@@ -73,7 +74,7 @@ enum MobileProcessContract {
         let monoPaper = StockCatalog.shared.stock(paper)?.isMonochrome == true
         let upstreamBW = ownGrain(film) != 1
         let scan = positive || values["scan_film"]?.boolValue == true
-        let di = !scan && values["digital_intermediate"]?.boolValue == true
+        let di = values["film_colour_active"]?.boolValue != false && !scan && values["digital_intermediate"]?.boolValue == true
         values["scan_film"] = .bool(scan)
         values["digital_intermediate"] = .bool(di)
         values["digital_intermediate_blue_compensation"] = .bool(di && bool("_diBlue", false))
