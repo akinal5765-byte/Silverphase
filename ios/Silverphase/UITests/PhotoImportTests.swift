@@ -1,14 +1,24 @@
 import XCTest
 
 final class PhotoImportTests: XCTestCase {
-    @MainActor func testLocalizedLibraryCameraAndExport() {
-        let cases = [
+    private typealias LocalizedCase = (String, String, String, String, String, String)
+
+    @MainActor func testJapaneseKoreanGermanLibraryCameraAndExport() {
+        checkLocalizedLibraryCameraAndExport([
             ("ja", "ja_JP", "system", "写真情報", "キャンセル", "フィルムを選ぶ"),
             ("en", "ko_KR", "korean", "사진 정보", "취소", "필름 선택"),
             ("en", "de_DE", "german", "Fotoinformationen", "Abbrechen", "Film auswählen"),
+        ])
+    }
+
+    @MainActor func testFrenchSpanishLibraryCameraAndExport() {
+        checkLocalizedLibraryCameraAndExport([
             ("fr", "fr_FR", "system", "Informations sur la photo", "Annuler", "Choisir une pellicule"),
             ("en", "es_MX", "spanish", "Información de la foto", "Cancelar", "Elegir película"),
-        ]
+        ])
+    }
+
+    @MainActor private func checkLocalizedLibraryCameraAndExport(_ cases: [LocalizedCase]) {
         XCUIDevice.shared.orientation = .portrait
         for (language, locale, override, infoLabel, cancelLabel, filmLabel) in cases {
             let app = XCUIApplication()
