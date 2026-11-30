@@ -420,7 +420,9 @@ enum Exporter {
                                                             source: session.workingSpaceName,
                                                             target: target,
                                                             device: session.renderer.device)
-        guard let setup else { throw ExportError.colourSpace(problem ?? "the engine refused it") }
+        guard let setup else {
+            throw ExportError.colourSpace(problem ?? TDetached("the engine refused it", "引擎拒绝了转换", "引擎拒絕了轉換"))
+        }
         let (convertedDestination, convertedScratch) = try destination(width: current.width,
                                                                        height: current.height)
         guard let converted = session.renderer.applyOutputTransform(to: current, setup: setup,
@@ -792,12 +794,22 @@ enum Exporter {
         case nothingOpen, noPixels, write(URL), directory(URL, String), colourSpace(String)
         var errorDescription: String? {
             switch self {
-            case .nothingOpen: "Nothing is open."
-            case .noPixels: "The render came back empty."
-            case .colourSpace(let why): "Could not convert to the recipe's colour space: \(why)."
-            case .write(let u): "Could not write \(u.lastPathComponent)."
+            case .nothingOpen:
+                TDetached("Nothing is open.", "没有打开的图像。", "沒有開啟的影像。")
+            case .noPixels:
+                TDetached("The render came back empty.", "渲染结果不含像素。", "渲染結果不含像素。")
+            case .colourSpace(let why):
+                TDetached("Could not convert to the recipe's colour space: \(why).",
+                          "无法转换为导出配方的色彩空间：\(why)。",
+                          "無法轉換為匯出配方的色彩空間：\(why)。")
+            case .write(let u):
+                TDetached("Could not write \(u.lastPathComponent).",
+                          "无法写入 \(u.lastPathComponent)。",
+                          "無法寫入 \(u.lastPathComponent)。")
             case .directory(let u, let why):
-                "Could not create \(u.path): \(why). Choose another folder in the export recipe."
+                TDetached("Could not create \(u.path): \(why). Choose another folder in the export recipe.",
+                          "无法创建 \(u.path)：\(why)。请在导出配方中选择其他文件夹。",
+                          "無法建立 \(u.path)：\(why)。請在匯出配方中選擇其他資料夾。")
             }
         }
     }

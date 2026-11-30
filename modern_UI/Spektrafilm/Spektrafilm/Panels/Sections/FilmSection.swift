@@ -211,7 +211,7 @@ struct FilmSection: View {
                                     range: 0.5...2, zero: 1, snap: 0.1,
                                     format: { String(format: "%.1f×", $0) },
                                     disabled: !session.params.grainActive)
-                        .help("Changes the modeled particle diameter relative to 1×. Film format still sets its physical scale; this does not alter the stock profile.")
+                        .help(T("Changes the modeled particle diameter relative to 1×. Film format still sets its physical scale; this does not alter the stock profile.", "以 1× 为基准调整模拟颗粒的直径。物理尺度仍由胶片规格决定，胶片配置不变。", "以 1× 為基準調整模擬顆粒的直徑。物理尺度仍由底片規格決定，底片設定檔不變。"))
                         ScrubSlider(label: T("Grain Softness", "颗粒柔化", "顆粒柔化"),
                                     value: Binding(get: { session.params.grainSoftness },
                                                    set: { var p = session.params; p.grainSoftness = $0; session.params = p }),
@@ -238,14 +238,14 @@ struct FilmSection: View {
                                         }
                                         session.params = p
                                     }))
-                        .help("How much light the film base reflects back into the emulsion — the source of halation. Default follows the selected film's own data; High, Medium and Low override the simulation only and never rewrite it. Off switches the stage out of the render.")
+                        .help(T("How much light the film base reflects back into the emulsion — the source of halation. Default follows the selected film's own data; High, Medium and Low override the simulation only and never rewrite it. Off switches the stage out of the render.", "控制片基反射回乳剂的光量，这是胶片光晕的来源。默认使用所选胶片的数据；高、中、低只调整模拟，不更改数据。关闭后不再渲染此效果。", "控制片基反射回乳劑的光量，這是底片光暈的來源。預設使用所選底片的資料；高、中、低只調整模擬，不更改資料。關閉後不再算繪此效果。"))
                         ScrubSlider(label: L(.filmHalationAmount),
                                     value: Binding(get: { session.params.halationAmount },
                                                    set: { var p = session.params; p.halationAmount = $0; session.params = p }),
                                     range: 0...4, zero: 1, snap: 0.1,
                                     format: { String(format: "%.1f×", $0) },
                                     disabled: !session.params.halationActive)
-                        .help("A multiplier on the chosen halation setting: 1× leaves it as chosen, up to 4× amplifies the reflection. Choose Off above to remove the effect.")
+                        .help(T("A multiplier on the chosen halation setting: 1× leaves it as chosen, up to 4× amplifies the reflection. Choose Off above to remove the effect.", "所选光晕强度的倍率：1× 保持原设置，最高 4× 可增强反射。要移除效果，请在上方选择「关闭」。", "所選光暈強度的倍率：1× 保持原有設定，最高 4× 可增強反射。若要移除此效果，請選擇上方的「關閉」。"))
                         if session.params.filmStock == "cinestill_800t" {
                             ScrubSlider(label: T("Highlight headroom", "高光余量", "高光餘量"),
                                         value: Binding(get: { session.params.halationHeadroom },
@@ -253,7 +253,7 @@ struct FilmSection: View {
                                         range: 0...8, zero: 4, snap: 0.1,
                                         format: { String(format: "%.1f EV", $0) },
                                         disabled: !session.params.halationActive || session.params.antihalationMode != "profile" || session.params.halationAmount == 0)
-                            .help(T("Estimates light lost in clipped highlights before film exposure. 0 EV uses the recorded light; applies to CineStill's default back-reflection model.", "在胶片曝光前估计数码高光裁切损失的光量。0 EV 使用原始光量；仅用于 CineStill 默认回反射模型。", "在膠片曝光前估計數碼高光裁切損失的光量。0 EV 使用原始光量；僅用於 CineStill 預設回反射模型。"))
+                            .help(T("Estimates light lost in clipped highlights before film exposure. 0 EV uses the recorded light; applies to CineStill's default back-reflection model.", "在胶片曝光前估算数码照片中因高光溢出而丢失的光量。0 EV 仅使用已记录的光量。此设置用于 CineStill 的默认片基反射模型。", "在底片曝光前，估算數位照片中因亮部過曝而遺失的光量。0 EV 僅使用已記錄的光量。這項設定適用於 CineStill 的預設片基反射模型。"))
                         }
                         ScrubSlider(label: L(.filmScatterStrength),
                                     value: effect(\.scatter), range: EffectStrengths.scatterRange,
@@ -315,7 +315,7 @@ struct FilmSection: View {
     }
 
     @ViewBuilder private var formatMenu: some View {
-        Button("Reset the film stock to Portra 400") {
+        Button(L(.helpResetFilmStock)) {
             var p = session.params; p.filmStock = "kodak_portra_400"; session.params = p
             session.applyFilmStageRule()
         }
@@ -352,8 +352,8 @@ private struct FilmSimulationSizeSheet: View {
             Text(T("Simulation Size", "模拟尺寸", "模擬尺寸"))
                 .font(.headline)
             Text(T("For large prints after cropping. Grain and halation are generated at this size.",
-                   "适合裁切后输出大图。颗粒和光晕会按这个尺寸生成。",
-                   "適合裁切後輸出大圖。顆粒與光暈會按這個尺寸生成。"))
+                   "用于裁剪后输出大图。颗粒和光晕会按指定尺寸生成。",
+                   "用於裁切後輸出大圖。顆粒與光暈會依指定尺寸產生。"))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {

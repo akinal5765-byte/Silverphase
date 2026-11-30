@@ -55,9 +55,11 @@ echo "macOS bundle, settings/cache contracts and synthetic TIFF export"
 {
     engine/build.sh bundle
     modern_UI/Spektrafilm/Tools/check-bundle-resources.sh
+    python3 modern_UI/Spektrafilm/Tools/check-desktop-catalog.py
     xcodebuild -project modern_UI/Spektrafilm/Spektrafilm.xcodeproj -scheme SpektrafilmTests \
         -configuration Debug -destination 'platform=macOS' -derivedDataPath "$out/macos" \
         CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO \
+        -only-testing:SpektrafilmTests/LocalizationTests \
         -only-testing:SpektrafilmTests/ParamsTests \
         -only-testing:SpektrafilmTests/SessionDisplayCacheTests/testRAWSharpeningSeparatesDecodeAndPrintKeysButNotFlatFiles \
         -only-testing:SpektrafilmTests/MobileDesktopContractTests/testExportDesktopControlContract \

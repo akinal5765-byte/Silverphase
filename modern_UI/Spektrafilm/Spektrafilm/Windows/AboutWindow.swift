@@ -20,13 +20,15 @@ struct AboutWindow: View {
 
     /// One licence text in the bundle. `body` is read lazily: five files, of
     /// which the GPL alone is 35 kB, and the panel usually shows none of them.
-    struct Licence: Identifiable, Hashable {
+    struct Licence: Identifiable, Sendable {
         let id: String       // the file name
-        let title: String
+        let titleCopy: @MainActor @Sendable () -> String
+        @MainActor var title: String { titleCopy() }
         var url: URL? { AboutWindow.licenceDirectory?.appending(path: id) }
-        var body: String {
-            (url.flatMap { try? String(contentsOf: $0, encoding: .utf8) })
-                ?? "\(id) is missing from this build. Run Tools/bundle-licenses.sh."
+        private var bundledBody: String? { url.flatMap { try? String(contentsOf: $0, encoding: .utf8) } }
+        var body: String { bundledBody ?? "\(id) is missing from this build. Run Tools/bundle-licenses.sh." }
+        @MainActor var displayBody: String {
+            bundledBody ?? T("\(id) is missing from this build. Run Tools/bundle-licenses.sh.", "此版本缺少 \(id)。请运行 Tools/bundle-licenses.sh。", "此版本缺少 \(id)。請執行 Tools/bundle-licenses.sh。")
         }
     }
 
@@ -60,17 +62,17 @@ struct AboutWindow: View {
     private static let negsURL = "https://github.com/noahhaasis/negs"
 
     static let licences = [
-        Licence(id: "Silverphase-GPL-3.0.txt", title: "GNU GPL v3 — the application and the engine"),
-        Licence(id: "Profiles-and-LUTs-CC-BY-SA-4.0.txt", title: "CC BY-SA 4.0 — the profiles and the print LUTs"),
-        Licence(id: "Profiles-and-LUTs-CHANGELOG.txt", title: "What this build changed about the profiles and LUTs"),
-        Licence(id: "SpektraLab-BW-PROFILES-NOTICE.md", title: "Hanze Qiu — black-and-white profiles"),
-        Licence(id: "SpektraLab-CINESTILL-NOTICE.md", title: "SpektraLab — CineStill 800T profile"),
-        Licence(id: "metal-cpp-Apache-2.0.txt", title: "Apache 2.0 — metal-cpp"),
-        Licence(id: "Colour-BSD-3-Clause.txt", title: "BSD 3-Clause — Colour Developers"),
-        Licence(id: "Silverphase-Artwork-CC-BY-SA-4.0.txt", title: "CC BY-SA 4.0 — Silverphase artwork"),
-        Licence(id: "Silverphase-Artwork-NOTICE.md", title: "Artwork sources and rights boundaries"),
-        Licence(id: "FOTUFILM_LICENSE.txt", title: "CC BY-SA 4.0 — Fotufilm profiles adapted by Negs"),
-        Licence(id: "Runtime-Data-SOURCES.md", title: "Runtime data sources and provenance"),
+        Licence(id: "Silverphase-GPL-3.0.txt", titleCopy: { T("GNU GPL v3 — the application and the engine", "GNU GPL v3 · 应用与引擎", "GNU GPL v3 · 應用程式與引擎") }),
+        Licence(id: "Profiles-and-LUTs-CC-BY-SA-4.0.txt", titleCopy: { T("CC BY-SA 4.0 — the profiles and the print LUTs", "CC BY-SA 4.0 · 配置与印相 LUT", "CC BY-SA 4.0 · 設定檔與印相 LUT") }),
+        Licence(id: "Profiles-and-LUTs-CHANGELOG.txt", titleCopy: { T("What this build changed about the profiles and LUTs", "本版本对配置与 LUT 的更改", "本版本對設定檔與 LUT 的變更") }),
+        Licence(id: "SpektraLab-BW-PROFILES-NOTICE.md", titleCopy: { T("Hanze Qiu — black-and-white profiles", "Hanze Qiu · 黑白配置", "Hanze Qiu · 黑白設定檔") }),
+        Licence(id: "SpektraLab-CINESTILL-NOTICE.md", titleCopy: { T("SpektraLab — CineStill 800T profile", "SpektraLab · CineStill 800T 配置", "SpektraLab · CineStill 800T 設定檔") }),
+        Licence(id: "metal-cpp-Apache-2.0.txt", titleCopy: { "Apache 2.0 — metal-cpp" }),
+        Licence(id: "Colour-BSD-3-Clause.txt", titleCopy: { "BSD 3-Clause — Colour Developers" }),
+        Licence(id: "Silverphase-Artwork-CC-BY-SA-4.0.txt", titleCopy: { T("CC BY-SA 4.0 — Silverphase artwork", "CC BY-SA 4.0 · Silverphase 美术素材", "CC BY-SA 4.0 · Silverphase 美術素材") }),
+        Licence(id: "Silverphase-Artwork-NOTICE.md", titleCopy: { T("Artwork sources and rights boundaries", "美术素材来源与授权范围", "美術素材來源與授權範圍") }),
+        Licence(id: "FOTUFILM_LICENSE.txt", titleCopy: { T("CC BY-SA 4.0 — Fotufilm profiles adapted by Negs", "CC BY-SA 4.0 · 由 Negs 移植的 Fotufilm 配置", "CC BY-SA 4.0 · 由 Negs 移植的 Fotufilm 設定檔") }),
+        Licence(id: "Runtime-Data-SOURCES.md", titleCopy: { T("Runtime data sources and provenance", "运行时数据来源与出处", "執行階段資料來源與出處") }),
     ]
 
     /// `Bundle(for:)`, not `Bundle.main`, for `EngineClient`'s reason: the
@@ -149,13 +151,13 @@ struct AboutWindow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(L(.aboutCreditsProfiles))
                     .font(Theme.Font.groupHeader).foregroundStyle(Theme.text)
-                Text("Andrea Volpato — licensed CC BY-SA 4.0")
+                Text(T("Andrea Volpato — licensed CC BY-SA 4.0", "Andrea Volpato · 采用 CC BY-SA 4.0 许可", "Andrea Volpato · 採用 CC BY-SA 4.0 授權"))
                     .font(Theme.Font.sublabel).foregroundStyle(.secondary)
                 link(AboutWindow.upstreamURL.replacingOccurrences(of: "https://", with: ""),
                      AboutWindow.upstreamURL)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text("Hanze Qiu — SpektraLab, engine port and B&W profiles")
+                Text(T("Hanze Qiu — SpektraLab, engine port and B&W profiles", "Hanze Qiu · SpektraLab、引擎移植与黑白配置", "Hanze Qiu · SpektraLab、引擎移植與黑白設定檔"))
                     .font(Theme.Font.groupHeader).foregroundStyle(Theme.text)
                 link(AboutWindow.predecessorURL.replacingOccurrences(of: "https://", with: ""),
                      AboutWindow.predecessorURL)
@@ -268,6 +270,6 @@ private struct LicenceSheet: View {
         }
         .padding(16)
         .frame(width: 640, height: 520)
-        .task { text = licence.body }
+        .task { text = licence.displayBody }
     }
 }

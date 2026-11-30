@@ -77,14 +77,10 @@ struct PrintProfileSection: View {
                               disabledReason: filmIsPositive ? Self.positiveOnlyReason : "")
             }
         }
-        // A third "Positive" header, and a different string from the film
-        // list's Positive: this one heads the paper list when the film is a
-        // slide. The spec lists Positive as a *film* category (胶片分类) and
-        // gives this one no row, so it is left as it is rather than collapsed
-        // onto `filmGroupPositive`.
-        out.append(StockList.Row(id: "__group_Positive", name: "Positive", isHeader: true))
+        // This header describes direct scanning, not the film-catalogue group.
+        out.append(StockList.Row(id: "__group_Positive", name: T("Positive", "正片扫描", "正片掃描"), isHeader: true))
         out.append(StockList.Row(id: Self.positiveID, name: L(.printNone),
-                                 help: "Scan the developed film instead of printing it — a slide film reads as a positive, a negative film as the negative it is."))
+                                 help: T("Scan the developed film instead of printing it — a slide film reads as a positive, a negative film as the negative it is.", "直接扫描显影后的胶片，不进行印放。反转片保留正像，负片则保留负像。", "直接掃描顯影後的底片，不進行印放。反轉片保留正像，負片則保留負像。")))
         out.append(StockList.Row(id: Self.diID, name: L(.printDigitalIntermediate),
                                  help: L(.printDigitalIntermediateHelp), enabled: !filmIsPositive,
                                  disabledReason: filmIsPositive ? Self.positiveOnlyReason : ""))
@@ -158,7 +154,7 @@ struct PrintProfileSection: View {
                                 range: 0.7...1.3, zero: 1, snap: 0.05,
                                 format: { String(format: "%.2f×", $0) },
                                 disabled: session.params.scanFilm || filmIsPositive || session.digitalIntermediateActive)
-                    .help("Reshapes the selected paper's density response, separate from film development contrast. 1× preserves the original paper profile.")
+                    .help(T("Reshapes the selected paper's density response, separate from film development contrast. 1× preserves the original paper profile.", "调整所选相纸的密度响应，与胶片显影反差无关。1× 保持原相纸配置。", "調整所選相紙的密度反應，與底片顯影反差無關。1× 保持原相紙設定檔。"))
                     ScrubSlider(label: L(.printYellow), sublabel: "Kodak CC",
                                 value: Binding(get: { session.params.yFilterShift },
                                                set: { var p = session.params; p.yFilterShift = $0; session.params = p }),
@@ -216,7 +212,7 @@ struct PrintProfileSection: View {
     /// paper's baked LUT was paired with, and only while the fast flip is on.
     private func helpFor(_ stock: String) -> String {
         guard session.fastStockPreview, let entry = session.printLUTStocks[stock] else { return "" }
-        return "Fast flip available — baked against \(entry.pairedFilm)."
+        return T("Fast flip available — baked against \(entry.pairedFilm).", "可使用快速预览：预计算时配对的胶片为 \(entry.pairedFilm)。", "可使用快速預覽：預先計算時配對的底片為 \(entry.pairedFilm)。")
     }
 
     // **No action row.** It held "Solve", and Solve turned out to do

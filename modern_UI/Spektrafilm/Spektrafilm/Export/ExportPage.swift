@@ -224,19 +224,19 @@ struct ExportPage: View {
         .onChange(of: recipe.wrappedValue) { _, newRecipe in
             if editorProofRecipe?.wrappedValue != nil { editorProofRecipe?.wrappedValue = newRecipe }
         }
-        .alert(T("Rename Recipe", "重命名配方", "重命名配方"), isPresented: Binding(
+        .alert(T("Rename Recipe", "重命名配方", "重新命名配方"), isPresented: Binding(
             get: { renameDraft != nil },
             set: { if !$0 { renameDraft = nil } })) {
             TextField(T("Name", "名称", "名稱"), text: Binding(get: { renameDraft ?? "" },
                                             set: { renameDraft = $0 }))
             Button(T("Cancel", "取消", "取消"), role: .cancel) { renameDraft = nil }
-            Button(T("Rename", "重命名", "重命名")) {
+            Button(T("Rename", "重命名", "重新命名")) {
                 let trimmed = (renameDraft ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty { recipe.wrappedValue.name = trimmed }
                 renameDraft = nil
             }
         } message: {
-            Text(T("The name in the recipe list.", "此名称会显示在配方列表中。", "此名稱會顯示在配方列表中。"))
+            Text(T("The name in the recipe list.", "此名称会显示在配方列表中。", "這個名稱會顯示在配方列表中。"))
         }
         .confirmationDialog(T("Delete Recipe?", "删除配方？", "刪除配方？"),
                             isPresented: $confirmRecipeDeletion) {
@@ -693,7 +693,7 @@ struct ExportPage: View {
     }
 
     @ViewBuilder private var recipeManagementActions: some View {
-        Button(T("New Recipe…", "新建配方…", "新建配方…")) {
+        Button(T("New Recipe…", "新建配方…", "新增配方…")) {
             store.add()
             renameDraft = store.selected?.name
         }
@@ -704,7 +704,7 @@ struct ExportPage: View {
             }
         }
         .disabled(store.selected == nil)
-        Button(T("Rename Recipe…", "重命名配方…", "重命名配方…")) {
+        Button(T("Rename Recipe…", "重命名配方…", "重新命名配方…")) {
             renameDraft = store.selected?.name
         }
         .disabled(store.selected == nil)
@@ -714,7 +714,7 @@ struct ExportPage: View {
         Button(T("Delete Recipe…", "删除配方…", "刪除配方…")) { confirmRecipeDeletion = true }
             .disabled(store.recipes.count < 2)
         Divider()
-        Button(T("Reveal Recipes File in Finder", "在访达中显示配方文件", "在Finder中顯示配方檔案")) {
+        Button(T("Reveal Recipes File in Finder", "在访达中显示配方文件", "在 Finder 中顯示配方檔案")) {
             NSWorkspace.shared.activateFileViewerSelecting([store.url])
         }
     }
@@ -754,7 +754,7 @@ struct ExportPage: View {
                     // column, a control that fills what is left, and one line
                     // box. `PillField` and the field take `.frame(maxWidth:
                     // .infinity)` for the same reason `PillMenu` already did.
-                    row(T("Folder", "文件夹", "檔案夾"), isMenu: true) {
+                    row(T("Folder", "文件夹", "資料夾"), isMenu: true) {
                         PillField(title: folderLabel(recipe.wrappedValue.folder), font: bodyLabel,
                                   help: folderHelp) {
                             Button(T("Beside the original", "与原片同目录", "與原片同目錄")) {
@@ -765,10 +765,10 @@ struct ExportPage: View {
                                     .disabled(true)
                             }
                             Divider()
-                            Button(T("Choose Folder…", "选择文件夹…", "選擇檔案夾…")) { chooseFolder() }
+                            Button(T("Choose Folder…", "选择文件夹…", "選擇資料夾…")) { chooseFolder() }
                         }
                     }
-                    row(T("Subfolder", "子文件夹", "子檔案夾")) {
+                    row(T("Subfolder", "子文件夹", "子資料夾")) {
                         // The pill's surface with a field inside it, so this
                         // row's control is the *same box* as the two pills
                         // around it rather than a field wearing a background.
@@ -819,9 +819,9 @@ struct ExportPage: View {
                 .font(bodyValue).foregroundStyle(Theme.exportAccent)
                 .help(destinationFolders.count > 1
                       ? T("Open the first of these folders. The rest are beside their own frames.",
-                          "打开第一个文件夹。其余文件会保存在各自原片旁。", "開啟第一個檔案夾。其餘檔案會儲存在各自原片旁。")
+                          "打开列表中的第一个文件夹。其余文件夹分别对应不同原片的位置。", "開啟清單中的第一個資料夾。其餘資料夾各自對應不同原始照片的位置。")
                       : T("Open this folder in the Finder. A folder that does not exist yet opens its nearest parent — the export creates the rest.",
-                          "在访达中打开此文件夹。若尚未创建，将打开最近的上级文件夹；导出时会创建余下路径。", "在Finder中開啟此檔案夾。若尚未創建，將開啟最近的上級檔案夾；匯出時會創建餘下路徑。"))
+                          "在访达中打开此文件夹。若尚未创建，将打开最近的上级文件夹；导出时会创建余下路径。", "在 Finder 中開啟此資料夾。如果資料夾尚未建立，會開啟最近一層已存在的上層資料夾。匯出時會建立缺少的資料夾。"))
                 .rowEnabled(!destinationFolders.isEmpty)
         }
     }
@@ -846,7 +846,7 @@ struct ExportPage: View {
         let path = (first.path as NSString).abbreviatingWithTildeInPath
         guard folders.count > 1 else { return path }
         return T("\(folders.count) folders — one beside each original, starting \(path)",
-                 "\(folders.count) 个文件夹 — 分别位于原片旁；第一个是 \(path)", "\(folders.count) 個檔案夾 — 分別位於原片旁；第一個是 \(path)")
+                 "\(folders.count) 个文件夹 — 分别位于原片旁；第一个是 \(path)", "\(folders.count) 個資料夾 — 分別位於原片旁；第一個是 \(path)")
     }
 
     private var destinationHelp: String {
@@ -854,7 +854,7 @@ struct ExportPage: View {
         guard folders.count > 1 else { return folders.first?.path ?? writePath }
         let shown = folders.prefix(8).map(\.path)
         let rest = folders.count - shown.count
-        return ([T("Beside the original writes into each frame's own folder:", "与原片同目录会写入每张照片自己的文件夹：", "與原片同目錄會寫入每張照片自己的檔案夾：")] + shown
+        return ([T("Beside the original writes into each frame's own folder:", "选择「与原片同目录」后，每张照片会导出到各自的原始文件夹：", "選擇「與原片同目錄」後，每張照片會匯出至各自的原始資料夾：")] + shown
                 + (rest > 0 ? [T("…and \(rest) more", "…以及另外 \(rest) 个", "…以及另外 \(rest) 個")] : [])).joined(separator: "\n")
     }
 
@@ -862,9 +862,9 @@ struct ExportPage: View {
         switch recipe.wrappedValue.folder {
         case .besideOriginal:
             T("Each frame's own folder. A batch drawn from several folders therefore writes into several — the line below counts them.",
-              "每张照片写入其原片所在文件夹。若批次来自多个文件夹，下面会显示目标数量。", "每張照片寫入其原片所在檔案夾。若批次來自多個檔案夾，下面會顯示目標數量。")
+              "每张照片写入其原片所在文件夹。若批次来自多个文件夹，下面会显示目标数量。", "每張照片寫入其原片所在資料夾。若批次來自多個資料夾，下面會顯示目標數量。")
         case .fixed:
-            T("One folder for every frame in the batch.", "整个批次写入同一个文件夹。", "整個批次寫入同一個檔案夾。")
+            T("One folder for every frame in the batch.", "整个批次写入同一个文件夹。", "整個批次寫入同一個資料夾。")
         }
     }
 
@@ -968,8 +968,8 @@ struct ExportPage: View {
             // Only the last one on refuses to go off (`NamingRule.toggle`), so
             // the chip says so rather than looking broken.
             .help(on && last ? T("A filename needs at least one part", "文件名至少需要一个组成部分", "檔案名至少需要一個組成部分")
-                  : (on ? T("Remove \(t.helpName) from the filename", "从文件名中移除\(t.localizedHelpName)", "從檔案名中移除\(t.localizedHelpName)")
-                        : T("Add \(t.helpName) to the filename", "将\(t.localizedHelpName)加入文件名", "將\(t.localizedHelpName)加入檔案名")))
+                  : (on ? T("Remove \(t.localizedHelpName) from the filename", "从文件名中移除\(t.localizedHelpName)", "從檔案名中移除\(t.localizedHelpName)")
+                        : T("Add \(t.localizedHelpName) to the filename", "将\(t.localizedHelpName)加入文件名", "將\(t.localizedHelpName)加入檔案名")))
             .draggable(t.rawValue)
             .dropDestination(for: String.self) { items, _ in
                 guard let raw = items.first, let moving = NameToken(rawValue: raw) else { return false }
@@ -1060,7 +1060,7 @@ struct ExportPage: View {
     private var diNote: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(T("Two files: a 16-bit TIFF of normalised film density, untagged, and the print profile as a 3D .cube LUT, in a folder named for the export.",
-                   "包含两个文件：未标记色彩空间的 16-bit 胶片密度 TIFF，以及印相配置的 3D .cube LUT，保存在以导出名称命名的文件夹中。", "包含兩個檔案：未標記色彩空間的 16-bit 膠片密度 TIFF，以及印相設定檔的 3D .cube LUT，儲存在以匯出名稱命名的檔案夾中。"))
+                   "包含两个文件：未标记色彩空间的 16-bit 胶片密度 TIFF，以及印相配置的 3D .cube LUT，保存在以导出名称命名的文件夹中。", "包含兩個檔案：未標記色彩空間的 16-bit 膠片密度 TIFF，以及印相設定檔的 3D .cube LUT，儲存在以匯出名稱命名的資料夾中。"))
             Text(T("Next: load both into Resolve, Baselight or Nuke and apply the cube to the TIFF. Opened on its own the TIFF is density, not a picture.",
                    "下一步：在 Resolve、Baselight 或 Nuke 中载入两者，并将 LUT 应用于 TIFF。单独打开的 TIFF 是密度数据，不是成片。", "下一步：在 Resolve、Baselight 或 Nuke 中載入兩者，並將 LUT 應用於 TIFF。單獨開啟的 TIFF 是密度數據，不是成片。"))
         }
@@ -1089,7 +1089,7 @@ struct ExportPage: View {
         row(T("Preview", "预览图", "預覽圖")) {
             CheckBox(isOn: recipe.embedsPreview)
                 .padding(.trailing, Theme.Metric.checkboxTrailingInset)
-                .help(T("Writes a preview image into the TIFF, about a tenth larger. Off unless a recipe asks for it.",
+                .help(T("Embed a preview in the TIFF. This increases the file size by about 10%. Off unless enabled in the preset.",
                         "将预览图写入 TIFF，文件约增大一成；仅在配方启用时写入。", "將預覽圖寫入 TIFF，檔案約增大一成；僅在配方啟用時寫入。"))
         }
     }
@@ -1641,7 +1641,7 @@ struct ExportPage: View {
                                            width: cell, cropGeometry: session.thumbnailGeometry(for: frame.id))
                                 .onTapGesture { tap(frame) }
                                 .contextMenu {
-                                    Button(T("Reveal in Finder", "在访达中显示", "在Finder中顯示")) {
+                                    Button(T("Reveal in Finder", "在访达中显示", "在 Finder 中顯示")) {
                                         NSWorkspace.shared.activateFileViewerSelecting([frame.id])
                                     }
                                 }
@@ -1763,7 +1763,7 @@ struct ExportPage: View {
         if let proof, session.selection != nil {
             lines.append(T("Proof  \(proof.targetName)", "软打样  \(proof.targetName)", "軟打樣  \(proof.targetName)"))
         }
-        lines.append(T("Folder  \(destinationSummary)", "文件夹  \(destinationSummary)", "檔案夾  \(destinationSummary)"))
+        lines.append(T("Folder  \(destinationSummary)", "文件夹  \(destinationSummary)", "資料夾  \(destinationSummary)"))
         return lines
     }
 
@@ -1829,7 +1829,7 @@ struct ExportPage: View {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.prompt = T("Choose", "选择", "選擇")
-        panel.message = T("Where should this recipe write its files?", "此配方应将文件写入哪个文件夹？", "此配方應將檔案寫入哪個檔案夾？")
+        panel.message = T("Where should this recipe write its files?", "要将此配方的文件导出到哪个文件夹？", "要將此配方的檔案匯出到哪個資料夾？")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         recipe.wrappedValue.folder = .fixed(path: url.path)
     }

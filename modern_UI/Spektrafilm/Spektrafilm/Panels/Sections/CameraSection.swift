@@ -18,10 +18,10 @@ struct CameraSection: View {
                             help: T("Adjusts local shadows while protecting the deepest blacks.", "调整局部暗部，保护最深的黑位。", "調整局部暗部，保護最深的黑位。"))
                     prepRow(T("Contrast", "对比度", "對比度"), \.prepContrast,
                             help: T("Expands or compresses tones around middle grey.", "以中灰为中心拉开或收拢影调。", "以中灰為中心拉開或收攏影調。"))
-                    prepRow(T("Lift", "低端提升", "低端提升"), \.prepLift,
-                            help: T("Adjusts the low end of the scene globally.", "整体调整场景影调的低端。", "整體調整場景影調的低端。"))
-                    prepRow(T("Gain", "高端增益", "高端增益"), \.prepGain,
-                            help: T("Adjusts the high end of the scene globally.", "整体调整场景影调的高端。", "整體調整場景影調的高端。"))
+                    prepRow(T("Lift", "暗部提升", "暗部提升"), \.prepLift,
+                            help: T("Adjusts the low end of the scene globally.", "调整整张照片的暗部亮度。", "調整整張照片的暗部亮度。"))
+                    prepRow(T("Gain", "亮部增益", "亮部增益"), \.prepGain,
+                            help: T("Adjusts the high end of the scene globally.", "调整整张照片的亮部亮度。", "調整整張照片的亮部亮度。"))
                 }
                 InspectorSubblock(title: T("Prep Detail", "入片细节", "入片細節")) {
                     RailRows {
@@ -101,13 +101,13 @@ struct CameraSection: View {
     }
 
     private var cameraBrightnessRow: some View {
-        ToggleRow(label: T("Match Camera Preview Brightness", "匹配相机预览亮度", "比對相機預覽亮度"),
+        ToggleRow(label: T("Match Camera Preview Brightness", "匹配相机预览亮度", "配合相機預覽亮度"),
                   isOn: Binding(get: { session.params.cameraTone.matchesCameraBrightness == true },
                                 set: { session.setCameraBrightnessMatching($0) }),
                   labelFont: Theme.Font.label,
                   help: T("Matches the camera preview once for this photo. Turn off and on to match again.",
-                          "按相机预览为此照片匹配一次。关闭后再开启即可重新匹配。",
-                          "按相機預覽為此照片比對一次。關閉後再開啟即可重新比對。"))
+                          "将这张照片的亮度与相机预览匹配一次。如需重新匹配，请关闭后再开启。",
+                          "將這張照片的亮度調整得與相機預覽一致。關閉再開啟，可重新調整。"))
     }
 
     private var matchedExposureReadout: String? {
@@ -124,7 +124,7 @@ struct CameraSection: View {
         }
         return T("Matched starting exposure: \(automatic) EV.",
                  "匹配后的起始曝光为 \(automatic) EV。",
-                 "比對後的起始曝光為 \(automatic) EV。")
+                 "調整後的起始曝光為 \(automatic) EV。")
     }
 
     private var prepExposureRow: some View {
@@ -148,11 +148,11 @@ struct CameraSection: View {
         if session.canMatchCameraBrightness && session.params.cameraTone.matchesCameraBrightness == true {
             return T("Shows the applied exposure. The orange tick marks the matched starting exposure.",
                      "显示实际入片曝光。滑杆内的橙色短线标记匹配后的起始曝光。",
-                     "顯示實際入片曝光。滑桿內的橘色短線標記比對後的起始曝光。")
+                     "顯示實際入片曝光。滑桿內的橘色短線標記調整後的起始曝光。")
         }
         return T("Changes scene brightness without print exposure compensation.",
-                 "整体调整入片亮度，不参与印相曝光补偿。",
-                 "整體調整入片亮度，不參與印相曝光補償。")
+                 "整体调整入片亮度，不会通过印相曝光抵消此调整。",
+                 "整體調整入片亮度，不會透過印相曝光抵銷這項調整。")
     }
 
     private var toneMenu: some View {
@@ -210,20 +210,30 @@ struct CameraSection: View {
             .help(help)
     }
 
+    private func whiteBalanceTitle(_ preset: DecodeSettings.WhiteBalance) -> String {
+        switch preset {
+        case .asShot: L(.whiteBalanceAsShot)
+        case .daylight: T("Daylight", "日光", "日光")
+        case .cloudy: T("Cloudy", "阴天", "陰天")
+        case .shade: T("Shade", "阴影", "陰影")
+        case .tungsten: T("Tungsten", "白炽灯", "白熾燈")
+        case .fluorescent: T("Fluorescent", "荧光灯", "螢光燈")
+        case .custom: preset.rawValue // Custom is not a menu preset.
+        }
+    }
+
     private var whiteBalanceMenu: some View {
         Group {
             Button(L(.helpPickNeutral)) { session.wbPickerActive.toggle() }
                 .disabled(session.selection == nil)
-            // The presets are not in the spec's tables, and their names are
-            // closest to profile names — which stay as they are. They are the
-            // only rows in this section left in English.
+            // Display names are localized separately from the stored preset IDs.
             Menu(L(.helpWhiteBalancePreset)) {
                 ForEach(DecodeSettings.WhiteBalance.allCases.filter { $0 != .custom }, id: \.self) { wb in
                     Button {
                         session.setWhiteBalance(wb)
                     } label: {
-                        if session.decode.whiteBalance == wb { Label(wb.rawValue, systemImage: "checkmark") }
-                        else { Text(wb.rawValue) }
+                        if session.decode.whiteBalance == wb { Label(whiteBalanceTitle(wb), systemImage: "checkmark") }
+                        else { Text(whiteBalanceTitle(wb)) }
                     }
                 }
             }
@@ -288,4 +298,6 @@ struct RailRows<Content: View>: View {
         // first glyph on a second left edge.
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+
+
 }

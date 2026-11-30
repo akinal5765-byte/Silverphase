@@ -30,7 +30,7 @@ extension Session {
         guard !batchExporting else { return }
         guard urls.count == 1, let source = urls.first,
               ["tif", "tiff", "jpg", "jpeg"].contains(source.pathExtension.lowercased()) else {
-            status = "Lightroom: send one TIFF or JPEG at a time."
+            status = T("Lightroom: send one TIFF or JPEG at a time.", "Lightroom：每次只能从 Lightroom 打开一个 TIFF 或 JPEG 文件。", "Lightroom：每次只能從 Lightroom 開啟一個 TIFF 或 JPEG 檔案。")
             return
         }
         do {
@@ -41,7 +41,7 @@ extension Session {
             showExport = false
             rightCollapsed = false
             status = "Lightroom · \(source.lastPathComponent)"
-        } catch { status = "Could not open Lightroom input: \(error.localizedDescription)" }
+        } catch { status = T("Could not open Lightroom input: \(error.localizedDescription)", "无法打开从 Lightroom 传来的文件：\(error.localizedDescription)", "無法開啟 Lightroom 傳來的檔案：\(error.localizedDescription)") }
     }
 
     var lightroomRenderSettled: Bool {
@@ -68,14 +68,14 @@ extension Session {
                 .flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
             try await Exporter.writeFinishedTexture(rendered.texture, scratch: rendered.scratch,
                 space: rendered.target, to: destination, format: recipe.format, sourceMetadata: metadata)
-            status = "Saved to Lightroom: \(destination.lastPathComponent)"
+            status = T("Saved to Lightroom: \(destination.lastPathComponent)", "已保存到 Lightroom：\(destination.lastPathComponent)", "已儲存至 Lightroom：\(destination.lastPathComponent)")
             flushSave()
             if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.adobe.LightroomClassicCC7") {
                 _ = try? await NSWorkspace.shared.openApplication(at: app, configuration: .init())
             }
             return true
         } catch {
-            status = "Lightroom save failed: \(error.localizedDescription)"
+            status = T("Lightroom save failed: \(error.localizedDescription)", "无法保存到 Lightroom：\(error.localizedDescription)", "無法儲存至 Lightroom：\(error.localizedDescription)")
             noteFailure(error, operation: "Lightroom return", frame: destination.lastPathComponent)
             return false
         }

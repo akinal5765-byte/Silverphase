@@ -360,7 +360,7 @@ struct CanvasArea: View {
                     Image(systemName: "photo.on.rectangle.angled")
                         .font(.system(size: 34, weight: .light))
                         .foregroundStyle(Theme.Ink.secondary)
-                    Text(T("Open photos to start editing", "打开照片开始编辑", "開啟照片開始編輯"))
+                    Text(T("Open photos to start editing", "打开照片开始编辑", "開啟照片以開始編輯"))
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(Theme.Ink.primary)
                     Text(L(.statusEmptyFilmstrip))
@@ -424,14 +424,14 @@ struct CanvasArea: View {
                 HStack(spacing: Theme.Metric.space8) {
                     if outputProof == nil { ProgressView().controlSize(.mini) }
                     Text(outputProof.map { T("Output Proof · \($0.targetName)", "输出软打样 · \($0.targetName)", "輸出軟打樣 · \($0.targetName)") }
-                         ?? T("Preparing output proof…", "正在生成输出软打样…", "正在生成輸出軟打樣…"))
+                         ?? T("Preparing output proof…", "正在生成输出软打样…", "正在準備輸出軟打樣…"))
                         .font(Theme.Font.caption)
                     Button { onHideOutputProof?() } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: Theme.Metric.modernRowGlyph, weight: .semibold))
                     }
                     .buttonStyle(.plain)
-                    .help(T("Return to editing", "返回编辑", "返回編輯"))
+                    .help(T("Return to editing", "返回编辑", "回到編輯"))
                 }
                 .foregroundStyle(Theme.Ink.primary)
                 .padding(.horizontal, Theme.Metric.space12)
@@ -470,7 +470,7 @@ struct CanvasArea: View {
     }
 
     private var modernCanvasInformation: [String] {
-        session.canvasBadges.filter { $0 != "full" && $0 != "full resolution…" }
+        session.canvasStatusBadges(includeResolution: false)
     }
 
 }

@@ -11,7 +11,9 @@ enum FilmCanvasInput {
         case limits
 
         var errorDescription: String? {
-            "The requested size and crop exceed the film frame's pixel limit."
+            TDetached("The requested size and crop exceed the film frame's pixel limit.",
+                      "所选尺寸与裁剪范围超出胶片画格的像素上限。",
+                      "所選尺寸與裁切範圍超出底片畫格的像素上限。")
         }
     }
 

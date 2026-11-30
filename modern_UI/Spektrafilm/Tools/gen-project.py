@@ -129,7 +129,7 @@ def file_type(p: Path) -> str:
     return {".swift": "sourcecode.swift", ".metal": "sourcecode.metal",
             ".cpp": "sourcecode.cpp.cpp", ".h": "sourcecode.c.h", ".hpp": "sourcecode.cpp.h",
             ".plist": "text.plist.xml", ".entitlements": "text.plist.entitlements",
-            ".xcassets": "folder.assetcatalog", ".icon": "folder.iconcomposer.icon",
+            ".xcstrings": "text.json.xcstrings", ".xcassets": "folder.assetcatalog", ".icon": "folder.iconcomposer.icon",
             ".md": "net.daringfireball.markdown",
             ".py": "text.script.python", ".sh": "text.script.sh"}.get(p.suffix, "folder")
 
@@ -214,7 +214,7 @@ def build() -> str:
         return pid
 
     is_src = lambda q: q.suffix in (".swift", ".metal", ".cpp")
-    is_res = lambda q: q.suffix in (".xcassets", ".icon") or q.name == "Resources"
+    is_res = lambda q: q.suffix in (".xcstrings", ".xcassets", ".icon") or q.name == "Resources"
     app_sources = phase("PBXSourcesBuildPhase", app_files + engine_files, is_src, "app-sources")
     app_resources = phase("PBXResourcesBuildPhase", app_files, is_res, "app-resources")
     app_frameworks = phase("PBXFrameworksBuildPhase", [], lambda q: False, "app-frameworks")
@@ -347,7 +347,7 @@ def build() -> str:
                                     "SDKROOT": "macosx", "ALWAYS_SEARCH_USER_PATHS": "NO",
                                     "CLANG_ENABLE_OBJC_ARC": "YES", "ENABLE_STRICT_OBJC_MSGSEND": "YES",
                                     "GCC_NO_COMMON_BLOCKS": "YES", "ENABLE_USER_SCRIPT_SANDBOXING": "NO"})
-    p.add(project, f"{{\n\t\t\tisa = PBXProject;\n\t\t\tattributes = {{\n\t\t\t\tBuildIndependentTargetsInParallel = 1;\n\t\t\t\tLastSwiftUpdateCheck = 1600;\n\t\t\t\tLastUpgradeCheck = 1600;\n\t\t\t\tTargetAttributes = {{\n\t\t\t\t\t{test_target} = {{\n\t\t\t\t\t\tTestTargetID = {app_target};\n\t\t\t\t\t}};\n\t\t\t\t}};\n\t\t\t}};\n\t\t\tbuildConfigurationList = {proj_cfg};\n\t\t\tcompatibilityVersion = \"Xcode 14.0\";\n\t\t\tdevelopmentRegion = en;\n\t\t\thasScannedForEncodings = 0;\n\t\t\tknownRegions = (\n\t\t\t\ten,\n\t\t\t\tBase\n\t\t\t);\n\t\t\tmainGroup = {main_group};\n\t\t\tproductRefGroup = {products};\n\t\t\tprojectDirPath = \"\";\n\t\t\tprojectRoot = \"\";\n\t\t\ttargets = (\n\t\t\t\t{app_target},\n\t\t\t\t{test_target}\n\t\t\t);\n\t\t}}", "Project object")
+    p.add(project, f"{{\n\t\t\tisa = PBXProject;\n\t\t\tattributes = {{\n\t\t\t\tBuildIndependentTargetsInParallel = 1;\n\t\t\t\tLastSwiftUpdateCheck = 1600;\n\t\t\t\tLastUpgradeCheck = 1600;\n\t\t\t\tTargetAttributes = {{\n\t\t\t\t\t{test_target} = {{\n\t\t\t\t\t\tTestTargetID = {app_target};\n\t\t\t\t\t}};\n\t\t\t\t}};\n\t\t\t}};\n\t\t\tbuildConfigurationList = {proj_cfg};\n\t\t\tcompatibilityVersion = \"Xcode 14.0\";\n\t\t\tdevelopmentRegion = en;\n\t\t\thasScannedForEncodings = 0;\n\t\t\tknownRegions = (\n\t\t\t\ten,\n\t\t\t\t\"zh-Hans\",\n\t\t\t\t\"zh-Hant\",\n\t\t\t\tja,\n\t\t\t\tko,\n\t\t\t\tde,\n\t\t\t\tfr,\n\t\t\t\tes,\n\t\t\t\tBase\n\t\t\t);\n\t\t\tmainGroup = {main_group};\n\t\t\tproductRefGroup = {products};\n\t\t\tprojectDirPath = \"\";\n\t\t\tprojectRoot = \"\";\n\t\t\ttargets = (\n\t\t\t\t{app_target},\n\t\t\t\t{test_target}\n\t\t\t);\n\t\t}}", "Project object")
 
     body = "\n".join(p.objects)
     return f"// !$*UTF8*$!\n{{\n\tarchiveVersion = 1;\n\tclasses = {{\n\t}};\n\tobjectVersion = 56;\n\tobjects = {{\n{body}\n\t}};\n\trootObject = {project} /* Project object */;\n}}\n"

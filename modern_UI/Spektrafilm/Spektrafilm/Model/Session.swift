@@ -103,9 +103,9 @@ final class Session: CanvasHost {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try encoder.encode(archived).write(to: backupURL, options: .atomic)
             adjustments = .default
-            status = "Physical-only render. The prior grade is saved as \(backupURL.lastPathComponent)."
+            status = T("Physical-only render. The prior grade is saved as \(backupURL.lastPathComponent).", "仅使用物理工艺渲染。原调色已保存为 \(backupURL.lastPathComponent)。", "僅使用物理工藝算繪。原調色已儲存為 \(backupURL.lastPathComponent)。")
         } catch {
-            status = "Could not back up the legacy grade: \(error.localizedDescription)"
+            status = T("Could not back up the legacy grade: \(error.localizedDescription)", "无法备份旧版调色：\(error.localizedDescription)", "無法備份舊版調色：\(error.localizedDescription)")
         }
     }
     var halfFramePair: HalfFramePair?
@@ -621,7 +621,7 @@ final class Session: CanvasHost {
         renderer.develop = 0
         renderer.holdForNegative = false
         negativePending = true
-        status = "\(url.lastPathComponent)  ·  the film, developed"
+        status = T("\(url.lastPathComponent)  ·  the film, developed", "\(url.lastPathComponent) · 胶片已显影", "\(url.lastPathComponent) · 底片已顯影")
     }
 
     /// Canvas information: under the histogram in Modern, top-right in Traditional.
@@ -629,7 +629,9 @@ final class Session: CanvasHost {
     /// One list rather than conditions written into the view. Traditional's
     /// `CompareOverlay` also uses the count to avoid its top-right "After"
     /// label colliding with that layout's badge stack.
-    var canvasBadges: [String] {
+    var canvasBadges: [String] { canvasStatusBadges(includeResolution: true) }
+
+    func canvasStatusBadges(includeResolution: Bool) -> [String] {
         var badges: [String] = []
         // **Before the develop lands, the canvas is the decode**, and that has
         // to be said out loud. It was not: a plain photograph with a "preview"
@@ -650,25 +652,24 @@ final class Session: CanvasHost {
         // Space is a decode-vs-print comparison, and the spec's "show
         // original" was ambiguous about which; the label says which
         // (HANDOFF §6) — and that the decode is Apple's rendering of it.
-        if showingOriginal { badges.append("original · decode") }
-        if fullPending {
-            badges.append("full resolution…")
-        } else if renderer.showsFullRender {
-            badges.append("full")
+        if showingOriginal { badges.append(T("original · decode", "原图 · 解码", "原圖 · 解碼")) }
+        if includeResolution {
+            if fullPending { badges.append(L(.statusFullPending)) }
+            else if renderer.showsFullRender { badges.append(L(.statusFull)) }
         }
         // **"preview" means "this is your print, at preview resolution"** — so
         // it is only true once a print exists. Before that the badge above
         // already says the canvas is still developing, and printing both read
         // as "显影中… / preview", which is one fact told twice.
         if previewSoft && selection != nil, renderer.store.print(for: selection!) != nil {
-            badges.append("preview")
+            badges.append(T("preview", "预览", "預覽"))
         }
         // RFC-016 §11.5: "a refusal is a visible event, not a log line". Both
         // of these ride the badge stack that `EditorWindow` already draws —
         // the existing surface, not a second one — and both clear when the
         // frame they are about changes.
         if let refusal { badges.append(refusal.badge) }
-        if memoryWarning != nil { badges.append("low memory headroom") }
+        if memoryWarning != nil { badges.append(T("low memory headroom", "内存余量不足", "記憶體餘量不足")) }
         return badges
     }
 
@@ -739,7 +740,7 @@ final class Session: CanvasHost {
     var canCompare: Bool { selection != nil && renderer.canCompare && !params.filmPresentationActive }
     var histogram: [Float] = Array(repeating: 0, count: 1024)
     var hoverValue: SIMD3<Float>?      // encoded RGB under the cursor, for the curve readout
-    var status = "Open a folder or an image to begin."
+    var status = T("Open a folder or an image to begin.", "打开文件夹或图像即可开始。", "開啟檔案夾或影像即可開始。")
     var busy = false
     var previewSoft = false            // the canvas shows a stale/interpolated print
     /// Whether the canvas holds the frame at its **own** resolution with
@@ -1423,12 +1424,12 @@ final class Session: CanvasHost {
 
     func open(urls: [URL]) {
         if isLightroomEditing && urls != lightroomInput.map({ [$0] }) {
-            status = "Finish or close the Lightroom edit before opening another photo."
+            status = T("Finish or close the Lightroom edit before opening another photo.", "请先完成或关闭 Lightroom 编辑，再打开另一张照片。", "請先完成或關閉 Lightroom 編輯，再開啟另一張照片。")
             return
         }
-        guard !batchExporting else { status = "An export is running."; return }
+        guard !batchExporting else { status = T("An export is running.", "正在导出。", "正在匯出。"); return }
         let new = Library.frames(from: urls)
-        guard !new.isEmpty else { status = "Nothing openable in the selection."; return }
+        guard !new.isEmpty else { status = T("Nothing openable in the selection.", "所选项目中没有可打开的文件。", "所選項目中沒有可開啟的檔案。"); return }
         if let selection, !new.contains(where: { $0.id == selection }) {
             enqueuePrintWriteback(for: selection)
         }
@@ -1511,7 +1512,7 @@ final class Session: CanvasHost {
         scheduler.invalidate()
         releaseEngineAccounting()
         serviceSessionID = nil
-        status = "\(frames.count) frames · pick one in the filmstrip to develop."
+        status = T("\(frames.count) frames · pick one in the filmstrip to develop.", "共 \(frames.count) 张照片 · 在胶片条中选择一张显影。", "共 \(frames.count) 張照片 · 從底片列選取一張進行顯影。")
     }
 
     func openPanel() { let urls = Library.chooseFilesOrFolder(); if !urls.isEmpty { open(urls: urls) } }
@@ -1540,7 +1541,7 @@ final class Session: CanvasHost {
             selection = nil
         halfFramePair = nil
             renderer.setLive(nil)
-            status = "Open a folder or an image to begin."
+            status = T("Open a folder or an image to begin.", "打开文件夹或图像即可开始。", "開啟檔案夾或影像即可開始。")
         } else if selection == url {
             unloadSelection()
         }
@@ -2229,8 +2230,8 @@ final class Session: CanvasHost {
     }
 
     private func load(_ url: URL, generation: Int, requiresDecode: Bool = false, rawPreviewEdge: Int? = nil) async {
-        status = requiresDecode ? "Decoding \(url.lastPathComponent)…"
-                                : "Opening \(url.lastPathComponent)…"
+        status = requiresDecode ? T("Decoding \(url.lastPathComponent)…", "正在解码 \(url.lastPathComponent)…", "正在解碼 \(url.lastPathComponent)…")
+                                : T("Opening \(url.lastPathComponent)…", "正在打开 \(url.lastPathComponent)…", "正在開啟 \(url.lastPathComponent)…")
         // Kept on the session as well as in this scope: a develop asked for
         // from outside (`Solve` while the decode is landing, an export) joins
         // *this* open and must report its laps, not an empty clock of its own.
@@ -2274,7 +2275,7 @@ final class Session: CanvasHost {
             previewSoft = false
             clock.lap("print-cache")
             noteOpen(clock, url: url, mode: "print-cache", pixels: picture.sourceSize)
-            status = "\(url.lastPathComponent)  ·  restored print"
+            status = T("\(url.lastPathComponent)  ·  restored print", "\(url.lastPathComponent) · 已恢复印相", "\(url.lastPathComponent) · 印相已回復")
             return
         }
         if !requiresDecode, !wantsDevelop, let picture = await displayPicture(for: url, settings: settings) {
@@ -2290,7 +2291,7 @@ final class Session: CanvasHost {
             previewSoft = true
             clock.lap("display-cache")
             noteOpen(clock, url: url, mode: "display-cache", pixels: picture.sourceSize)
-            status = "\(url.lastPathComponent)  ·  cached preview"
+            status = T("\(url.lastPathComponent)  ·  cached preview", "\(url.lastPathComponent) · 缓存预览", "\(url.lastPathComponent) · 快取預覽")
             // The develop is asked for by the caller, after `load` returns —
             // **not here**. `ensureDeveloped` waits on `loadTask`, and inside
             // `load` that is this very task: asking from here waits on
@@ -2433,8 +2434,8 @@ final class Session: CanvasHost {
             // selection; the canvas is deliberately left with no picture
             // rather than with a decode that is not the print.
             status = renderer.store.print(for: url) == nil
-                ? "\(url.lastPathComponent)  ·  decoded"
-                : "\(url.lastPathComponent)  ·  showing its last print."
+                ? T("\(url.lastPathComponent)  ·  decoded", "\(url.lastPathComponent) · 已解码", "\(url.lastPathComponent) · 已解碼")
+                : T("\(url.lastPathComponent)  ·  showing its last print.", "\(url.lastPathComponent) · 正在显示上次印相。", "\(url.lastPathComponent) · 正在顯示上次印相。")
             return
         }
         // Handed the clock so the develop continues the same line: the decode
@@ -2615,7 +2616,7 @@ final class Session: CanvasHost {
         if params.filmImageLongEdge == nil || halfFramePair != nil {
             noteProjection(pixels: Int(d.pixelSize.width * d.pixelSize.height), operation: "develop")
         }
-        status = "Developing…"
+        status = T("Developing…", "正在显影…", "正在顯影…")
         // Preserved rather than cleared: Solve sets it around the develop *and*
         // the solve that follows, and clearing it here would open a window in
         // which the button looks ready while the engine is still working.
@@ -2746,9 +2747,9 @@ final class Session: CanvasHost {
             if let b = backend, b.isSlowPath {
                 // Loud, because the symptom is otherwise just "slow" and the
                 // cause is usually that the engine is not in this checkout.
-                stockWarning = "Rendering on the \(b.label) path, not the GPU core — see HANDOFF-GPU-WIRING.md."
+                stockWarning = T("Rendering on the \(b.label) path, not the GPU core — see HANDOFF-GPU-WIRING.md.", "正在通过 \(b.label) 路径渲染，未使用 GPU 核心。请参阅 HANDOFF-GPU-WIRING.md。", "正在透過 \(b.label) 路徑算繪，未使用 GPU 核心。請參閱 HANDOFF-GPU-WIRING.md。")
             }
-            status = "\(statusBase!)  ·  \(rr.response.reprint ? "reprint" : "render") \(Int(rr.response.elapsedMs)) ms"
+            status = renderedStatus(base: statusBase!, reprint: rr.response.reprint, ms: Int(rr.response.elapsedMs))
             // The user may have moved a slider while the film side was running.
             scheduler.request(sidecar.params)
             return r.sessionID
@@ -2776,6 +2777,11 @@ final class Session: CanvasHost {
     /// this is, so there is no second space for the app to name — and the user
     /// asked for less of this in the interface rather than more ("there's not
     /// much need to actually explaining that much, right?").
+    private func renderedStatus(base: String, reprint: Bool, ms: Int) -> String {
+        if reprint { return T("\(base)  ·  reprint \(ms) ms", "\(base) · 重新印相 \(ms) ms", "\(base) · 重新印相 \(ms) ms") }
+        return T("\(base)  ·  render \(ms) ms", "\(base) · 渲染 \(ms) ms", "\(base) · 算繪 \(ms) ms")
+    }
+
     private var colourSummary: String { workingSpaceName }
 
     /// Record the space the engine resolved for this session.
@@ -2834,7 +2840,7 @@ final class Session: CanvasHost {
         // reason it must not clear until the native render lands.
         previewSoft = wantsFullRender
         lastRenderMs = r.elapsedMs
-        if let base = statusBase { status = "\(base)  ·  \(r.reprint ? "reprint" : "render") \(Int(r.elapsedMs)) ms" }
+        if let base = statusBase { status = renderedStatus(base: base, reprint: r.reprint, ms: Int(r.elapsedMs)) }
         // The ceremony, if this is the open's first print: the frame comes
         // back as the film that was just developed, and Print reveals it.
         if ceremonyArmed {
@@ -3436,10 +3442,16 @@ final class Session: CanvasHost {
     }
 
     var lensCorrectionReason: String {
-        guard let d = decoded else { return "Open a frame to correct its lens." }
-        if !d.isRAW { return "Lens correction applies to RAW input only." }
+        guard let d = decoded else { return T("Open a frame to correct its lens.",
+          "打开图像后即可进行镜头校正。",
+          "開啟影像後即可進行鏡頭校正。") }
+        if !d.isRAW { return T("Lens correction applies to RAW input only.",
+          "镜头校正仅适用于 RAW 图像。",
+          "鏡頭校正僅適用於 RAW 影像。") }
         if !d.lensCorrectionSupported {
-            return "This RAW carries no lens correction. Core Image is already applying the standard EXIF correction."
+            return T("This RAW carries no lens correction. Core Image is already applying the standard EXIF correction.",
+                     "此 RAW 不包含镜头校正数据。Core Image 已在应用标准 EXIF 校正。",
+                     "此 RAW 不含鏡頭校正資料。Core Image 已套用標準 EXIF 校正。")
         }
         return ""
     }
@@ -3672,8 +3684,7 @@ final class Session: CanvasHost {
                 self.renderer.setLive(texture)
                 self.previewSoft = true
                 let ms = String(format: "%.1f", outcome.meta.applyMs)
-                self.status = "\(stock) from the baked print LUT in \(ms) ms — "
-                            + "no glare, and not your print grade; the real print is rendering."
+                self.status = T("\(stock) from the baked print LUT in \(ms) ms — no glare, and not your print grade; the real print is rendering.", "已用预计算的印相 LUT 为 \(stock) 生成快速预览（\(ms) ms），未应用耀光与印相调色。正在渲染完整印相。", "已用預先計算的印相 LUT 為 \(stock) 產生快速預覽（\(ms) ms），未套用耀光與印相調色。正在算繪完整印相。")
             }
         }
     }
@@ -4234,7 +4245,7 @@ final class Session: CanvasHost {
         markStale()
         scheduleSave()
         lastUndoAt = .distantPast
-        status = "Undo — \(undoStack.count) step\(undoStack.count == 1 ? "" : "s") left."
+        status = T("Undo — \(undoStack.count) steps left.", "已撤销 · 还可撤销 \(undoStack.count) 步。", "已復原 · 還可復原 \(undoStack.count) 步。")
     }
 
     var canRequestCopySettings: Bool { selection != nil && selectedFrames.count <= 1 && !batchExporting && copySettingsRequest == nil }
@@ -4252,7 +4263,7 @@ final class Session: CanvasHost {
         guard !selected.isEmpty else { return }
         clipboardGroups = selected
         clipboard = SettingsClip(groups: selected, settings: request.settings, sourceName: request.sourceName)
-        status = "Copied \(selected.count) groups from \(request.sourceName)."
+        status = T("Copied \(selected.count) groups from \(request.sourceName).", "已从 \(request.sourceName) 复制 \(selected.count) 组设置。", "已從 \(request.sourceName) 拷貝 \(selected.count) 組設定。")
         copySettingsRequest = nil
     }
 
@@ -4271,7 +4282,7 @@ final class Session: CanvasHost {
         guard canCopySettings, let url = selection else { return }
         clipboard = SettingsClip(groups: clipboardGroups, settings: sidecar,
                                  sourceName: url.lastPathComponent)
-        status = "Copied \(clipboardGroups.count) of \(ClipboardGroup.allCases.count) groups from \(url.lastPathComponent)."
+        status = T("Copied \(clipboardGroups.count) of \(ClipboardGroup.allCases.count) groups from \(url.lastPathComponent).", "已从 \(url.lastPathComponent) 复制 \(clipboardGroups.count)/\(ClipboardGroup.allCases.count) 组设置。", "已從 \(url.lastPathComponent) 拷貝 \(clipboardGroups.count)/\(ClipboardGroup.allCases.count) 組設定。")
     }
 
     /// Write what the clipboard holds onto every paste target (RFC-027 §4).
@@ -4287,8 +4298,8 @@ final class Session: CanvasHost {
         }
         if let open, targets.contains(open), pasteLive(clip) { written += 1 }
         status = written == 0
-            ? "Nothing to paste — the frames already have these settings."
-            : "Pasted \(clip.groups.count) group\(clip.groups.count == 1 ? "" : "s") onto \(written) frame\(written == 1 ? "" : "s")."
+            ? T("Nothing to paste — the frames already have these settings.", "无需粘贴：照片已使用这些设置。", "無需貼上：照片已使用這些設定。")
+            : T("Pasted groups: \(clip.groups.count) · frames: \(written).", "已粘贴设置：\(clip.groups.count) 组 · \(written) 张照片。", "已貼上設定：\(clip.groups.count) 組 · \(written) 張照片。")
     }
 
     /// The paste on the frame on the canvas: one undo step, then each side
@@ -4383,13 +4394,13 @@ final class Session: CanvasHost {
     /// means "solve" would visibly not solve.
     func solveNow() {
         guard serviceReady, selection != nil else {
-            status = "The render service is not running."; return
+            status = T("The render service is not running.", "渲染服务未运行。", "算繪服務未執行。"); return
         }
         guard !busy else { return }
         wantsDevelop = true
         busy = true
         startClock()
-        status = "Solving…"
+        status = T("Solving…", "正在计算配光…", "正在計算配光…")
         Task {
             defer { busy = false }
             do {
@@ -4401,7 +4412,7 @@ final class Session: CanvasHost {
                 let rr = try await client.render(.reprint, RenderRequest(sessionID: sid))
                 guard serviceSessionID == sid else { return }
                 applyRender(rr, generation: serviceGeneration)
-                status = "Solved  ·  reprint \(Int(rr.response.elapsedMs)) ms"
+                status = T("Solved  ·  reprint \(Int(rr.response.elapsedMs)) ms", "配光已完成 · 重新印相 \(Int(rr.response.elapsedMs)) ms", "配光已完成 · 重新印相 \(Int(rr.response.elapsedMs)) ms")
                 scheduleSave()
             } catch {
                 noteFailure(error, operation: "solve", frame: selection?.lastPathComponent)
@@ -4448,8 +4459,8 @@ final class Session: CanvasHost {
             renderer.store.dropFullRender()
             cancelNativeOriginal()
             decodedGeneration = 0
-            guard let url = selection else { status = "Render service stopped."; return }
-            status = "Restarting the render service…"
+            guard let url = selection else { status = T("Render service stopped.", "渲染服务已停止。", "算繪服務已停止。"); return }
+            status = T("Restarting the render service…", "正在重启渲染服务…", "正在重新啟動算繪服務…")
             let gen = pipeline.supersede()
             loadTask = Task { await load(url, generation: gen) }
         }
