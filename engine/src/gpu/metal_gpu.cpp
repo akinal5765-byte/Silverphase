@@ -113,9 +113,9 @@ public:
         // First, so no handler can be running (or start) while the pool below
         // is being torn down.
         stop_monitors();
+        discard_unsubmitted_commands();
         for (Buffer* b : pool_) { if (b->mtl) b->mtl->release(); delete b; }
         for (auto& kv : pipelines_) kv.second->release();
-        if (command_buffer_) command_buffer_->release();
         if (queue_) queue_->release();
         if (library_) library_->release();
         if (device_ && owns_device_) device_->release();
@@ -257,6 +257,11 @@ public:
     }
 
     void end_frame() override {
+        // Successful nodes flush synchronously. A failed node can return
+        // after recording one or more kernels, before its normal flush.
+        // End that encoder before the caller drains its autorelease pool,
+        // but never submit a partial frame or carry it into the next render.
+        discard_unsubmitted_commands();
         // The pool itself is kept. Not because re-faulting it is expensive --
         // RFC-020 §1.2 measured that and it is not: minor faults barely move
         // between the trimmed and untrimmed builds, and the same measurement
@@ -675,7 +680,7 @@ public:
             void now() { v->clear(); }
         } inflight{&inflight_};
         if (!command_buffer_) { inflight.now(); reclaim(); return true; }
-        if (encoder_) { encoder_->endEncoding(); encoder_ = nullptr; }
+        end_encoding();
         command_buffer_->commit();
         command_buffer_->waitUntilCompleted();
         const MTL::CommandBufferStatus status = command_buffer_->status();
@@ -1140,6 +1145,21 @@ private:
             else ++audit_.pending_held;
         }
         pending_.clear();
+    }
+
+    void end_encoding() {
+        if (encoder_) { encoder_->endEncoding(); encoder_ = nullptr; }
+    }
+
+    void discard_unsubmitted_commands() {
+        if (!command_buffer_) return;
+        end_encoding();
+        command_buffer_->release();
+        command_buffer_ = nullptr;
+        inflight_.clear();
+        // No commands were submitted in this batch; the pending buffers no
+        // longer have any GPU work that can read or write them.
+        reclaim();
     }
 
     MTL::ComputeCommandEncoder* encoder(std::string& error) {
