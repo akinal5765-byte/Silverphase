@@ -1708,7 +1708,7 @@ final class PhotoImportTests: XCTestCase {
         app.buttons["library.selection-menu"].tap(); app.buttons["复制编辑项"].tap()
         XCTAssertTrue(app.buttons["clipboard.confirm-copy"].waitForExistence(timeout: 3))
         app.buttons["清除"].tap()
-        app.switches["clipboard.group.camera"].coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        app.buttons["clipboard.group.film"].tap() // The assertions below verify film exposure.
         app.buttons["clipboard.confirm-copy"].tap()
         XCTAssertTrue(app.buttons["clipboard.confirm-copy"].waitForNonExistence(timeout: 3))
         source.tap(); first.tap(); second.tap()
@@ -1839,17 +1839,18 @@ final class PhotoImportTests: XCTestCase {
         let toolbar = XCTAttachment(screenshot: app.screenshot()); toolbar.name = "Photo toolbar icons"; toolbar.lifetime = .keepAlways; add(toolbar)
         app.buttons["clipboard.copy"].tap()
         XCTAssertTrue(app.buttons["clipboard.confirm-copy"].waitForExistence(timeout: 3))
-        XCTAssertEqual(app.switches["clipboard.group.film"].value as? String, "1")
+        XCTAssertEqual(app.buttons["clipboard.group.film"].value as? String, "已选择")
         app.buttons["清除"].tap()
         XCTAssertFalse(app.buttons["clipboard.confirm-copy"].isEnabled)
+        XCTAssertEqual(app.buttons["clipboard.group.film"].value as? String, "未选择")
         app.buttons["clipboard.expand.film"].tap()
-        let exposure = app.switches["clipboard.item.filmExposure"]
+        let exposure = app.buttons["clipboard.item.filmExposure"]
         for _ in 0..<3 { if exposure.isHittable { break }; app.swipeUp() }
         XCTAssertTrue(exposure.isHittable)
         XCTAssertEqual(exposure.label, "胶片曝光 · EV")
-        exposure.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        XCTAssertEqual(exposure.value as? String, "1")
-        XCTAssertEqual(app.switches["clipboard.group.film"].value as? String, "0", "A single child is not a whole-group selection")
+        exposure.tap()
+        XCTAssertEqual(exposure.value as? String, "已选择")
+        XCTAssertEqual(app.buttons["clipboard.group.film"].value as? String, "部分选中", "A single child is not a whole-group selection")
         XCTAssertTrue(app.buttons["clipboard.confirm-copy"].isEnabled)
         let copySheet = XCTAttachment(screenshot: app.screenshot()); copySheet.name = "Copy parameter scope"; copySheet.lifetime = .keepAlways; add(copySheet)
         app.buttons["clipboard.confirm-copy"].tap()

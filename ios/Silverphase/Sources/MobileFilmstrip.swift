@@ -246,39 +246,74 @@ struct MobileCopySettingsSheet: View {
             } else {
                 Color.clear.frame(width: 44, height: 1).accessibilityHidden(true)
             }
-            Toggle(isOn: Binding(get: { checked }, set: { enabled in
-                if enabled { items.formUnion(members) } else { items.subtract(members) }
-            })) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(group.title)
-                        if partial {
-                            Image(systemName: "minus.square.fill")
-                                .foregroundStyle(MobileStyle.accent)
-                                .accessibilityLabel(T("Partially selected", "部分选中", "部分選取"))
-                        }
-                    }
-                    Text(group.detail).font(.caption).foregroundStyle(.secondary)
-                }
+            choiceRow(title: group.title, detail: group.detail,
+                      state: checked ? .checked : (partial ? .mixed : .empty),
+                      identifier: "clipboard.group." + group.id) {
+                if checked { items.subtract(members) } else { items.formUnion(members) }
             }
-            .tint(MobileStyle.accent)
-            .accessibilityIdentifier("clipboard.group." + group.id)
         }
     }
 
     private func itemRow(_ item: MobileClipboardItem) -> some View {
-        Toggle(isOn: Binding(get: { items.contains(item) }, set: { checked in
-            if checked { items.insert(item) } else { items.remove(item) }
-        })) {
-            Text(item.title)
-                .font(.subheadline)
-                .fixedSize(horizontal: false, vertical: true)
+        let checked = items.contains(item)
+        return choiceRow(title: item.title, state: checked ? .checked : .empty,
+                         identifier: "clipboard.item." + item.id) {
+            if checked { items.remove(item) } else { items.insert(item) }
         }
         // Both rows share the form inset; indent past the parent’s
         // 44 pt disclosure target and 12 pt gap.
         .padding(.leading, 64)
-        .tint(MobileStyle.accent)
-        .accessibilityIdentifier("clipboard.item." + item.id)
     }
 
+    private enum CheckState {
+        case empty, mixed, checked
+
+        var symbol: String {
+            switch self {
+            case .empty: "square"
+            case .mixed: "minus.square.fill"
+            case .checked: "checkmark.square.fill"
+            }
+        }
+
+        @MainActor var accessibilityValue: String {
+            switch self {
+            case .empty: T("Not selected", "未选择", "未選擇")
+            case .mixed: T("Partially selected", "部分选中", "部分選取")
+            case .checked: T("Selected", "已选择", "已選擇")
+            }
+        }
+    }
+
+    private func choiceRow(title: String, detail: String? = nil, state: CheckState,
+                           identifier: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(detail == nil ? .subheadline : .body)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let detail {
+                        Text(detail).font(.caption).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: state.symbol)
+                    .font(.system(size: 22))
+                    .foregroundStyle(state == .empty ? Color.secondary : MobileStyle.accent)
+                    .frame(width: 28)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(title)
+        .accessibilityValue(state.accessibilityValue)
+        .accessibilityHint(detail ?? "")
+        .accessibilityAddTraits(state == .checked ? [.isSelected] : [])
+        .accessibilityIdentifier(identifier)
+    }
 }
