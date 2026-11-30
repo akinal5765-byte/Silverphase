@@ -7,7 +7,7 @@ Silverphase is available on the [App Store](https://apps.apple.com/app/id6829987
 <a id="ios-145-build-13"></a>
 ## 1.4.5 (13) · 2026-11-30
 
-Xcode confirmed delivery to App Store Connect. The signed archive uses public materials and source commit [`dd37a36`](https://github.com/akinal5765-byte/Silverphase/commit/dd37a3682e6fc4e672e929f9db75327f4e29396d). The app, Control Center control, and Lock Screen camera extension all use 1.4.5 (13). English and Simplified Chinese version notes, review instructions, and separate TestFlight test notes were saved. The maintainer confirmed submission for App Review; approval and public availability were not confirmed. [Version notes](releases/1.4.5.md) · [GitHub source milestone](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.4.5)
+Xcode confirmed delivery to App Store Connect. The signed archive uses public materials and source commit [`dd37a36`](https://github.com/akinal5765-byte/Silverphase/commit/dd37a3682e6fc4e672e929f9db75327f4e29396d). The app, Control Center control, and Lock Screen camera extension all use 1.4.5 (13). English and Simplified Chinese version notes, review instructions, and separate TestFlight test notes were saved. Apple approved the App Store version on 2026-11-30. The [French App Store](https://apps.apple.com/fr/app/silverphase-film-simulator/id6829987567#version-history) listed 1.4.5 as the current public version in the 2026-11-30 UTC check; the mainland China and US versions were not independently verified in that check. [Version notes](releases/1.4.5.md) · [GitHub source milestone](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.4.5)
 
 ## 1.4.0 (12) · 2026-11-27
 
