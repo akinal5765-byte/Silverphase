@@ -1027,10 +1027,16 @@ struct MobileFilmPickerGrid: View {
     var identifier = "photo-detail.film"
     var noFilmColourSelected = false
     var selectNoFilmColour: (() -> Void)? = nil
+    var embeddedInEditor = false
     @State private var query = ""
     @State private var filter = MobileMaterialFilter.all
+    @State private var favorites: Set<String> = []
+    @State private var recent: [String] = []
 
-    private let filters: [MobileMaterialFilter] = [.all, .positive, .negative, .monochrome, .experimental]
+    private var filters: [MobileMaterialFilter] {
+        let base: [MobileMaterialFilter] = [.all, .positive, .negative, .monochrome, .experimental]
+        return embeddedInEditor ? base + [.favorites, .recent] : base
+    }
     private let gap = EditorDesign.unit * 2
     private let inset = EditorDesign.contentInset
     private var showsNoFilmColour: Bool {
@@ -1039,10 +1045,13 @@ struct MobileFilmPickerGrid: View {
     private var matches: [Stock] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let results = stocks.filter { stock in
-            filter.includes(stock, favorites: [], recent: [])
+            filter.includes(stock, favorites: favorites, recent: recent)
                 && (query.isEmpty || stock.name.localizedStandardContains(query)
                     || stock.displayName.localizedStandardContains(query)
                     || (stock.speedLabel?.localizedStandardContains(query) ?? false))
+        }
+        if filter == .recent {
+            return results.sorted { (recent.firstIndex(of: $0.id) ?? 999) < (recent.firstIndex(of: $1.id) ?? 999) }
         }
         guard query.isEmpty, let selected = results.first(where: { $0.id == selectedID }) else { return results }
         return [selected] + results.filter { $0.id != selectedID }
@@ -1064,61 +1073,46 @@ struct MobileFilmPickerGrid: View {
     private func pickerBody(columns: Int, cardWidth: CGFloat) -> some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: EditorDesign.unit) {
-                HStack {
-                    Text(T("Choose Film", "切换胶片", "切換膠片"))
-                        .font(.headline).accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier(identifier + "-title")
-                    Spacer(minLength: EditorDesign.unit)
-                    Menu {
-                        ForEach(filters) { item in
-                            Button {
-                                filter = item
-                            } label: {
-                                if filter == item { Label(item.title, systemImage: "checkmark") }
-                                else { Text(item.title) }
-                            }
-                            .accessibilityIdentifier(identifier + "-filter." + String(describing: item))
-                        }
-                    } label: {
-                        Image(systemName: filter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
-                            .font(EditorDesign.sectionTitle)
-                            .foregroundStyle(filter == .all ? Color.primary : MobileStyle.accent)
-                            .frame(width: EditorDesign.hitSize, height: EditorDesign.hitSize)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(T("Filter films", "筛选胶片", "篩選膠片"))
-                    .accessibilityValue(filter.title)
-                    .accessibilityIdentifier(identifier + "-filter")
-                    Button(action: cancel) {
-                        Image(systemName: "xmark").font(EditorDesign.sectionTitle)
-                            .frame(width: EditorDesign.hitSize, height: EditorDesign.hitSize)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(T("Close", "关闭", "關閉"))
-                    .accessibilityIdentifier(identifier + "-close")
-                }
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField(T("Search films", "搜索胶片", "搜尋膠片"), text: $query)
-                        .textFieldStyle(.plain)
-                        .submitLabel(.search)
-                        .accessibilityIdentifier(identifier + "-search")
-                    if !query.isEmpty {
-                        Button { query = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                                .frame(minWidth: 36, minHeight: 40)
+                if !embeddedInEditor {
+                    HStack {
+                        Text(T("Choose Film", "切换胶片", "切換膠片"))
+                            .font(.headline).accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier(identifier + "-title")
+                        Spacer(minLength: EditorDesign.unit)
+                        filterButton
+                        Button(action: cancel) {
+                            Image(systemName: "xmark").font(EditorDesign.sectionTitle)
+                                .frame(width: EditorDesign.hitSize, height: EditorDesign.hitSize)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(T("Clear search", "清除搜索", "清除搜尋"))
-                        .accessibilityIdentifier(identifier + "-clear")
+                        .accessibilityLabel(T("Close", "关闭", "關閉"))
+                        .accessibilityIdentifier(identifier + "-close")
                     }
                 }
-                .font(.subheadline)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 44)
-                .background(.primary.opacity(0.07), in: .rect(cornerRadius: 12))
+                HStack(spacing: EditorDesign.unit) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField(T("Search films", "搜索胶片", "搜尋膠片"), text: $query)
+                            .textFieldStyle(.plain)
+                            .submitLabel(.search)
+                            .accessibilityIdentifier(identifier + "-search")
+                        if !query.isEmpty {
+                            Button { query = "" } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                    .frame(minWidth: 36, minHeight: 40)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(T("Clear search", "清除搜索", "清除搜尋"))
+                            .accessibilityIdentifier(identifier + "-clear")
+                        }
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .background(.primary.opacity(0.07), in: .rect(cornerRadius: 12))
+                    if embeddedInEditor { filterButton }
+                }
             }
             .padding(.top, EditorDesign.gutter).padding(.bottom, EditorDesign.unit * 2)
             if matches.isEmpty && !showsNoFilmColour {
@@ -1152,18 +1146,59 @@ struct MobileFilmPickerGrid: View {
         }
     }
 
-    private func card(_ stock: Stock, width: CGFloat) -> some View {
+    private var filterButton: some View {
+        Menu {
+            ForEach(filters) { item in
+                Button {
+                    filter = item
+                } label: {
+                    if filter == item { Label(item.title, systemImage: "checkmark") }
+                    else { Text(item.title) }
+                }
+                .accessibilityIdentifier(identifier + "-filter." + String(describing: item))
+            }
+        } label: {
+            Image(systemName: filter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                .font(EditorDesign.sectionTitle)
+                .foregroundStyle(filter == .all ? Color.primary : MobileStyle.accent)
+                .frame(width: EditorDesign.hitSize, height: EditorDesign.hitSize)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(T("Filter films", "筛选胶片", "篩選膠片"))
+        .accessibilityValue(filter.title)
+        .accessibilityIdentifier(identifier + "-filter")
+    }
+
+    @ViewBuilder private func card(_ stock: Stock, width: CGFloat) -> some View {
         let selected = stock.id == selectedID
         let subtitle = stock.speedLabel ?? ""
-        return Button { select(stock) } label: {
+        let button = Button {
+            if embeddedInEditor {
+                recent.removeAll { $0 == stock.id }
+                recent.insert(stock.id, at: 0)
+            }
+            select(stock)
+        } label: {
             BrowserCard(title: stock.displayName, subtitle: subtitle, width: width,
                         selected: selected, kind: .material, stock: stock, compact: true) {
                 if let artwork = stock.packagingArtworkURL {
-                    FilmstripThumbnail(url: artwork, fillsFrame: true)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Group {
+                        if embeddedInEditor { MobileMaterialArtwork(url: artwork) }
+                        else { FilmstripThumbnail(url: artwork, fillsFrame: true) }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     Image(systemName: "film").frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(MobileStyle.well)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if favorites.contains(stock.id) {
+                    Image(systemName: "star.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(MobileStyle.accent)
+                        .padding(7)
+                        .accessibilityHidden(true)
                 }
             }
         }
@@ -1173,6 +1208,16 @@ struct MobileFilmPickerGrid: View {
         .accessibilityHint(stock.isFotufilm ? "Fotufilm" : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(identifier + "-stock." + stock.id)
+        if embeddedInEditor {
+            button.contextMenu {
+                Button(favorites.contains(stock.id) ? T("Remove from Favorites", "取消收藏", "取消收藏") : T("Add to Favorites", "收藏", "收藏"), systemImage: "star") {
+                    if favorites.contains(stock.id) { favorites.remove(stock.id) }
+                    else { favorites.insert(stock.id) }
+                }
+            }
+        } else {
+            button
+        }
     }
 }
 

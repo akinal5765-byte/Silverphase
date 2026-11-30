@@ -10,6 +10,29 @@ import Darwin
 // Explicit launch-only diagnostics. Synthetic input is generated inside the
 // app container; no personal photos are copied into the repository or bundle.
 enum MobileSmokeChecks {
+    @MainActor static func materialArtworkCacheRegression() async {
+        let catalog = StockCatalog.shared
+        let targets = [catalog.filmsForPicker, catalog.papers]
+        let cache = MobileMaterialArtworkCache()
+        var passed = true
+        for materials in targets {
+            guard let cover = materials.compactMap(\.packagingArtworkURL).first, cache.cached(cover) == nil else {
+                passed = false
+                continue
+            }
+            async let first = cache.load(cover)
+            async let concurrent = cache.load(cover)
+            let (a, b) = await (first, concurrent)
+            guard let a, let b, a === b, cache.cached(cover) === a,
+                  max(a.width, a.height) <= 512, await cache.load(cover) === a else {
+                passed = false
+                continue
+            }
+        }
+        let report = URL.documentsDirectory.appendingPathComponent("material-artwork-cache-report.txt")
+        try? (passed ? "PASS" : "FAIL").write(to: report, atomically: true, encoding: .utf8)
+    }
+
     @MainActor static func flatImportRegression() async {
         let report = URL.documentsDirectory.appendingPathComponent("flat-import-report.json")
         let workspace = URL.temporaryDirectory.appendingPathComponent("Flat-Regression-" + UUID().uuidString)
