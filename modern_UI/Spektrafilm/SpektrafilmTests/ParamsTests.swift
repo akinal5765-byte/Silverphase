@@ -476,6 +476,7 @@ final class ParamsTests: XCTestCase {
         // The host's shipped subset of engine/src/core/params.cpp. A rename
         // must be mirrored here or the delta is rejected at runtime.
         let known: Set<String> = ["overscan_active", "date_imprint_active", "scene_latitude_split", "scene_latitude_b_active", "camera_filter", "film_stock", "print_stock", "exposure_compensation_ev", "film_format_mm",
+                                  "film_colour_active",
                                   "grain_active", "grain_sublayers_active", "grain_size_scale", "grain_softness",
                                   "camera_tone_highlights", "camera_tone_shadows", "camera_tone_whites", "camera_tone_blacks",
                                   "camera_local_tone_brights", "camera_local_tone_darks",
