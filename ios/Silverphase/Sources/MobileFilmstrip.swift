@@ -229,22 +229,16 @@ struct MobileCopySettingsSheet: View {
     private let copyRowInsets = EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 16)
 
     private var overview: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 16) { sourceName; Spacer(minLength: 0); selectionActions }
-            VStack(alignment: .leading, spacing: 4) {
-                sourceName
-                selectionActions
-            }
+        HStack(alignment: .top, spacing: 8) {
+            sourceName.frame(maxWidth: .infinity, alignment: .leading)
+            selectionActions.layoutPriority(1)
         }
         .listRowInsets(copyRowInsets)
     }
 
     private var sourceName: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(request.source.name)
-                .font(.subheadline.weight(.medium))
-                .lineLimit(1)
-                .truncationMode(.middle)
+        VStack(alignment: .leading, spacing: 0) {
+            filename.frame(minHeight: 44)
             if let applyIDs {
                 Text(T("\(applyIDs.count) photos selected", "已选 \(applyIDs.count) 张照片", "已選 \(applyIDs.count) 張照片"))
                     .font(.caption)
@@ -254,6 +248,27 @@ struct MobileCopySettingsSheet: View {
         .accessibilityHint(applyIDs.map {
             T("Applies the selected edits from \(request.source.name) to \($0.count) photos in this batch.", "从 \(request.source.name) 应用所选编辑项到本批 \($0.count) 张照片。", "從 \(request.source.name) 應用所選編輯項到本批 \($0.count) 張照片。")
         } ?? T("Copies the selected parameters from \(request.source.name). Pasting changes only those settings.", "从 \(request.source.name) 复制所选参数。粘贴时只改动这些设置。", "從 \(request.source.name) 複製所選參數。貼上時只會更改這些設定。"))
+    }
+
+    private var filename: some View {
+        let name = request.source.name
+        // Truncate the stem only. Long RAW filenames must not lose their suffix.
+        let dot = name.lastIndex(of: ".")
+        let suffix = dot.map { String(name[$0...]) } ?? ""
+        let keepsSuffix = dot != name.startIndex && (2...12).contains(suffix.count)
+        let stem = keepsSuffix ? String(name[..<(dot ?? name.endIndex)]) : name
+        return HStack(spacing: 0) {
+            Text(stem)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if keepsSuffix {
+                Text(suffix).lineLimit(1).fixedSize().layoutPriority(1)
+            }
+        }
+        .font(.subheadline.weight(.medium))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name)
+        .accessibilityIdentifier("clipboard.source-name")
     }
 
     private var selectionActions: some View {

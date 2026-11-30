@@ -399,7 +399,9 @@ enum MobileSmokeChecks {
 
     @MainActor static func prepareClipboardUI(_ document: MobileDocument) {
         document.active = false
-        document.photos = ["来源", "目标 A", "目标 B"].enumerated().map { index, name in
+        let sourceName = ProcessInfo.processInfo.arguments.contains("--clipboard-long-filename")
+            ? "DSC09285_very_long_camera_original_filename_2026-11-30.DNG" : "来源"
+        document.photos = [sourceName, "目标 A", "目标 B"].enumerated().map { index, name in
             var photo = MobilePhoto(name: name, filename: "clipboard-ui-\(index).tif")
             photo.recipe["exposure_compensation_ev"] = .double(index == 0 ? 1 : -Double(index))
             return photo

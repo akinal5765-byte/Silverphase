@@ -1830,6 +1830,27 @@ final class PhotoImportTests: XCTestCase {
         app.terminate()
     }
 
+    @MainActor func testCopyOverviewKeepsLongFilenameAndActionsOnOneLine() {
+        let app = XCUIApplication()
+        let name = "DSC09285_very_long_camera_original_filename_2026-11-30.DNG"
+        app.launchArguments = ["--clipboard-ui-regression", "--clipboard-long-filename", "-mobile.language", "simplifiedChinese"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["filmstrip.photo." + name].waitForExistence(timeout: 10))
+        app.buttons["clipboard.copy"].tap()
+        let filename = app.descendants(matching: .any)["clipboard.source-name"].firstMatch
+        XCTAssertTrue(filename.waitForExistence(timeout: 3))
+        let all = app.buttons["全选"], clear = app.buttons["清除"]
+        XCTAssertEqual(filename.label, name, "VoiceOver can still read the entire filename")
+        XCTAssertTrue(all.isHittable && clear.isHittable)
+        XCTAssertEqual(filename.frame.midY, all.frame.midY, accuracy: 2)
+        XCTAssertEqual(all.frame.midY, clear.frame.midY, accuracy: 2)
+        XCTAssertLessThanOrEqual(filename.frame.maxX, all.frame.minX)
+        XCTAssertLessThan(all.frame.midX, clear.frame.midX)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Copy overview with long DNG filename"; screenshot.lifetime = .keepAlways; add(screenshot)
+    }
+
     @MainActor func testSelectiveCopyAndMultiPhotoPaste() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--clipboard-ui-regression"]
