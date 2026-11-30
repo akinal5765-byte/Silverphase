@@ -319,6 +319,25 @@ enum MobileSmokeChecks {
             try require(!MobileClipboardItem.offered(for: second).contains(.whiteBalance)
                         && !MobileClipboardItem.offered(for: second).contains(.matchCameraPreview),
                         "flat sources do not show RAW-only choices")
+            var edgeSource = source
+            edgeSource.recipe = ["overscan_active": .bool(true), "overscan_gate": .string("rounded"),
+                                 "overscan_holes": .string("white"), "scanner_sharpening_amount": .double(0.7)]
+            var edgeTarget = first
+            edgeTarget.recipe = ["overscan_active": .bool(false), "overscan_gate": .string("square"),
+                                 "overscan_holes": .string("black"), "_scannerStrength": .double(0.4)]
+            let edgeOnly = MobileSettingsClip(source: edgeSource, items: [.filmEdge]).applied(to: edgeTarget)
+            try require(edgeOnly.recipe["overscan_active"] == .bool(true)
+                        && edgeOnly.recipe["overscan_gate"] == .string("square")
+                        && edgeOnly.recipe["overscan_holes"] == .string("black"),
+                        "edge visibility never copies gate or perforations")
+            let strengthOnly = MobileSettingsClip(source: edgeSource, items: [.scannerStrength]).applied(to: edgeTarget)
+            try require(strengthOnly.recipe["_scannerStrength"] == .double(1)
+                        && !MobileProcessContract.scanSharpeningEnabled(strengthOnly.recipe),
+                        "strength imports legacy value without enabling sharpen")
+            let switchOnly = MobileSettingsClip(source: edgeSource, items: [.scannerSharpening]).applied(to: edgeTarget)
+            try require(MobileProcessContract.scanSharpeningEnabled(switchOnly.recipe)
+                        && switchOnly.recipe["_scannerStrength"] == .double(0.4),
+                        "legacy sharpen enable never overwrites target strength")
             let allKeys = MobileClipboardItem.allCases.flatMap { Array($0.keys) }
             try require(Set(allKeys).count == allKeys.count, "clipboard parameter groups have unique ownership")
             let lockedRecipe = document.photos[1].recipe

@@ -98,9 +98,21 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
     case preflash
     case enlargerDiffusion
     case scannerSharpening
+    case scannerStrength
     case paperGlare
+    case paperGlareStrength
     case highlightExpansion
     case filmEdge
+    case edgeFormat
+    case edgeRendering
+    case edgeGate
+    case edgeHoles
+    case edgeCarrier
+    case edgeFrameNumber
+    case edgeFog
+    case edgeLeaks
+    case edgeBody
+    case edgeAdvance
     case dateBack
     case cropRatio
 
@@ -114,8 +126,9 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .developmentContrast, .dirEffect: .development
         case .paper, .enlargerExposure, .paperContrast, .paperGrade, .yellow,
              .magenta, .printEffects, .preflash, .enlargerDiffusion: .print
-        case .scannerSharpening, .paperGlare, .highlightExpansion: .output
-        case .filmEdge, .dateBack: .filmEdge
+        case .scannerSharpening, .scannerStrength, .paperGlare, .paperGlareStrength, .highlightExpansion: .output
+        case .filmEdge, .edgeFormat, .edgeRendering, .edgeGate, .edgeHoles,
+             .edgeCarrier, .edgeFrameNumber, .edgeFog, .edgeLeaks, .edgeBody, .edgeAdvance, .dateBack: .filmEdge
         case .cropRatio: .geometry
         }
     }
@@ -156,10 +169,22 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .printEffects: ["_printEffects"]
         case .preflash: ["preflash_exposure"]
         case .enlargerDiffusion: ["enlarger_diffusion_active", "enlarger_diffusion_family", "enlarger_diffusion_strength", "enlarger_diffusion_range"]
-        case .scannerSharpening: ["_scannerActive", "_scannerStrength", "scanner_sharpening_amount"]
-        case .paperGlare: ["glare_active", "glare_amount"]
+        case .scannerSharpening: ["_scannerActive"]
+        case .scannerStrength: ["_scannerStrength"]
+        case .paperGlare: ["glare_active"]
+        case .paperGlareStrength: ["glare_amount"]
         case .highlightExpansion: ["extended_dynamic_range"]
-        case .filmEdge: ["overscan_active", "overscan_format", "overscan_mode", "overscan_gate", "overscan_holes", "overscan_carrier", "overscan_camera_seed", "overscan_frame_seed", "overscan_frame_number", "overscan_fog", "overscan_leaks"]
+        case .filmEdge: ["overscan_active"]
+        case .edgeFormat: ["overscan_format"]
+        case .edgeRendering: ["overscan_mode"]
+        case .edgeGate: ["overscan_gate"]
+        case .edgeHoles: ["overscan_holes"]
+        case .edgeCarrier: ["overscan_carrier"]
+        case .edgeFrameNumber: ["overscan_frame_number"]
+        case .edgeFog: ["overscan_fog"]
+        case .edgeLeaks: ["overscan_leaks"]
+        case .edgeBody: ["overscan_camera_seed"]
+        case .edgeAdvance: ["overscan_frame_seed"]
         case .dateBack: ["date_imprint_active", "date_imprint_text", "date_imprint_style", "date_imprint_placement", "date_imprint_ev", "date_imprint_size", "date_imprint_corner", "date_imprint_inset_x", "date_imprint_inset_y", "_dateOrder", "_dateWithData"]
         case .cropRatio: []
         }
@@ -202,9 +227,21 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .preflash: ProcessControls.Copy.preflash
         case .enlargerDiffusion: ProcessControls.Copy.enlargerDiffusion
         case .scannerSharpening: ProcessControls.Copy.scannerSharpening
+        case .scannerStrength: ProcessControls.Copy.scannerStrength
         case .paperGlare: ProcessControls.Copy.paperGlare
+        case .paperGlareStrength: ProcessControls.Copy.paperGlareStrength
         case .highlightExpansion: ProcessControls.Copy.highlightExpansion
         case .filmEdge: ProcessControls.Copy.filmEdge
+        case .edgeFormat: ProcessControls.Copy.edgeFormat
+        case .edgeRendering: ProcessControls.Copy.edgeRendering
+        case .edgeGate: ProcessControls.Copy.edgeGate
+        case .edgeHoles: ProcessControls.Copy.edgeHoles
+        case .edgeCarrier: ProcessControls.Copy.edgeCarrier
+        case .edgeFrameNumber: ProcessControls.Copy.edgeFrameNumber
+        case .edgeFog: ProcessControls.Copy.edgeFog
+        case .edgeLeaks: ProcessControls.Copy.edgeLeaks
+        case .edgeBody: ProcessControls.Copy.edgeBody
+        case .edgeAdvance: ProcessControls.Copy.edgeAdvance
         case .dateBack: ProcessControls.Copy.dateBack
         case .cropRatio: MobileClipboardGroup.geometry.title
         }
@@ -242,8 +279,23 @@ struct MobileSettingsClip {
         let applicable = target.isRAWSource || target.recipe["_raw"]?.boolValue == true
             ? items : items.subtracting([.matchCameraPreview, .whiteBalance])
         for key in applicable.reduce(into: Set<String>()) { $0.formUnion($1.keys) }
-            where key != MobileCameraPrep.match {
+            where ![MobileCameraPrep.match, "_scannerActive", "_scannerStrength"].contains(key) {
             result.recipe[key] = recipe[key]
+        }
+        // Legacy recipes infer both settings from a single engine scalar.
+        // Migrate only the requested control into its modern override.
+        if applicable.contains(.scannerSharpening) {
+            let enabled = MobileProcessContract.scanSharpeningEnabled(recipe)
+            if enabled != MobileProcessContract.scanSharpeningEnabled(target.recipe) {
+                result.recipe["_scannerActive"] = .bool(enabled)
+            }
+        }
+        if applicable.contains(.scannerStrength) {
+            let strength = recipe["_scannerStrength"]?.doubleValue
+                ?? recipe["scanner_sharpening_amount"]?.doubleValue.map { $0 / 0.7 } ?? 1
+            let targetStrength = target.recipe["_scannerStrength"]?.doubleValue
+                ?? target.recipe["scanner_sharpening_amount"]?.doubleValue.map { $0 / 0.7 } ?? 1
+            if strength != targetStrength { result.recipe["_scannerStrength"] = .double(strength) }
         }
         if applicable.contains(.matchCameraPreview),
            result.recipe["digital_intermediate"]?.boolValue != true {

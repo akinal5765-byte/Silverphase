@@ -2,6 +2,18 @@ import SwiftUI
 
 struct ProcessControls: View {
     @MainActor enum Copy {
+        static var edgeFormat: String { T("Negative Format", "底片规格", "底片規格") }
+        static var edgeRendering: String { T("Edge Rendering", "片边呈现", "片邊呈現") }
+        static var edgeGate: String { T("Gate", "片门", "片門") }
+        static var edgeHoles: String { T("Sprocket holes", "齿孔", "齒孔") }
+        static var edgeCarrier: String { T("Carrier", "片夹", "片夾") }
+        static var edgeFrameNumber: String { T("Frame number · 0 = auto", "帧号 · 0 为自动", "幀號 · 0 為自動") }
+        static var edgeFog: String { T("Edge fog", "边缘雾化", "邊緣霧化") }
+        static var edgeLeaks: String { T("Light leaks", "漏光", "漏光") }
+        static var edgeBody: String { T("Change Body", "更换机身", "更換機身") }
+        static var edgeAdvance: String { T("Advance Film", "重新过片", "重新過片") }
+        static var scannerStrength: String { T("Sharpening Strength · ×", "锐化强度 · 倍率", "銳化強度 · 倍率") }
+        static var paperGlareStrength: String { T("Glare Strength", "耀光强度", "耀光強度") }
         static var matchCameraPreview: String { T("Match Camera Preview Brightness", "匹配相机预览亮度", "比對相機預覽亮度") }
         static var prepExposure: String { T("Prep Exposure · EV", "入片曝光 · EV", "入片曝光 · EV") }
         static var brights: String { T("Brights", "亮部", "亮部") }
@@ -145,27 +157,27 @@ struct ProcessControls: View {
             case .output:
                 section(T("Scan Rendering", "扫描呈现", "掃描呈現"))
                 flag(Copy.scannerSharpening, "_scannerActive").disabled(diActive)
-                number(T("Sharpening Strength · ×", "锐化强度 · 倍率", "銳化強度 · 倍率"), "_scannerStrength", 0...2)
+                number(Copy.scannerStrength, "_scannerStrength", 0...2)
                     .disabled(diActive || document.value("_scannerActive")?.boolValue == false)
                 flag(Copy.paperGlare, "glare_active").disabled(printBypassed)
-                number(T("Glare Strength", "耀光强度", "耀光強度"), "glare_amount", 0...4)
+                number(Copy.paperGlareStrength, "glare_amount", 0...4)
                     .disabled(printBypassed || document.value("glare_active")?.boolValue == false)
                 flag(Copy.highlightExpansion, "extended_dynamic_range").disabled(printBypassed || paperIsMonochrome)
             case .filmEdge:
                 section(T("Film Edge", "片边", "片邊"))
                 flag(Copy.filmEdge, "overscan_active")
-                choice(T("Negative Format", "底片规格", "底片規格"), "overscan_format", [("135", "135"), ("135_half", T("135 half-frame", "135 半格", "135 半格")), ("120_645", "645"), ("120_6x6", "6×6"), ("120_6x7", "6×7"), ("120_6x8", "6×8"), ("120_6x9", "6×9"), ("135_xpan", "XPan"), ("120_6x12", "6×12"), ("120_6x17", "6×17")])
-                choice(T("Edge Rendering", "片边呈现", "片邊呈現"), "overscan_mode", [("strip", T("Film strip", "胶片条", "膠片條")), ("filed", T("Filed carrier", "打磨片夹", "打磨片夾"))])
-                choice(T("Gate", "片门", "片門"), "overscan_gate", [("auto", T("Auto", "自动", "自動")), ("square", T("Square", "方角", "方角")), ("rounded", T("Rounded", "圆角", "圓角")), ("eared", T("Eared", "耳形", "耳形")), ("shouldered", T("Shouldered", "肩形", "肩形")), ("kicked", T("Kicked", "偏角", "偏角"))])
-                choice(T("Sprocket holes", "齿孔", "齒孔"), "overscan_holes", [("white", T("White", "白", "白")), ("black", T("Black", "黑", "黑"))])
-                number(T("Frame number · 0 = auto", "帧号 · 0 为自动", "幀號 · 0 為自動"), "overscan_frame_number", 0...99)
-                number(T("Edge fog", "边缘雾化", "邊緣霧化"), "overscan_fog", 0...4)
-                number(T("Light leaks", "漏光", "漏光"), "overscan_leaks", 0...4)
-                choice(T("Carrier", "片夹", "片夾"), "overscan_carrier", [("none", T("None", "无", "無")), ("black", T("Black", "黑色", "黑色")), ("open", T("Open", "透光", "透光"))])
+                choice(Copy.edgeFormat, "overscan_format", [("135", "135"), ("135_half", T("135 half-frame", "135 半格", "135 半格")), ("120_645", "645"), ("120_6x6", "6×6"), ("120_6x7", "6×7"), ("120_6x8", "6×8"), ("120_6x9", "6×9"), ("135_xpan", "XPan"), ("120_6x12", "6×12"), ("120_6x17", "6×17")])
+                choice(Copy.edgeRendering, "overscan_mode", [("strip", T("Film strip", "胶片条", "膠片條")), ("filed", T("Filed carrier", "打磨片夹", "打磨片夾"))])
+                choice(Copy.edgeGate, "overscan_gate", [("auto", T("Auto", "自动", "自動")), ("square", T("Square", "方角", "方角")), ("rounded", T("Rounded", "圆角", "圓角")), ("eared", T("Eared", "耳形", "耳形")), ("shouldered", T("Shouldered", "肩形", "肩形")), ("kicked", T("Kicked", "偏角", "偏角"))])
+                choice(Copy.edgeHoles, "overscan_holes", [("white", T("White", "白", "白")), ("black", T("Black", "黑", "黑"))])
+                number(Copy.edgeFrameNumber, "overscan_frame_number", 0...99)
+                number(Copy.edgeFog, "overscan_fog", 0...4)
+                number(Copy.edgeLeaks, "overscan_leaks", 0...4)
+                choice(Copy.edgeCarrier, "overscan_carrier", [("none", T("None", "无", "無")), ("black", T("Black", "黑色", "黑色")), ("open", T("Open", "透光", "透光"))])
                 HStack {
-                    Button(T("Change Body", "更换机身", "更換機身")) { document.setDiscrete("overscan_camera_seed", .double(Double(Int.random(in: 1...999)))) }
+                    Button(Copy.edgeBody) { document.setDiscrete("overscan_camera_seed", .double(Double(Int.random(in: 1...999)))) }
                     Spacer()
-                    Button(T("Advance Film", "重新过片", "重新過片")) { document.setDiscrete("overscan_frame_seed", .double(Double(Int.random(in: 1...999999)))) }
+                    Button(Copy.edgeAdvance) { document.setDiscrete("overscan_frame_seed", .double(Double(Int.random(in: 1...999999)))) }
                 }.font(EditorDesign.parameter).frame(minHeight: EditorDesign.hitSize).buttonStyle(.borderless)
                 section(Copy.dateBack)
                 flag(T("Date Exposure", "日期曝光", "日期曝光"), "date_imprint_active")
