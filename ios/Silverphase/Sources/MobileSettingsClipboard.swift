@@ -15,7 +15,7 @@ enum MobileClipboardGroup: String, CaseIterable, Identifiable, Sendable {
         case .development: MobileStage.development.title
         case .print: MobileStage.print.title
         case .output: MobileStage.output.title
-        case .filmEdge: T("Film edge and date", "片边与日期", "片邊與日期")
+        case .filmEdge: MobileStage.filmEdge.title
         case .geometry: T("Crop ratio", "裁切比例", "裁切比例")
         }
     }
@@ -37,42 +37,194 @@ enum MobileClipboardGroup: String, CaseIterable, Identifiable, Sendable {
             T("Copies the aspect ratio only, following the target's orientation; the target's crop centre, straightening, rotation and flip are kept.", "仅复制宽高比例，横竖跟随目标；保留目标的构图中心、校直、旋转与翻转。", "僅複製寬高比例，橫豎跟隨目標；保留目標的構圖中心、校直、旋轉與翻轉。")
         }
     }
+    var items: [MobileClipboardItem] { MobileClipboardItem.allCases.filter { $0.group == self } }
+    var keys: Set<String> { Set(items.flatMap(\.keys)) }
+}
+
+enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
+    var id: String { rawValue }
+    static let defaults = Set(MobileClipboardGroup.defaults.flatMap(\.items))
+
+    static func offered(for source: MobilePhoto) -> Set<Self> {
+        var result = Set(allCases)
+        if !source.isRAWSource {
+            result.subtract([.matchCameraPreview, .whiteBalance])
+        }
+        if source.recipe["digital_intermediate"]?.boolValue == true {
+            result.remove(.matchCameraPreview)
+        }
+        if !MobileProcessContract.legacyToneKeys.contains(where: { source.recipe[$0] != nil }) {
+            result.remove(.legacyTone)
+        }
+        if (source.recipe["_placementHighlight"]?.doubleValue ?? 0) <= 0 &&
+            (source.recipe["_placementShadow"]?.doubleValue ?? 0) <= 0 {
+            result.remove(.legacyPlacement)
+        }
+        return result
+    }
+
+    case matchCameraPreview
+    case prepExposure
+    case brights
+    case darks
+    case contrast
+    case lift
+    case gain
+    case midtones
+    case colourBoost
+    case saturation
+    case legacyTone
+    case whiteBalance
+    case colourFilter
+    case cameraDiffusion
+    case legacyPlacement
+    case filmStock
+    case filmColour
+    case metering
+    case filmExposure
+    case filmFormat
+    case grain
+    case halation
+    case scatter
+    case developmentContrast
+    case dirEffect
+    case paper
+    case enlargerExposure
+    case paperContrast
+    case paperGrade
+    case yellow
+    case magenta
+    case printEffects
+    case preflash
+    case enlargerDiffusion
+    case scannerSharpening
+    case paperGlare
+    case highlightExpansion
+    case filmEdge
+    case dateBack
+    case cropRatio
+
+    var group: MobileClipboardGroup {
+        switch self {
+        case .matchCameraPreview, .prepExposure, .brights, .darks, .contrast,
+             .lift, .gain, .midtones, .colourBoost, .saturation,
+             .legacyTone, .whiteBalance, .colourFilter, .cameraDiffusion, .legacyPlacement: .camera
+        case .filmStock, .filmColour, .metering, .filmExposure, .filmFormat,
+             .grain, .halation, .scatter: .film
+        case .developmentContrast, .dirEffect: .development
+        case .paper, .enlargerExposure, .paperContrast, .paperGrade, .yellow,
+             .magenta, .printEffects, .preflash, .enlargerDiffusion: .print
+        case .scannerSharpening, .paperGlare, .highlightExpansion: .output
+        case .filmEdge, .dateBack: .filmEdge
+        case .cropRatio: .geometry
+        }
+    }
+
     var keys: Set<String> {
         switch self {
-        case .camera:
-            Set(MobileProcessContract.cameraToneKeys + ["camera_filter",
-             "_whiteBalancePreset", "_temperature", "_tint", "camera_diffusion_active", "camera_diffusion_family",
-             "camera_diffusion_strength", "camera_diffusion_range", "_placementHighlight", "_placementShadow"])
-        case .film:
-            ["film_stock", "auto_exposure", "auto_exposure_method", "exposure_compensation_ev", "film_format_mm", "_filmFrame", "_filmSide", "_sideLengthMM", "_sideUnit",
-             "grain_active", "grain_sublayers_active", "_grainAmount", "grain_amount", "grain_size_scale",
-             "_grainSoftness", "grain_softness", "halation_active", "antihalation_mode", "halation_headroom_ev", "halation_amount", "halation_scatter_amount"]
-        case .development: ["density_curve_gamma", "dir_couplers_active", "dir_couplers_amount"]
-        case .print:
-            ["print_stock", "scan_film", "digital_intermediate", "_paperGrade", "_printBrightnessStops", "print_exposure",
-             "print_contrast", "y_filter_shift", "m_filter_shift", "c_filter_neutral", "m_filter_neutral", "y_filter_neutral",
-             "preflash_exposure", "_printEffects", "enlarger_diffusion_active", "enlarger_diffusion_family",
-             "enlarger_diffusion_strength", "enlarger_diffusion_range"]
-        case .output:
-            ["_scannerActive", "_scannerStrength", "scanner_sharpening_amount", "glare_active", "glare_amount", "extended_dynamic_range"]
-        case .filmEdge:
-            ["overscan_active", "overscan_format", "overscan_mode", "overscan_gate", "overscan_holes", "overscan_carrier",
-             "overscan_camera_seed", "overscan_frame_seed", "overscan_frame_number", "overscan_fog", "overscan_leaks",
-             "date_imprint_active", "date_imprint_text", "date_imprint_style", "date_imprint_placement", "date_imprint_ev",
-             "date_imprint_size", "date_imprint_corner", "date_imprint_inset_x", "date_imprint_inset_y", "_dateOrder", "_dateWithData"]
-        case .geometry: []
+        case .matchCameraPreview: [MobileCameraPrep.match]
+        case .prepExposure: [MobileCameraPrep.exposure]
+        case .brights: ["camera_local_tone_brights"]
+        case .darks: ["camera_local_tone_darks"]
+        case .contrast: ["camera_prep_contrast"]
+        case .lift: ["camera_prep_lift"]
+        case .gain: ["camera_prep_gain"]
+        case .midtones: ["camera_prep_detail"]
+        case .colourBoost: ["camera_prep_vibrance"]
+        case .saturation: ["camera_prep_saturation"]
+        case .legacyTone: Set(MobileProcessContract.legacyToneKeys)
+        case .whiteBalance: ["_whiteBalancePreset", "_temperature", "_tint"]
+        case .colourFilter: ["camera_filter"]
+        case .cameraDiffusion: ["camera_diffusion_active", "camera_diffusion_family", "camera_diffusion_strength", "camera_diffusion_range"]
+        case .legacyPlacement: ["_placementHighlight", "_placementShadow"]
+        case .filmStock: ["film_stock"]
+        case .filmColour: ["film_colour_active"]
+        case .metering: ["auto_exposure", "auto_exposure_method"]
+        case .filmExposure: ["exposure_compensation_ev"]
+        case .filmFormat: ["film_format_mm", "_filmFrame", "_filmSide", "_sideLengthMM", "_sideUnit"]
+        case .grain: ["grain_active", "grain_sublayers_active", "_grainAmount", "grain_amount", "grain_size_scale", "_grainSoftness", "grain_softness"]
+        case .halation: ["halation_active", "antihalation_mode", "halation_headroom_ev", "halation_amount"]
+        case .scatter: ["halation_scatter_amount"]
+        case .developmentContrast: ["density_curve_gamma"]
+        case .dirEffect: ["dir_couplers_active", "dir_couplers_amount"]
+        case .paper: ["print_stock", "scan_film", "digital_intermediate"]
+        case .enlargerExposure: ["_printBrightnessStops", "print_exposure"]
+        case .paperContrast: ["print_contrast"]
+        case .paperGrade: ["_paperGrade", "c_filter_neutral", "m_filter_neutral", "y_filter_neutral"]
+        case .yellow: ["y_filter_shift"]
+        case .magenta: ["m_filter_shift"]
+        case .printEffects: ["_printEffects"]
+        case .preflash: ["preflash_exposure"]
+        case .enlargerDiffusion: ["enlarger_diffusion_active", "enlarger_diffusion_family", "enlarger_diffusion_strength", "enlarger_diffusion_range"]
+        case .scannerSharpening: ["_scannerActive", "_scannerStrength", "scanner_sharpening_amount"]
+        case .paperGlare: ["glare_active", "glare_amount"]
+        case .highlightExpansion: ["extended_dynamic_range"]
+        case .filmEdge: ["overscan_active", "overscan_format", "overscan_mode", "overscan_gate", "overscan_holes", "overscan_carrier", "overscan_camera_seed", "overscan_frame_seed", "overscan_frame_number", "overscan_fog", "overscan_leaks"]
+        case .dateBack: ["date_imprint_active", "date_imprint_text", "date_imprint_style", "date_imprint_placement", "date_imprint_ev", "date_imprint_size", "date_imprint_corner", "date_imprint_inset_x", "date_imprint_inset_y", "_dateOrder", "_dateWithData"]
+        case .cropRatio: []
+        }
+    }
+
+    @MainActor var title: String {
+        switch self {
+        case .matchCameraPreview: ProcessControls.Copy.matchCameraPreview
+        case .prepExposure: ProcessControls.Copy.prepExposure
+        case .brights: ProcessControls.Copy.brights
+        case .darks: ProcessControls.Copy.darks
+        case .contrast: ProcessControls.Copy.contrast
+        case .lift: ProcessControls.Copy.lift
+        case .gain: ProcessControls.Copy.gain
+        case .midtones: ProcessControls.Copy.midtones
+        case .colourBoost: ProcessControls.Copy.colourBoost
+        case .saturation: ProcessControls.Copy.saturation
+        case .legacyTone: ProcessControls.Copy.legacyTone
+        case .whiteBalance: ProcessControls.Copy.whiteBalance
+        case .colourFilter: ProcessControls.Copy.colourFilter
+        case .cameraDiffusion: ProcessControls.Copy.cameraDiffusion
+        case .legacyPlacement: T("Legacy Scene Placement", "旧场景置位", "舊場景置位")
+        case .filmStock: MobileStage.film.title
+        case .filmColour: ProcessControls.Copy.filmColour
+        case .metering: ProcessControls.Copy.metering
+        case .filmExposure: ProcessControls.Copy.filmExposure
+        case .filmFormat: ProcessControls.Copy.filmFormat
+        case .grain: ProcessControls.Copy.grain
+        case .halation: ProcessControls.Copy.halation
+        case .scatter: ProcessControls.Copy.scatter
+        case .developmentContrast: ProcessControls.Copy.developmentContrast
+        case .dirEffect: ProcessControls.Copy.dirEffect
+        case .paper: ProcessControls.Copy.paper
+        case .enlargerExposure: ProcessControls.Copy.enlargerExposure
+        case .paperContrast: ProcessControls.Copy.paperContrast
+        case .paperGrade: ProcessControls.Copy.paperGrade
+        case .yellow: ProcessControls.Copy.yellow
+        case .magenta: ProcessControls.Copy.magenta
+        case .printEffects: ProcessControls.Copy.printEffects
+        case .preflash: ProcessControls.Copy.preflash
+        case .enlargerDiffusion: ProcessControls.Copy.enlargerDiffusion
+        case .scannerSharpening: ProcessControls.Copy.scannerSharpening
+        case .paperGlare: ProcessControls.Copy.paperGlare
+        case .highlightExpansion: ProcessControls.Copy.highlightExpansion
+        case .filmEdge: ProcessControls.Copy.filmEdge
+        case .dateBack: ProcessControls.Copy.dateBack
+        case .cropRatio: MobileClipboardGroup.geometry.title
         }
     }
 }
 
 struct MobileSettingsClip {
     let sourceName: String
-    let groups: Set<MobileClipboardGroup>
+    let items: Set<MobileClipboardItem>
+    var groups: Set<MobileClipboardGroup> { Set(items.map(\.group)) }
     private let recipe: [String: WireValue]
     private let cropRatio: Double
 
     init(source: MobilePhoto, groups: Set<MobileClipboardGroup>) {
-        sourceName = source.name; self.groups = groups
+        self.init(source: source, items: Set(groups.flatMap(\.items)))
+    }
+
+    init(source: MobilePhoto, items: Set<MobileClipboardItem>) {
+        sourceName = source.name
+        self.items = items
         recipe = source.recipe
         let crop = source.geometry.value.crop
         let ratio = max(0.001, crop.width * source.sourceAspect / max(0.001, crop.height))
@@ -87,27 +239,26 @@ struct MobileSettingsClip {
     }
     func applied(to target: MobilePhoto) -> MobilePhoto {
         var result = target
-        for key in groups.reduce(into: Set<String>()) { $0.formUnion($1.keys) } {
+        let applicable = target.isRAWSource || target.recipe["_raw"]?.boolValue == true
+            ? items : items.subtracting([.matchCameraPreview, .whiteBalance])
+        for key in applicable.reduce(into: Set<String>()) { $0.formUnion($1.keys) }
+            where key != MobileCameraPrep.match {
             result.recipe[key] = recipe[key]
         }
-        if groups.contains(.camera) {
-            let sourceMatches = MobileCameraPrep.enabled(recipe)
-            let targetMatches = MobileCameraPrep.enabled(target.recipe)
-            var targetPrep = target.recipe
-            MobileCameraPrep.setEnabled(sourceMatches, in: &targetPrep)
-            result.recipe[MobileCameraPrep.match] = targetPrep[MobileCameraPrep.match]
-            if sourceMatches || targetMatches {
-                result.recipe[MobileCameraPrep.exposure] = targetPrep[MobileCameraPrep.exposure]
-                for key in MobileCameraPrep.resultKeys { result.recipe[key] = targetPrep[key] }
+        if applicable.contains(.matchCameraPreview),
+           result.recipe["digital_intermediate"]?.boolValue != true {
+            let enabled = MobileCameraPrep.enabled(recipe)
+            if enabled != MobileCameraPrep.enabled(target.recipe) {
+                result.recipe[MobileCameraPrep.match] = enabled ? .bool(true) : nil
+                for key in MobileCameraPrep.resultKeys { result.recipe[key] = nil }
             }
         }
-        // As Shot means this target's camera. A missing individual WB axis
-        // remains missing, so the target decoder supplies that axis too.
-        if groups.contains(.camera), (recipe["_whiteBalancePreset"]?.stringValue ?? "asShot") == "asShot" {
+        // As Shot means the target camera, never the source’s Kelvin or tint.
+        if applicable.contains(.whiteBalance), (recipe["_whiteBalancePreset"]?.stringValue ?? "asShot") == "asShot" {
             result.recipe.removeValue(forKey: "_temperature")
             result.recipe.removeValue(forKey: "_tint")
         }
-        if groups.contains(.geometry) {
+        if items.contains(.cropRatio) {
             let aspect = max(0.001, target.sourceAspect)
             let size = CGSize(width: 3000 * aspect, height: 3000)
             var g = target.geometry.value
@@ -137,7 +288,8 @@ struct MobileSettingsClip {
 struct MobileSettingsCopyRequest: Identifiable {
     let id = UUID()
     let source: MobilePhoto
-    let groups: Set<MobileClipboardGroup>
+    let items: Set<MobileClipboardItem>
+    var offered: Set<MobileClipboardItem> { MobileClipboardItem.offered(for: source) }
 }
 
 /// History only owns editable fields. Undo cannot restore an old filename,

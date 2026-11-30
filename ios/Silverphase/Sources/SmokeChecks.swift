@@ -290,7 +290,7 @@ enum MobileSmokeChecks {
             let matchedClip = MobileSettingsClip(source: matchedSource, groups: [.camera, .film])
             let pending = matchedClip.applied(to: first)
             try require(MobileCameraPrep.enabled(pending.recipe) && pending.recipe[MobileCameraPrep.baseline] == nil
-                        && pending.recipe[MobileCameraPrep.exposure] == nil, "paste transfers the match switch and leaves the target to fit")
+                        && pending.recipe[MobileCameraPrep.exposure] == .double(0.5), "paste transfers explicit exposure and leaves the target to fit")
             try require(pending.recipe["camera_prep_detail"] == .double(20)
                         && pending.recipe[MobileSimulationSize.key] == .double(4200), "prep controls transfer and simulation stays photo-local")
             var matchedTarget = pending
@@ -298,10 +298,28 @@ enum MobileSmokeChecks {
             matchedTarget.recipe[MobileCameraPrep.exposure] = .double(0.25)
             let pasted = matchedClip.applied(to: matchedTarget)
             let wire = try MobileProcessContract.wire(pasted.recipe, aspect: 1.5)
-            try require(wire[MobileCameraPrep.exposure] == .double(-0.75)
+            try require(wire[MobileCameraPrep.exposure] == .double(-0.5)
                         && wire[MobileCameraPrep.baseline] == nil, "the target fit and offset reach the engine as one exposure")
             first.recipe[MobileSimulationSize.key] = nil
-            let allKeys = MobileClipboardGroup.allCases.flatMap { Array($0.keys) }
+            let detailOnly = MobileSettingsClip(source: matchedSource, items: [.midtones]).applied(to: matchedTarget)
+            try require(detailOnly.recipe["camera_prep_detail"] == .double(20)
+                        && detailOnly.recipe[MobileCameraPrep.exposure] == matchedTarget.recipe[MobileCameraPrep.exposure]
+                        && detailOnly.recipe[MobileCameraPrep.baseline] == matchedTarget.recipe[MobileCameraPrep.baseline],
+                        "individual detail selection leaves manual exposure and fitted baseline alone")
+            let matchOnly = MobileSettingsClip(source: matchedSource, items: [.matchCameraPreview]).applied(to: first)
+            try require(MobileCameraPrep.enabled(matchOnly.recipe) && matchOnly.recipe[MobileCameraPrep.baseline] == nil
+                        && matchOnly.recipe[MobileCameraPrep.exposure] == first.recipe[MobileCameraPrep.exposure],
+                        "match switch transfers without changing manual exposure or copying the fit")
+            let colourSource = MobilePhoto(name: "Colour Off", filename: "colour.tif",
+                                          recipe: ["film_colour_active": .bool(false), "film_stock": .string("kodak_gold_200")])
+            let colourOnly = MobileSettingsClip(source: colourSource, items: [.filmColour]).applied(to: second)
+            try require(colourOnly.recipe["film_colour_active"] == .bool(false)
+                        && colourOnly.recipe["film_stock"] == second.recipe["film_stock"]
+                        && colourOnly.geometry == second.geometry, "film colour is independent of stock and framing")
+            try require(!MobileClipboardItem.offered(for: second).contains(.whiteBalance)
+                        && !MobileClipboardItem.offered(for: second).contains(.matchCameraPreview),
+                        "flat sources do not show RAW-only choices")
+            let allKeys = MobileClipboardItem.allCases.flatMap { Array($0.keys) }
             try require(Set(allKeys).count == allKeys.count, "clipboard parameter groups have unique ownership")
             let lockedRecipe = document.photos[1].recipe
             _ = document.beginPhotoImport(total: 1)

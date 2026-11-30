@@ -1842,8 +1842,14 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertEqual(app.switches["clipboard.group.film"].value as? String, "1")
         app.buttons["清除"].tap()
         XCTAssertFalse(app.buttons["clipboard.confirm-copy"].isEnabled)
-        app.switches["clipboard.group.film"].coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        XCTAssertEqual(app.switches["clipboard.group.film"].value as? String, "1")
+        app.buttons["clipboard.expand.film"].tap()
+        let exposure = app.switches["clipboard.item.filmExposure"]
+        for _ in 0..<3 { if exposure.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(exposure.isHittable)
+        XCTAssertEqual(exposure.label, "胶片曝光 · EV")
+        exposure.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertEqual(exposure.value as? String, "1")
+        XCTAssertEqual(app.switches["clipboard.group.film"].value as? String, "0", "A single child is not a whole-group selection")
         XCTAssertTrue(app.buttons["clipboard.confirm-copy"].isEnabled)
         let copySheet = XCTAttachment(screenshot: app.screenshot()); copySheet.name = "Copy parameter scope"; copySheet.lifetime = .keepAlways; add(copySheet)
         app.buttons["clipboard.confirm-copy"].tap()
@@ -1870,11 +1876,16 @@ final class PhotoImportTests: XCTestCase {
         if app.buttons["editor.undo"].exists { app.buttons["editor.undo"].tap() }
         else { app.buttons["editor.menu"].tap(); app.buttons["撤销"].tap() }
         XCTAssertEqual(ruler.value as? String, "-1.00", "A single undo must reverse batch paste after changing preview")
+        let collapse = app.buttons["editor.panel-collapse"]
+        if !second.exists && collapse.exists { collapse.tap() }
+        XCTAssertTrue(second.waitForExistence(timeout: 4))
         second.tap()
-        XCTAssertEqual(ruler.value as? String, "-2.00", "The same undo must also restore the second target")
+        let secondRuler = ruler.exists ? ruler : app.openFilmExposure()
+        XCTAssertEqual(secondRuler.value as? String, "-2.00", "The same undo must also restore the second target")
         if app.buttons["editor.redo"].exists { app.buttons["editor.redo"].tap() }
         else { app.buttons["editor.menu"].tap(); app.buttons["重做"].tap() }
-        XCTAssertEqual(ruler.value as? String, "1.00")
+        XCTAssertEqual(secondRuler.value as? String, "1.00")
+        if !app.buttons["filmstrip.select"].exists && collapse.exists { collapse.tap() }
         app.buttons["filmstrip.select"].tap()
         XCTAssertFalse(app.buttons["clipboard.paste-selected"].isEnabled)
         first.tap()

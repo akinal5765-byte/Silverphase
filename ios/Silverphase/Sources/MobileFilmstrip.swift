@@ -89,7 +89,7 @@ struct MobileFilmstrip: View {
     private func requestCopy(_ photo: MobilePhoto) {
         document.endParameterInteraction()
         // Capture now. Cancel leaves the previous clipboard untouched.
-        copyRequest = MobileSettingsCopyRequest(source: photo, groups: document.copyGroups)
+        copyRequest = MobileSettingsCopyRequest(source: photo, items: document.copyItems)
     }
 
     private var photoToolbar: some View {
@@ -178,34 +178,34 @@ struct MobileCopySettingsSheet: View {
     @Bindable var document: MobileDocument
     let request: MobileSettingsCopyRequest
     let applyIDs: Set<UUID>?
-    @State private var groups: Set<MobileClipboardGroup>
+    @State private var items: Set<MobileClipboardItem>
+    @State private var expanded: Set<MobileClipboardGroup> = []
     @Environment(\.dismiss) private var dismiss
 
     init(document: MobileDocument, request: MobileSettingsCopyRequest, applyIDs: Set<UUID>? = nil) {
         self.document = document; self.request = request; self.applyIDs = applyIDs
-        _groups = State(initialValue: request.groups)
+        _items = State(initialValue: request.items.intersection(request.offered))
     }
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    Text(applyIDs.map { T("Applies the selected edits from \(request.source.name) to \($0.count) photos in this batch.", "从 \(request.source.name) 应用所选编辑项到本批 \($0.count) 张照片。", "從 \(request.source.name) 應用所選編輯項到本批 \($0.count) 張照片。") } ?? T("Copies the selected parameters from \(request.source.name). Pasting applies these groups directly.", "从 \(request.source.name) 复制所选参数。粘贴时直接应用这些分区。", "從 \(request.source.name) 複製所選參數。貼上時直接應用這些分區。")).font(.subheadline)
+                    Text(applyIDs.map { T("Applies the selected edits from \(request.source.name) to \($0.count) photos in this batch.", "从 \(request.source.name) 应用所选编辑项到本批 \($0.count) 张照片。", "從 \(request.source.name) 應用所選編輯項到本批 \($0.count) 張照片。") } ?? T("Copies the selected parameters from \(request.source.name). Pasting changes only those settings.", "从 \(request.source.name) 复制所选参数。粘贴时只改动这些设置。", "從 \(request.source.name) 複製所選參數。貼上時只會更改這些設定。")).font(.subheadline)
                     HStack {
-                        Button(T("Select all", "全选", "全選")) { groups = Set(MobileClipboardGroup.allCases) }
+                        Button(T("Select all", "全选", "全選")) { items = request.offered }
                         Spacer()
-                        Button(T("Clear", "清除", "清除")) { groups = [] }
+                        Button(T("Clear", "清除", "清除")) { items = [] }
                     }.buttonStyle(.borderless)
                 }
                 Section(T("Parameter scope", "参数范围", "參數範圍")) {
                     ForEach(MobileClipboardGroup.allCases) { group in
-                        Toggle(isOn: Binding(get: { groups.contains(group) }, set: { selected in
-                            if selected { groups.insert(group) } else { groups.remove(group) }
-                        })) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(group.title)
-                                Text(group.detail).font(.caption).foregroundStyle(.secondary)
+                        let children = group.items.filter(request.offered.contains)
+                        if !children.isEmpty {
+                            groupRow(group, children: children)
+                            if expanded.contains(group) {
+                                ForEach(children) { item in itemRow(item) }
                             }
-                        }.tint(MobileStyle.accent).accessibilityIdentifier("clipboard.group." + group.id)
+                        }
                     }
                 }
             }
@@ -215,14 +215,70 @@ struct MobileCopySettingsSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button(T("Cancel", "取消", "取消")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(applyIDs == nil ? T("Copy", "复制", "複製") : T("Apply", "应用", "應用")) {
-                        document.copySettings(request.source, groups: groups)
+                        document.copySettings(request, items: items)
                         if let applyIDs { document.pasteSettings(to: applyIDs) }
                         dismiss()
                     }
-                        .disabled(groups.isEmpty || document.isInteractionLocked)
+                        .disabled(items.isEmpty || document.isInteractionLocked)
                         .accessibilityIdentifier("clipboard.confirm-copy")
                 }
             }
         }.tint(.primary).presentationDetents([.large]).presentationBackground(MobileStyle.canvas).preferredColorScheme(.dark)
     }
+
+    private func groupRow(_ group: MobileClipboardGroup, children: [MobileClipboardItem]) -> some View {
+        let members = Set(children)
+        let checked = members.isSubset(of: items)
+        let partial = !checked && !members.isDisjoint(with: items)
+        return HStack(spacing: 12) {
+            if children.count > 1 {
+                Button {
+                    if expanded.contains(group) { expanded.remove(group) } else { expanded.insert(group) }
+                } label: {
+                    Image(systemName: expanded.contains(group) ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(T("Options for \(group.title)", "\(group.title)的细项", "\(group.title)的細項"))
+                .accessibilityIdentifier("clipboard.expand." + group.id)
+            } else {
+                Color.clear.frame(width: 44, height: 1).accessibilityHidden(true)
+            }
+            Toggle(isOn: Binding(get: { checked }, set: { enabled in
+                if enabled { items.formUnion(members) } else { items.subtract(members) }
+            })) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(group.title)
+                        if partial {
+                            Image(systemName: "minus.square.fill")
+                                .foregroundStyle(MobileStyle.accent)
+                                .accessibilityLabel(T("Partially selected", "部分选中", "部分選取"))
+                        }
+                    }
+                    Text(group.detail).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .tint(MobileStyle.accent)
+            .accessibilityIdentifier("clipboard.group." + group.id)
+        }
+    }
+
+    private func itemRow(_ item: MobileClipboardItem) -> some View {
+        Toggle(isOn: Binding(get: { items.contains(item) }, set: { checked in
+            if checked { items.insert(item) } else { items.remove(item) }
+        })) {
+            Text(item.title)
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        // Both rows share the form inset; indent past the parent’s
+        // 44 pt disclosure target and 12 pt gap.
+        .padding(.leading, 64)
+        .tint(MobileStyle.accent)
+        .accessibilityIdentifier("clipboard.item." + item.id)
+    }
+
 }

@@ -330,7 +330,7 @@ struct MobileLibrary: View {
                           onEdit: { detailEditor = LibraryEditorRequest(firstID: $0.id, ids: nil) },
                           onExport: { detailExport = LibraryExportRequest(ids: [$0.id]) },
                           onInfo: { detailInfo = $0 },
-                          onCopy: { detailCopy = MobileSettingsCopyRequest(source: $0, groups: document.copyGroups) },
+                          onCopy: { detailCopy = MobileSettingsCopyRequest(source: $0, items: document.copyItems) },
                           onDelete: { detailDelete = $0 })
         .fullScreenCover(item: $detailEditor, onDismiss: { document.closeEditor() }) { editor in
             MobileEditor(document: document, batchIDs: nil, returnToLibrary: { detailEditor = nil })
@@ -463,7 +463,7 @@ struct MobileLibrary: View {
     }
     private func requestCopy(_ photo: MobilePhoto) {
         document.endParameterInteraction()
-        copyRequest = MobileSettingsCopyRequest(source: photo, groups: document.copyGroups)
+        copyRequest = MobileSettingsCopyRequest(source: photo, items: document.copyItems)
     }
     private func photoCell(_ photo: MobilePhoto) -> some View {
         let preview = document.libraryPreviewURL(photo)

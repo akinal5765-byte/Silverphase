@@ -786,7 +786,7 @@ struct MobileEditor: View {
                 if let batchIDs, batchIDs.count > 1, !exporting, !(ordinaryPhone && materials) {
                     Button {
                         document.endParameterInteraction()
-                        if let photo = document.current { batchCopyRequest = MobileSettingsCopyRequest(source: photo, groups: document.copyGroups) }
+                        if let photo = document.current { batchCopyRequest = MobileSettingsCopyRequest(source: photo, items: document.copyItems) }
                     } label: { Image(systemName: "rectangle.stack.badge.plus") }
                     .frame(width: 44, height: 44).accessibilityLabel(T("Apply edits to \(batchIDs.count) photos in this batch", "应用编辑项到本批 \(batchIDs.count) 张", "應用編輯項到本批 \(batchIDs.count) 張"))
                     .accessibilityIdentifier("editor.apply-batch")
