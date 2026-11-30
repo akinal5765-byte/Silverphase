@@ -1,0 +1,27 @@
+# Film damage experiment
+
+This branch adds the portable marks generator and CPU reference, not a shipping control. The CPU evaluator is a test oracle, not a production fallback.
+
+## Product behavior
+
+- In Scan, offer **Dust** and **Scratches** (off by default), plus **Regenerate**. Do not expose an amount slider. Store the seed with the edit so reopen and undo restore the same marks. Switching either effect must not move the other.
+- Derive physical scale and density from film gate size. Get negative/reversal/silver monochrome response from explicit stock metadata, not from the stock label. The current strength and polarity curves are artistic starting points, not measured stock data. Changing stock can change the tone of the same marks without reseeding them.
+- Keep the marks inside the image gate, not on the simulated edge. Preserve them when Film Color is disabled. Do not add them to the unedited comparison image or the negative/DI outputs.
+
+## Rendering contract
+
+Use the upright image's **pre-crop** film coordinates. Crop exposes a window into that gate; it does not get a new layout. Pass the dimensions of the image area within the **actual target raster**, not the source dimensions, screen points, or a border-inclusive frame. Each tier rasterizes the same marks independently, averaging pixel coverage to keep subpixel traces visible. If the export writer normally resizes an already encoded raster, move damage rasterization to the final-size linear output for that route; simply enabling the effect on Full would not meet this contract.
+
+For Metal integration, use the same inverse geometry as `node_geometry` (including fine rotation and mirrors), the picture gate and the absolute strip coordinates. Apply exactly once in linear light before the output transfer curve, on both the normal scan and color-off paths. The separate legacy edge pass must not introduce marks again. Route tests through actual final export, including resized SDR/EDR, rather than comparing only engine-tier buffers. Use compact per-tile mark lists or measure a comparable sparse strategy; do not allocate a second full-size image for the mask.
+
+## Verification
+
+```sh
+c++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+    engine/tests/film_damage_geometry.cpp -o /tmp/silverphase-film-damage
+/tmp/silverphase-film-damage
+```
+
+The reference checks layout, crop, quarter turns, strips, direct rasterization and isolated subpixel coverage at 1× and 4×. Pixel identity is expected for strips and same-pitch crops, not across resolutions. Fine rotation/mirrors, UI persistence, stock-catalog mapping, full Metal equivalence, output routing and device performance remain integration gates.
+
+[简体中文](FILM-DAMAGE.zh-CN.md)
