@@ -52,6 +52,7 @@ const SchemaField kFields[] = {
     {"halation_amount",          "film_render.halation.halation_amount",  F, SHOOT, true, 0.0, 4.0, false},
     {"antihalation_mode",        "film_render.halation.antihalation_mode", S, SHOOT, false, 0, 0, false},
     {"halation_boost_ev",        "film_render.halation.boost_ev",         F, SHOOT, true, 0.0, 8.0, false},
+    {"film_colour_active",       "film_render.colour_active",             B, SHOOT, false, 0, 0, false},
     {"grain_active",             "film_render.grain.active",              B, SHOOT, false, 0, 0, false},
     {"grain_sublayers_active",   "film_render.grain.sublayers_active",    B, SHOOT, false, 0, 0, false},
     {"dir_couplers_active",      "film_render.dir_couplers.active",       B, SHOOT, false, 0, 0, false},
@@ -298,6 +299,7 @@ bool* bool_slot(Params& p, const std::string& path) {
     if (path == "camera.diffusion_filter.active") return &p.camera.diffusion_filter.active;
     if (path == "enlarger.diffusion_filter.active") return &p.enlarger.diffusion_filter.active;
     if (path == "film_render.halation.active") return &p.film_render.halation.active;
+    if (path == "film_render.colour_active") return &p.film_render.colour_active;
     if (path == "film_render.grain.active") return &p.film_render.grain.active;
     if (path == "film_render.grain.sublayers_active") return &p.film_render.grain.sublayers_active;
     if (path == "film_render.dir_couplers.active") return &p.film_render.dir_couplers.active;

@@ -36,7 +36,7 @@ struct MobilePhotoDetail: View {
     @State private var originalHoldID: UUID?
     @State private var originalFitWork: UUID?
     @State private var originalDetailWork: UUID?
-    @State private var originalProxy: (id: UUID, image: CGImage, requestedEdge: Int)?
+    @State private var originalProxy: (id: UUID, key: URL, image: CGImage, requestedEdge: Int)?
     @State private var memoryDrop = 0
     @State private var preview: CGImage?
     @State private var previewLoading = true
@@ -53,10 +53,11 @@ struct MobilePhotoDetail: View {
     @State private var neighbors: [Int: DetailPageNeighbor] = [:]
     @State private var stripScrubbing = false
     @State private var stripProxyID: UUID?
-    @State private var filmstripItems: [DetailFilmstrip.Item] = []
+    @State private var pageIndexes: [UUID: Int] = [:]
     @State private var recentRenditions: [(key: URL, edge: Int, image: CGImage)] = []
     private static let stripBand: CGFloat = 58
-    private static let titledFilmButtonWidth: CGFloat = 160
+    private static let titledFilmLabelWidth: CGFloat = 108
+    private static let toolbarFilmSymbolSize: CGFloat = 22
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -64,7 +65,8 @@ struct MobilePhotoDetail: View {
     private var showsControls: Bool { chromeVisible && !pulling }
 
     private enum HingeReading { case pending, measured(Bool?) }
-    private enum Placement: Equatable { case top, bottom, systemSide, duoPortrait }
+    private enum Placement: Equatable { case bottom, systemSide, duoPortrait, iPad }
+    private var usesSpreadPhotoActions: Bool { placement == .duoPortrait }
     private var detailWindowSize: CGSize { windowSize == .zero ? initialWindowSize : windowSize }
     private var hingeClosed: Bool? {
         switch hinge {
@@ -81,7 +83,7 @@ struct MobilePhotoDetail: View {
 #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--gallery-duo-portrait-layout") { return .duoPortrait }
 #endif
-        if UIDevice.current.userInterfaceIdiom == .pad { return .top }
+        if UIDevice.current.userInterfaceIdiom == .pad { return .iPad }
         let closed = hingeClosed
         if #available(iOS 27.1, *), let closed {
             let size = detailWindowSize
@@ -123,7 +125,7 @@ struct MobilePhotoDetail: View {
                            wantsNative: demand.nativeZoom)
     }
 
-    private var photo: MobilePhoto? { document.photos.first { $0.id == photoID } }
+    private var photo: MobilePhoto? { document.libraryPhoto(withID: photoID) }
     var body: some View {
         NavigationStack {
             if let photo {
@@ -131,10 +133,10 @@ struct MobilePhotoDetail: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { navigationItems(photo) }
                     .toolbar(showsControls ? .visible : .hidden, for: .navigationBar)
-                    .toolbar(showsControls && placement != .top ? .visible : .hidden, for: .bottomBar)
+                    .toolbar(showsControls ? .visible : .hidden, for: .bottomBar)
                     .toolbarBackground(.hidden, for: .navigationBar, .bottomBar)
                     .modifier(DetailNoScrollMask())
-                    .modifier(DetailToolbarAxis(usesTop: placement == .top || placement == .duoPortrait))
+                    .modifier(DetailToolbarAxis(usesTop: placement == .iPad || usesSpreadPhotoActions))
             } else {
                 Button(backLabel, action: onPullDismiss)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -232,18 +234,21 @@ struct MobilePhotoDetail: View {
             guard let id = originalHoldID, let photo, photo.id == id else { return }
             let url = document.url(for: photo)
             let geometry = photo.geometry
+            let recipe = photo.recipe
+            let key = document.libraryPreviewURL(photo)
+            if originalProxy?.key != key { originalProxy = nil }
             let screenEdge = min(2560, fitEdge ?? 1920)
-            guard originalProxy?.id != id || (originalProxy?.requestedEdge ?? 0) < screenEdge else { return }
+            guard (originalProxy?.requestedEdge ?? 0) < screenEdge else { return }
             let work = UUID()
             originalFitWork = work
             defer { if originalFitWork == work { originalFitWork = nil } }
             let trace = GalleryRenderTrace("original-hold")
-            if originalProxy?.id != id {
+            if originalProxy == nil {
                 trace.mark("embedded preview start")
                 if let seed = await Self.loadPreview(url, limit: 960), !Task.isCancelled {
-                    let proxy = await Self.cropComparison(seed, geometry: geometry)
+                    let proxy = await Self.cropComparison(seed, geometry: geometry, recipe: recipe)
                     guard !Task.isCancelled, originalHoldID == id, photoID == id else { return }
-                    originalProxy = (id, proxy, 960)
+                    originalProxy = (id, key, proxy, 960)
                     trace.mark("embedded preview displayed \(max(proxy.width, proxy.height)) px")
                 }
             }
@@ -251,11 +256,11 @@ struct MobilePhotoDetail: View {
             trace.mark("fit original start; target \(screenEdge) px")
             guard let fitted = await Self.loadPreview(url, limit: screenEdge, forceThumbnail: true),
                   !Task.isCancelled else { return }
-            let rendered = await Self.cropComparison(fitted, geometry: geometry)
+            let rendered = await Self.cropComparison(fitted, geometry: geometry, recipe: recipe)
             guard !Task.isCancelled, originalHoldID == id, photoID == id else { return }
             let actual = max(rendered.width, rendered.height)
             let current = originalProxy.map { max($0.image.width, $0.image.height) } ?? 0
-            if actual >= current { originalProxy = (id, rendered, screenEdge) }
+            if actual >= current { originalProxy = (id, key, rendered, screenEdge) }
             trace.mark("fit original completed \(actual) px")
         }
         .task(id: originalTileRequest) { await renderOriginalTile() }
@@ -280,12 +285,7 @@ struct MobilePhotoDetail: View {
         }
         .task(id: photoID) { await prepareNeighbors() }
         .task(id: photoIDs) {
-            let byID = Dictionary(uniqueKeysWithValues: document.photos.map { ($0.id, $0) })
-            filmstripItems = photoIDs.compactMap { byID[$0].map(stripItem) }
-        }
-        .onChange(of: document.libraryPreviewVersions[photoID]) { _, _ in
-            guard let photo, let index = filmstripItems.firstIndex(where: { $0.id == photoID }) else { return }
-            filmstripItems[index] = stripItem(photo)
+            pageIndexes = photoIDs.enumerated().reduce(into: [:]) { $0[$1.element] = $1.offset }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             recentRenditions.removeAll()
@@ -347,81 +347,107 @@ struct MobilePhotoDetail: View {
         .sensoryFeedback(.selection, trigger: photoID)
     }
 
-    private func metadata(_ photo: MobilePhoto) -> some View {
-        HStack(spacing: placement == .systemSide ? EditorDesign.unit : 2 * EditorDesign.unit) {
-            rating(photo).frame(width: 44, height: 44).fixedSize().layoutPriority(1)
-            flag(photo).frame(width: 44, height: 44).fixedSize().layoutPriority(1)
-            filmButton(photo)
+    private var showsDuoLandscapeFilmName: Bool {
+#if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--gallery-duo-test-wide-film-name") { return true }
+#endif
+        let size = detailWindowSize
+        return placement == .systemSide && size.width > size.height && size.width >= 560
+    }
+
+    private var hostedFilmLabelSize: CGSize? {
+        if UIDevice.current.userInterfaceIdiom == .pad && detailWindowSize.width >= 680 {
+            // iPad has room for a longer name, but its top-row glass is shorter.
+            return CGSize(width: 148, height: 28)
         }
+        if showsDuoLandscapeFilmName {
+            return CGSize(width: Self.titledFilmLabelWidth, height: 36)
+        }
+        return nil
     }
 
     private func filmButton(_ photo: MobilePhoto) -> some View {
         let id = photo.recipe["film_stock"]?.stringValue ?? MobileProcessContract.defaults["film_stock"]?.stringValue
-        let name = id.flatMap { StockCatalog.shared.stock($0)?.displayName }
-        return ViewThatFits(in: .horizontal) {
-            filmTrigger(width: Self.titledFilmButtonWidth, name: name) {
-                titledFilmChip(name ?? T("Film", "胶片", "膠片"))
-                    .frame(maxWidth: .infinity)
-            }
-            filmTrigger(width: EditorDesign.hitSize, name: name) {
-                Image(systemName: "film").font(EditorDesign.sectionTitle)
-                    .frame(width: 30, height: 30)
+        let name = photo.recipe["film_colour_active"]?.boolValue == false
+            ? MobileFilmColourChoice.shortTitle : id.flatMap { StockCatalog.shared.stock($0)?.displayName }
+        let title = T("Choose Film", "切换胶片", "切換膠片")
+        return Group {
+            if #available(iOS 26.0, *), let labelSize = hostedFilmLabelSize {
+                // The native toolbar can reduce even a titleAndIcon Label to
+                // an icon. Host only the wide film label to keep its name.
+                HStack(spacing: 0) {
+                    Button { showingFilm = true } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "film")
+                                .font(.system(size: Self.toolbarFilmSymbolSize))
+                            Text(shortFilmTitle(name ?? T("Film", "胶片", "膠片")))
+                                .lineLimit(1).truncationMode(.tail)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .font(EditorDesign.sectionTitle)
+                        .frame(width: labelSize.width, height: labelSize.height)
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .fixedSize()
+                    .accessibilityLabel(title)
+                    .accessibilityValue(name ?? "")
+                    .accessibilityIdentifier("photo-detail.film")
+                }
+            } else {
+                Button { showingFilm = true } label: {
+                    let minimumWidth: CGFloat = switch placement {
+                    case .iPad: 680
+                    case .systemSide: 430
+                    case .bottom, .duoPortrait: 510
+                    }
+                    if detailWindowSize.width >= minimumWidth {
+                        Label {
+                            Text(shortFilmTitle(name ?? T("Film", "胶片", "膠片")))
+                                .lineLimit(1)
+                                .frame(width: Self.titledFilmLabelWidth, alignment: .leading)
+                        } icon: {
+                            Image(systemName: "film")
+                        }
+                        .labelStyle(.titleAndIcon)
+                    } else {
+                        Label(title, systemImage: "film")
+                    }
+                }
             }
         }
+        .accessibilityLabel(title)
+        .accessibilityValue(name ?? "")
+        .accessibilityIdentifier("photo-detail.film")
         .popover(isPresented: $showingFilm, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            // Keep the original attachment, but use more of the window height
+            // so browsing usually shows additional rows before scrolling.
+            let height = min(550, max(260, detailWindowSize.height * 0.68))
             if isDuo && hingeClosed == true {
                 // Leave room for the system side lane and its popover margins.
                 // Oversized content otherwise overlaps the trigger on the cover.
                 let room = detailWindowSize.width - 56 - 2 * EditorDesign.contentInset
-                filmPicker(photo).frame(idealHeight: 318).frame(width: min(308, max(210, room)))
+                filmPicker(photo).frame(width: min(308, max(210, room)), height: height)
                     .presentationCompactAdaptation(.none)
             } else {
-                filmPicker(photo).presentationCompactAdaptation(.none)
+                filmPicker(photo).frame(height: height).presentationCompactAdaptation(.none)
             }
         }
-    }
-
-    private func filmTrigger<Label: View>(width: CGFloat, name: String?, @ViewBuilder label: () -> Label) -> some View {
-        let button = Button { showingFilm = true } label: { label() }
-        return Group {
-            if #available(iOS 26.0, *) {
-                button.buttonStyle(.glass).buttonBorderShape(width == EditorDesign.hitSize ? .circle : .capsule)
-            } else {
-                button.buttonStyle(.plain)
-                    .frame(maxWidth: .infinity, minHeight: EditorDesign.hitSize)
-                    .modifier(ChromeSurface(radius: 22, interactive: true))
-            }
-        }
-        .controlSize(width == EditorDesign.hitSize ? .regular : .large)
-        .frame(width: width, height: EditorDesign.hitSize)
-        .fixedSize()
-        .accessibilityLabel(T("Choose Film", "切换胶片", "切換膠片"))
-        .accessibilityValue(name ?? "")
-        .accessibilityIdentifier("photo-detail.film")
     }
 
     private func filmPicker(_ photo: MobilePhoto) -> some View {
         let id = photo.recipe["film_stock"]?.stringValue ?? MobileProcessContract.defaults["film_stock"]?.stringValue
-        return MobileFilmPickerGrid(stocks: StockCatalog.shared.filmsForPicker, selectedID: id, cancel: { showingFilm = false }) { film in
+        let noColour = photo.recipe["film_colour_active"]?.boolValue == false
+        return MobileFilmPickerGrid(stocks: StockCatalog.shared.filmsForPicker, selectedID: noColour ? nil : id,
+                                    cancel: { showingFilm = false }, select: { film in
             guard photoID == photo.id else { showingFilm = false; return }
             document.setLibraryFilm(film, for: photo.id)
             showingFilm = false
-        }
-    }
-
-    private func titledFilmChip(_ fullTitle: String) -> some View {
-        let title = shortFilmTitle(fullTitle)
-        return HStack(spacing: 5) {
-            Image(systemName: "film").fixedSize()
-            ViewThatFits(in: .horizontal) {
-                Text(fullTitle).lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                Text(title).lineLimit(1).truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "chevron.down").font(.system(size: 8)).fixedSize()
-        }
-        .font(EditorDesign.cardTitle)
+        }, noFilmColourSelected: noColour, selectNoFilmColour: {
+            guard photoID == photo.id else { showingFilm = false; return }
+            document.setLibraryFilm(nil, for: photo.id)
+            showingFilm = false
+        })
     }
 
     private func shortFilmTitle(_ name: String) -> String {
@@ -441,28 +467,43 @@ struct MobilePhotoDetail: View {
             dateItem(photo).axisBehavior(.horizontalOnly)
                 .visibilityPriority(.init(higherThan: .high))
                 .sharedBackgroundVisibility(.hidden)
-            metadataItem(photo).axisBehavior(.horizontalOnly).visibilityPriority(.high).sharedBackgroundVisibility(.hidden)
+            ratingItem(photo).axisBehavior(.horizontalOnly).visibilityPriority(.high)
+            ToolbarSpacer(.fixed, placement: .topBarTrailing).axisBehavior(.horizontalOnly)
+            flagItem(photo).axisBehavior(.horizontalOnly).visibilityPriority(.high)
+            ToolbarSpacer(.fixed, placement: .topBarTrailing).axisBehavior(.horizontalOnly)
+            if hostedFilmLabelSize != nil {
+                filmItem(photo).axisBehavior(.horizontalOnly).visibilityPriority(.high)
+                    .sharedBackgroundVisibility(.hidden)
+            } else {
+                filmItem(photo).axisBehavior(.horizontalOnly).visibilityPriority(.high)
+            }
+            if !usesSpreadPhotoActions {
+                ToolbarSpacer(.fixed, placement: .topBarTrailing).axisBehavior(.horizontalOnly)
+            }
         } else if #available(iOS 26.0, *) {
             dateItem(photo).sharedBackgroundVisibility(.hidden)
-            metadataItem(photo).sharedBackgroundVisibility(.hidden)
+            ratingItem(photo)
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            flagItem(photo)
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            if hostedFilmLabelSize != nil {
+                filmItem(photo).sharedBackgroundVisibility(.hidden)
+            } else {
+                filmItem(photo)
+            }
+            if !usesSpreadPhotoActions { ToolbarSpacer(.fixed, placement: .topBarTrailing) }
         } else {
             dateItem(photo)
-            metadataItem(photo)
+            ratingItem(photo)
+            flagItem(photo)
+            filmItem(photo)
         }
         actionToolbar(photo)
     }
 
     @ToolbarContentBuilder
     private func actionToolbar(_ photo: MobilePhoto) -> some ToolbarContent {
-        if placement == .top {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                exportTool(photo)
-                infoTool(photo)
-                editTool(photo)
-                more(photo)
-                deleteTool(photo)
-            }
-        } else if #available(iOS 27.1, *), placement == .systemSide {
+        if #available(iOS 27.1, *), placement == .systemSide {
             // Register with the same native navigation/sidebar host as the editor.
             // The OS owns this lane, including its safe regions and rotations.
             ToolbarItem(placement: .topBarTrailing) {
@@ -480,26 +521,43 @@ struct MobilePhotoDetail: View {
             ToolbarItem(id: "photo-detail.native-delete", placement: .bottomBar) {
                 deleteTool(photo)
             }.axisBehavior(.verticalPreferred)
+        } else if #available(iOS 26.0, *), placement == .iPad {
+            ToolbarItem(placement: .topBarTrailing) { more(photo) }
+            ToolbarItem(placement: .bottomBar) { exportTool(photo) }
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+            ToolbarItemGroup(placement: .bottomBar) {
+                infoTool(photo)
+                editTool(photo)
+                deleteTool(photo)
+            }
         } else {
-            if placement != .duoPortrait {
+            if !usesSpreadPhotoActions {
                 ToolbarItem(placement: .topBarTrailing) { more(photo) }
             }
             ToolbarItemGroup(placement: .bottomBar) {
                 exportTool(photo)
                 Spacer()
-                if placement == .duoPortrait { more(photo) }
+                if usesSpreadPhotoActions { more(photo) }
                 infoTool(photo)
                 editTool(photo)
-                if placement == .duoPortrait { Spacer() }
+                if usesSpreadPhotoActions { Spacer() }
                 deleteTool(photo)
             }
         }
     }
 
-    private func metadataItem(_ photo: MobilePhoto) -> ToolbarItem<String, some View> {
-        ToolbarItem(id: "photo-detail.native-metadata", placement: .topBarTrailing) {
-            metadata(photo)
-        }
+    // Match More: a native Menu directly inside its own ToolbarItem.
+    // The toolbar owns the material, highlight and dismissal geometry.
+    private func ratingItem(_ photo: MobilePhoto) -> ToolbarItem<String, some View> {
+        ToolbarItem(id: "photo-detail.native-rating", placement: .topBarTrailing) { rating(photo) }
+    }
+
+    private func flagItem(_ photo: MobilePhoto) -> ToolbarItem<String, some View> {
+        ToolbarItem(id: "photo-detail.native-flag", placement: .topBarTrailing) { flag(photo) }
+    }
+
+    private func filmItem(_ photo: MobilePhoto) -> ToolbarItem<String, some View> {
+        ToolbarItem(id: "photo-detail.native-film", placement: .topBarTrailing) { filmButton(photo) }
     }
 
     private func dateItem(_ photo: MobilePhoto) -> ToolbarItem<String, some View> {
@@ -537,8 +595,17 @@ struct MobilePhotoDetail: View {
         }
     }
 
-    private static nonisolated func cropComparison(_ image: CGImage, geometry: MobileGeometry) async -> CGImage {
-        await Task.detached(priority: .userInitiated) { (try? geometry.apply(to: image)) ?? image }.value
+    private static nonisolated func cropComparison(_ image: CGImage, geometry: MobileGeometry,
+                                                  recipe: [String: WireValue]) async -> CGImage {
+        await Task.detached(priority: .userInitiated) {
+            let picture = (try? geometry.apply(to: image)) ?? image
+            let extent = CGRect(x: 0, y: 0, width: picture.width, height: picture.height)
+            guard let aspect = MobileFilmGate.aspect(for: extent.size, recipe: recipe) else { return picture }
+            // CGImage cropping uses top-left coordinates; the gate is measured in CI coordinates.
+            let gate = GalleryPreviewSizing.gateRect(in: extent, aspect: aspect)
+            return picture.cropping(to: CGRect(x: gate.minX, y: extent.height - gate.maxY,
+                                                width: gate.width, height: gate.height)) ?? picture
+        }.value
     }
 
     private static nonisolated func loadPreview(_ url: URL, limit: Int, forceThumbnail: Bool = false) async -> CGImage? {
@@ -587,26 +654,52 @@ struct MobilePhotoDetail: View {
                 }
             }
         } label: {
-            chip(photo.rating > 0 ? "\(photo.rating)" : nil, symbol: photo.rating > 0 ? "star.fill" : "star")
-                .foregroundStyle(photo.rating > 0 ? MobileStyle.accent : Color.primary)
+            Label {
+                Text(T("Rating", "星标", "星標"))
+            } icon: {
+                if let icon = Self.ratedToolbarImages[photo.rating] {
+                    Image(uiImage: icon)
+                } else {
+                    Image(systemName: "star")
+                }
+            }
         }
-        .buttonStyle(.plain)
         .accessibilityLabel(T("Rating", "星标", "星標"))
         .accessibilityValue(photo.rating > 0 ? "\(photo.rating) / 5" : T("Unrated", "尚未评分", "尚未評分"))
         .accessibilityIdentifier("photo-detail.rating")
     }
 
+    // The native bar extracts one image from a Menu label. Render the
+    // existing star and number as a single template, never its glass.
+    @MainActor private static let ratedToolbarImages: [Int: UIImage] = {
+        let configuration = UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)
+        guard let symbol = UIImage(systemName: "star.fill", withConfiguration: configuration)?
+            .withTintColor(.black, renderingMode: .alwaysOriginal) else { return [:] }
+        let font = UIFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.black]
+        let size = CGSize(width: 27, height: 19)
+        return Dictionary(uniqueKeysWithValues: (1...5).map { value in
+            let number = String(value) as NSString
+            let icon = UIGraphicsImageRenderer(size: size).image { _ in
+                symbol.draw(at: CGPoint(x: 1, y: (size.height - symbol.size.height) / 2))
+                number.draw(at: CGPoint(x: 19, y: (size.height - number.size(withAttributes: attributes).height) / 2),
+                            withAttributes: attributes)
+            }
+            return (value, icon.withRenderingMode(.alwaysTemplate))
+        })
+    }()
+
     private func flag(_ photo: MobilePhoto) -> some View {
-        Menu {
+        let symbol = photo.flag == "pick" ? "flag.fill" : photo.flag == "reject" ? "flag.slash" : "flag"
+        return Menu {
             Button(T("Pick", "保留", "保留"), systemImage: "flag.fill") { document.markPhotos([photo.id], flag: "pick") }
             Button(T("Reject", "淘汰", "淘汰"), systemImage: "flag.slash") { document.markPhotos([photo.id], flag: "reject") }
             Button(T("Clear flag", "清除旗标", "清除旗標")) { document.markPhotos([photo.id], flag: "none") }
         } label: {
-            chip(nil, symbol: photo.flag == "pick" ? "flag.fill" : photo.flag == "reject" ? "flag.slash" : "flag")
+            Label(T("Flag", "旗标", "旗標"), systemImage: symbol)
                 .foregroundStyle(["pick", "reject"].contains(photo.flag) ? MobileStyle.accent : Color.primary)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(T("Flag", "旗标", "旗標")).accessibilityIdentifier("photo-detail.flag")
+        .accessibilityIdentifier("photo-detail.flag")
     }
 
     private func cancelTileWork() {
@@ -721,7 +814,8 @@ struct MobilePhotoDetail: View {
                              reduceMotion: reduceMotion, developed: developedPreview,
                              tile: galleryTile?.key == document.libraryPreviewURL(photo) ? galleryTile?.tile : nil,
                              comparisonTile: originalHoldID == photo.id && originalTile?.key == document.libraryPreviewURL(photo) ? originalTile?.tile : nil,
-                             nativeOutput: document.galleryNativeOutput(photo, original: false),
+                             nativeOutput: (galleryTile?.key == document.libraryPreviewURL(photo) ? galleryTile?.tile.nativeSize : nil)
+                                ?? document.galleryNativeOutput(photo, original: false),
                              originalNativeOutput: document.galleryNativeOutput(photo, original: true),
                              nativeZoomCommand: nativeZoomCommand, fitZoomCommand: fitZoomCommand,
                              comparisonImage: originalHoldID == photo.id && originalProxy?.id == photo.id ? originalProxy?.image : nil,
@@ -814,10 +908,12 @@ struct MobilePhotoDetail: View {
     }
 
     private func neighbor(_ step: Int) -> MobilePhoto? {
-        guard let index = photoIDs.firstIndex(of: photoID) else { return nil }
+        let cachedIndex = pageIndexes[photoID]
+        guard let index = cachedIndex.flatMap({ photoIDs.indices.contains($0) && photoIDs[$0] == photoID ? $0 : nil })
+            ?? photoIDs.firstIndex(of: photoID) else { return nil }
         var next = index + step
         while photoIDs.indices.contains(next) {
-            if let p = document.photos.first(where: { $0.id == photoIDs[next] }) { return p }
+            if let p = document.libraryPhoto(withID: photoIDs[next]) { return p }
             next += step
         }
         return nil
@@ -847,14 +943,18 @@ struct MobilePhotoDetail: View {
         photoID = target.id
     }
 
-    private func stripItem(_ photo: MobilePhoto) -> DetailFilmstrip.Item {
-        DetailFilmstrip.Item(id: photo.id, name: photo.name, previewURL: document.libraryPreviewURL(photo),
-                            sourceURL: document.url(for: photo), version: document.libraryPreviewVersions[photo.id, default: 0])
-    }
-
     private var filmstrip: some View {
-        DetailFilmstrip(items: filmstripItems, selection: photoID, reduceMotion: reduceMotion,
-                        onScrubbing: { stripScrubbing = $0 }) { id, image in
+        // Only the IDs are passed to UICollectionView. Invalidate visible
+        // cells on metadata and preview changes without copying the version map.
+        let preferences = document.preferences.values
+        let revision = DetailFilmstrip.ContentRevision(records: document.libraryPhotosRevision,
+            previews: document.libraryPreviewRevision, cropRemapsEffects: preferences.cropRemapsEffects,
+            diBlueCompensation: preferences.diBlueCompensation, rawDecodeSharpening: preferences.rawDecodeSharpening)
+        return DetailFilmstrip(photoIDs: photoIDs, contentRevision: revision, item: { id in
+            guard let photo = document.libraryPhoto(withID: id) else { return nil }
+            return DetailFilmstrip.Item(id: id, name: photo.name, previewURL: document.libraryPreviewURL(photo),
+                                        sourceURL: document.url(for: photo), version: document.libraryPreviewVersions[id, default: 0])
+        }, selection: photoID, reduceMotion: reduceMotion, onScrubbing: { stripScrubbing = $0 }) { id, image in
             guard photoID != id else { return }
             if let adjacent = neighbors.values.first(where: { $0.id == id })?.image {
                 preview = adjacent; previewID = id; stripProxyID = nil
@@ -904,18 +1004,18 @@ struct MobilePhotoDetail: View {
         Button(action: action) { Label(label, systemImage: symbol) }
             .accessibilityIdentifier(id)
     }
+}
 
-    private func chip(_ title: String?, symbol: String) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: symbol)
-            if let title {
-                Text(title).lineLimit(1)
-            }
-        }
-        .font(.caption.weight(.semibold))
-        .frame(minWidth: 44, minHeight: 44)
-        .contentShape(Rectangle())
-        .modifier(ChromeSurface(radius: 22, interactive: true))
+@MainActor
+enum MobileFilmColourChoice {
+    static let id = "no-film-colour"
+    static let symbol = "film"
+    static var title: String { T("No Film Colour", "不套用胶片色彩", "不套用膠片色彩") }
+    static var shortTitle: String { T("No Film Colour", "无胶片色彩", "無膠片色彩") }
+    static var detail: String { T("Keep physical effects", "保留物理效果", "保留物理效果") }
+    static func matches(_ query: String) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty || title.localizedStandardContains(query) || shortTitle.localizedStandardContains(query)
     }
 }
 
@@ -925,12 +1025,17 @@ struct MobileFilmPickerGrid: View {
     let cancel: () -> Void
     let select: (Stock) -> Void
     var identifier = "photo-detail.film"
+    var noFilmColourSelected = false
+    var selectNoFilmColour: (() -> Void)? = nil
     @State private var query = ""
     @State private var filter = MobileMaterialFilter.all
 
     private let filters: [MobileMaterialFilter] = [.all, .positive, .negative, .monochrome, .experimental]
     private let gap = EditorDesign.unit * 2
     private let inset = EditorDesign.contentInset
+    private var showsNoFilmColour: Bool {
+        selectNoFilmColour != nil && filter == .all && MobileFilmColourChoice.matches(query)
+    }
     private var matches: [Stock] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let results = stocks.filter { stock in
@@ -1016,12 +1121,26 @@ struct MobileFilmPickerGrid: View {
                 .background(.primary.opacity(0.07), in: .rect(cornerRadius: 12))
             }
             .padding(.top, EditorDesign.gutter).padding(.bottom, EditorDesign.unit * 2)
-            if matches.isEmpty {
+            if matches.isEmpty && !showsNoFilmColour {
                 ContentUnavailableView(T("No matching film", "没有匹配的胶片", "沒有符合的膠片"), systemImage: "film")
                     .frame(maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(cardWidth), spacing: gap), count: columns), spacing: gap) {
+                        if showsNoFilmColour, let selectNoFilmColour {
+                            Button(action: selectNoFilmColour) {
+                                BrowserCard(title: MobileFilmColourChoice.title, subtitle: MobileFilmColourChoice.detail,
+                                            width: cardWidth, selected: noFilmColourSelected, kind: .material, compact: true) {
+                                    Image(systemName: MobileFilmColourChoice.symbol)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        .background(MobileStyle.well)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(MobileFilmColourChoice.title)
+                            .accessibilityAddTraits(noFilmColourSelected ? .isSelected : [])
+                            .accessibilityIdentifier(identifier + "-stock." + MobileFilmColourChoice.id)
+                        }
                         ForEach(matches) { stock in card(stock, width: cardWidth) }
                     }
                     .padding(.bottom, inset)
@@ -1038,7 +1157,7 @@ struct MobileFilmPickerGrid: View {
         let subtitle = stock.speedLabel ?? ""
         return Button { select(stock) } label: {
             BrowserCard(title: stock.displayName, subtitle: subtitle, width: width,
-                        selected: selected, stock: stock, compact: true) {
+                        selected: selected, kind: .material, stock: stock, compact: true) {
                 if let artwork = stock.packagingArtworkURL {
                     FilmstripThumbnail(url: artwork, fillsFrame: true)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1199,6 +1318,7 @@ private struct DetailZoomCanvas: UIViewRepresentable {
         private var displayedOriginal: CGImage?
         private var displayedOriginalTile: MobileDetailTile?
         private var nativeCommand = 0
+        private var lastNativeEdge: CGFloat = 0
         private var fitCommand = 0
         var nativeOutputEdges: (film: CGFloat, original: CGFloat) = (0, 0)
         private var nativeZoom = false
@@ -1489,7 +1609,12 @@ private struct DetailZoomCanvas: UIViewRepresentable {
         }
 
         func requestNativeZoom(_ command: Int, output: CGSize) {
-            guard command != nativeCommand, source != nil, max(output.width, output.height) > 0, let window else { return }
+            let edge = max(output.width, output.height)
+            // A draft only knows the gate. Refine a still-active 1:1 zoom once
+            // the fit render measures the rebate, or the native tile arrives.
+            let refine = nativeZoom && abs(edge - lastNativeEdge) > 1
+            guard command != nativeCommand || refine, source != nil, edge > 0, let window else { return }
+            lastNativeEdge = edge
             nativeCommand = command
             nativeZoom = true
             let logical = max(photoView.bounds.width, photoView.bounds.height)

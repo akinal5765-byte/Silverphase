@@ -46,26 +46,6 @@ struct MobileLatitude: Sendable {
     }
 }
 
-enum MobileFilmGate {
-    static func size(_ id: String) -> (Double, Double) {
-        switch id {
-        case "135_half": (24, 18)
-        case "120_645": (56, 41.5)
-        case "120_6x6": (56, 56)
-        case "120_6x7": (69.5, 56)
-        case "120_6x8": (76, 56)
-        case "120_6x9": (84, 56)
-        case "135_xpan": (65, 24)
-        case "120_6x12": (112, 56)
-        case "120_6x17": (168, 56)
-        default: (36, 24)
-        }
-    }
-    static func presents(_ recipe: [String: WireValue]) -> Bool {
-        recipe["overscan_active"]?.boolValue == true || recipe["date_imprint_active"]?.boolValue == true
-    }
-}
-
 // Serialized off the main actor. The engine session keeps the negative while
 // editing; backgrounding closes it, and reopening reconstructs it from the recipe.
 final class MobileWorkGate: @unchecked Sendable {
@@ -94,6 +74,10 @@ final class MobileWorkGate: @unchecked Sendable {
 /// Shared file/video input boundary; keep the same ColorSync conversion and
 /// calibrated linear ProPhoto primaries rather than interpreting video as RAW.
 enum MobileInputColor {
+    static let rawDecodeSharpeningKey = "_rawDecodeSharpening"
+    static func applyRAWDecodeSharpening(_ raw: CIRAWFilter, recipe: [String: WireValue]) {
+        RAWDecodeSharpening.apply(to: raw, useSystemDefault: recipe[rawDecodeSharpeningKey]?.boolValue == true)
+    }
     static func prepareSceneLinearRAW(_ raw: CIRAWFilter) {
         raw.boostAmount = 0; raw.boostShadowAmount = 0
         raw.isGamutMappingEnabled = false
@@ -255,7 +239,7 @@ actor MobileEngine {
             let filmChanged = appliedRecipe["film_stock"] != recipe["film_stock"]
             let protectEditorRAW = editorRAWGuard && metadata.isRaw && recipe["_exporting"]?.boolValue != true
             let decodeChanged = openedWithEditorRAWGuard != protectEditorRAW
-                || ["_temperature", "_tint", "_lens", "overscan_active", "overscan_format", "date_imprint_active", MobileSimulationSize.key].contains { appliedRecipe[$0] != recipe[$0] }
+                || [MobileInputColor.rawDecodeSharpeningKey, "_temperature", "_tint", "_lens", "overscan_active", "overscan_format", "date_imprint_active", MobileSimulationSize.key].contains { appliedRecipe[$0] != recipe[$0] }
                 || (decodeInfo["_draft"]?.boolValue == true && recipe["_interactivePreview"]?.boolValue != true)
             if sourceURL != url || openedMP != megapixels || session == nil || removedOverride || filmChanged || decodeChanged || ((presentation || recipe[MobileSimulationSize.key] != nil) && appliedGeometry != geometry) {
                 // Gallery discards each decoded photo/session, not the
@@ -522,6 +506,7 @@ actor MobileEngine {
             var image: CIImage
             if metadata.isRaw {
                 guard let raw = CIRAWFilter(imageURL: url) else { throw MobileFailure.message(TDetached("The original detail could not be read", "无法读取原图细节", "無法讀取原圖細節")) }
+                MobileInputColor.applyRAWDecodeSharpening(raw, recipe: recipe)
                 raw.scaleFactor = 1; raw.isDraftModeEnabled = false
                 raw.isLensCorrectionEnabled = recipe["_lens"]?.boolValue ?? false
                 if let t = recipe["_temperature"]?.doubleValue { raw.neutralTemperature = Float(t) }
@@ -533,9 +518,8 @@ actor MobileEngine {
                 image = input
             }
             image = geometry.apply(to: image)
-            if recipe["overscan_active"]?.boolValue == true {
-                let gate = MobileFilmGate.size(recipe["overscan_format"]?.stringValue ?? "135")
-                image = crop(image, aspect: image.extent.width >= image.extent.height ? gate.0 / gate.1 : gate.1 / gate.0)
+            if let aspect = MobileFilmGate.aspect(for: image.extent.size, recipe: recipe) {
+                image = crop(image, aspect: aspect)
             }
             let native = image.extent.integral.size
             let scale = min(1, pixelLongEdge / max(native.width, native.height))
@@ -736,11 +720,7 @@ actor MobileEngine {
     }
 
     private func crop(_ image: CIImage, aspect: Double) -> CIImage {
-        let size = image.extent.size
-        let width = max(1, min(size.width, size.height * aspect).rounded(.down))
-        let height = max(1, (width / aspect).rounded())
-        let rect = CGRect(x: (image.extent.midX - width / 2).rounded(.down),
-                          y: (image.extent.midY - height / 2).rounded(.down), width: width, height: height)
+        let rect = GalleryPreviewSizing.gateRect(in: image.extent, aspect: aspect)
         return image.cropped(to: rect).transformed(by: .init(translationX: -rect.minX, y: -rect.minY))
     }
     private func captureDate(_ url: URL) -> String? {
@@ -814,6 +794,7 @@ actor MobileEngine {
             galleryTrace?.mark("RAW filter open start")
             guard let raw = CIRAWFilter(imageURL: url), raw.nativeSize.width > 0, raw.nativeSize.height > 0 else { throw MobileFailure.message(TDetached("The system cannot decode this RAW", "系统无法解码这款 RAW", "系統無法解碼這款 RAW")) }
             galleryTrace?.mark("RAW filter open end")
+            MobileInputColor.applyRAWDecodeSharpening(raw, recipe: recipe)
             raw.scaleFactor = Float(min(1, sqrt(inputMP * 1_000_000 / (raw.nativeSize.width * raw.nativeSize.height))))
             raw.isDraftModeEnabled = recipe["_interactivePreview"]?.boolValue == true
             decodeInfo = ["_temperature": .double(Double(raw.neutralTemperature)), "_tint": .double(Double(raw.neutralTint)),
@@ -827,6 +808,7 @@ actor MobileEngine {
             if recipe["_exporting"]?.boolValue != true && recipe["_interactivePreview"]?.boolValue != true
                 && recipe["_galleryPreview"]?.boolValue != true {
             guard let display = CIRAWFilter(imageURL: url) else { throw MobileFailure.message(TDetached("The RAW original preview could not be created", "无法创建 RAW 原图预览", "無法創建 RAW 原圖預覽")) }
+            MobileInputColor.applyRAWDecodeSharpening(display, recipe: recipe)
             display.scaleFactor = raw.scaleFactor
             display.isDraftModeEnabled = false
             display.isLensCorrectionEnabled = raw.isLensCorrectionEnabled
@@ -871,9 +853,8 @@ actor MobileEngine {
             var output = targetSize.map { MobileSimulationSize.resize(input, to: $0) } ?? input
             if MobileFilmGate.presents(recipe) {
                 output = geometry.apply(to: output)
-                if recipe["overscan_active"]?.boolValue == true {
-                    let gate = MobileFilmGate.size(recipe["overscan_format"]?.stringValue ?? "135")
-                    output = crop(output, aspect: output.extent.width >= output.extent.height ? gate.0 / gate.1 : gate.1 / gate.0)
+                if let aspect = MobileFilmGate.aspect(for: output.extent.size, recipe: recipe) {
+                    output = crop(output, aspect: aspect)
                 }
             }
             return output

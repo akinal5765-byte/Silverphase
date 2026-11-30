@@ -1,5 +1,7 @@
 # Silverphase iOS editor
 
+[简体中文](README.zh-CN.md) · [English](README.md)
+
 The editor supports a persistent local library, an in-app camera that develops captures with the selected film, native process navigation, and batch editing and export. Captures taken from the lock-screen Camera Control cannot be written to Photos while the phone is locked, so the extension stages the original and the app writes the developed print to Photos once the device is unlocked and the capture is in the local library, matching the in-app camera's save policy.
 
 Native iOS editor based on **the current desktop product**, with its full-width
@@ -18,9 +20,7 @@ engine and receiver have not been copied into this product.
 
 Tap a photo in the grid to review it before editing. The viewer supports
 horizontal swipes and a filmstrip, rating and flagging, quick film selection,
-photo information, and export. Tap **Edit** to open the existing editor. Actions are at the top
-on iPad, on the right on both displays of a hinge-equipped phone, and at the
-bottom on ordinary iPhone.
+photo information, and export. Tap **Edit** to open the existing editor, or press and hold the image to compare with the original. Actions are split between top and bottom on iPad and ordinary iPhone. Duo uses the system side rail when folded or unfolded in landscape, and top and bottom controls when unfolded in portrait.
 The library menu's **Format** filter uses only original file formats present
 in the library; camera RAW extensions such as DNG and ARW remain distinct
 when both are present. The existing batch-edit and RAW-only actions remain
@@ -33,7 +33,7 @@ Conventional iPhones run in portrait only, with vertically scrolling film/paper
 lists, a compact seven-item process bar and a floating,
 height-limited inspector over the canvas. The top bar contains Back, Export and
 Menu; undo/redo are in the menu. Status sits immediately below the toolbar,
-independent of image zoom and comparison. See the [current phone screenshots](../screenshots/ios/2026-11-02/README.md).
+independent of image zoom and comparison. See the [iPhone and iPad real-photo screenshots](../screenshots/ios/2026-11-27/README.md).
 
 Duo retains side navigation when folded or landscape and uses floating tools
 when unfolded in portrait. iPad retains top navigation and a right inspector.
@@ -73,7 +73,7 @@ time. Keep private photos and logs outside the repository.
 
 ## Installation and downloads
 
-Install Silverphase on iPhone or iPad from the [App Store in mainland China](https://apps.apple.com/cn/app/id6829987567) or the [App Store in other regions](https://apps.apple.com/app/id6829987567). Join [TestFlight](https://testflight.apple.com/join/uwY3ZYJp) for beta builds. See [App Store distribution](APP-STORE.md) for the release record.
+Install Silverphase on iPhone or iPad from the [App Store](https://apps.apple.com/app/id6829987567). Join [TestFlight](https://testflight.apple.com/join/uwY3ZYJp) for beta builds. See [App Store distribution](APP-STORE.md) for the release record.
 
 Historical unsigned device IPA builds are available through [GitHub Releases](https://github.com/akinal5765-byte/Silverphase/releases). Users handle signing, provisioning and installation; the Increased Memory Limit entitlement needs appropriate support. The public IPA excludes personal profiles and local experiments. See [binary releases](../docs/BINARY-RELEASES.md).
 
@@ -119,7 +119,7 @@ python3 modern_UI/Spektrafilm/Tools/gen-project.py
 python3 ios/Silverphase/Tools/gen-project.py --check
 ```
 
-The source version is **1.3.1 (11)** for the app, control widget, and locked camera extension. The [App Store](https://apps.apple.com/us/app/silverphase-film-simulator/id6829987567) and [TestFlight](https://testflight.apple.com/join/uwY3ZYJp) show the builds available to install; a source tag is not an App Store release. [Current download guide](../docs/BINARY-RELEASES.md) · [1.3.1 source notes](releases/1.3.1.md) · [1.3.0 history](releases/1.3.0.md)
+The source version is **1.4.0 (12)** for the app, control widget, and locked camera extension. The [App Store](https://apps.apple.com/app/id6829987567) and [TestFlight](https://testflight.apple.com/join/uwY3ZYJp) show the builds available to install; a source tag is not an App Store release. [Current download guide](../docs/BINARY-RELEASES.md) · [1.4.0 source notes](releases/1.4.0.md) · [1.3.1 history](releases/1.3.1.md) · [1.3.0 history](releases/1.3.0.md)
 
 ## Current behavior
 
@@ -127,7 +127,7 @@ The portrait iPhone editor, including unfolded Duo, uses a floating height-limit
 
 Crop now compiles the desktop `Geometry.swift` directly: free/aspect-locked framing, eight touch handles, moving/redrawing, ±45° straighten, orientation, quarter turns and flips. Preview and export use the same inverse pixel mapping. The frame stays level while straightening; framed-film input can be edited on the original before the film gate is applied. Full desktop parity still excludes half-frame pairing.
 
-System Photos/file import, per-photo edits, undo/redo, EXIF, RAW white balance, scene latitude, film/development/print/scanner controls, film edges and date backs are connected. Imported originals, per-photo recipes, crop geometry, ratings and flags persist in the app-owned local library across cold starts. The library is the launch screen; tapping a photo opens the editor without a filmstrip, while multi-photo editing shows only the chosen batch. Settings and export recipes persist independently. The system Photos picker accepts RAW, JPEG, HEIC/HEIF, PNG and TIFF after validating their contents. It preserves the offered file and colour profile, shows the saved original format in the library’s Photo Info, and prefers RAW. With Photos read access it checks the selected asset’s original and alternate resources for RAW. With limited or denied access it can still import the picker representation, and rejects a non-RAW file when the picker identifies the selection as RAW. RAW-only white balance and lens correction controls remain hidden for rendered photos.
+System Photos/file import, per-photo edits, undo/redo, EXIF, RAW white balance, scene latitude, film/development/print/scanner controls, film edges and date backs are connected. Imported originals, per-photo recipes, crop geometry, ratings and flags persist in the app-owned local library across cold starts. The library is the launch screen; tapping one photo opens the viewer. Open **Edit** there for the single-photo editor, which does not show a filmstrip. Multi-photo editing shows only the chosen batch. Settings and export recipes persist independently. The system Photos picker accepts RAW, JPEG, HEIC/HEIF, PNG and TIFF after validating their contents. It preserves the offered file and colour profile, shows the saved original format in the library’s Photo Info, and prefers RAW. With Photos read access it checks the selected asset’s original and alternate resources for RAW. With limited or denied access it can still import the picker representation, and rejects a non-RAW file when the picker identifies the selection as RAW. RAW-only white balance and lens correction controls remain hidden for rendered photos.
 
 The five process stages are **Prep → Film → Development → Color Enlargement (Print) → Scan**. Crop and Film Edge are separate tools in the same seven-item picker. The compact picker abbreviates Development to Develop and Color Enlargement to Print.
 
@@ -153,12 +153,49 @@ unknown film IDs fail visibly while leaving the session original intact.
 Both in-app and locked cameras keep one device-relative portrait canvas on
 phones, tablets and Duo in either hinge state. The shutter and controls keep
 that layout while glyphs/labels follow gravity. The hinge selects only the
-full-bleed viewfinder treatment. Camera pages request portrait orientation;
-`MobileCameraCanvas` also compensates an actually rotated host window, including
-hosts that ignore orientation restrictions. This is scoped to capture: leaving
-the camera restores the library/editor's existing direction policy.
+full-bleed viewfinder treatment. Ordinary iPhones, iPad and the secure capture
+extension use the device-relative camera canvas. The in-app Duo camera follows
+its native scene instead. Leaving the camera restores the library/editor policy.
 
-At shutter press, both cameras latch physical device pose. On iOS27+
+On the Duo inner display, the camera reuses the folded capture controls,
+including the lens row, as one measured group on the viewer's right. It preserves
+their relative order and spacing in portrait and landscape. On the inner
+display, the viewfinder fits the still-photo aspect ratio and stays centered; it may leave
+margins rather than crop the framing to the shape of the screen. The controls
+float above it. In inner landscape and tabletop, only the photographic canvas
+extends behind the bottom system area; camera controls still respect it.
+AVFoundation supplies separate, display-aware preview and capture angles;
+a processed preview frame from the previous angle is discarded. The folded
+and rear-selfie viewfinders and their development previews fill the outer display
+with a center crop, including behind the system insets. The controls stay in the safe
+area. This is presentation only: it doesn't crop or rotate the saved file. AVKit's
+direction coordinator identifies the physical rear camera facing an open
+Duo's outer display. In this mode only, the live finder and film preview use
+the still orientation with the relative display offset reversed. At shutter,
+development latches the difference between the displayed and captured directions
+so it matches the frozen preview. The app does not change the rotation or
+mirroring of saved photos. On the outer rear-selfie screen, glyphs follow
+the physical roll relative to UIKit; button positions and the viewfinder are
+unchanged.
+[Apple's iPhone Duo camera guidance](https://developer.apple.com/videos/play/tech-talks/111465/).
+
+An active horizontal fold keeps the viewfinder, header and right-hand capture
+group below the hinge. The settings strip sits to the left of the capture
+group so its buttons do not overlap. The upper panel shows a vertical,
+wallet-style stack of film sleeves. Drag vertically to browse; the stack
+closes at rest and the selected sleeve lifts up and right. The lower film
+button still opens the full catalogue. Unfolded landscape splits into two lanes: a larger 16:9 film stack on the left, and the
+viewfinder with the same right-hand grip on the right. A shallow top/bottom
+gap in this lane may use up to 4% center fill, with the development animation
+using the same frame; other feeds still aspect-fit. The stack
+uses more travel between films and opens deeper while moving. With approximate preview enabled,
+browsing either stack previews the film nearest the active slot; releasing commits the
+choice. The native and system previews don't scrub. No tabletop
+print accessory is registered on the outer display; the system rear-camera
+selfie handoff is separate.
+
+For ordinary iPhones and the secure capture extension, the shutter latches
+physical device pose. On iOS27+
 AVFoundation resolves the sensor's rotation for that explicit pose independently
 of the fixed camera canvas or host window. Earlier systems retain the capture
 rotation coordinator. No captured pixels receive an ad-hoc import rotation.
@@ -363,7 +400,7 @@ focused UI test is `PhotoImportTests.testSelectiveCopyAndMultiPhotoPaste`.
 
 ## Local library
 
-The library supports search, rating/flag filters, visible-result select all,
+The library supports search, original-format and rating/flag filters, visible-result select all,
 copy/paste edit groups, batch ratings/flags, selected-photo export and confirmed
 app-only deletion. Selection and scroll/filter state survive returning from the
 editor. Batch editing provides an explicit apply-to-batch sheet; ordinary slider
@@ -379,13 +416,12 @@ Caches data keyed to recipe/geometry/settings. Unrendered or changed edits fall 
 the filename, original format and available EXIF are in the photo’s context menu
 under Photo Info. Photo count and original-file size are in Settings. The native
 top toolbar shows Import, Select and More. Camera uses the native bottom toolbar.
-More contains thumbnail size and aspect options, filename search, RAW/star/flag
+More contains thumbnail size and aspect options, filename search, original-format, star and flag
 filters, Settings and About. In selection mode the toolbar
 shows Done and Select All/Clear. Once photos are selected, the native bottom toolbar
 adds Edit, Export and batch actions. Duo places that group below the selection
 controls in its vertical system rail. Horizontal swipes select a range or
-deselect it when starting on a selected photo. Vertical swipes scroll. The editor
-uses a back chevron to return to the library. Undo history is limited to the current
+deselect it when starting on a selected photo. Vertical swipes scroll. The back chevron returns from single-photo editing to the viewer, or from a batch edit to the library. Undo history is limited to the current
 process; library albums, cloud sync and cross-device transfer are not implemented.
 
 Debug `--library-regression` writes `Documents/library-report.json` with isolated

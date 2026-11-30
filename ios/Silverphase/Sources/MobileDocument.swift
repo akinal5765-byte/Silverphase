@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Darwin
 import CoreImage
 import UniformTypeIdentifiers
 
@@ -41,6 +42,11 @@ struct MobilePhoto: Codable, Identifiable {
     var sourceTypeIdentifier: String?
     var libraryDay: Int?
     var libraryDate: Date?
+
+    var isRAWSource: Bool {
+        (sourceTypeIdentifier.flatMap(UTType.init) ?? UTType(filenameExtension: URL(fileURLWithPath: filename).pathExtension))?
+            .conforms(to: .rawImage) == true
+    }
 }
 
 @MainActor @Observable final class MobileDocument {
@@ -54,8 +60,17 @@ struct MobilePhoto: Codable, Identifiable {
     var exportFolder: URL?
     var exportStatus = ""
     var exportedFiles: [URL] = []
-    var photos: [MobilePhoto] = []
+    var photos: [MobilePhoto] = [] {
+        didSet { libraryPhotosRevision &+= 1 }
+    }
+    @ObservationIgnored private(set) var libraryPhotosRevision: UInt64 = 0
+    @ObservationIgnored private var libraryPositions: [UUID: Int] = [:]
+    @ObservationIgnored private var libraryPositionsRevision: UInt64?
+    // Keyed by photo and edit, never keep gallery pixels alive for this estimate.
+    @ObservationIgnored private let galleryBorderSizes = NSCache<NSURL, NSValue>()
+    @ObservationIgnored private let libraryPreviewKeys = NSCache<NSUUID, LibraryPreviewKeyEntry>()
     private(set) var libraryPreviewVersions: [UUID: Int] = [:]
+    private(set) var libraryPreviewRevision: UInt64 = 0
     var selection: UUID? { didSet { if oldValue != selection { canvasState.reset(); pendingDefaultValues = [:] } } }
     private var pendingDefaultValues: [String: WireValue] = [:]
     let canvasState = MobileCanvasState()
@@ -269,8 +284,52 @@ struct MobilePhoto: Codable, Identifiable {
         queuePreviewClose()
     }
 
+    private final class LibraryPreviewKeyEntry {
+        let recipe: [String: WireValue]
+        let geometry: MobileGeometry
+        let cropRemapsEffects: Bool
+        let diBlueCompensation: Bool
+        let rawDecodeSharpening: Bool
+        let url: URL
+
+        init(photo: MobilePhoto, cropRemapsEffects: Bool, diBlueCompensation: Bool, rawDecodeSharpening: Bool) {
+            recipe = photo.recipe
+            geometry = photo.geometry
+            self.cropRemapsEffects = cropRemapsEffects
+            self.diBlueCompensation = diBlueCompensation
+            self.rawDecodeSharpening = rawDecodeSharpening
+            url = MobileLibraryPreview.url(photo: photo, cropRemapsEffects: cropRemapsEffects, diBlueCompensation: diBlueCompensation,
+                                           rawDecodeSharpening: rawDecodeSharpening)
+        }
+    }
+
+    func libraryPhoto(withID id: UUID) -> MobilePhoto? {
+        let records = photos
+        if let index = libraryPositions[id], records.indices.contains(index), records[index].id == id {
+            return records[index]
+        }
+        guard libraryPositionsRevision != libraryPhotosRevision else { return nil }
+        // An edit to a recipe does not change positions. Rebuild only when a
+        // lookup detects that the index no longer describes the collection.
+        libraryPositions = records.enumerated().reduce(into: [:]) { $0[$1.element.id] = $1.offset }
+        libraryPositionsRevision = libraryPhotosRevision
+        return libraryPositions[id].map { records[$0] }
+    }
+
     func libraryPreviewURL(_ photo: MobilePhoto) -> URL {
-        MobileLibraryPreview.url(photo: photo, cropRemapsEffects: preferences.values.cropRemapsEffects, diBlueCompensation: preferences.values.diBlueCompensation)
+        let crop = preferences.values.cropRemapsEffects
+        let blue = preferences.values.diBlueCompensation
+        let sharp = photo.isRAWSource && preferences.values.rawDecodeSharpening
+        let key = photo.id as NSUUID
+        if let cached = libraryPreviewKeys.object(forKey: key), cached.cropRemapsEffects == crop,
+           cached.diBlueCompensation == blue, cached.rawDecodeSharpening == sharp,
+           cached.recipe == photo.recipe, cached.geometry == photo.geometry {
+            return cached.url
+        }
+        let entry = LibraryPreviewKeyEntry(photo: photo, cropRemapsEffects: crop, diBlueCompensation: blue, rawDecodeSharpening: sharp)
+        libraryPreviewKeys.countLimit = 256
+        libraryPreviewKeys.setObject(entry, forKey: key)
+        return entry.url
     }
     func libraryRenderRequestKey(_ photo: MobilePhoto) -> URL {
         var input = photo
@@ -279,19 +338,24 @@ struct MobilePhoto: Codable, Identifiable {
         for field in [MobileCameraPrep.baseline, MobileCameraPrep.limited, MobileCameraPrep.failure] {
             input.recipe[field] = nil
         }
-        return libraryPreviewURL(input)
+        if input.recipe == photo.recipe { return libraryPreviewURL(photo) }
+        return MobileLibraryPreview.url(photo: input, cropRemapsEffects: preferences.values.cropRemapsEffects,
+                                        diBlueCompensation: preferences.values.diBlueCompensation,
+                                        rawDecodeSharpening: preferences.values.rawDecodeSharpening)
     }
     private func cameraRenderRecipe(_ photo: MobilePhoto) -> [String: WireValue] {
         var recipe = photo.recipe
         recipe["_diBlue"] = .bool(preferences.values.diBlueCompensation)
         recipe["_cropRecalc"] = .bool(preferences.values.cropRemapsEffects)
+        if photo.isRAWSource { recipe[MobileInputColor.rawDecodeSharpeningKey] = .bool(preferences.values.rawDecodeSharpening) }
         return recipe
     }
 
     func developCameraPhoto(_ photo: MobilePhoto, animate: Bool) async throws -> MobileCameraDevelopment {
+        let key = libraryPreviewURL(photo)
         let preview = try await cameraEngine.cameraDevelopment(url: url(for: photo), recipe: cameraRenderRecipe(photo),
                                                               geometry: photo.geometry, animate: animate)
-        cacheLibraryPreview(preview.image, photo: photo)
+        if key == libraryPreviewURL(photo) { cacheLibraryPreview(preview.image, photo: photo, key: key) }
         if preview.animation != nil { photosOfferedDevelopment.insert(photo.id) }
         return preview
     }
@@ -309,21 +373,32 @@ struct MobilePhoto: Codable, Identifiable {
         let aspect = photo.sourceAspect.isFinite && photo.sourceAspect > 0 ? photo.sourceAspect : 1
         let sourceMP = photo.sourceMegapixels > 0 ? photo.sourceMegapixels : MobilePreviewPolicy.megapixels(edge: edge, aspect: aspect)
         let height = sqrt(sourceMP * 1_000_000 / aspect)
-        let output = resolvedPhoto.geometry.outputSize(for: CGSize(width: height * aspect, height: height))
-        let simulation = try? MobileSimulationSize.workingSize(in: resolvedPhoto.recipe, geometry: resolvedPhoto.geometry, aspect: aspect)
+        let source = CGSize(width: height * aspect, height: height)
+        let simulation = simulationWorkingSize(resolvedPhoto)
+        let input = simulation ?? source
+        let output = galleryPictureSize(resolvedPhoto, input: input)
         let requested = MobilePreviewPolicy.fitInputMegapixels(edge: edge, sourceAspect: aspect,
             sourceMP: sourceMP, outputLongEdge: max(output.width, output.height), simulationSize: simulation,
             simulationEdge: MobileSimulationSize.edge(in: resolvedPhoto.recipe))
-        // Gallery may have adjacent previews and a zoom tile in flight.
-        let target = min(3.3, requested)
+        let target = GalleryPreviewSizing.fitMP(requested: requested, inputSize: input, pictureSize: output,
+                                                availableBytes: Double(os_proc_available_memory()))
         try Task.checkCancellation()
+        let key = libraryPreviewURL(resolvedPhoto)
         let image = try await renderer.renderGalleryFrame(url: url(for: resolvedPhoto), recipe: cameraRenderRecipe(resolvedPhoto),
                                                           geometry: resolvedPhoto.geometry, megapixels: target, trace: trace)
         try Task.checkCancellation()
-        // Do not rewrite a matching cache just by looking at it again.
-        let key = libraryPreviewURL(resolvedPhoto)
-        if !FileManager.default.fileExists(atPath: key.path) {
-            cacheLibraryPreview(image, photo: resolvedPhoto)
+        // A preference change while rendering invalidates both the raster
+        // write and the measured canvas for this cache identity.
+        if key == libraryPreviewURL(resolvedPhoto) {
+            if resolvedPhoto.recipe["overscan_active"]?.boolValue == true {
+                let native = GalleryPreviewSizing.nativeCanvas(fit: CGSize(width: image.width, height: image.height),
+                    inputMP: target, nativeMP: simulation.map(MobileSimulationSize.megapixels) ?? sourceMP)
+                galleryBorderSizes.countLimit = 64
+                galleryBorderSizes.setObject(NSValue(cgSize: native), forKey: key as NSURL)
+            }
+            if !FileManager.default.fileExists(atPath: key.path) {
+                cacheLibraryPreview(image, photo: resolvedPhoto, key: key)
+            }
         }
         return (image, key)
     }
@@ -336,15 +411,22 @@ struct MobilePhoto: Codable, Identifiable {
                                                     trace: GalleryRenderTrace("draft"))
     }
 
+    private func galleryPictureSize(_ photo: MobilePhoto, input: CGSize) -> CGSize {
+        let picture = photo.geometry.outputSize(for: input)
+        guard let aspect = MobileFilmGate.aspect(for: picture, recipe: photo.recipe) else { return picture }
+        return GalleryPreviewSizing.gateRect(in: CGRect(origin: .zero, size: picture), aspect: aspect).size
+    }
+
     func galleryNativeOutput(_ photo: MobilePhoto, original: Bool) -> CGSize {
         let aspect = photo.sourceAspect
         guard aspect.isFinite, aspect > 0, photo.sourceMegapixels.isFinite, photo.sourceMegapixels > 0 else { return .zero }
         let height = sqrt(photo.sourceMegapixels * 1_000_000 / aspect)
         let source = CGSize(width: height * aspect, height: height)
-        if !original, let simulation = simulationWorkingSize(photo) {
-            return photo.geometry.outputSize(for: simulation)
+        if !original, photo.recipe["overscan_active"]?.boolValue == true,
+           let measured = galleryBorderSizes.object(forKey: libraryPreviewURL(photo) as NSURL) {
+            return measured.cgSizeValue
         }
-        return photo.geometry.outputSize(for: source)
+        return galleryPictureSize(photo, input: original ? source : simulationWorkingSize(photo) ?? source)
     }
 
     func renderLibraryOriginalTile(_ photo: MobilePhoto, viewport: MobileViewport,
@@ -356,9 +438,11 @@ struct MobilePhoto: Codable, Identifiable {
 
     func renderLibraryTile(_ photo: MobilePhoto, viewport: MobileViewport,
                            using renderer: MobileDetailRenderer) async throws -> MobileDetailTile {
-        try await renderer.tile(url: url(for: photo), recipe: cameraRenderRecipe(photo),
+        let native = galleryNativeOutput(photo, original: false)
+        return try await renderer.tile(url: url(for: photo), recipe: cameraRenderRecipe(photo),
                                 geometry: photo.geometry, viewport: viewport.rect, pixelLongEdge: viewport.pixelLongEdge,
-                                galleryFitEdge: viewport.previewLongEdge, trace: GalleryRenderTrace("detail"))
+                                galleryFitEdge: viewport.previewLongEdge,
+                                galleryNativeEdge: max(native.width, native.height), trace: GalleryRenderTrace("detail"))
     }
 
 #if DEBUG
@@ -484,8 +568,8 @@ struct MobilePhoto: Codable, Identifiable {
         try await PhotoLibraryWriter.save(finished, pairedRAW: pairedRAW)
     }
 
-    private func cacheLibraryPreview(_ image: CGImage, photo: MobilePhoto) {
-        let previewURL = libraryPreviewURL(photo)
+    private func cacheLibraryPreview(_ image: CGImage, photo: MobilePhoto, key: URL) {
+        let previewURL = key
         let source = url(for: photo)
         Task.detached(priority: .utility) { [weak self] in
             if MobileLibraryPreview.write(image, to: previewURL, source: source) {
@@ -495,6 +579,7 @@ struct MobilePhoto: Codable, Identifiable {
     }
     private func libraryPreviewDidWrite(_ photoID: UUID) {
         libraryPreviewVersions[photoID, default: 0] += 1
+        libraryPreviewRevision &+= 1
     }
     func url(for photo: MobilePhoto) -> URL { directory.appendingPathComponent(photo.filename) }
     func select(_ id: UUID) {
@@ -724,6 +809,7 @@ struct MobilePhoto: Codable, Identifiable {
         for prefix in ["camera", "enlarger"] where key == "_" + prefix + "Diffusion" {
             return .string(raw(prefix + "_diffusion_active")?.boolValue == true ? raw(prefix + "_diffusion_family")?.stringValue ?? "black_pro_mist" : "off")
         }
+        if key == "_scannerActive" { return .bool(MobileProcessContract.scanSharpeningEnabled(current?.recipe ?? [:])) }
         return raw(key)
     }
     func set(_ key: String, _ value: WireValue) {
@@ -775,26 +861,41 @@ struct MobilePhoto: Codable, Identifiable {
         endParameterInteraction()
         set(key, value)
     }
-    func setFilm(_ film: Stock) {
+    func setFilm(_ film: Stock?) {
         endParameterInteraction()
-        let wasPositive = value("film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true
-        edit { Self.applyFilm(film, to: &$0.recipe, wasPositive: wasPositive) }
+        edit { Self.applyFilmSelection(film, to: &$0.recipe) }
     }
-    func setLibraryFilm(_ film: Stock, for id: UUID) {
-        guard film.isFilm, !isInteractionLocked, !editorVisible,
+    func setLibraryFilm(_ film: Stock?, for id: UUID) {
+        guard film?.isFilm != false, !isInteractionLocked, !editorVisible,
               let index = photos.firstIndex(where: { $0.id == id }) else { return }
         let before = photos[index]
         var after = before
-        let oldID = before.recipe["film_stock"]?.stringValue ?? MobileProcessContract.defaults["film_stock"]?.stringValue
-        guard oldID != film.id else { return }
-        let wasPositive = oldID.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true
-        Self.applyFilm(film, to: &after.recipe, wasPositive: wasPositive)
+        Self.applyFilmSelection(film, to: &after.recipe)
+        guard before.recipe != after.recipe else { return }
         photos[index] = after
         if !save() { photos[index] = before; return }
         undoStack.append([id: MobileEditSnapshot(before)])
         if undoStack.count > 100 { undoStack.removeFirst() }
         redoStack = []
     }
+
+    nonisolated static func applyFilmSelection(_ film: Stock?, to recipe: inout [String: WireValue]) {
+        guard let film else {
+            // Retain the stock and paper for physical effects and restoration.
+            recipe["film_colour_active"] = .bool(false)
+            return
+        }
+        let oldID = recipe["film_stock"]?.stringValue
+            ?? MobileProcessContract.defaults["film_stock"]?.stringValue
+        if oldID != film.id {
+            let wasPositive = oldID.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true
+            applyFilm(film, to: &recipe, wasPositive: wasPositive)
+        }
+        if recipe["film_colour_active"]?.boolValue == false {
+            recipe["film_colour_active"] = .bool(true)
+        }
+    }
+
     nonisolated static func applyCapturedRecipe(_ captured: MobileCameraRecipe, to recipe: inout [String: WireValue]) throws {
         if let id = captured.filmID {
             guard let stock = StockCatalog.shared.stock(id), stock.isFilm else {
@@ -842,7 +943,7 @@ struct MobilePhoto: Codable, Identifiable {
         let keys: [String]
         switch stage {
         case .camera: keys = ["_temperature", "_tint", "_whiteBalancePreset", "_lens", "camera_filter", "camera_diffusion_active", "camera_diffusion_family", "camera_diffusion_strength", "camera_diffusion_range", "_placementHighlight", "_placementShadow"] + MobileProcessContract.cameraToneKeys + [MobileCameraPrep.match] + MobileCameraPrep.resultKeys
-        case .film: keys = ["auto_exposure", "auto_exposure_method", "exposure_compensation_ev", MobileSimulationSize.key, "film_format_mm", "_filmFrame", "_filmSide", "_sideLengthMM", "_sideUnit", "grain_active", "grain_sublayers_active", "_grainAmount", "grain_amount", "grain_size_scale", "_grainSoftness", "grain_softness", "halation_active", "antihalation_mode", "halation_headroom_ev", "halation_amount", "halation_scatter_amount"]
+        case .film: keys = ["film_colour_active", "auto_exposure", "auto_exposure_method", "exposure_compensation_ev", MobileSimulationSize.key, "film_format_mm", "_filmFrame", "_filmSide", "_sideLengthMM", "_sideUnit", "grain_active", "grain_sublayers_active", "_grainAmount", "grain_amount", "grain_size_scale", "_grainSoftness", "grain_softness", "halation_active", "antihalation_mode", "halation_headroom_ev", "halation_amount", "halation_scatter_amount"]
         case .development: keys = ["density_curve_gamma", "dir_couplers_active", "dir_couplers_amount"]
         case .print: keys = ["_printBrightnessStops", "print_exposure", "print_contrast", "_paperGrade", "y_filter_shift", "m_filter_shift", "preflash_exposure", "_printEffects", "enlarger_diffusion_active", "enlarger_diffusion_family", "enlarger_diffusion_strength", "enlarger_diffusion_range"]
         case .output: keys = ["_scannerActive", "_scannerStrength", "scanner_sharpening_amount", "glare_active", "glare_amount", "extended_dynamic_range"]
@@ -1064,9 +1165,7 @@ struct MobilePhoto: Codable, Identifiable {
                 try Task.checkCancellation()
                 while let photo = current, interactionStart?.id == photo.id, token == interactionGeneration {
                     let version = interactionVersion
-                    var settings = photo.recipe
-                    settings["_diBlue"] = .bool(preferences.values.diBlueCompensation)
-                    settings["_cropRecalc"] = .bool(preferences.values.cropRemapsEffects)
+                    var settings = cameraRenderRecipe(photo)
                     settings["_interactivePreview"] = .bool(true)
                     settings["_interactiveEdge"] = .double(Double(max(800, activeInteractionEdge)))
                     let changesDecode = ["_temperature", "_tint", "_lens"].contains { photo.recipe[$0] != interactionStart?.recipe[$0] }
@@ -1157,7 +1256,7 @@ struct MobilePhoto: Codable, Identifiable {
             do {
                 try Task.checkCancellation()
                 while let requested = originalViewport, showOriginal {
-                    let tile = try await originalDetailEngine.originalDetail(url: url(for: photo), recipe: photo.recipe,
+                    let tile = try await originalDetailEngine.originalDetail(url: url(for: photo), recipe: cameraRenderRecipe(photo),
                         geometry: photo.geometry, viewport: requested.rect, pixelLongEdge: requested.pixelLongEdge)
                     try Task.checkCancellation()
                     guard token == originalDetailGeneration, selection == photo.id, showOriginal else { return }
@@ -1235,9 +1334,7 @@ struct MobilePhoto: Codable, Identifiable {
                 var failures = 0
                 while let requested = currentDetailDemand, requested.needsDetail {
                     do {
-                        var settings = photo.recipe
-                        settings["_diBlue"] = .bool(preferences.values.diBlueCompensation)
-                        settings["_cropRecalc"] = .bool(preferences.values.cropRemapsEffects)
+                        let settings = cameraRenderRecipe(photo)
                         let tile = try await detailRenderer.tile(url: url(for: photo), recipe: settings, geometry: photo.geometry,
                                                                viewport: requested.rect, pixelLongEdge: requested.pixelLongEdge)
                         try Task.checkCancellation()
@@ -1262,6 +1359,14 @@ struct MobilePhoto: Codable, Identifiable {
                 if token == detailGeneration { previewStatus = T("Detail is unavailable; keeping the current preview", "细节暂不可用，保留现有预览", "細節暫不可用，保留現有預覽") }
             }
         }
+    }
+    func settingsDidChange(from old: MobilePreferences.Values) {
+        if old.rawDecodeSharpening != preferences.values.rawDecodeSharpening, current?.isRAWSource == true {
+            cancelOriginalDetail(clear: true)
+            showOriginal = false
+            cropSourceImage = nil
+        }
+        schedule()
     }
     func schedule() {
         guard editorVisible, !isImporting else { return }
@@ -1296,6 +1401,7 @@ struct MobilePhoto: Codable, Identifiable {
                 try Task.checkCancellation()
                 let photo = try await resolveCameraBrightness(photo, using: engine)
                 let settings = cameraRenderRecipe(photo)
+                let previewKey = libraryPreviewURL(photo)
                 let result = try await engine.renderEditorPreview(url: url, recipe: settings,
                     geometry: photo.geometry, megapixels: targetMP)
                 guard !Task.isCancelled, generation == revision, active else { return }
@@ -1318,7 +1424,7 @@ struct MobilePhoto: Codable, Identifiable {
                 guard !Task.isCancelled, generation == revision, active else { return }
                 if developmentAssets != nil { photosOfferedDevelopment.insert(photo.id) }
                 image = display; original = displayOriginal; cropSourceImage = cropDisplay
-                cacheLibraryPreview(display, photo: photo)
+                if previewKey == libraryPreviewURL(photo) { cacheLibraryPreview(display, photo: photo, key: previewKey) }
                 development = developmentAssets; developmentRunning = false
                 if let size = simulationWorkingSize(photo) {
                     let nativeMP = MobileSimulationSize.megapixels(size)

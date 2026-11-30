@@ -62,7 +62,7 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
             // The film format sets the physical scale of grain and halation.
             ["params.autoExposure", "params.autoExposureMethod", "params.exposureCompensationEV",
              "params.filmEdge", "params.dateBack", "params.filmStock", "params.filmFormatMM", "params.filmFrame", "params.filmSide", "params.sideLengthMM",
-             "params.grainActive", "params.grainSizeScale", "params.grainSoftness", "params.halationActive", "params.halationAmount", "params.halationHeadroom", "params.antihalationMode",
+             "params.filmColourActive", "params.grainActive", "params.grainSizeScale", "params.grainSoftness", "params.halationActive", "params.halationAmount", "params.halationHeadroom", "params.antihalationMode",
              "params.effects.grain", "params.effects.grainLayered", "params.effects.scatter"]
         case .development:
             ["params.developmentContrast", "params.colorSeparation", "params.effects.couplersActive"]
@@ -185,6 +185,7 @@ struct SettingsClip: Equatable, Sendable {
             out.params.filmFrame = s.params.filmFrame
             out.params.filmSide = s.params.filmSide
             out.params.sideLengthMM = s.params.sideLengthMM
+            out.params.filmColourActive = s.params.filmColourActive
             out.params.grainActive = s.params.grainActive
             out.params.halationActive = s.params.halationActive
             out.params.grainSizeScale = s.params.grainSizeScale

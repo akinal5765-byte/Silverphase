@@ -1,6 +1,74 @@
 import XCTest
 
 final class PhotoImportTests: XCTestCase {
+    @MainActor func testPhotoInfoShowsOriginalMetadata() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-format-fixture",
+                               "--library-photo-info-fixture", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        func info(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: "photo-info." + id).firstMatch
+        }
+        let source = app.buttons["library.photo.来源"]
+        XCTAssertTrue(source.waitForExistence(timeout: 15))
+        source.tap()
+        let infoButton = app.buttons["photo-detail.info"]
+        XCTAssertTrue(infoButton.waitForExistence(timeout: 6))
+        infoButton.tap()
+        XCTAssertTrue(info("filename").waitForExistence(timeout: 6))
+        if #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom == .phone,
+           app.frame.width < app.frame.height {
+            let title = app.staticTexts["photo-info.title"]
+            let partialY = title.frame.minY
+            XCTAssertGreaterThan(partialY, app.frame.height * 0.25, "The inspector starts as a half sheet")
+            let top = app.coordinate(withNormalizedOffset: .zero)
+            let grab = top.withOffset(CGVector(dx: app.scrollViews["photo-info.scroll"].frame.midX - app.frame.minX,
+                                               dy: partialY - app.frame.minY - 12))
+            grab.press(forDuration: 0.05, thenDragTo: grab.withOffset(CGVector(dx: 0, dy: -app.frame.height * 0.42)))
+            let expanded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                title.frame.minY < partialY - app.frame.height * 0.16
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [expanded], timeout: 6), .completed)
+        }
+        XCTAssertTrue(info("camera").waitForExistence(timeout: 6))
+        XCTAssertTrue(info("camera").label.contains("Example Camera Co. M1"))
+        XCTAssertTrue(info("iso").label.contains("400"))
+        XCTAssertTrue(info("shutter").label.contains("1/125"))
+        let metadata = XCTAttachment(screenshot: app.screenshot())
+        metadata.name = "Photo info: capture metadata"
+        metadata.lifetime = .keepAlways
+        add(metadata)
+        let scroll = app.scrollViews["photo-info.scroll"]
+        scroll.swipeUp()
+        XCTAssertTrue(info("dimensions").label.contains("96 × 64"))
+        XCTAssertTrue(info("size").exists)
+        XCTAssertTrue(info("film").exists)
+        app.buttons["photo-info.done"].tap()
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: info("done"))
+        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 6), .completed)
+    }
+
+    @MainActor func testPhotoInfoOmitsMissingCaptureFields() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-format-fixture",
+                               "--library-photo-info-fixture", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        func info(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: "photo-info." + id).firstMatch
+        }
+        let png = app.buttons["library.photo.目标 A"]
+        XCTAssertTrue(png.waitForExistence(timeout: 15))
+        png.tap()
+        let infoButton = app.buttons["photo-detail.info"]
+        XCTAssertTrue(infoButton.waitForExistence(timeout: 6))
+        infoButton.tap()
+        XCTAssertTrue(info("dimensions").waitForExistence(timeout: 6))
+        XCTAssertFalse(info("camera").exists)
+        XCTAssertFalse(info("iso").exists)
+    }
+
     @MainActor func testPhotoDetailToolsAndDynamicFormatFilter() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-format-fixture",
@@ -32,15 +100,11 @@ final class PhotoImportTests: XCTestCase {
         }
         let layout = app.buttons["photo-detail.edit"].frame.midY
         let film = app.descendants(matching: .any).matching(identifier: "photo-detail.film").firstMatch
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            XCTAssertLessThan(layout, app.frame.height * 0.38)
-        } else {
-            XCTAssertGreaterThan(layout, app.frame.height * 0.62)
-        }
+        XCTAssertGreaterThan(layout, app.frame.height * 0.62)
         XCTAssertTrue(film.exists)
         app.buttons["photo-detail.info"].tap()
-        XCTAssertTrue(app.navigationBars["Photo Info"].waitForExistence(timeout: 6))
-        app.buttons["Done"].tap()
+        XCTAssertTrue(app.staticTexts["photo-info.title"].waitForExistence(timeout: 6))
+        app.buttons["photo-info.done"].tap()
         app.buttons["photo-detail.back"].tap()
         XCTAssertTrue(source.waitForExistence(timeout: 8))
         app.buttons["library.menu"].tap()
@@ -65,6 +129,32 @@ final class PhotoImportTests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
+    @MainActor func testDuoWideToolbarFilmNameRemainsVisible() throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4"
+            else { throw XCTSkip("Run on a Duo simulator") }
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--gallery-duo-test-wide-film-name"]
+        app.launch()
+        defer { app.terminate() }
+        let source = app.buttons["library.photo.来源"]
+        XCTAssertTrue(source.waitForExistence(timeout: 18))
+        source.tap()
+        let film = app.buttons["photo-detail.film"]
+        XCTAssertTrue(film.waitForExistence(timeout: 8))
+        XCTAssertGreaterThan(film.frame.width, 100, "Wide style must not be collapsed by the toolbar host")
+        XCTAssertTrue(app.buttons["photo-detail.rating"].isHittable)
+        XCTAssertTrue(app.buttons["photo-detail.flag"].isHittable)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "Duo landscape named film trigger"
+        shot.lifetime = .keepAlways
+        add(shot)
+        film.tap()
+        XCTAssertTrue(app.staticTexts["photo-detail.film-title"].waitForExistence(timeout: 6))
+        app.buttons["photo-detail.film-close"].tap()
+        XCTAssertTrue(film.isHittable)
+    }
+
     @MainActor func testDuoPortraitPhotoDetailDistributesControls() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
@@ -98,6 +188,123 @@ final class PhotoImportTests: XCTestCase {
     }
     #endif
 
+    @MainActor func testIPadPortraitPhotoToolbarShowsFilmName() throws {
+        try verifyIPadPhotoToolbarShowsFilmName(.portrait)
+    }
+
+    @MainActor func testIPadLandscapePhotoToolbarShowsFilmName() throws {
+        try verifyIPadPhotoToolbarShowsFilmName(.landscapeLeft)
+    }
+
+    @MainActor private func verifyIPadPhotoActionGrouping(in app: XCUIApplication) throws {
+        func button(_ id: String) -> XCUIElement { app.buttons["photo-detail." + id] }
+        let more = button("menu"), film = button("film")
+        let bottom = ["export", "info", "edit", "delete"].map(button)
+        for control in [more, film] + bottom {
+            XCTAssertTrue(control.waitForExistence(timeout: 6))
+            XCTAssertTrue(control.isHittable)
+        }
+        XCTAssertLessThan(more.frame.midY, app.frame.height * 0.25)
+        XCTAssertGreaterThan(more.frame.minX, film.frame.maxX + 2)
+        let otherTop = ["back", "rating", "flag", "film"].map(button)
+        for control in otherTop { XCTAssertLessThan(control.frame.midX, more.frame.midX) }
+        for control in bottom { XCTAssertGreaterThan(control.frame.midY, app.frame.height * 0.75) }
+        let frames = bottom.map(\.frame)
+        let gaps = zip(frames, frames.dropFirst()).map { $1.minX - $0.maxX }
+        XCTAssertGreaterThan(gaps[0], max(gaps[1], gaps[2]) + 2, "Export stays apart from the info/edit/delete group")
+        XCTAssertLessThan(bottom[0].frame.midX, app.frame.midX)
+        XCTAssertGreaterThan(bottom[1].frame.midX, app.frame.midX)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "iPad unified gallery action grouping"
+        shot.lifetime = .keepAlways
+        add(shot)
+        more.tap()
+        let fit = button("zoom-to-fit")
+        XCTAssertTrue(fit.waitForExistence(timeout: 5)); fit.tap()
+        XCTAssertTrue(fit.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor private func verifyIPadPhotoToolbarShowsFilmName(_ orientation: UIDeviceOrientation) throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad audit") }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = orientation
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture"]
+        app.launch()
+        defer { app.terminate() }
+        let source = app.buttons["library.photo.来源"]
+        XCTAssertTrue(source.waitForExistence(timeout: 18))
+        XCUIDevice.shared.orientation = orientation
+        let oriented = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (app.frame.width > app.frame.height) == (orientation == .landscapeLeft)
+        }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [oriented], timeout: 8), .completed)
+        source.tap()
+        let film = app.buttons["photo-detail.film"]
+        XCTAssertTrue(film.waitForExistence(timeout: 6))
+        XCTAssertEqual(app.frame.width > app.frame.height, orientation == .landscapeLeft)
+        XCTAssertGreaterThan(film.frame.width, 148, "The iPad name needs more room than the Duo label")
+        for id in ["rating", "flag", "menu", "edit", "info", "export", "delete", "back"] {
+            XCTAssertTrue(app.buttons["photo-detail." + id].isHittable, id)
+        }
+        XCTAssertFalse(app.buttons["TopOverflowBarButtonItem"].exists)
+        XCTAssertLessThan(film.frame.midY, app.frame.height * 0.25)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "iPad film label " + String(orientation.rawValue)
+        shot.lifetime = .keepAlways
+        add(shot)
+        film.tap()
+        XCTAssertTrue(app.staticTexts["photo-detail.film-title"].waitForExistence(timeout: 6))
+        app.buttons["photo-detail.film-close"].tap()
+        XCTAssertTrue(film.isHittable)
+        try verifyIPadPhotoActionGrouping(in: app)
+    }
+
+    @MainActor func testPhotoDetailToolbarMetadataMenusKeepTheirSlots() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let source = app.buttons["library.photo.来源"]
+        XCTAssertTrue(source.waitForExistence(timeout: 18))
+        source.tap()
+        let rating = app.buttons["photo-detail.rating"]
+        let flag = app.buttons["photo-detail.flag"]
+        let film = app.buttons["photo-detail.film"]
+        XCTAssertTrue(rating.waitForExistence(timeout: 6))
+        XCTAssertTrue(flag.isHittable)
+        XCTAssertTrue(film.isHittable)
+        let controls = [rating, flag, film]
+        let frames = controls.map(\.frame)
+        rating.tap()
+        let threeStars = app.buttons["3 ★"]
+        XCTAssertTrue(threeStars.waitForExistence(timeout: 5))
+        threeStars.tap()
+        let rated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "3 / 5"), object: rating)
+        XCTAssertEqual(XCTWaiter.wait(for: [rated], timeout: 5), .completed)
+        flag.tap()
+        let pick = app.buttons["Pick"]
+        XCTAssertTrue(pick.waitForExistence(timeout: 5))
+        pick.tap()
+        XCTAssertTrue(pick.waitForNonExistence(timeout: 5))
+        for (control, frame) in zip(controls, frames) {
+            XCTAssertEqual(control.frame, frame, "Choosing an option must not resize or move the toolbar chip")
+        }
+        film.tap()
+        XCTAssertTrue(app.staticTexts["photo-detail.film-title"].waitForExistence(timeout: 6))
+        app.buttons["photo-detail.film-close"].tap()
+        XCTAssertTrue(film.isHittable)
+
+        // Exercise the reference native menu in the same screen recording.
+        app.buttons["photo-detail.menu"].tap()
+        let fit = app.buttons["photo-detail.zoom-to-fit"]
+        XCTAssertTrue(fit.waitForExistence(timeout: 5))
+        fit.tap()
+        XCTAssertTrue(fit.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(film.isHittable)
+    }
+
     @MainActor func testPhotoDetailFilmPickerSearchAndSelection() {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture"]
@@ -110,10 +317,19 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(film.waitForExistence(timeout: 8))
         let initialWidth = film.frame.width
         if app.frame.width < 440 {
-            XCTAssertEqual(initialWidth, 44, accuracy: 3, "A tight toolbar uses the icon-only chip")
+            let more = app.buttons["photo-detail.menu"]
+            if more.exists, more.frame.midY < app.frame.height * 0.38 {
+                XCTAssertEqual(initialWidth, more.frame.width, accuracy: 3,
+                               "The compact film trigger uses the same native sizing as More")
+            } else {
+                XCTAssertLessThanOrEqual(initialWidth, 48, "A tight toolbar uses an icon-only item")
+            }
+        } else if UIDevice.current.userInterfaceIdiom == .pad, app.frame.width >= 680 {
+            XCTAssertGreaterThan(initialWidth, 148)
+        } else {
+            XCTAssertTrue((32...48).contains(initialWidth) || (138...172).contains(initialWidth),
+                          "The film item should be either icon-only or have room for its name")
         }
-        XCTAssertTrue(abs(initialWidth - 44) <= 3 || abs(initialWidth - 160) <= 3,
-                      "Toolbar should use one complete chip rather than squeeze the name")
         let buttonFrame = film.frame
         film.tap()
         let title = app.staticTexts["photo-detail.film-title"]
@@ -573,6 +789,297 @@ final class PhotoImportTests: XCTestCase {
         libraryRotated.isInverted = true
         XCTAssertEqual(XCTWaiter.wait(for: [libraryRotated], timeout: 2), .completed,
                        "Ordinary-phone library retains its portrait policy after camera dismissal")
+    }
+
+    @MainActor private func duoFinderBounds(_ grip: XCUIElement) -> CGRect? {
+        guard let value = grip.value as? String else { return nil }
+        let values = value.split(separator: ",").compactMap { Double($0) }
+        guard values.count == 4, values.allSatisfy(\.isFinite), values[2] > 0, values[3] > 0 else { return nil }
+        return CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
+    }
+
+    @MainActor private func assertDuoGrip(_ app: XCUIApplication, splitFinder: Bool? = nil,
+                                          file: StaticString = #filePath, line: UInt = #line) {
+        let shutter = app.buttons["camera.shutter"], gallery = app.buttons["camera.latest"]
+        let film = app.buttons["camera.film"], diffusion = app.buttons["camera.diffusion"]
+        let grip = app.otherElements["camera.side-grip"]
+        for control in [shutter, gallery, film, diffusion, grip] {
+            XCTAssertTrue(control.waitForExistence(timeout: 5), file: file, line: line)
+        }
+        let geometry = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            self.duoFinderBounds(grip) != nil
+        }, object: nil)
+        guard XCTWaiter.wait(for: [geometry], timeout: 4) == .completed,
+              let finder = duoFinderBounds(grip) else {
+            XCTFail("The empty simulator finder must still report layout bounds", file: file, line: line)
+            return
+        }
+        let b = shutter.frame
+        let snapshot = XCTAttachment(screenshot: app.screenshot())
+        snapshot.name = "Duo capture grip"
+        snapshot.lifetime = .keepAlways
+        add(snapshot)
+        print("Duo grip: finder=\(finder) bank=\(grip.frame) shutter=\(b) gallery=\(gallery.frame) film=\(film.frame) diffusion=\(diffusion.frame)")
+        let isSplit = splitFinder ?? app.descendants(matching: .any)["camera.landscape-film-wheel"].exists
+        if isSplit {
+            XCTAssertEqual(finder.width / app.frame.width, 0.52, accuracy: 0.04, file: file, line: line)
+            XCTAssertGreaterThan(finder.minX, app.frame.minX + app.frame.width * 0.43, file: file, line: line)
+        } else {
+            // A Duo scene can omit its uneven safe-area margins.
+            XCTAssertLessThanOrEqual(finder.width, app.frame.width + 2, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(finder.width, app.frame.width * 0.75, file: file, line: line)
+        }
+        XCTAssertTrue(finder.insetBy(dx: -2, dy: -2).contains(b), file: file, line: line)
+        XCTAssertGreaterThan(b.midX, app.frame.midX + app.frame.width * 0.12, file: file, line: line)
+        XCTAssertEqual(b.midY, finder.midY, accuracy: isSplit ? 18 : 3, file: file, line: line)
+        XCTAssertEqual(b.width, 68, accuracy: 2, file: file, line: line)
+        XCTAssertEqual(b.height, 68, accuracy: 2, file: file, line: line)
+        // The one quarter-turn maps folded leading to bottom, trailing to top.
+        XCTAssertGreaterThan(gallery.frame.midY, b.midY, file: file, line: line)
+        XCTAssertLessThan(film.frame.midY, b.midY, file: file, line: line)
+        XCTAssertLessThan(diffusion.frame.midY, film.frame.midY, file: file, line: line)
+        for button in [gallery, shutter, film, diffusion] {
+            XCTAssertTrue(grip.frame.insetBy(dx: -2, dy: -2).contains(button.frame), file: file, line: line)
+        }
+        for id in ["camera.flip", "camera.portrait"] where app.buttons[id].exists {
+            XCTAssertGreaterThanOrEqual(app.buttons[id].frame.minX, grip.frame.minX - 2, file: file, line: line)
+        }
+    }
+
+    @MainActor func testDuoKeepsTheFoldedShutterGroupTogetherOnTheRight() {
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
+                               "--camera-layout-check", "--camera-duo-layout-check"]
+        app.launch()
+        defer { app.terminate() }
+        let camera = app.buttons["library.camera"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 15)); camera.tap()
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft, .landscapeRight] {
+            XCUIDevice.shared.orientation = orientation
+            assertDuoGrip(app)
+        }
+    }
+
+    @MainActor func testDuoWaistCameraControlLayout() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
+                               "--camera-layout-check", "--camera-waist-layout-check"]
+        app.launch()
+        defer { app.terminate() }
+        let camera = app.buttons["library.camera"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 15)); camera.tap()
+        assertDuoGrip(app)
+        let lower = duoFinderBounds(app.otherElements["camera.side-grip"]) ?? .null
+        XCTAssertGreaterThan(lower.minY, app.frame.height * 0.45)
+        for id in ["camera.back", "camera.options", "camera.latest", "camera.shutter", "camera.film", "camera.diffusion"] {
+            let item = app.buttons[id]
+            XCTAssertTrue(item.exists)
+            XCTAssertGreaterThanOrEqual(item.frame.minY, lower.minY - 2)
+        }
+        let grip = app.otherElements["camera.side-grip"].frame
+        for id in ["camera.format", "camera.flash", "camera.metering", "camera.options"] {
+            let setting = app.buttons[id]
+            if setting.exists {
+                XCTAssertLessThanOrEqual(setting.frame.maxX, grip.minX - 4,
+                                         "\(id) must stay left of the grip on the shorter tabletop panel")
+            }
+        }
+        XCTAssertLessThanOrEqual(app.buttons["camera.options"].frame.maxX,
+                                 app.buttons["camera.diffusion"].frame.minX - 4)
+        let centerFilm = app.buttons["camera.waist-film.0"]
+        let backFilm = app.buttons["camera.waist-film.-1"]
+        let wheel = app.descendants(matching: .any)["camera.waist-film-wheel"]
+        for tile in [backFilm, centerFilm] {
+            XCTAssertTrue(tile.waitForExistence(timeout: 5))
+            XCTAssertLessThan(tile.frame.maxY, lower.minY, "Film stack stays above the hinge")
+        }
+        let before = plainWalletFilmName(centerFilm.label)
+        swipeWallet(wheel: wheel, front: centerFilm)
+        assertWalletSelection(wheel: wheel, front: centerFilm, differentFrom: before)
+
+        let previous = plainWalletFilmName(centerFilm.label)
+        let railTap = app.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: centerFilm.frame.midX - app.frame.minX, dy: centerFilm.frame.midY - app.frame.minY)
+        )
+        let close = app.buttons["camera.film-picker-close"]
+        app.buttons["camera.film"].tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["camera.shutter"].isHittable, "The modal owns hits, not the camera underneath")
+        railTap.tap()
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: close)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 4), .completed,
+                       "An upper-panel tap closes the picker without interacting with the film rail")
+        XCTAssertEqual(wheel.value as? String, previous)
+        // Open the catalogue without first waiting for this swipe to settle.
+        // Its choice must remain selected when the previous coast ends.
+        swipeWallet(wheel: wheel, front: centerFilm)
+        app.buttons["camera.film"].tap()
+        let choices = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ OR identifier BEGINSWITH %@",
+            "camera.film-choice.", "camera.film-picker-stock."
+        ))
+        let grid = app.scrollViews["camera.film-picker-grid"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        let beforeScroll = choices.allElementsBoundByIndex.filter(\.isHittable).map(\.identifier)
+        grid.swipeUp()
+        XCTAssertTrue(close.isHittable, "The picker stays open when the grid scrolls")
+        XCTAssertNotEqual(choices.allElementsBoundByIndex.filter(\.isHittable).map(\.identifier), beforeScroll)
+        guard let choice = choices.allElementsBoundByIndex.first(where: { $0.isHittable && $0.label != previous }) else {
+            XCTFail("The lower film picker did not reveal another stock")
+            return
+        }
+        let requested = choice.label.replacingOccurrences(of: " (Fotufilm)", with: "")
+        choice.tap()
+        let synchronized = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            centerFilm.exists && self.plainWalletFilmName(centerFilm.label) == requested && (wheel.value as? String) == requested
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [synchronized], timeout: 5), .completed)
+        let photo = XCTAttachment(screenshot: app.screenshot())
+        photo.name = "Tabletop film wheel after scrolling and lower-picker selection"
+        photo.lifetime = .keepAlways
+        add(photo)
+        XCTAssertTrue(app.buttons["camera.shutter"].exists)
+        XCTAssertFalse(app.switches["camera.waist-outer-print"].exists)
+    }
+
+    private nonisolated func plainWalletFilmName(_ label: String) -> String {
+        label.replacingOccurrences(of: ", Fotufilm", with: "")
+    }
+
+    @MainActor private func swipeWallet(wheel: XCUIElement, front: XCUIElement) {
+        let startY = front.frame.midY
+        let direction: CGFloat = startY - wheel.frame.minY >= wheel.frame.maxY - startY ? -1 : 1
+        let start = front.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let finish = start.withOffset(CGVector(dx: 0, dy: direction * wheel.frame.height * 0.32))
+        start.press(forDuration: 0.05, thenDragTo: finish)
+    }
+
+    @MainActor private func assertWalletSelection(wheel: XCUIElement, front: XCUIElement, differentFrom before: String) {
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard front.exists else { return false }
+            let name = self.plainWalletFilmName(front.label)
+            return name != before && (wheel.value as? String) == name
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed)
+    }
+
+    @MainActor func testDuoLandscapeWalletSelectsWithoutMovingFinder() throws {
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
+                               "--camera-layout-check", "--camera-duo-layout-check"]
+        app.launch()
+        defer { app.terminate() }
+        let camera = app.buttons["library.camera"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 15)); camera.tap()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let wheel = app.descendants(matching: .any)["camera.landscape-film-wheel"]
+        let front = app.buttons["camera.landscape-film.0"]
+        let grip = app.otherElements["camera.side-grip"]
+        let shutter = app.buttons["camera.shutter"]
+        let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.frame.width > app.frame.height && app.frame.width >= 540 && self.duoFinderBounds(grip) != nil
+        }, object: nil)
+        guard XCTWaiter.wait(for: [landscape], timeout: 8) == .completed else {
+            throw XCTSkip("The simulator did not provide an unfolded landscape camera viewport")
+        }
+        XCTAssertTrue(wheel.waitForExistence(timeout: 8))
+        XCTAssertTrue(front.exists)
+        assertDuoGrip(app, splitFinder: true)
+        guard let finder = duoFinderBounds(grip) else { return XCTFail("Missing right finder bounds") }
+        XCTAssertLessThanOrEqual(wheel.frame.maxX, finder.minX)
+        XCTAssertGreaterThan(front.frame.width, wheel.frame.width * 0.65)
+        let shutterFrame = shutter.frame
+        let before = plainWalletFilmName(front.label)
+        swipeWallet(wheel: wheel, front: front)
+        assertWalletSelection(wheel: wheel, front: front, differentFrom: before)
+        XCTAssertEqual(duoFinderBounds(grip), finder)
+        XCTAssertEqual(shutter.frame, shutterFrame)
+        XCUIDevice.shared.orientation = .portrait
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: wheel)
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 5), .completed)
+    }
+
+    @MainActor func testPhoneCameraFilmPickerFollowsHoldingDirectionWithPortraitScene() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone only") }
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        for angle in [-90, 90, 0] {
+            if app.state != .notRunning { app.terminate() }
+            app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
+                                   "--camera-layout-check", "--camera-picker-test-angle=\(angle)"]
+            app.launch()
+            let camera = app.buttons["library.camera"]
+            XCTAssertTrue(camera.waitForExistence(timeout: 12)); camera.tap()
+            let film = app.buttons["camera.film"]
+            XCTAssertTrue(film.waitForExistence(timeout: 8)); film.tap()
+            let title = app.staticTexts["camera.film-picker-title"]
+            let close = app.buttons["camera.film-picker-close"]
+            XCTAssertTrue(close.waitForExistence(timeout: 6))
+            XCTAssertTrue(close.isHittable)
+            XCTAssertTrue(app.textFields["camera.film-picker-search"].isHittable)
+            XCTAssertFalse(app.buttons["camera.shutter"].isHittable)
+            if angle < 0 {
+                XCTAssertGreaterThan(title.frame.midY, close.frame.midY)
+                XCTAssertEqual(title.frame.midX, close.frame.midX, accuracy: 12)
+            } else if angle > 0 {
+                XCTAssertLessThan(title.frame.midY, close.frame.midY)
+                XCTAssertEqual(title.frame.midX, close.frame.midX, accuracy: 12)
+            } else {
+                XCTAssertLessThan(title.frame.midX, close.frame.midX)
+                XCTAssertEqual(title.frame.midY, close.frame.midY, accuracy: 12)
+            }
+            close.tap()
+            let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: close)
+            XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 6), .completed)
+        }
+    }
+
+    @MainActor func testTabletCameraFilmPickerStaysUpright() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Run on an iPad simulator") }
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--camera-layout-check"]
+        defer { app.terminate(); XCUIDevice.shared.orientation = .portrait }
+
+        let title = app.staticTexts["camera.film-picker-title"]
+        let close = app.buttons["camera.film-picker-close"]
+        func verifyPicker() {
+            XCTAssertTrue(title.waitForExistence(timeout: 6))
+            XCTAssertTrue(close.isHittable)
+            XCTAssertLessThan(title.frame.midX, close.frame.midX)
+            XCTAssertEqual(title.frame.midY, close.frame.midY, accuracy: 12,
+                           "In scene coordinates the title and close button are on the same row")
+            XCTAssertFalse(app.buttons["camera.shutter"].isHittable)
+            XCTAssertTrue(app.textFields["camera.film-picker-search"].isHittable)
+        }
+
+        for orientation in [UIDeviceOrientation.landscapeLeft, .landscapeRight, .portrait] {
+            if app.state != .notRunning { app.terminate() }
+            XCUIDevice.shared.orientation = orientation
+            app.launch()
+            let camera = app.buttons["library.camera"]
+            XCTAssertTrue(camera.waitForExistence(timeout: 12)); camera.tap()
+            let film = app.buttons["camera.film"]
+            XCTAssertTrue(film.waitForExistence(timeout: 8))
+            film.tap()
+            verifyPicker()
+            let evidence = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            evidence.name = "ipad-camera-film-picker-\(orientation.rawValue)"
+            evidence.lifetime = .keepAlways
+            add(evidence)
+            if orientation == .landscapeLeft {
+                XCUIDevice.shared.orientation = .landscapeRight
+                verifyPicker()
+            }
+            close.tap()
+            let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: close)
+            XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 6), .completed)
+        }
     }
 
     @MainActor func testTabletCameraCanvasAndWorkspaceRotation() throws {

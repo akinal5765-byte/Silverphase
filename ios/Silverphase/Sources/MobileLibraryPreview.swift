@@ -8,20 +8,22 @@ import UniformTypeIdentifiers
 /// A pasted/undone edit never displays another recipe's finished photograph.
 enum MobileLibraryPreview {
     private static let lock = NSLock()
-    // Earlier thumbnails could have been written by the editor without
-    // the gallery and camera's pre-film edge guard.
-    private static let rasterVersion = 4
+    // Earlier thumbnails can carry the old edit defaults or the unguarded
+    // RAW edge. Keep those caches separate from this editor raster.
+    private static let rasterVersion = 5
     private struct Key: Encodable {
         let rasterVersion: Int
         let recipe: [String: ParamValue]
         let geometry: MobileGeometry
         let cropRemapsEffects: Bool
         let diBlueCompensation: Bool
+        let rawSharpeningOmitted: Bool?
     }
     static func url(photo: MobilePhoto, cropRemapsEffects: Bool, diBlueCompensation: Bool,
-                    rasterVersion: Int = MobileLibraryPreview.rasterVersion) -> URL {
+                    rawDecodeSharpening: Bool = false, rasterVersion: Int = MobileLibraryPreview.rasterVersion) -> URL {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-        let key = Key(rasterVersion: rasterVersion, recipe: photo.recipe, geometry: photo.geometry, cropRemapsEffects: cropRemapsEffects, diBlueCompensation: diBlueCompensation)
+        let key = Key(rasterVersion: rasterVersion, recipe: photo.recipe, geometry: photo.geometry, cropRemapsEffects: cropRemapsEffects, diBlueCompensation: diBlueCompensation,
+                      rawSharpeningOmitted: photo.isRAWSource && !rawDecodeSharpening ? true : nil)
         let digest = SHA256.hash(data: (try? encoder.encode(key)) ?? Data()).map { String(format: "%02x", $0) }.joined()
         return URL.cachesDirectory.appendingPathComponent("Silverphase-Previews", isDirectory: true)
             .appendingPathComponent(photo.id.uuidString + "-" + digest + ".jpg")
