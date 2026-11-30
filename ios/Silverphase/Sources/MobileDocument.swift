@@ -1012,7 +1012,7 @@ struct MobilePhoto: Codable, Identifiable {
         } catch { self.error = T("Could not save the library: \(error.localizedDescription)", "保存图库失败：\(error.localizedDescription)", "儲存圖庫失敗：\(error.localizedDescription)"); return false }
     }
     private(set) var settingsClipboard: MobileSettingsClip?
-    private(set) var copyGroups = MobileClipboardGroup.defaults
+    private(set) var copyItems = MobileClipboardItem.defaults
     private(set) var isSelectingPhotos = false
     private(set) var selectedPhotoIDs: Set<UUID> = []
 
@@ -1043,10 +1043,19 @@ struct MobilePhoto: Codable, Identifiable {
         selectedPhotoIDs = []
     }
     func copySettings(_ photo: MobilePhoto, groups: Set<MobileClipboardGroup> = MobileClipboardGroup.defaults) {
-        guard !isInteractionLocked, !groups.isEmpty else { return }
+        confirmCopy(photo, items: Set(groups.flatMap(\.items)), remembered: Set(groups.flatMap(\.items)))
+    }
+
+    func copySettings(_ request: MobileSettingsCopyRequest, items: Set<MobileClipboardItem>) {
+        let selected = items.intersection(request.offered)
+        confirmCopy(request.source, items: selected, remembered: selected.union(copyItems.subtracting(request.offered)))
+    }
+
+    private func confirmCopy(_ photo: MobilePhoto, items: Set<MobileClipboardItem>, remembered: Set<MobileClipboardItem>) {
+        guard !isInteractionLocked, !items.isEmpty else { return }
         endParameterInteraction()
-        copyGroups = groups
-        settingsClipboard = MobileSettingsClip(source: photo, groups: groups)
+        copyItems = remembered
+        settingsClipboard = MobileSettingsClip(source: photo, items: items)
         postNotification(T("Parameters copied", "已复制参数", "已複製參數"), detail: settingsClipboard?.summary ?? "", style: .success)
     }
     @discardableResult func pasteSettings(to ids: Set<UUID>? = nil) -> Int {
