@@ -121,6 +121,11 @@ python3 ios/Silverphase/Tools/gen-project.py --check
 
 The source version is **1.4.0 (12)** for the app, control widget, and locked camera extension. The [App Store](https://apps.apple.com/app/id6829987567) and [TestFlight](https://testflight.apple.com/join/uwY3ZYJp) show the builds available to install; a source tag is not an App Store release. [Current download guide](../docs/BINARY-RELEASES.md) · [1.4.0 source notes](releases/1.4.0.md) · [1.3.1 history](releases/1.3.1.md) · [1.3.0 history](releases/1.3.0.md)
 
+Before bumping the app version, add a new entry at the top of the in-app
+Version History in `SilverphaseApp.swift` and update the locale catalogs.
+`Silverphase/Tools/check-release-history.py` verifies the newest note matches
+the bundle version; keep earlier entries as history.
+
 ## Current behavior
 
 The portrait iPhone editor, including unfolded Duo, uses a floating height-limited inspector over a stable canvas and a compact seven-item process bar with a native toolbar segmented control for glass selection and tracking. Folded Duo and Duo landscape place a vertical seven-item segmented control inside the system side toolbar instead of relying on tab-bar overflow; the system hinge state distinguishes folded from unfolded portrait. Export/menu actions and hold-to-compare, glass panels and shared tick rulers remain available. iPad shares the native segmented process picker as a horizontal icon-only control in the same native top toolbar row as back/export/menu actions, with its right inspector and bottom browser. Its canvas extends behind transparent chrome while controls respect the safe area. The layout and components are specified in [DESIGN.md](DESIGN.md).

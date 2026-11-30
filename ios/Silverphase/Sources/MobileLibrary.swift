@@ -665,6 +665,7 @@ struct MobileLibrary: View {
                     Section {
                         Button(T("Settings", "设置", "設定"), systemImage: "gearshape") { settings = .init(folded: phoneHingeClosed == true) }
                         Button(T("About Silverphase", "关于 Silverphase", "關於 Silverphase"), systemImage: "info.circle") { about = .init(folded: phoneHingeClosed == true) }
+                            .accessibilityIdentifier("library.about")
                     }
                 } label: {
                     Label(T("Library menu", "图库菜单", "圖庫選單"), systemImage: hasFilters ? "ellipsis.circle.fill" : "ellipsis.circle")

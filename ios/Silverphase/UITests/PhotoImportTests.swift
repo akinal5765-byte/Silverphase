@@ -88,6 +88,31 @@ final class PhotoImportTests: XCTestCase {
         add(attachment)
     }
 
+    @MainActor func testVersionHistoryShowsInstalledVersionAndEarlierRecords() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--about-ui", "-AppleLanguages", "(en)", "-mobile.language", "english"]
+        app.launch()
+        defer { app.terminate() }
+        let menu = app.buttons["library.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 15))
+        menu.tap()
+        let about = app.buttons.matching(NSPredicate(format: "label == %@", "About Silverphase")).firstMatch
+        XCTAssertTrue(about.waitForExistence(timeout: 8))
+        about.tap()
+        let installed = app.staticTexts["about.version"]
+        XCTAssertTrue(installed.waitForExistence(timeout: 8))
+        let version = installed.label.split(separator: " ").dropFirst().first.map(String.init)
+        let history = app.buttons["about.version-history"]
+        XCTAssertTrue(history.exists)
+        history.tap()
+        guard let version else { return XCTFail("Version footer has no installed version") }
+        let current = app.staticTexts["release-history.version." + version]
+        XCTAssertTrue(current.waitForExistence(timeout: 8))
+        let earlier = app.staticTexts["release-history.version.1.3.0"]
+        if !earlier.isHittable { app.swipeUp() }
+        XCTAssertTrue(earlier.exists)
+    }
+
     @MainActor func testPhotoInfoShowsOriginalMetadata() {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-format-fixture",
