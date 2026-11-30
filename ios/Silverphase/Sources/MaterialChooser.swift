@@ -139,7 +139,7 @@ struct MaterialChooser: View {
                 if vertical {
                     materialRow(stock.displayName, subtitle: subtitle(stock), selected: isSelected(stock), stock: stock) { artwork(stock) }
                 } else {
-                    BrowserCard(title: shortName(stock.displayName), subtitle: subtitle(stock), width: EditorDesign.materialCardWidth, selected: isSelected(stock), stock: stock) { artwork(stock) }
+                    BrowserCard(title: shortName(stock.displayName), subtitle: subtitle(stock), width: EditorDesign.materialCardWidth, selected: isSelected(stock), kind: .material, stock: stock) { artwork(stock) }
                 }
             }.buttonStyle(.plain).id(stock.id)
             .accessibilityLabel(stock.name + ", " + subtitle(stock))
@@ -216,7 +216,7 @@ struct MaterialChooser: View {
                     Image(systemName: symbol).font(.system(size: EditorDesign.glyphSize)).frame(maxWidth: .infinity, maxHeight: .infinity).background(MobileStyle.well)
                 }
             } else {
-                BrowserCard(title: title, subtitle: subtitle, width: EditorDesign.materialCardWidth, selected: selected) {
+                BrowserCard(title: title, subtitle: subtitle, width: EditorDesign.materialCardWidth, selected: selected, kind: .material) {
                     Image(systemName: symbol).font(.system(size: EditorDesign.glyphSize)).frame(maxWidth: .infinity, maxHeight: .infinity).background(MobileStyle.well)
                 }
             }

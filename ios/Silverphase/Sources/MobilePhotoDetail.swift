@@ -1117,7 +1117,7 @@ struct MobileFilmPickerGrid: View {
                         if showsNoFilmColour, let selectNoFilmColour {
                             Button(action: selectNoFilmColour) {
                                 BrowserCard(title: MobileFilmColourChoice.title, subtitle: MobileFilmColourChoice.detail,
-                                            width: cardWidth, selected: noFilmColourSelected, compact: true) {
+                                            width: cardWidth, selected: noFilmColourSelected, kind: .material, compact: true) {
                                     Image(systemName: MobileFilmColourChoice.symbol)
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                                         .background(MobileStyle.well)
@@ -1144,7 +1144,7 @@ struct MobileFilmPickerGrid: View {
         let subtitle = stock.speedLabel ?? ""
         return Button { select(stock) } label: {
             BrowserCard(title: stock.displayName, subtitle: subtitle, width: width,
-                        selected: selected, stock: stock, compact: true) {
+                        selected: selected, kind: .material, stock: stock, compact: true) {
                 if let artwork = stock.packagingArtworkURL {
                     FilmstripThumbnail(url: artwork, fillsFrame: true)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
