@@ -945,31 +945,31 @@ extension S {
         case .setLevelVerbose: "全部"
         case .setLevelVerboseDetail: "全部记录，包括逐节点追踪。会拖慢渲染，下次启动会回到「常规」。"
         case .setPerNodeTimings: "逐节点 GPU 计时"
-        case .setPerNodeTimingsNote: "让引擎报告每个管线节点的耗时。每个节点都必须先 flush 才能停止计时，而这会放弃引擎赖以提速的批处理 —— 渲染会明显变慢。这是诊断模式，永远不该是默认值。"
+        case .setPerNodeTimingsNote: "逐一测量各处理节点的 GPU 耗时。计时必须等每个节点完成，无法合并处理，因此渲染会明显变慢。仅在诊断时开启。"
         case .setMemory: "内存"
         case .setFootprint: "占用"
         case .setSessionPeak: "本次峰值"
         case .setFree: "可用"
         case .setNotSampled: "尚未采样"
         case .setReserve: "保留量"
-        case .setReserveNote: "Silverphase 留给其它一切的空闲内存。某张画面的预计峰值放不进这个额度时，应用会给出一个可以忽略的警告 —— 但从不拒绝渲染。下面的开关压掉的是警告，不是回收。"
+        case .setReserveNote: "为系统和其他应用预留的空闲内存。如果某张照片的预计内存峰值会占用这部分空间，Silverphase 会发出警告，但不会阻止渲染。下方选项只关闭警告，不影响缓存回收。"
         case .setWorkingSetCap: "工作集上限"
         case .setUnlimited: "不限制"
-        case .setCapNote: "Silverphase 允许在缓存与临时缓冲上占用的上限。无论这里写什么，正在看的这一帧永不被回收。空闲内存由机器上其它应用决定；这一项是 Silverphase 自己能定的那部分。"
+        case .setCapNote: "限制 Silverphase 的缓存和临时缓冲区占用的内存。无论如何设置，当前显示的照片都会保留在内存中。系统的可用内存仍取决于其他应用的占用情况。"
         case .setHeldByApp: "Silverphase 持有"
         case .setEvictable: "可回收"
         case .setAllowOverReserve: "允许超出保留量"
-        case .setAllowOverReserveCaption: "如果某张画面的预计峰值会让保留量不再空闲，应用会给出可以忽略的警告。任何操作都不会被阻止；这里是那个警告的长期答案，关掉之后应用会重新询问。"
+        case .setAllowOverReserveCaption: "开启后，预计内存用量会占用预留空间时不再显示警告。关闭后将再次提示。无论是否开启，都不会阻止渲染。"
         case .setDiskCache: "磁盘缓存"
         case .setInUse: "已使用"
         case .setCacheUnavailable: "缓存无法打开"
         case .setLimit: "上限"
-        case .setCacheNote: "Silverphase 用来存放已解码画面与已完成成品的磁盘空间，这样再次打开一张照片时不必重新解码。这里没有任何属于你的东西 —— 每一条都能从原始文件重新生成，所以清空它唯一要付的代价是下次打开那些画面时的等待。回收从最不值得留的条目开始，按「用得多不多」对「造得贵不贵」来算。"
+        case .setCacheNote: "用于存放解码后的照片与已完成的印相结果，以便再次打开时直接读取。清空缓存不会删除原始文件或编辑记录，但下次打开时需要重新处理。系统根据使用频率和重新生成的成本，优先清理保留价值较低的条目。"
         case .setLocation: "位置"
         case .setRevealInFinder: "在访达中显示"
         case .setEmptyCache: "立即清空缓存"
         case .reasonNoDiskCache: "磁盘缓存还是空的，没有可清的内容。"
-        case .setEmptyCacheHelp: "删除所有缓存的解码与成品。里面没有你自己的东西。"
+        case .setEmptyCacheHelp: "清除缓存中的解码照片和印相结果，不会删除原始文件或编辑记录。"
         case .setLogs: "日志"
         case .setKeepFor: "保留时长"
         case .setKeepAtMost: "最多保留"
@@ -1002,7 +1002,7 @@ extension S {
         case .setEndedCleanly: "正常结束"
         case .setEndedUnclean: "非正常结束"
         case .setNoEarlierLog: "没有更早的日志"
-        case .setUncleanCaption: "那份日志没有会话结束记录 —— 卡死、内存不足被杀或崩溃就是这样留下痕迹的：应用没来得及写。文件在日志目录里，诊断包会包含它。"
+        case .setUncleanCaption: "该日志未记录会话结束。应用可能因卡死、内存不足被系统终止或崩溃而来不及写入记录。可在日志目录或诊断包中找到此文件。"
         case .setLastError: "上次错误"
         case .setNoCacheAllocations: "尚无缓存或画帧分配登记。"
         case .aboutTagline: "为 macOS 打造的光谱胶片与相纸模拟。"
@@ -1243,7 +1243,7 @@ extension S {
         case .actionRestart: "重新啟動"
 
         // help
-        case .helpOpen: "開啟檔案夾或影像"
+        case .helpOpen: "開啟資料夾或影像"
         case .helpExport: "匯出"
         case .helpSelect: "選擇"
         case .helpCrop: "裁切"
@@ -1275,7 +1275,7 @@ extension S {
         case .helpResetDefaults: "恢復預設設定"
         case .helpResetFilmStock: "恢復預設膠片 — Kodak Portra 400"
         case .helpResetDevelopment: "恢復該膠片給出的預設顯影參數"
-        case .reasonNoFrames: "還沒有開啟任何畫面 —— 先開啟一個檔案夾或一張圖。"
+        case .reasonNoFrames: "還沒有開啟任何畫面 —— 先開啟一個資料夾或一張圖。"
         case .helpUseFilmPaper: "使用膠片預設的相紙"
         case .helpAllEffectsOn: "開啟所有效果"
         case .helpAllEffectsOff: "關閉所有效果"
@@ -1286,7 +1286,7 @@ extension S {
         case .statusDecodeOnly: "顯影中…"
         case .statusFull: "全解析度"
         case .statusFullPending: "全解析度處理中…"
-        case .statusEmptyFilmstrip: "將檔案夾或影像拖到此處，或按 ⌘O。"
+        case .statusEmptyFilmstrip: "將資料夾或影像拖到此處，或按 ⌘O。"
         case .statusEDRScope: "展開相紙成像中壓縮的亮部層次；預覽與匯出同步生效。"
         case .statusRightRailWBScope: "對相紙掃描結果進行調整。"
         case .reasonDecodeWBDisabled: "僅 RAW 影像支援調整解碼白平衡。"
@@ -1333,7 +1333,7 @@ extension S {
         case .menuNext: "下一張"
         case .menuResetAll: "重設膠片、相紙、相機與放大機"
         case .menuConvertLegacy: "把舊版調色轉換為物理參數"
-        case .menuRevealSettings: "在Finder中顯示設定檔案"
+        case .menuRevealSettings: "在 Finder 中顯示設定檔案"
         case .menuCropSection: "裁切"
         case .menuRotateLeft: "向左旋轉"
         case .menuRotateRight: "向右旋轉"
@@ -1376,31 +1376,31 @@ extension S {
         case .setLevelVerbose: "全部"
         case .setLevelVerboseDetail: "全部記錄，包括逐節點追蹤。會拖慢渲染，下次啟動會回到「常規」。"
         case .setPerNodeTimings: "逐節點 GPU 計時"
-        case .setPerNodeTimingsNote: "讓引擎報告每個管線節點的耗時。每個節點都必須先 flush 才能停止計時，而這會放棄引擎賴以提速的批次處理 —— 渲染會明顯變慢。這是診斷模式，永遠不該是預設值。"
+        case .setPerNodeTimingsNote: "逐一測量各處理節點的 GPU 耗時。計時必須等每個節點完成，無法合併處理，因此渲染會明顯變慢。僅在診斷時開啟。"
         case .setMemory: "記憶體"
         case .setFootprint: "佔用"
         case .setSessionPeak: "本次峰值"
         case .setFree: "可用"
         case .setNotSampled: "尚未取樣"
         case .setReserve: "保留量"
-        case .setReserveNote: "Silverphase 留給其它一切的閒置記憶體。某張畫面的預計峰值放不進這個額度時，應用會給出一個可以忽略的警告 —— 但從不拒絕渲染。下面的開關壓掉的是警告，不是回收。"
+        case .setReserveNote: "為系統和其他 App 保留的可用記憶體。如果某張照片的預估記憶體峰值會占用這部分空間，Silverphase 會顯示警告，但不會阻止渲染。下方選項只關閉警告，不影響快取釋放。"
         case .setWorkingSetCap: "工作集上限"
         case .setUnlimited: "不限制"
-        case .setCapNote: "Silverphase 允許在快取與臨時緩衝上佔用的上限。無論這裡寫什麼，正在看的這一幀永不被回收。閒置記憶體由機器上其它應用決定；這一項是 Silverphase 自己能定的那部分。"
+        case .setCapNote: "限制 Silverphase 的快取和暫存緩衝區使用的記憶體。不論如何設定，畫面上顯示的照片都會保留在記憶體中。系統可用記憶體仍取決於其他 App 的使用量。"
         case .setHeldByApp: "Silverphase 持有"
         case .setEvictable: "可回收"
         case .setAllowOverReserve: "允許超出保留量"
-        case .setAllowOverReserveCaption: "如果某張畫面的預計峰值會讓保留量不再閒置，應用會給出可以忽略的警告。任何操作都不會被阻止；這裡是那個警告的長期答案，關掉之後應用會重新詢問。"
+        case .setAllowOverReserveCaption: "開啟後，預估記憶體用量會占用保留空間時不顯示警告。關閉後會再次提示。不論是否開啟，都不會阻止渲染。"
         case .setDiskCache: "磁碟快取"
         case .setInUse: "已使用"
         case .setCacheUnavailable: "快取無法開啟"
         case .setLimit: "上限"
-        case .setCacheNote: "Silverphase 用來存放已解碼畫面與已完成成品的磁碟空間，這樣再次開啟一張照片時不必重新解碼。這裡沒有任何屬於你的東西 —— 每一條都能從原始檔案重新生成，所以清空它唯一要付的代價是下次開啟那些畫面時的等待。回收從最不值得留的條目開始，按「用得多不多」對「造得貴不貴」來算。"
+        case .setCacheNote: "用來存放解碼後的照片與完成的印相結果，下次開啟時可直接讀取。清除快取不會刪除原始檔案或編輯記錄，但下次開啟時需要重新處理。系統會依使用頻率與重新產生的成本，優先清除較不需要保留的項目。"
         case .setLocation: "位置"
-        case .setRevealInFinder: "在Finder中顯示"
+        case .setRevealInFinder: "在 Finder 中顯示"
         case .setEmptyCache: "立即清空快取"
         case .reasonNoDiskCache: "磁碟快取還是空的，沒有可清的內容。"
-        case .setEmptyCacheHelp: "刪除所有快取的解碼與成品。裡面沒有你自己的東西。"
+        case .setEmptyCacheHelp: "清除快取中的解碼照片和印相結果，不會刪除原始檔案或編輯記錄。"
         case .setLogs: "日誌"
         case .setKeepFor: "保留時長"
         case .setKeepAtMost: "最多保留"
@@ -1433,7 +1433,7 @@ extension S {
         case .setEndedCleanly: "正常結束"
         case .setEndedUnclean: "非正常結束"
         case .setNoEarlierLog: "沒有更早的日誌"
-        case .setUncleanCaption: "那份日誌沒有會話結束記錄 —— 卡死、記憶體不足被殺或崩潰就是這樣留下痕跡的：應用沒來得及寫。檔案在日誌目錄裡，診斷包會包含它。"
+        case .setUncleanCaption: "這份日誌沒有結束記錄。App 可能因無回應、記憶體不足遭系統終止或當機，來不及寫入記錄。可在日誌資料夾或診斷包中找到此檔案。"
         case .setLastError: "上次錯誤"
         case .setNoCacheAllocations: "尚無快取或畫格分配登記。"
         case .aboutTagline: "為 macOS 打造的光譜膠片與相紙模擬。"
@@ -1443,9 +1443,9 @@ extension S {
         case .aboutLicenceBody: "以 GNU GPL v3 或更高版本發行的自由軟體。你有權獲得對應的原始碼。"
         case .aboutLutBody: "8 個烘焙出的彩色放大預覽 LUT 是這些設定檔的衍生作品，同樣以 CC BY-SA 4.0 授權。改動了什麼、沒改動什麼，寫在下面的變更記錄裡。"
         case .aboutLicences: "授權"
-        case .aboutShowLicenceFiles: "在Finder中顯示授權檔案"
+        case .aboutShowLicenceFiles: "在 Finder 中顯示授權檔案"
         case .aboutNoLicences: "這個建置裡沒有授權文字。請執行 Tools/bundle-licenses.sh 後重新建置。"
-        case .aboutShowInFinder: "在Finder中顯示"
+        case .aboutShowInFinder: "在 Finder 中顯示"
         case .aboutDone: "完成"
         }
     }
@@ -1499,6 +1499,12 @@ nonisolated func L(_ key: S, in language: Language) -> String {
             ?? key.simplifiedChinese.nilIfEmpty
             ?? key.english.nilIfEmpty
             ?? key.rawValue
+    case .japanese, .korean, .german, .french, .spanish:
+        guard let locale = language.catalogLocale,
+              let value = DesktopCopyCatalog.translations(for: locale)?["S|\(key.rawValue)"] else {
+            return key.english
+        }
+        return value
     }
 }
 
@@ -1516,16 +1522,27 @@ nonisolated func L(_ key: S, in language: Language) -> String {
 ///
 /// Empty strings fall back the same way `L(_:)` does: 繁 → 簡 → English.
 @MainActor
-func T(_ english: String, _ simplifiedChinese: String, _ traditionalChinese: String) -> String {
-    switch Localization.shared.resolved {
-    case .english:
-        return english
-    case .simplifiedChinese:
-        return simplifiedChinese.isEmpty ? english : simplifiedChinese
-    case .traditionalChinese:
-        if !traditionalChinese.isEmpty { return traditionalChinese }
-        if !simplifiedChinese.isEmpty { return simplifiedChinese }
-        return english
+func T(_ english: DesktopSourceCopy, _ simplifiedChinese: String, _ traditionalChinese: String,
+       fileID: String = #fileID) -> String {
+    desktopText(english, simplifiedChinese, traditionalChinese, in: Localization.shared.resolved, fileID: fileID)
+}
+
+/// Restricted to error / status copy originating on background queues.
+nonisolated func TDetached(_ english: DesktopSourceCopy, _ simplifiedChinese: String, _ traditionalChinese: String,
+                           fileID: String = #fileID) -> String {
+    desktopText(english, simplifiedChinese, traditionalChinese, in: Localization.diagnosticLanguage, fileID: fileID)
+}
+
+private nonisolated func desktopText(_ english: DesktopSourceCopy, _ simplifiedChinese: String,
+                                     _ traditionalChinese: String, in language: Language, fileID: String) -> String {
+    switch language {
+    case .english: return english.english
+    case .simplifiedChinese: return simplifiedChinese.nilIfEmpty ?? english.english
+    case .traditionalChinese: return traditionalChinese.nilIfEmpty ?? simplifiedChinese.nilIfEmpty ?? english.english
+    case let language:
+        guard let locale = language.catalogLocale,
+              let table = DesktopCopyCatalog.translations(for: locale) else { return english.english }
+        return DesktopCopyCatalog.resolve(english, fileID: fileID, translations: table)
     }
 }
 

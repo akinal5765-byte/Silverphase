@@ -3,10 +3,11 @@
 //
 //  `Localization.resolve` is pure and `nonisolated` on purpose, so the rules
 //  that used to be prose in `Localization.swift` can be asserted here without a
-//  running app or a configured system. What is *not* tested is that a change
-//  repaints the window: that is `@Observable`'s job and a UI test's, not a unit
-//  test's.
+//  running app or a configured system. A mounted SwiftUI About window also
+//  checks that switching languages repaints visible copy without relaunching.
 
+import AppKit
+import SwiftUI
 import XCTest
 
 //  No `@testable import`: the test target compiles the app's own sources next
@@ -61,15 +62,15 @@ final class LocalizationTests: XCTestCase {
 
     /// The first tag with copy wins, even when a later one would also match.
     func testFirstMatchingTagWins() {
-        XCTAssertEqual(Localization.resolve(["ja", "zh-Hant", "en"]), .traditionalChinese)
-        XCTAssertEqual(Localization.resolve(["fr", "en", "zh-Hans"]), .english)
+        XCTAssertEqual(Localization.resolve(["it", "zh-Hant", "en"]), .traditionalChinese)
+        XCTAssertEqual(Localization.resolve(["pt", "en", "zh-Hans"]), .english)
     }
 
     /// No copy for a language means English, not the nearest neighbour.
     func testUnknownLanguagesFallBackToEnglish() {
         XCTAssertEqual(Localization.resolve([]), .english)
-        XCTAssertEqual(Localization.resolve(["ja"]), .english)
-        XCTAssertEqual(Localization.resolve(["de-DE"]), .english)
+        XCTAssertEqual(Localization.resolve(["it"]), .english)
+        XCTAssertEqual(Localization.resolve(["pt-BR"]), .english)
         XCTAssertEqual(Localization.resolve(["yue"]), .english)
     }
 
@@ -80,6 +81,71 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(Localization.resolve(["zh_Hans"]), .simplifiedChinese)
     }
 
+    func testCatalogLanguageResolutionAndMissingCatalogFallback() {
+        for (tag, expected) in [("fr-CA", Language.french), ("es_MX", .spanish), ("de-AT", .german),
+                                ("ja-JP", .japanese), ("ko-KR", .korean)] {
+            XCTAssertEqual(Localization.resolve([tag, "en"]), expected)
+            XCTAssertEqual(Localization.resolve([tag, "zh-HK"], isAvailable: { $0 != expected }), .traditionalChinese)
+        }
+        XCTAssertFalse(DesktopCopyCatalog.isComplete(["a": "ok"], source: ["a": "A", "b": "B"]))
+        XCTAssertFalse(DesktopCopyCatalog.isComplete(["a": " "], source: ["a": "A"]))
+    }
+
+    func testSourceInterpolationIsLiteralAndReorderable() {
+        let name = "film {2}"
+        let count = 5
+        let original: DesktopSourceCopy = "\(name) has \(count) shots"
+        let key = "Editor|{1} has {2} shots"
+        XCTAssertEqual(DesktopCopyCatalog.resolve(original, fileID: "App/Editor.swift",
+                                                  translations: [key: "{2} · {1}"]), "5 · film {2}")
+        XCTAssertEqual(DesktopCopyCatalog.resolve(original, fileID: "App/Editor.swift",
+                                                  translations: [key: "{3}"]), original.english)
+    }
+
+    /// Keep a single real SwiftUI window mounted: comparing independently created labels
+    /// would not catch an in-app language change that failed to invalidate the view.
+    func testLanguageSwitchRepaintsMountedAboutWindow() throws {
+        let current = Localization.shared.language
+        let preferenceKey = Session.uiKey + "language"
+        let previousPreference = UserDefaults.standard.object(forKey: preferenceKey)
+        defer {
+            Localization.shared.language = current
+            if let previousPreference {
+                UserDefaults.standard.set(previousPreference, forKey: preferenceKey)
+            } else { UserDefaults.standard.removeObject(forKey: preferenceKey) }
+        }
+        let host = NSHostingView(rootView: AboutWindow())
+        let bounds = NSRect(x: 0, y: 0, width: 460, height: 620)
+        let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        host.frame = bounds
+        var images = Set<Data>()
+        for setting in LanguageSetting.allCases where setting != .system {
+            Localization.shared.language = setting
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.06))
+            host.layoutSubtreeIfNeeded()
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            XCTAssertTrue(images.insert(png).inserted, "About view did not repaint for \(setting)")
+            let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+            attachment.name = "About-" + setting.rawValue + ".png"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        XCTAssertEqual(images.count, 8)
+    }
+
+    func testBundledCatalogsContainEverySemanticKey() throws {
+        for lang in Language.allCases {
+            guard let code = lang.catalogLocale else { continue }
+            let catalog = try XCTUnwrap(DesktopCopyCatalog.translations(for: code), code)
+            for key in S.allCases {
+                XCTAssertEqual(L(key, in: lang), catalog["S|\(key.rawValue)"], "\(code): \(key.rawValue)")
+            }
+        }
+    }
+
     // MARK: - the setting
 
     func testEverySettingMapsToItsOwnLanguage() {
@@ -87,7 +153,7 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(LanguageSetting.english.explicit, .english)
         XCTAssertEqual(LanguageSetting.simplifiedChinese.explicit, .simplifiedChinese)
         XCTAssertEqual(LanguageSetting.traditionalChinese.explicit, .traditionalChinese)
-        XCTAssertEqual(LanguageSetting.allCases.count, 4)
+        XCTAssertEqual(LanguageSetting.allCases.count, 9)
     }
 
     /// A language's own name is written in its own language, whatever the

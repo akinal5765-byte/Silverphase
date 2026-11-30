@@ -90,8 +90,8 @@ struct CropSection: View {
         }
         .buttonStyle(.plain)
         .disabled(!on)
-        .help(on ? (g.aspect.isPortrait ? "Upright — click for across" : "Across — click for upright")
-                 : "This ratio has no orientation")
+        .help(on ? (g.aspect.isPortrait ? T("Upright — click for across", "纵向，点击切换为横向", "直向，點按切換為橫向") : T("Across — click for upright", "横向，点击切换为纵向", "橫向，點按切換為直向"))
+                 : T("This ratio has no orientation", "此比例无法切换方向", "此比例無法切換方向"))
     }
 
     /// Every aspect change lands the same way: through `constrained`, which
@@ -118,11 +118,11 @@ struct CropSection: View {
             Text(L(.cropRotate)).font(Theme.Font.label).foregroundStyle(Theme.Ink.secondary)
                 .frame(width: Theme.Metric.sliderLabelWidth, alignment: .leading)
             HStack(spacing: Theme.Metric.space4) {
-                glyph("rotate.left", "Rotate left (⌥⌘[)") { session.geometry = g.turned(by: -1) }
-                glyph("rotate.right", "Rotate right (⌥⌘])") { session.geometry = g.turned(by: 1) }
-                glyph("arrow.left.and.right.righttriangle.left.righttriangle.right", "Flip horizontally",
+                glyph("rotate.left", L(.menuRotateLeft) + " (⌥⌘[)") { session.geometry = g.turned(by: -1) }
+                glyph("rotate.right", L(.menuRotateRight) + " (⌥⌘])") { session.geometry = g.turned(by: 1) }
+                glyph("arrow.left.and.right.righttriangle.left.righttriangle.right", L(.menuFlipHorizontal),
                       active: g.flipH) { var n = g; n.flipH.toggle(); session.geometry = n }
-                glyph("arrow.up.and.down.righttriangle.up.righttriangle.down", "Flip vertically",
+                glyph("arrow.up.and.down.righttriangle.up.righttriangle.down", L(.menuFlipVertical),
                       active: g.flipV) { var n = g; n.flipV.toggle(); session.geometry = n }
                 Spacer()
             }

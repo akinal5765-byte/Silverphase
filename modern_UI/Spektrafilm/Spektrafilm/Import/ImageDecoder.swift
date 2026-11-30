@@ -135,11 +135,22 @@ enum ImageDecoder {
         case unsupported(URL), rawFilterUnavailable(URL), noColorSpace, emptyFrame, noFrameBuffer(Int)
         var errorDescription: String? {
             switch self {
-            case .unsupported(let u): "cannot decode \(u.lastPathComponent)"
-            case .rawFilterUnavailable(let u): "no RAW decoder for \(u.lastPathComponent)"
-            case .noColorSpace: "could not construct the working colour space"
-            case .emptyFrame: "the decoded frame has no pixels"
-            case .noFrameBuffer(let bytes): "could not allocate \(bytes / 1_000_000) MB for the frame"
+            case .unsupported(let u):
+                TDetached("cannot decode \(u.lastPathComponent)",
+                          "无法解码 \(u.lastPathComponent)",
+                          "無法解碼 \(u.lastPathComponent)")
+            case .rawFilterUnavailable(let u):
+                TDetached("no RAW decoder for \(u.lastPathComponent)",
+                          "没有可用于 \(u.lastPathComponent) 的 RAW 解码器",
+                          "沒有可用於 \(u.lastPathComponent) 的 RAW 解碼器")
+            case .noColorSpace:
+                TDetached("could not construct the working colour space", "无法创建工作色彩空间", "無法建立工作色彩空間")
+            case .emptyFrame:
+                TDetached("the decoded frame has no pixels", "解码后的图像不含像素", "解碼後的影像不含像素")
+            case .noFrameBuffer(let bytes):
+                TDetached("could not allocate \(bytes / 1_000_000) MB for the frame",
+                          "无法为图像分配 \(bytes / 1_000_000) MB 内存",
+                          "無法為影像配置 \(bytes / 1_000_000) MB 記憶體")
             }
         }
     }

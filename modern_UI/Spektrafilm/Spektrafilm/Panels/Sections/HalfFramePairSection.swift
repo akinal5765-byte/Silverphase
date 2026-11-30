@@ -23,7 +23,7 @@ struct HalfFramePairSection: View {
                             RailRows {
                                 ToggleRow(label: T("Auto Exposure", "自动测光", "自動測光"), isOn: Binding(get: { hole.autoExposure }, set: { value in session.updateHalfFramePair { $0[side]?.autoExposure = value } }))
                                 PillMenu(label: T("Metering", "测光方式", "測光方式"), options: ExposureMethod.allCases,
-                                         title: { $0.title }, selection: Binding(get: { ExposureMethod(rawValue: hole.meterMethod ?? "balanced") ?? .balanced }, set: { value in session.updateHalfFramePair { $0[side]?.meterMethod = value.rawValue } }))
+                                         title: { L(AEMethod.metered($0).key) }, selection: Binding(get: { ExposureMethod(rawValue: hole.meterMethod ?? "balanced") ?? .balanced }, set: { value in session.updateHalfFramePair { $0[side]?.meterMethod = value.rawValue } }))
                                     .disabled(!hole.autoExposure)
                                 ScrubSlider(label: T("Exposure · EV", "曝光 · EV", "曝光 · EV"), value: number(side, \.exposureEV), range: -8...8, snap: 1/3)
                                 if hole.sceneLatitude.active {

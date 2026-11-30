@@ -6,6 +6,12 @@ Current acceptance tests cover the native C++/Metal engine and complete workflow
 
 ## Reproducible checks
 
+### Desktop localization
+
+From the repository root, run `python3 modern_UI/Spektrafilm/Tools/check-desktop-catalog.py` with Xcode selected. The check compares Swift source to every catalog, including interpolation, printf arguments, filename tokens and system-owned file-access descriptions. When UI copy changes, rerun with `--refresh`, then translate the reported keys. Do not ship a language on the strength of an English fallback.
+
+The `LocalizationTests` suite reads bundled resources and checks language selection, script fallbacks and interpolation. For visual acceptance, switch languages in Settings without reopening the app and inspect the narrow inspector, crop controls, export presets, errors and credits. Check system prompts using the macOS app language, not the editor’s live language override. Profile names, technical abbreviations and original licence documents remain unchanged.
+
 ### 5219 negative film and spectral patches
 
 The staged checks draw on [Negs’ GPU validation report](https://github.com/noahhaasis/negs/blob/479a5674bb9d43af5c08fbd7307b367bec7bf10b/docs/gpu-vs-cpu-quality.md). Download the [BabelColor Avg30 measured spectra](https://babelcolor.com/index_htm_files/CC_Avg30_spectrum_CGATS.txt). The driver checks the original file’s SHA-256. Keep the measured patch file in the build or external-fixture directory. Build the test driver, then pass the engine resource directory inside the macOS app being validated:

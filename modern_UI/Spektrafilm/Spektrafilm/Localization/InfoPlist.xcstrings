@@ -1,0 +1,271 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "NSDesktopFolderUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase öffnet die ausgewählten Fotos, um Filmentwicklung und Vergrößerung zu simulieren."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase opens the photos you select for film processing and printing."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase abre las fotos que elijas para simular el revelado y la ampliación en papel."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase ouvre les photos que vous choisissez pour simuler le développement et le tirage."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphaseで選択した写真を開き、フィルム現像やプリントをシミュレートします。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase에서 선택한 사진을 열어 필름 현상과 인화 효과를 적용합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase 需要读取你选取的照片，以便模拟胶片显影和冲印。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase 需要讀取你選取的照片，以模擬底片顯影與放相。"
+          }
+        }
+      }
+    },
+    "NSDocumentsFolderUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase öffnet die ausgewählten Fotos, um Filmentwicklung und Vergrößerung zu simulieren."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase opens the photos you select for film processing and printing."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase abre las fotos que elijas para simular el revelado y la ampliación en papel."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase ouvre les photos que vous choisissez pour simuler le développement et le tirage."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphaseで選択した写真を開き、フィルム現像やプリントをシミュレートします。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase에서 선택한 사진을 열어 필름 현상과 인화 효과를 적용합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase 需要读取你选取的照片，以便模拟胶片显影和冲印。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase 需要讀取你選取的照片，以模擬底片顯影與放相。"
+          }
+        }
+      }
+    },
+    "NSDownloadsFolderUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase öffnet die ausgewählten Fotos, um Filmentwicklung und Vergrößerung zu simulieren."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase opens the photos you select for film processing and printing."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase abre las fotos que elijas para simular el revelado y la ampliación en papel."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase ouvre les photos que vous choisissez pour simuler le développement et le tirage."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphaseで選択した写真を開き、フィルム現像やプリントをシミュレートします。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase에서 선택한 사진을 열어 필름 현상과 인화 효과를 적용합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase 需要读取你选取的照片，以便模拟胶片显影和冲印。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase 需要讀取你選取的照片，以模擬底片顯影與放相。"
+          }
+        }
+      }
+    },
+    "NSHumanReadableCopyright": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase ist freie Software unter der GNU GPL v3 oder höher und basiert auf SpektraLab. Film- und Papierprofile: © Andrea Volpato, CC BY-SA 4.0."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase is free software under the GNU GPL v3 or later. Based on SpektraLab; film and paper profiles © Andrea Volpato, CC BY-SA 4.0."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase es software libre basado en SpektraLab, distribuido bajo la GNU GPL v3 o posterior. Perfiles de película y papel: © Andrea Volpato, CC BY-SA 4.0."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase est un logiciel libre fondé sur SpektraLab, distribué sous GNU GPL v3 ou ultérieure. Profils de films et de papiers : © Andrea Volpato, CC BY-SA 4.0."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase は SpektraLab を基にした自由ソフトウェアです（GNU GPL v3 以降）。フィルムおよび印画紙プロファイル：© Andrea Volpato、CC BY-SA 4.0。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase는 SpektraLab을 기반으로 한 자유 소프트웨어이며 GNU GPL v3 이상을 따릅니다. 필름 및 인화지 프로파일: © Andrea Volpato, CC BY-SA 4.0."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase 是基于 SpektraLab 的自由软件，遵循 GNU GPL v3 或更高版本。胶片与相纸配置文件 © Andrea Volpato，采用 CC BY-SA 4.0 许可。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase 是以 SpektraLab 為基礎的自由軟體，採用 GNU GPL v3 或更新版本授權。底片與相紙描述檔 © Andrea Volpato，採用 CC BY-SA 4.0 授權。"
+          }
+        }
+      }
+    },
+    "Silverphase Half-frame Pair": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase-Halbformatpaar"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase Half-frame Pair"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Díptico de medio fotograma de Silverphase"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diptyque demi-format Silverphase"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase ハーフサイズ写真の組"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase 하프 프레임 사진 쌍"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase 半格照片对"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silverphase 半格雙連幅"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

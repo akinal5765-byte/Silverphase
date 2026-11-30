@@ -779,7 +779,7 @@ final class ExportRecipeStore {
         } catch {
             return (ExportRecipe.defaults,
                     T("\(url.lastPathComponent) could not be read (\(error.localizedDescription)). Using the built-in recipes; your file has not been changed.",
-                      "无法读取 \(url.lastPathComponent)（\(error.localizedDescription)）。现使用内置配方；您的文件未被更改。", "無法讀取 \(url.lastPathComponent)（\(error.localizedDescription)）。現使用內置配方；您的檔案未被更改。"))
+                      "无法读取 \(url.lastPathComponent)（\(error.localizedDescription)）。现改用内置配方，您的文件未修改。", "無法讀取 \(url.lastPathComponent)（\(error.localizedDescription)）。目前使用內建配方，您的檔案未變更。"))
         }
     }
 
