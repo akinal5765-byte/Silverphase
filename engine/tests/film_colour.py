@@ -1,12 +1,43 @@
 """Metal acceptance for the experimental Film Colour switch.
 
 Run with: python3 engine/tests/film_colour.py (after engine/build.sh dylib).
+To compare exact default pixels with pre-change main d1444d2, build that
+checkout separately with the same toolchain, and add --baseline CHECKOUT.
+Each checkout's dylib is loaded with its own resources and Metal shaders.
 """
+import argparse
+from pathlib import Path
+
 import numpy as np
 from spk_ctypes import Engine
 
 
+def engine_at(root):
+    path = root.resolve() / "engine"
+    return Engine(dylib=path / "build" / "libspektrafilm_engine.dylib",
+                  resources=path / "resources")
+
+
+def compare_default(baseline, candidate, source, common):
+    for edge_on in (False, True):
+        recipe = common | {"overscan_active": edge_on, "overscan_format": "135",
+                           "overscan_frame_seed": 412, "overscan_camera_seed": 123}
+        # Intentionally omit film_colour_active from both: the old engine
+        # doesn't know it, and the new engine must default to the old result.
+        with baseline.open(source, recipe) as session:
+            expected, _ = session.render("full")
+        with candidate.open(source, recipe) as session:
+            observed, _ = session.render("full")
+        assert np.array_equal(expected, observed), f"pre-change pixels differ (edge={edge_on})"
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--baseline", type=Path, help="separately built pre-change checkout")
+    args = parser.parse_args()
+    candidate = Path(__file__).resolve().parents[2]
+    if args.baseline and args.baseline.resolve() == candidate:
+        parser.error("--baseline must be a different checkout")
     y, x = np.mgrid[:128, :192].astype(np.float32)
     source = np.stack((0.09 + x / 320, 0.20 + y / 640, 0.11 + x / 1024), axis=2)
     source[52:70, 90:105] = (0.95, 0.80, 0.70)
@@ -18,12 +49,18 @@ def main():
         "glare_active": False, "grain_sampler": "exact", "auto_exposure": False,
     }
 
-    with Engine() as engine:
+    with engine_at(candidate) as engine:
+        if args.baseline:
+            with engine_at(args.baseline) as baseline:
+                compare_default(baseline, engine, source, common)
+            print("PASS: exact pre-change default pixels, with and without film edge")
+        else:
+            print("SKIP pre-change pixel comparison: no --baseline checkout")
         with engine.open(source, common) as session:
-            legacy, _ = session.render("full")
+            implicit, _ = session.render("full")
             session.set_params({"film_colour_active": True})
             on, _ = session.render("full", reprint=True)
-            assert np.array_equal(legacy, on), "default path changed"
+            assert np.array_equal(implicit, on), "implicit and explicit candidate defaults differ"
             session.set_params({"film_colour_active": False})
             clean, _ = session.render("full", reprint=True)
             np.testing.assert_allclose(clean[:, :, :3] / 65535.0, source, rtol=0, atol=2e-4)
@@ -33,7 +70,7 @@ def main():
             session.set_params({"print_contrast": 1.0, "exposure_compensation_ev": 0,
                                 "film_colour_active": True})
             restored, _ = session.render("full", reprint=True)
-            assert np.array_equal(restored, legacy), "restoring colour did not restore the look"
+            assert np.array_equal(restored, implicit), "restoring colour did not restore the look"
 
         def image(**delta):
             with engine.open(source, common | {"film_colour_active": False} | delta) as session:
@@ -49,7 +86,7 @@ def main():
         assert edged.shape[0] * edged.shape[1] > clean.shape[0] * clean.shape[1]
         all_fx = dict(grain_active=True, halation_active=True, overscan_active=True)
         assert np.array_equal(image(**all_fx), image(**all_fx, striped=True, strip_rows=32))
-    print("PASS: default, neutral pixels, independent effects, restored look, export path")
+    print("PASS: candidate default toggle, neutral pixels, independent effects, and render entry-point parity")
 
 
 if __name__ == "__main__":
