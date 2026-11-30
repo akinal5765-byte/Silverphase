@@ -27,6 +27,11 @@ struct MobileCopyChecks {
         precondition(MobileLocalization.resolve(["ja-JP"], isAvailable: { _ in true }) == .japanese)
         precondition(MobileLocalization.resolve(["KO_kr"], isAvailable: { _ in true }) == .korean)
         precondition(MobileLocalization.resolve(["de-AT"], isAvailable: { _ in true }) == .german)
+        precondition(MobileLocalization.resolve(["fr-CA"], isAvailable: { _ in true }) == .french)
+        precondition(MobileLocalization.resolve(["es-MX"], isAvailable: { _ in true }) == .spanish)
+        precondition(MobileLocalization.resolve(["es-419", "en"], isAvailable: { $0 != .spanish }) == .english)
+        precondition(MobileLanguageSetting.french.label(in: .english) == "Français")
+        precondition(MobileLanguageSetting.spanish.label(in: .english) == "Español")
         precondition(MobileLocalization.resolve(["xx-YY"], isAvailable: { _ in false }) == .english)
         print("All mobile localization lookup and fallback checks passed.")
     }

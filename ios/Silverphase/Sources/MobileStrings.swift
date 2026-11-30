@@ -76,7 +76,7 @@ struct MobileSourceCopy: ExpressibleByStringInterpolation, Sendable {
 enum MobileCopyCatalog {
     private static let bundled: [String: [String: String]] = {
         var result: [String: [String: String]] = [:]
-        for locale in ["ja", "ko", "de"] {
+        for locale in MobileLanguage.allCases.compactMap(\.catalogLocale) {
             if let table = load(locale: locale), !table.isEmpty { result[locale] = table }
         }
         return result
@@ -165,7 +165,7 @@ nonisolated func T(_ english: MobileSourceCopy, _ simplifiedChinese: String,
         if !traditionalChinese.isEmpty { return traditionalChinese }
         if !simplifiedChinese.isEmpty { return simplifiedChinese }
         return english.english
-    case .japanese, .korean, .german:
+    case .japanese, .korean, .german, .french, .spanish:
         guard let locale = language.catalogLocale,
               let table = MobileCopyCatalog.translations(for: locale) else { return english.english }
         return MobileCopyCatalog.resolve(english, fileID: fileID, translations: table)

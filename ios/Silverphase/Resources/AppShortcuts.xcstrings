@@ -4,6 +4,15 @@
     "Open the camera in ${applicationName}": {
       "extractionState": "extracted_with_value",
       "localizations": {
+        "de": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Kamera in ${applicationName} öffnen",
+              "Ein Foto mit ${applicationName} aufnehmen"
+            ]
+          }
+        },
         "en": {
           "stringSet": {
             "state": "translated",
@@ -13,21 +22,21 @@
             ]
           }
         },
-        "zh-Hans": {
+        "es": {
           "stringSet": {
             "state": "translated",
             "values": [
-              "打开 ${applicationName} 相机",
-              "用 ${applicationName} 拍照"
+              "Abrir la cámara de ${applicationName}",
+              "Hacer una foto con ${applicationName}"
             ]
           }
         },
-        "zh-Hant": {
+        "fr": {
           "stringSet": {
             "state": "translated",
             "values": [
-              "開啟 ${applicationName} 相機",
-              "用 ${applicationName} 拍照"
+              "Ouvre l’appareil photo dans ${applicationName}",
+              "Prends une photo avec ${applicationName}"
             ]
           }
         },
@@ -49,12 +58,21 @@
             ]
           }
         },
-        "de": {
+        "zh-Hans": {
           "stringSet": {
             "state": "translated",
             "values": [
-              "Kamera in ${applicationName} öffnen",
-              "Ein Foto mit ${applicationName} aufnehmen"
+              "打开 ${applicationName} 相机",
+              "用 ${applicationName} 拍照"
+            ]
+          }
+        },
+        "zh-Hant": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "開啟 ${applicationName} 相機",
+              "用 ${applicationName} 拍照"
             ]
           }
         }

@@ -18,6 +18,16 @@ category = re.compile(r'\|one:([1-9][0-9]*)$')
 named = re.compile(r'\{([a-z][a-zA-Z]*)\}')
 file_keys = {Path(r['file']).stem + '|' + r['english'] for r in inventory}
 shared_keys = {r['english'] for r in inventory}
+for entry in inventory:
+    source = entry['english']
+    for column in ('english', 'simplified', 'traditional'):
+        localized = entry[column]
+        if (not localized.strip()
+            or sorted(slot.findall(source)) != sorted(slot.findall(localized))
+            or printf.findall(source) != printf.findall(localized)
+            or sorted(named.findall(source)) != sorted(named.findall(localized))):
+            sys.exit(f"{entry['file']}:{entry['line']}: incomplete or modified template in {column}: {source!r}")
+
 for path in sorted(root.glob('*.lproj/MobileCopy.json')):
     values = json.loads(path.read_text())
     problems = []
