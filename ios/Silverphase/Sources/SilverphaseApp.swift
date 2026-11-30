@@ -231,6 +231,8 @@ import OSLog
             MobileCameraExposureProbe.runChecks()
         } else if ProcessInfo.processInfo.arguments.contains("--camera-look-regression") {
             await MobileCameraLookChecks.run()
+        } else if ProcessInfo.processInfo.arguments.contains("--material-artwork-cache-regression") {
+            await MobileSmokeChecks.materialArtworkCacheRegression()
         } else if ProcessInfo.processInfo.arguments.contains("--flat-import-regression") {
             await MobileSmokeChecks.flatImportRegression()
         } else if ProcessInfo.processInfo.arguments.contains("--raw-import-regression") {
@@ -1386,8 +1388,19 @@ private actor MobileThumbnailLoader {
         let cache = artworkPixels == nil ? cache : artworkCache
         let cacheKey = key as NSString
         if let image = cache.object(forKey: cacheKey) { return image }
-        return autoreleasepool {
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+        guard let image = Self.decode(url, artworkPixels: artworkPixels) else { return nil }
+        cache.setObject(image, forKey: cacheKey, cost: image.bytesPerRow * image.height)
+        return image
+    }
+
+    func materialCover(at url: URL) -> CGImage? {
+        Self.decode(url, artworkPixels: 512, eager: true)
+    }
+
+    private nonisolated static func decode(_ url: URL, artworkPixels: Int?, eager: Bool = false) -> CGImage? {
+        autoreleasepool {
+            guard !Task.isCancelled,
+                  let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
                 return nil
             }
             var options: [CFString: Any] = [
@@ -1398,17 +1411,68 @@ private actor MobileThumbnailLoader {
             if artworkPixels != nil {
                 // Decode from the bundled cover, not a small embedded preview.
                 options[kCGImageSourceCreateThumbnailFromImageAlways] = true
+                if eager { options[kCGImageSourceShouldCacheImmediately] = true }
                 embedded = nil
             } else {
                 embedded = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
                 options[kCGImageSourceCreateThumbnailFromImageIfAbsent] = true
             }
-            guard !Task.isCancelled,
-                  let image = embedded ?? CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-                return nil
+            guard !Task.isCancelled else { return nil }
+            return embedded ?? CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        }
+    }
+}
+
+/// Bundled covers are immutable for a process. A synchronous lookup lets
+/// newly constructed SwiftUI cards draw a warm cover in their first frame.
+@MainActor
+final class MobileMaterialArtworkCache {
+    static let shared = MobileMaterialArtworkCache()
+    private let images = NSCache<NSURL, CGImage>()
+    private let decoder = MobileThumbnailLoader()
+    private var inFlight: [URL: Task<CGImage?, Never>] = [:]
+
+    init() { images.totalCostLimit = 24 * 1024 * 1024 }
+
+    func cached(_ url: URL) -> CGImage? { images.object(forKey: url as NSURL) }
+
+    @discardableResult
+    func load(_ url: URL) async -> CGImage? {
+        if let existing = cached(url) { return existing }
+        if let task = inFlight[url] { return await task.value }
+        // An unstructured task can finish and populate the cache even when a
+        // swipe or closing the picker cancels the requesting view's task.
+        let task = Task(priority: .utility) {
+            let image = await decoder.materialCover(at: url)
+            if let image {
+                images.setObject(image, forKey: url as NSURL, cost: image.bytesPerRow * image.height)
             }
-            cache.setObject(image, forKey: cacheKey, cost: image.bytesPerRow * image.height)
+            inFlight[url] = nil
             return image
+        }
+        inFlight[url] = task
+        return await task.value
+    }
+}
+
+struct MobileMaterialArtwork: View {
+    let url: URL
+    @State private var loaded: (url: URL, image: CGImage)?
+
+    var body: some View {
+        let image = loaded.flatMap { $0.url == url ? $0.image : nil } ?? MobileMaterialArtworkCache.shared.cached(url)
+        Group {
+            if let image {
+                Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fill)
+            } else {
+                // Only a genuinely cold or unreadable asset shows a placeholder.
+                Image(systemName: "photo").foregroundStyle(.secondary)
+                    .task(id: url, priority: .utility) {
+                        if let image = await MobileMaterialArtworkCache.shared.load(url), !Task.isCancelled {
+                            loaded = (url, image)
+                        }
+                    }
+            }
         }
     }
 }

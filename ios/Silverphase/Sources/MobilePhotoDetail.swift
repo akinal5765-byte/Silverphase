@@ -1183,8 +1183,10 @@ struct MobileFilmPickerGrid: View {
             BrowserCard(title: stock.displayName, subtitle: subtitle, width: width,
                         selected: selected, kind: .material, stock: stock, compact: true) {
                 if let artwork = stock.packagingArtworkURL {
-                    FilmstripThumbnail(url: artwork, fillsFrame: true)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Group {
+                        if embeddedInEditor { MobileMaterialArtwork(url: artwork) }
+                        else { FilmstripThumbnail(url: artwork, fillsFrame: true) }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     Image(systemName: "film").frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(MobileStyle.well)

@@ -184,7 +184,11 @@ struct MaterialChooser: View {
     private func artwork(_ stock: Stock) -> some View {
         ZStack(alignment: .topTrailing) {
             if let url = stock.packagingArtworkURL {
-                FilmstripThumbnail(url: url, fillsFrame: true).frame(maxWidth: .infinity, maxHeight: .infinity)
+                if grid {
+                    MobileMaterialArtwork(url: url).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    FilmstripThumbnail(url: url, fillsFrame: true).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else {
                 Image(systemName: paper ? "photo" : "film").font(.system(size: EditorDesign.glyphSize)).frame(maxWidth: .infinity, maxHeight: .infinity).background(MobileStyle.well)
             }
@@ -374,6 +378,19 @@ struct PhoneMaterialModule: View {
         }
         .disabled(!controlsAvailable)
         .onChange(of: document.selection) { _, _ in drag = 0 }
+        .task(id: selectedIndex, priority: .utility) {
+            let materials = choices
+            let selected = selectedIndex
+            // The visible deck extends only a few cards either way; warm the
+            // next ones too so a fast fling rarely exposes a cold cover.
+            for distance in [0, 1, -1, 2, -2, 3, -3, 4, -4] {
+                guard !Task.isCancelled else { return }
+                let index = selected + distance
+                if materials.indices.contains(index), let url = materials[index].material?.packagingArtworkURL {
+                    await MobileMaterialArtworkCache.shared.load(url)
+                }
+            }
+        }
     }
 
     private func moveDeck(delta: CGFloat, velocity: CGFloat, width: CGFloat, finished: Bool) {
@@ -478,7 +495,7 @@ private struct PhoneMaterialDeck: View, Animatable {
                     .frame(width: cardWidth, height: cardWidth / EditorDesign.materialArtworkAspect)
                     .overlay {
                         if let artwork = choice.material?.packagingArtworkURL {
-                            FilmstripThumbnail(url: artwork, fillsFrame: true)
+                            MobileMaterialArtwork(url: artwork)
                         } else {
                             VStack(spacing: 5) {
                                 Image(systemName: choice.symbol).font(.system(size: 20, weight: .medium))
