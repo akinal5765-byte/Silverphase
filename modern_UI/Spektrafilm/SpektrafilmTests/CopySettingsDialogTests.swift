@@ -43,6 +43,25 @@ final class CopySettingsDialogTests: XCTestCase {
         XCTAssertNil(s.copySettingsRequest)
     }
 
+    func testPartialChoicePersistsAndIsUsedByQuickCopy() throws {
+        let s = Session()
+        s.selection = URL(fileURLWithPath: "/tmp/source.tif")
+        s.clipboardGroups = [.film, .output]
+        s.requestCopySettings()
+        let request = try XCTUnwrap(s.copySettingsRequest)
+        s.confirmCopySettings(requestID: request.id, items: [.grain, .scannerSharpening])
+        XCTAssertEqual(s.clipboard?.items, [.grain, .scannerSharpening])
+        XCTAssertEqual(s.clipboardGroups, [.film, .output])
+
+        let reopened = Session()
+        reopened.selection = s.selection
+        reopened.requestCopySettings()
+        XCTAssertEqual(reopened.copySettingsRequest?.items, [.grain, .scannerSharpening])
+        reopened.copySettingsRequest = nil
+        reopened.copySettings()
+        XCTAssertEqual(reopened.clipboard?.items, [.grain, .scannerSharpening])
+    }
+
     func testEmptyRememberedSelectionCanReopenDialogAndEmptyConfirmationDoesNothing() throws {
         let s = Session()
         s.selection = URL(fileURLWithPath: "/tmp/source.tif")

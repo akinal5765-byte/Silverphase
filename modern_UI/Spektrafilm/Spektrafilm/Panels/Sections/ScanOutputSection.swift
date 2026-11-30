@@ -8,6 +8,10 @@
 import SwiftUI
 
 struct ScanOutputSection: View {
+    @MainActor enum Copy {
+        static var scanSharpening: String { T("Scan Sharpening", "扫描锐化", "掃描銳化") }
+    }
+
     @Bindable var session: Session
 
     var body: some View {
@@ -15,7 +19,7 @@ struct ScanOutputSection: View {
                      blockTitle: T("Scan Rendering", "扫描呈现", "掃描呈現"),
                      menu: { AnyView(resetItem) }) {
             RailRows {
-                ToggleRow(label: T("Scan Sharpening", "扫描锐化", "掃描銳化"),
+                ToggleRow(label: Copy.scanSharpening,
                           isOn: param(\.scannerSharpeningActive),
                           enabled: !session.digitalIntermediateActive,
                           reason: T("Digital Intermediate bypasses scanner sharpening.", "数字中间片不应用扫描锐化。", "數位中間片不應用掃描銳化。"),

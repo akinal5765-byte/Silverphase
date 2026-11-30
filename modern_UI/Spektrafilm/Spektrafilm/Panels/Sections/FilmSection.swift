@@ -85,6 +85,10 @@ enum HalationChoice: Hashable, CaseIterable {
 }
 
 struct FilmSection: View {
+    @MainActor enum Copy {
+        static var filmColour: String { T("Film Colour", "胶片色彩", "膠片色彩") }
+    }
+
     /// Rows of the film list on screen before it scrolls.
     ///
     /// **20, up from the drawing's 9** (2026-09-23). With the parameters gone
@@ -155,7 +159,7 @@ struct FilmSection: View {
                      blockTitle: T("Film Rendering", "胶片呈现", "膠片呈現")) {
             VStack(alignment: .leading, spacing: 0) {
                 RailRows {
-                    ToggleRow(label: T("Film Colour", "胶片色彩", "膠片色彩"), isOn: param(\.filmColourActive))
+                    ToggleRow(label: Copy.filmColour, isOn: param(\.filmColourActive))
                 }
                 InspectorSubblock(title: T("Metering & Exposure", "测光与曝光", "測光與曝光"),
                                   menu: { AnyView(exposureMenu) }) {

@@ -39,6 +39,32 @@ final class SettingsClipboardSessionTests: XCTestCase {
         }
     }
 
+    func testCropOnlyPasteUpdatesCanvasAndOfflineSidecarWithOneUndo() async throws {
+        let urls = try copies(of: "_smoke_1mp.tif", count: 2)
+        let s = Session()
+        s.open(urls: urls)
+        s.click(urls[0])
+        try await waitUntil("source size") { s.decoded?.sourceURL == urls[0] }
+        let size = try XCTUnwrap(s.decoded?.pixelSize)
+        let original = s.sidecar.geometry
+        s.sidecar.geometry = original.applyingClipboardCropRatio(1, in: size)
+        s.requestCopySettings()
+        let request = try XCTUnwrap(s.copySettingsRequest)
+        s.confirmCopySettings(requestID: request.id, items: [.cropRatio])
+        s.sidecar.geometry = original
+        s.click(urls[1], command: true)
+        XCTAssertEqual(Set(s.pasteTargets), Set(urls))
+        s.pasteSettings()
+        XCTAssertEqual(s.geometry, s.renderer.geometry)
+        XCTAssertEqual(try XCTUnwrap(s.geometry.clipboardCropRatio(in: size)), 1, accuracy: 0.000001)
+        let offline = try XCTUnwrap(Sidecar.load(for: urls[1]))
+        let offlineSize = try XCTUnwrap(ImageDecoder.clipboardSourceSize(urls[1]))
+        XCTAssertEqual(try XCTUnwrap(offline.geometry.clipboardCropRatio(in: offlineSize)), 1, accuracy: 0.000001)
+        XCTAssertTrue(offline.geometry.fits(in: offlineSize))
+        s.undo()
+        XCTAssertEqual(s.geometry, original)
+    }
+
     // MARK: - §5.1 the develop race
 
     /// An edit made while the engine is being handed the frame reaches the

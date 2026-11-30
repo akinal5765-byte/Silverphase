@@ -1,6 +1,23 @@
 import SwiftUI
 
 struct CameraSection: View {
+    @MainActor enum Copy {
+        static var matchCameraPreview: String { T("Match Camera Preview Brightness", "匹配相机预览亮度", "配合相機預覽亮度") }
+        static var prepExposure: String { T("Prep Exposure", "入片曝光", "入片曝光") }
+        static var prepBrights: String { T("Brights", "亮部", "亮部") }
+        static var prepDarks: String { T("Darks", "暗部", "暗部") }
+        static var prepContrast: String { T("Contrast", "对比度", "對比度") }
+        static var prepLift: String { T("Lift", "暗部提升", "暗部提升") }
+        static var prepGain: String { T("Gain", "亮部增益", "亮部增益") }
+        static var prepDetail: String { T("Midtone Detail", "中间调细节", "中間調細節") }
+        static var prepVibrance: String { T("Colour Boost", "色彩增强", "色彩增強") }
+        static var prepSaturation: String { T("Saturation", "饱和度", "飽和度") }
+        static var legacyTone: String { T("Legacy Tone", "旧影调", "舊影調") }
+        static var lensFilter: String { T("Colour Filter", "光谱滤镜", "光譜濾鏡") }
+        static var whiteBalance: String { T("White Balance", "白平衡", "白平衡") }
+        static var scenePlacement: String { T("Legacy Scene Placement", "旧场景置位", "舊場景置位") }
+    }
+
     @Bindable var session: Session
     @State private var editingLegacyTone = false
 
@@ -12,28 +29,28 @@ struct CameraSection: View {
                 RailRows {
                     if session.canMatchCameraBrightness { cameraBrightnessRow }
                     prepExposureRow
-                    prepRow(T("Brights", "亮部", "亮部"), \.localBrights,
+                    prepRow(Copy.prepBrights, \.localBrights,
                             help: T("Adjusts local bright areas while retaining texture.", "调整局部亮部，保留纹理。", "調整局部亮部，保留紋理。"))
-                    prepRow(T("Darks", "暗部", "暗部"), \.localDarks,
+                    prepRow(Copy.prepDarks, \.localDarks,
                             help: T("Adjusts local shadows while protecting the deepest blacks.", "调整局部暗部，保护最深的黑位。", "調整局部暗部，保護最深的黑位。"))
-                    prepRow(T("Contrast", "对比度", "對比度"), \.prepContrast,
+                    prepRow(Copy.prepContrast, \.prepContrast,
                             help: T("Expands or compresses tones around middle grey.", "以中灰为中心拉开或收拢影调。", "以中灰為中心拉開或收攏影調。"))
-                    prepRow(T("Lift", "暗部提升", "暗部提升"), \.prepLift,
+                    prepRow(Copy.prepLift, \.prepLift,
                             help: T("Adjusts the low end of the scene globally.", "调整整张照片的暗部亮度。", "調整整張照片的暗部亮度。"))
-                    prepRow(T("Gain", "亮部增益", "亮部增益"), \.prepGain,
+                    prepRow(Copy.prepGain, \.prepGain,
                             help: T("Adjusts the high end of the scene globally.", "调整整张照片的亮部亮度。", "調整整張照片的亮部亮度。"))
                 }
                 InspectorSubblock(title: T("Prep Detail", "入片细节", "入片細節")) {
                     RailRows {
-                        prepRow(T("Midtone Detail", "中间调细节", "中間調細節"), \.prepDetail,
+                        prepRow(Copy.prepDetail, \.prepDetail,
                                 help: T("Strengthens or softens local texture near the midtones.", "加强或柔化中间调的局部纹理。", "加強或柔化中間調的局部紋理。"))
                     }
                 }
                 InspectorSubblock(title: T("Prep Colour", "入片色彩", "入片色彩")) {
                     RailRows {
-                        prepRow(T("Colour Boost", "色彩增强", "色彩增強"), \.prepVibrance,
+                        prepRow(Copy.prepVibrance, \.prepVibrance,
                                 help: T("Adjusts muted colours more than strong colours.", "优先调整较淡的颜色。", "優先調整較淡的顏色。"))
-                        prepRow(T("Saturation", "饱和度", "飽和度"), \.prepSaturation,
+                        prepRow(Copy.prepSaturation, \.prepSaturation,
                                 help: T("Adjusts all colours before film exposure.", "在入片前整体调整饱和度。", "在入片前整體調整飽和度。"))
                     }
                 }
@@ -46,7 +63,7 @@ struct CameraSection: View {
                         legacyToneRows
                     }
                 }
-                InspectorSubblock(title: T("White Balance", "白平衡", "白平衡"),
+                InspectorSubblock(title: Copy.whiteBalance,
                                   menu: { AnyView(whiteBalanceMenu) }) {
                     WhiteBalanceRows(session: session)
                 }
@@ -58,7 +75,7 @@ struct CameraSection: View {
                                             set: { session.setLensCorrection($0) }),
                               enabled: session.halfFramePair == nil && session.lensCorrectionEnabled,
                               reason: session.lensCorrectionReason)
-                    PillMenu(label: T("Colour Filter", "光谱滤镜", "光譜濾鏡"), options: CameraFilterChoice.allCases,
+                    PillMenu(label: Copy.lensFilter, options: CameraFilterChoice.allCases,
                              title: { $0.title },
                              selection: Binding(get: { session.params.cameraFilter },
                                                 set: { var p = session.params; p.cameraFilter = $0; session.params = p }))
@@ -89,7 +106,7 @@ struct CameraSection: View {
         .onChange(of: session.selection) { editingLegacyTone = false }
     }
 
-    private var legacyToneTitle: String { T("Legacy Tone", "旧影调", "舊影調") }
+    private var legacyToneTitle: String { Copy.legacyTone }
 
     private var legacyToneRows: some View {
         RailRows {
@@ -101,7 +118,7 @@ struct CameraSection: View {
     }
 
     private var cameraBrightnessRow: some View {
-        ToggleRow(label: T("Match Camera Preview Brightness", "匹配相机预览亮度", "配合相機預覽亮度"),
+        ToggleRow(label: Copy.matchCameraPreview,
                   isOn: Binding(get: { session.params.cameraTone.matchesCameraBrightness == true },
                                 set: { session.setCameraBrightnessMatching($0) }),
                   labelFont: Theme.Font.label,
@@ -131,7 +148,7 @@ struct CameraSection: View {
         let tone = session.params.cameraTone
         let match = session.canMatchCameraBrightness && tone.matchesCameraBrightness == true
             ? tone.matchedCameraExposure : nil
-        return ScrubSlider(label: T("Prep Exposure", "入片曝光", "入片曝光"),
+        return ScrubSlider(label: Copy.prepExposure,
                            sublabel: matchedExposureReadout,
                            value: Binding(get: { session.params.cameraTone.effectivePrepExposure }, set: { total in
                                var params = session.params

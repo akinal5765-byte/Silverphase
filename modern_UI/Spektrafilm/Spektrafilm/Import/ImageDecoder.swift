@@ -115,6 +115,18 @@ enum ImageDecoder {
     static let flatExtensions: Set<String> = ["tif", "tiff", "png", "jpg", "jpeg", "heic", "exr"]
     static var openable: Set<String> { rawExtensions.union(flatExtensions).union([HalfFramePair.fileExtension]) }
 
+    /// Geometry needs oriented source dimensions, but never decoded pixels.
+    static func clipboardSourceSize(_ url: URL) -> CGSize? {
+        guard url.pathExtension.lowercased() != HalfFramePair.fileExtension,
+              let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
+              width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
+        let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        return (5...8).contains(orientation) ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+    }
+
     /// Seed a new Develop crop without cutting the decoded original.
     /// Embedded thumbnails can already be cropped, so leave them alone.
     static func initialHasselbladGeometry(_ url: URL) -> Geometry? {

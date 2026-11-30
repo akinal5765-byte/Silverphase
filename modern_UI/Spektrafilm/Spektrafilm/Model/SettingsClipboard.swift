@@ -26,7 +26,7 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         allCases.filter { $0 != .masks || FeatureFlags.masks || FeatureFlags.toneMask }
     }
 
-    case camera, film, development, print, output, masks
+    case camera, film, development, print, output, filmEdge, crop, masks
 
     /// Only the remembered checkbox selection uses the old group IDs.
     /// Map their coverage onto the current process stages; photo sidecars are unchanged.
@@ -40,6 +40,7 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         return names.reduce(into: []) { result, name in
             if let group = Self(rawValue: name) { result.insert(group) }
             else if let groups = legacy[name] { result.formUnion(groups) }
+            if result.contains(.film) { result.insert(.filmEdge) }
         }
     }
 
@@ -51,43 +52,32 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
     /// **Every stored field has exactly one owner or a `notCopied` reason**,
     /// and `SettingsClipboardTests` enforces it by walking the model. A new
     /// field fails that test until someone decides which it is.
-    var paths: [String] {
-        switch self {
-        case .camera:
-            ["params.cameraFilter",
-             "decode.whiteBalance", "decode.temperature", "decode.tint",
-             "params.cameraDiffusion", "params.cameraDiffusionStrength", "params.cameraDiffusionRange",
-             "params.cameraTone", "params.sceneLatitude", "placementNeedsFit"]
-        case .film:
-            // The film format sets the physical scale of grain and halation.
-            ["params.autoExposure", "params.autoExposureMethod", "params.exposureCompensationEV",
-             "params.filmEdge", "params.dateBack", "params.filmStock", "params.filmFormatMM", "params.filmFrame", "params.filmSide", "params.sideLengthMM",
-             "params.filmColourActive", "params.grainActive", "params.grainSizeScale", "params.grainSoftness", "params.halationActive", "params.halationAmount", "params.halationHeadroom", "params.antihalationMode",
-             "params.effects.grain", "params.effects.grainLayered", "params.effects.scatter"]
-        case .development:
-            ["params.developmentContrast", "params.colorSeparation", "params.effects.couplersActive"]
-        case .print:
-            // Pre-flash is gated by the Print Effects switch already.
-            ["params.printStock", "params.scanFilm", "params.digitalIntermediate",
-             "params.paperGrade", "params.printBrightnessStops", "params.yFilterShift", "params.mFilterShift",
-             "params.printEffects", "params.preflashExposure",
-             "params.printContrast", "params.enlargerDiffusion", "params.enlargerDiffusionStrength", "params.enlargerDiffusionRange"]
-        case .output:
-            ["params.extendedDynamicRange", "params.glareActive", "params.effects.glare",
-             "params.scannerSharpeningActive", "params.scannerSharpeningStrength"]
-        case .masks:
-            ["params.contrastMask", "masks"]
+    var items: [ClipboardItem] {
+        if self == .camera {
+            return [.matchCameraPreview, .prepExposure, .prepBrights, .prepDarks,
+                    .prepContrast, .prepLift, .prepGain, .prepDetail, .prepVibrance,
+                    .prepSaturation, .legacyTone, .whiteBalance, .lensFilter,
+                    .cameraDiffusion, .scenePlacement]
         }
+        return ClipboardItem.allCases.filter { $0.group == self }
     }
+    var paths: [String] { items.flatMap(\.paths) }
 
     /// Stored fields no group owns, and why.
     static let notCopied: [String: String] = [
+        "params.cameraTone.matchedCameraExposure": "fit belongs to the target photograph",
+        "params.cameraTone.cameraBrightnessMatchFailed": "fit status belongs to the target photograph",
+        "params.cameraTone.matchedCameraHighlightLimited": "fit status belongs to the target photograph",
+        "params.printEffects": "legacy master switch also gates paper glare and tone masks",
         "params.filmImageLongEdge": "working resolution follows the individual photograph and its crop",
         "params.pairSceneLatitude": "resolved from each pair hole, fitted again on reopen",
         "params.pairSceneLatitudeSplit": "derived from pair spacing, resolved again on reopen",
         "decode.lensCorrection": "a property of the lens, not of the look",
         "adjustments": "the Post-Dev grade, outside the 2026-09-23 positioning",
-        "geometry": "crop and framing belong to the photograph (PRD §7)",
+        "geometry.angle": "straightening stays with the target",
+        "geometry.quarterTurns": "rotation stays with the target",
+        "geometry.flipH": "mirroring stays with the target",
+        "geometry.flipV": "mirroring stays with the target",
         "solvedEV": "a report of the meter, refilled by the target's own develop",
         "state": "whether the frame has been rendered",
         "source": "which file the sidecar belongs to",
@@ -102,6 +92,8 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         case .development: InspectorStage.development.title
         case .print: InspectorStage.print.title
         case .output: InspectorStage.output.title
+        case .filmEdge: InspectorStage.filmEdge.title
+        case .crop: ClipboardItem.cropRatio.title
         case .masks: L(.clipMasks)
         }
     }
@@ -113,59 +105,215 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         case .development: T("Development contrast and colour separation.", "显影反差与色彩分离。", "顯影反差與色彩分離。")
         case .print: T("Paper/output mode, print exposure, filter pack, preflash and enlarger diffusion.", "相纸与输出模式、印相曝光、滤色、预闪及柔光放大。", "相紙與輸出模式、印相曝光、濾色、預閃及柔光放大。")
         case .output: T("Scan sharpening, print glare and highlight expansion.", "扫描锐化、印相眩光与高光层次保留。", "掃描銳化、印相眩光與高光層次保留。")
+        case .filmEdge: InspectorStage.filmEdge.title
+        case .crop: T("Copies only the aspect ratio and follows the target’s orientation. Keeps the target’s crop centre, straightening, rotation and flips.", "只复制宽高比，横竖跟随目标照片，保留目标的裁切中心、校直、旋转与翻转。", "只複製長寬比，橫豎跟隨目標照片，保留目標的裁切中心、校直、旋轉與翻轉。")
         case .masks: L(.clipMasksHelp)
         }
     }
 }
 
+/// Independent choices within a process stage. Related switches and their
+/// values travel together. No selection is persisted in a photo sidecar.
+enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
+    var id: String { rawValue }
+
+    static var offered: Set<Self> { Set(ClipboardGroup.offered.flatMap(\.items)) }
+    static func fromStored(_ names: [String]) -> Set<Self> {
+        let items = names.flatMap { name -> [Self] in
+            if name == "item.prepTone" { return prepToneItems }
+            if name == "item.paper" { return [.paperProfile, .paperGrade] }
+            if name == "item.printFiltration" { return [.printYellow, .printMagenta] }
+            guard name.hasPrefix("item."), let item = Self(rawValue: String(name.dropFirst(5))) else { return [] }
+            return [item]
+        }
+        return Set(items).union(ClipboardGroup.fromStored(names).flatMap(\.items))
+    }
+
+    static let modernPrepItems: [Self] = [
+        .matchCameraPreview, .prepExposure, .prepBrights, .prepDarks, .prepContrast,
+        .prepLift, .prepGain, .prepDetail, .prepVibrance, .prepSaturation,
+    ]
+    private static let prepToneItems = modernPrepItems + [.legacyTone]
+
+    case lensFilter
+    case whiteBalance
+    case cameraDiffusion
+    case matchCameraPreview
+    case prepExposure
+    case prepBrights
+    case prepDarks
+    case prepContrast
+    case prepLift
+    case prepGain
+    case prepDetail
+    case prepVibrance
+    case prepSaturation
+    case legacyTone
+    case scenePlacement
+    case filmStock
+    case filmColour
+    case filmMetering
+    case filmExposure
+    case filmFormat
+    case filmEdge
+    case dateBack
+    case grain
+    case halation
+    case scatter
+    case developmentContrast
+    case colourSeparation
+    case paperProfile
+    case paperGrade
+    case printExposure
+    case printYellow
+    case printMagenta
+    case preflash
+    case printContrast
+    case enlargerDiffusion
+    case hdr
+    case glare
+    case scannerSharpening
+    case cropRatio
+    case masks
+
+    var group: ClipboardGroup {
+        switch self {
+        case .lensFilter, .whiteBalance, .cameraDiffusion, .scenePlacement, .legacyTone,
+             .matchCameraPreview, .prepExposure, .prepBrights, .prepDarks, .prepContrast,
+             .prepLift, .prepGain, .prepDetail, .prepVibrance, .prepSaturation: .camera
+        case .filmStock, .filmColour, .filmMetering, .filmExposure, .filmFormat, .grain, .halation, .scatter: .film
+        case .developmentContrast, .colourSeparation: .development
+        case .paperProfile, .paperGrade, .printExposure, .printYellow, .printMagenta, .preflash, .printContrast, .enlargerDiffusion: .print
+        case .hdr, .glare, .scannerSharpening: .output
+        case .filmEdge, .dateBack: .filmEdge
+        case .cropRatio: .crop
+        case .masks: .masks
+        }
+    }
+
+    var paths: [String] {
+        switch self {
+        case .lensFilter: ["params.cameraFilter"]
+        case .whiteBalance: ["decode.whiteBalance", "decode.temperature", "decode.tint"]
+        case .cameraDiffusion: ["params.cameraDiffusion", "params.cameraDiffusionStrength", "params.cameraDiffusionRange"]
+        case .matchCameraPreview: ["params.cameraTone.matchesCameraBrightness"]
+        case .prepExposure: ["params.cameraTone.prepExposure"]
+        case .legacyTone: ["params.cameraTone.highlights", "params.cameraTone.shadows",
+                           "params.cameraTone.whites", "params.cameraTone.blacks"]
+        case .prepBrights: ["params.cameraTone.localBrights"]
+        case .prepDarks: ["params.cameraTone.localDarks"]
+        case .prepContrast: ["params.cameraTone.prepContrast"]
+        case .prepLift: ["params.cameraTone.prepLift"]
+        case .prepGain: ["params.cameraTone.prepGain"]
+        case .prepDetail: ["params.cameraTone.prepDetail"]
+        case .prepVibrance: ["params.cameraTone.prepVibrance"]
+        case .prepSaturation: ["params.cameraTone.prepSaturation"]
+        case .scenePlacement: ["params.sceneLatitude", "placementNeedsFit"]
+        case .filmStock: ["params.filmStock"]
+        case .filmColour: ["params.filmColourActive"]
+        case .filmMetering: ["params.autoExposure", "params.autoExposureMethod"]
+        case .filmExposure: ["params.exposureCompensationEV"]
+        case .filmFormat: ["params.filmFormatMM", "params.filmFrame", "params.filmSide", "params.sideLengthMM"]
+        case .filmEdge: ["params.filmEdge"]
+        case .dateBack: ["params.dateBack"]
+        case .grain: ["params.grainActive", "params.grainSizeScale", "params.grainSoftness", "params.effects.grain", "params.effects.grainLayered"]
+        case .halation: ["params.halationActive", "params.halationAmount", "params.halationHeadroom", "params.antihalationMode"]
+        case .scatter: ["params.effects.scatter"]
+        case .developmentContrast: ["params.developmentContrast"]
+        case .colourSeparation: ["params.colorSeparation", "params.effects.couplersActive"]
+        case .paperProfile: ["params.printStock", "params.scanFilm", "params.digitalIntermediate"]
+        case .paperGrade: ["params.paperGrade"]
+        case .printExposure: ["params.printBrightnessStops"]
+        case .printYellow: ["params.yFilterShift"]
+        case .printMagenta: ["params.mFilterShift"]
+        case .preflash: ["params.preflashExposure"]
+        case .printContrast: ["params.printContrast"]
+        case .enlargerDiffusion: ["params.enlargerDiffusion", "params.enlargerDiffusionStrength", "params.enlargerDiffusionRange"]
+        case .hdr: ["params.extendedDynamicRange"]
+        case .glare: ["params.glareActive", "params.effects.glare"]
+        case .scannerSharpening: ["params.scannerSharpeningActive", "params.scannerSharpeningStrength"]
+        case .cropRatio: ["geometry.crop", "geometry.aspect", "geometry.intendedSize"]
+        case .masks: ["params.contrastMask", "masks"]
+        }
+    }
+
+    @MainActor var title: String {
+        switch self {
+        case .lensFilter: CameraSection.Copy.lensFilter
+        case .whiteBalance: CameraSection.Copy.whiteBalance
+        case .cameraDiffusion: L(.cameraDiffusion)
+        case .matchCameraPreview: CameraSection.Copy.matchCameraPreview
+        case .prepExposure: CameraSection.Copy.prepExposure
+        case .prepBrights: CameraSection.Copy.prepBrights
+        case .prepDarks: CameraSection.Copy.prepDarks
+        case .prepContrast: CameraSection.Copy.prepContrast
+        case .prepLift: CameraSection.Copy.prepLift
+        case .prepGain: CameraSection.Copy.prepGain
+        case .prepDetail: CameraSection.Copy.prepDetail
+        case .prepVibrance: CameraSection.Copy.prepVibrance
+        case .prepSaturation: CameraSection.Copy.prepSaturation
+        case .legacyTone: CameraSection.Copy.legacyTone
+        case .scenePlacement: CameraSection.Copy.scenePlacement
+        case .filmStock: T("Film Stock", "胶片型号", "底片型號")
+        case .filmColour: FilmSection.Copy.filmColour
+        case .filmMetering: L(.cameraMetering)
+        case .filmExposure: L(.filmExposure)
+        case .filmFormat: L(.filmFormat)
+        case .filmEdge: FilmEdgeSection.Copy.edge
+        case .dateBack: FilmEdgeSection.Copy.dateBack
+        case .grain: L(.filmGrain)
+        case .halation: L(.filmHalation)
+        case .scatter: L(.filmScatterStrength)
+        case .developmentContrast: L(.developmentContrast)
+        case .colourSeparation: L(.developmentColorSeparation)
+        case .paperProfile: L(.sectionPaper)
+        case .paperGrade: PrintProfileSection.Copy.paperGrade
+        case .printExposure: L(.printExposure)
+        case .printYellow: L(.printYellow)
+        case .printMagenta: L(.printMagenta)
+        case .preflash: L(.printPreflash)
+        case .printContrast: L(.printContrast)
+        case .enlargerDiffusion: L(.enlargerDiffusion)
+        case .hdr: L(.printEDR)
+        case .glare: L(.filmGlare)
+        case .scannerSharpening: ScanOutputSection.Copy.scanSharpening
+        case .cropRatio: T("Crop Ratio", "裁切比例", "裁切比例")
+        case .masks: L(.clipMasks)
+        }
+    }
+}
+
 struct SettingsClip: Equatable, Sendable {
-    var groups: Set<ClipboardGroup>
+    let items: Set<ClipboardItem>
+    var groups: Set<ClipboardGroup> { Set(items.map(\.group)) }
+
+    let cropRatio: Double?
+
+    init(items: Set<ClipboardItem>, settings: Sidecar, sourceName: String, sourceSize: CGSize? = nil) {
+        self.items = items
+        self.settings = settings
+        self.sourceName = sourceName
+        self.cropRatio = items.contains(.cropRatio) ? sourceSize.flatMap {
+            settings.geometry.clipboardCropRatio(in: $0)
+        } : nil
+    }
+
+    init(groups: Set<ClipboardGroup>, settings: Sidecar, sourceName: String) {
+        self.init(items: Set(groups.flatMap(\.items)), settings: settings, sourceName: sourceName)
+    }
     /// The source frame's settings when it was copied.
     var settings: Sidecar
     /// The source frame's file name, for the section's "what is held" line.
     var sourceName: String
 
     /// `target` with this clip's groups written into it, and nothing else.
-    func applied(to target: Sidecar) -> Sidecar {
+    func applied(to target: Sidecar, targetSize: CGSize? = nil, supportsCameraMatch: Bool = true) -> Sidecar {
         var out = target
         let s = settings
-        if groups.contains(.film) {
-            let meterChanged = out.params.autoExposure != s.params.autoExposure
-                || out.params.autoExposureMethod != s.params.autoExposureMethod
-            out.params.autoExposure = s.params.autoExposure
-            out.params.autoExposureMethod = s.params.autoExposureMethod
-            out.params.exposureCompensationEV = s.params.exposureCompensationEV
-            // The target's report is of the target's old meter. Nil until its
-            // develop, or `retargetSolvedEV`, measures the new one.
-            if meterChanged { out.solvedEV = nil }
-            out.params.filmEdge = s.params.filmEdge
-            out.params.dateBack = s.params.dateBack
-            out.params.filmStock = s.params.filmStock
-        }
-        if groups.contains(.print) {
-            out.params.printStock = s.params.printStock
-            out.params.scanFilm = s.params.scanFilm
-            out.params.digitalIntermediate = s.params.digitalIntermediate
-        }
-        if groups.contains(.camera) {
+        if items.contains(.lensFilter) {
             out.params.cameraFilter = s.params.cameraFilter
-            var tone = s.params.cameraTone
-            tone.clearCameraBrightnessMatch()
-            var targetTone = target.params.cameraTone
-            let matchEnabled = tone.matchesCameraBrightness == true
-            let targetWasMatched = targetTone.matchesCameraBrightness == true
-            if matchEnabled != targetWasMatched {
-                targetTone.setCameraBrightnessMatching(matchEnabled)
-            }
-            if matchEnabled || targetWasMatched {
-                tone.prepExposure = targetTone.prepExposure
-                tone.matchedCameraExposure = targetTone.matchedCameraExposure
-                tone.cameraBrightnessMatchFailed = targetTone.cameraBrightnessMatchFailed
-                tone.matchedCameraHighlightLimited = targetTone.matchedCameraHighlightLimited
-            }
-            out.params.cameraTone = tone
         }
-        if groups.contains(.camera) {
+        if items.contains(.whiteBalance) {
             out.decode.whiteBalance = s.decode.whiteBalance
             // As Shot is the *target's* camera: its numbers are its own, and
             // the source's Kelvin must not come with the word.
@@ -173,55 +321,38 @@ struct SettingsClip: Equatable, Sendable {
                 out.decode.temperature = s.decode.temperature
                 out.decode.tint = s.decode.tint
             }
+        }
+        if items.contains(.cameraDiffusion) {
             out.params.cameraDiffusion = s.params.cameraDiffusion
             out.params.cameraDiffusionStrength = s.params.cameraDiffusionStrength
             out.params.cameraDiffusionRange = s.params.cameraDiffusionRange
         }
-        if groups.contains(.film) {
-            // `filmFormatMM` is derived from these and the target's aspect;
-            // the session re-derives it (`recomputeFilmFormat`), and so does
-            // the next decode.
-            out.params.filmFormatMM = s.params.filmFormatMM
-            out.params.filmFrame = s.params.filmFrame
-            out.params.filmSide = s.params.filmSide
-            out.params.sideLengthMM = s.params.sideLengthMM
-            out.params.filmColourActive = s.params.filmColourActive
-            out.params.grainActive = s.params.grainActive
-            out.params.halationActive = s.params.halationActive
-            out.params.grainSizeScale = s.params.grainSizeScale
-            out.params.grainSoftness = s.params.grainSoftness
-            out.params.halationHeadroom = s.params.halationHeadroom
-            out.params.halationAmount = s.params.halationAmount
-            out.params.antihalationMode = s.params.antihalationMode
-            out.params.effects.grain = s.params.effects.grain
-            out.params.effects.grainLayered = s.params.effects.grainLayered
-            out.params.effects.scatter = s.params.effects.scatter
+        if items.contains(.matchCameraPreview) && supportsCameraMatch {
+            let enabled = s.params.cameraTone.matchesCameraBrightness == true
+            if enabled != (out.params.cameraTone.matchesCameraBrightness == true) {
+                out.params.cameraTone.matchesCameraBrightness = enabled ? true : nil
+                out.params.cameraTone.clearCameraBrightnessMatch()
+            }
         }
-        if groups.contains(.development) {
-            out.params.developmentContrast = s.params.developmentContrast
-            out.params.colorSeparation = s.params.colorSeparation
-            out.params.effects.couplersActive = s.params.effects.couplersActive
+        if items.contains(.prepExposure) {
+            // Transfer the hand-set offset, never the matched starting EV.
+            out.params.cameraTone.prepExposure = s.params.cameraTone.prepExposure
         }
-        if groups.contains(.output) {
-            out.params.extendedDynamicRange = s.params.extendedDynamicRange
-            out.params.glareActive = s.params.glareActive
-            out.params.scannerSharpeningActive = s.params.scannerSharpeningActive
-            out.params.scannerSharpeningStrength = s.params.scannerSharpeningStrength
-            out.params.effects.glare = s.params.effects.glare
+        if items.contains(.legacyTone) {
+            out.params.cameraTone.highlights = s.params.cameraTone.highlights
+            out.params.cameraTone.shadows = s.params.cameraTone.shadows
+            out.params.cameraTone.whites = s.params.cameraTone.whites
+            out.params.cameraTone.blacks = s.params.cameraTone.blacks
         }
-        if groups.contains(.print) {
-            out.params.paperGrade = s.params.paperGrade
-            out.params.printBrightnessStops = s.params.printBrightnessStops
-            out.params.yFilterShift = s.params.yFilterShift
-            out.params.mFilterShift = s.params.mFilterShift
-            out.params.printEffects = s.params.printEffects
-            out.params.preflashExposure = s.params.preflashExposure
-            out.params.printContrast = s.params.printContrast
-            out.params.enlargerDiffusion = s.params.enlargerDiffusion
-            out.params.enlargerDiffusionStrength = s.params.enlargerDiffusionStrength
-            out.params.enlargerDiffusionRange = s.params.enlargerDiffusionRange
-        }
-        if groups.contains(.camera) {
+        if items.contains(.prepBrights) { out.params.cameraTone.localBrights = s.params.cameraTone.localBrights }
+        if items.contains(.prepDarks) { out.params.cameraTone.localDarks = s.params.cameraTone.localDarks }
+        if items.contains(.prepContrast) { out.params.cameraTone.prepContrast = s.params.cameraTone.prepContrast }
+        if items.contains(.prepLift) { out.params.cameraTone.prepLift = s.params.cameraTone.prepLift }
+        if items.contains(.prepGain) { out.params.cameraTone.prepGain = s.params.cameraTone.prepGain }
+        if items.contains(.prepDetail) { out.params.cameraTone.prepDetail = s.params.cameraTone.prepDetail }
+        if items.contains(.prepVibrance) { out.params.cameraTone.prepVibrance = s.params.cameraTone.prepVibrance }
+        if items.contains(.prepSaturation) { out.params.cameraTone.prepSaturation = s.params.cameraTone.prepSaturation }
+        if items.contains(.scenePlacement) {
             // The intent and the Fit's inputs; the curve stays the identity
             // until the target's own Fit lands (`resolvePendingPlacement`).
             let from = s.params.sceneLatitude
@@ -236,9 +367,113 @@ struct SettingsClip: Equatable, Sendable {
             out.params.sceneLatitude = to
             out.placementNeedsFit = to.highlightPullBack > 0 || to.shadowPullBack > 0
         }
-        if groups.contains(.masks) {
+        if items.contains(.filmStock) {
+            out.params.filmStock = s.params.filmStock
+        }
+        if items.contains(.filmColour) {
+            out.params.filmColourActive = s.params.filmColourActive
+        }
+        if items.contains(.filmMetering) {
+            let meterChanged = out.params.autoExposure != s.params.autoExposure
+                || out.params.autoExposureMethod != s.params.autoExposureMethod
+            out.params.autoExposure = s.params.autoExposure
+            out.params.autoExposureMethod = s.params.autoExposureMethod
+            // The target's report is of the target's old meter. Nil until its
+            // develop, or `retargetSolvedEV`, measures the new one.
+            if meterChanged { out.solvedEV = nil }
+        }
+        if items.contains(.filmExposure) {
+            out.params.exposureCompensationEV = s.params.exposureCompensationEV
+        }
+        if items.contains(.filmFormat) {
+            out.params.filmFormatMM = s.params.filmFormatMM
+            out.params.filmFrame = s.params.filmFrame
+            out.params.filmSide = s.params.filmSide
+            out.params.sideLengthMM = s.params.sideLengthMM
+        }
+        if items.contains(.filmEdge) {
+            out.params.filmEdge = s.params.filmEdge
+            out.params.filmEdge.framing = target.params.filmEdge.framing
+        }
+        if items.contains(.dateBack) {
+            out.params.dateBack = s.params.dateBack
+            out.params.dateBack.framing = target.params.dateBack.framing
+        }
+        if items.contains(.grain) {
+            out.params.grainActive = s.params.grainActive
+            out.params.grainSizeScale = s.params.grainSizeScale
+            out.params.grainSoftness = s.params.grainSoftness
+            out.params.effects.grain = s.params.effects.grain
+            out.params.effects.grainLayered = s.params.effects.grainLayered
+        }
+        if items.contains(.halation) {
+            out.params.halationActive = s.params.halationActive
+            out.params.halationAmount = s.params.halationAmount
+            out.params.halationHeadroom = s.params.halationHeadroom
+            out.params.antihalationMode = s.params.antihalationMode
+        }
+        if items.contains(.scatter) {
+            out.params.effects.scatter = s.params.effects.scatter
+        }
+        if items.contains(.developmentContrast) {
+            out.params.developmentContrast = s.params.developmentContrast
+        }
+        if items.contains(.colourSeparation) {
+            out.params.colorSeparation = s.params.colorSeparation
+            out.params.effects.couplersActive = s.params.effects.couplersActive
+        }
+        if items.contains(.paperProfile) {
+            out.params.printStock = s.params.printStock
+            out.params.scanFilm = s.params.scanFilm
+            out.params.digitalIntermediate = s.params.digitalIntermediate
+        }
+        if items.contains(.paperGrade) {
+            out.params.paperGrade = s.params.paperGrade
+        }
+        if items.contains(.printExposure) {
+            out.params.printBrightnessStops = s.params.printBrightnessStops
+        }
+        if items.contains(.printYellow) { out.params.yFilterShift = s.params.yFilterShift }
+        if items.contains(.printMagenta) { out.params.mFilterShift = s.params.mFilterShift }
+        if items.contains(.preflash) {
+            out.params.preflashExposure = s.params.preflashExposure
+        }
+        if items.contains(.printContrast) {
+            out.params.printContrast = s.params.printContrast
+        }
+        if items.contains(.enlargerDiffusion) {
+            out.params.enlargerDiffusion = s.params.enlargerDiffusion
+            out.params.enlargerDiffusionStrength = s.params.enlargerDiffusionStrength
+            out.params.enlargerDiffusionRange = s.params.enlargerDiffusionRange
+        }
+        if items.contains(.hdr) {
+            out.params.extendedDynamicRange = s.params.extendedDynamicRange
+        }
+        if items.contains(.glare) {
+            out.params.glareActive = s.params.glareActive
+            out.params.effects.glare = s.params.effects.glare
+        }
+        if items.contains(.scannerSharpening) {
+            out.params.scannerSharpeningActive = s.params.scannerSharpeningActive
+            out.params.scannerSharpeningStrength = s.params.scannerSharpeningStrength
+        }
+        if items.contains(.masks) {
             out.params.contrastMask = s.params.contrastMask
             out.masks = s.masks
+        }
+        if let cropRatio, let targetSize {
+            out.geometry = out.geometry.applyingClipboardCropRatio(cropRatio, in: targetSize)
+        }
+        if out.geometry != target.geometry || items.contains(.filmEdge) || items.contains(.dateBack) {
+            // This is a derived engine input, never a framing copied from the source.
+            let framing = out.geometry.isIdentity ? "" : ((try? JSONEncoder().encode(out.geometry).base64EncodedString()) ?? "")
+            if out.params.filmEdge.effective && (out.geometry != target.geometry || items.contains(.filmEdge)) {
+                out.params.filmEdge.framing = framing
+            }
+            if out.params.dateBack.effective(filmEdge: out.params.filmEdge)
+                && (out.geometry != target.geometry || items.contains(.dateBack)) {
+                out.params.dateBack.framing = framing
+            }
         }
         return out
     }
@@ -250,5 +485,63 @@ struct SettingsCopyRequest: Identifiable {
     let id = UUID()
     let settings: Sidecar
     let sourceName: String
-    let groups: Set<ClipboardGroup>
+    let items: Set<ClipboardItem>
+    let sourceSize: CGSize?
+    let offered: Set<ClipboardItem>
+
+    init(settings: Sidecar, sourceName: String, items: Set<ClipboardItem>,
+         sourceSize: CGSize?, supportsCameraMatch: Bool, isPair: Bool) {
+        self.settings = settings
+        self.sourceName = sourceName
+        self.sourceSize = sourceSize
+        var offered = ClipboardItem.offered
+        if sourceSize == nil { offered.remove(.cropRatio) }
+        if !supportsCameraMatch { offered.remove(.matchCameraPreview) }
+        if isPair { offered.subtract(ClipboardItem.modernPrepItems + [.whiteBalance]) }
+        if !isPair && !settings.params.cameraTone.hasLegacyAdjustments { offered.remove(.legacyTone) }
+        let placement = settings.params.sceneLatitude
+        if !placement.active && !settings.placementNeedsFit &&
+            placement.highlightPullBack == 0 && placement.shadowPullBack == 0 {
+            offered.remove(.scenePlacement)
+        }
+        self.offered = offered
+        self.items = items.intersection(offered)
+    }
+}
+
+
+// Matches the mobile copy policy: copy the numeric ratio, not the source crop.
+// At the same ratio this is a no-op, preserving the target’s intended-size memory.
+extension Geometry {
+    func clipboardCropRatio(in size: CGSize) -> Double? {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+              crop.width.isFinite, crop.height.isFinite, crop.width > 0, crop.height > 0 else { return nil }
+        let ratio = crop.width * (size.width / size.height) / crop.height
+        guard ratio.isFinite, ratio > 0 else { return nil }
+        return max(ratio, 1 / ratio)
+    }
+
+    func applyingClipboardCropRatio(_ longRatio: Double, in size: CGSize) -> Self {
+        guard clipboardCropRatio(in: size) != nil, longRatio.isFinite, longRatio >= 1 else { return self }
+        let sourceAspect = size.width / size.height
+        let unturnedRatio = crop.width * sourceAspect / crop.height
+        let turned = quarterTurns % 2 != 0
+        let currentRatio = turned ? 1 / unturnedRatio : unturnedRatio
+        let portrait = abs(currentRatio - 1) < 0.000001
+            ? (turned ? sourceAspect > 1 : sourceAspect < 1) : currentRatio < 1
+        let displayedRatio = portrait ? 1 / longRatio : longRatio
+        let ratio = turned ? 1 / displayedRatio : displayedRatio
+        guard abs(ratio - unturnedRatio) > 0.000001 else { return self }
+        let area = crop.width * size.width * crop.height * size.height
+        let width = sqrt(area * ratio) / size.width
+        let height = sqrt(area / ratio) / size.height
+        var next = self
+        next.crop = CropRect(x: centre.x - width / 2, y: centre.y - height / 2, width: width, height: height)
+        next.aspect = CropAspect.allCases.first { preset in
+            preset.fixedRatio.map { abs($0 - ratio) < 0.000001 } ?? false
+        } ?? (abs(ratio - sourceAspect) < 0.000001 ? .original : .free)
+        next = next.fitted(in: size)
+        next.intendedSize = CGSize(width: next.crop.width, height: next.crop.height)
+        return next
+    }
 }
