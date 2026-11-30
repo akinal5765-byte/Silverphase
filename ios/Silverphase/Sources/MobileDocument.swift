@@ -824,26 +824,41 @@ struct MobilePhoto: Codable, Identifiable {
         endParameterInteraction()
         set(key, value)
     }
-    func setFilm(_ film: Stock) {
+    func setFilm(_ film: Stock?) {
         endParameterInteraction()
-        let wasPositive = value("film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true
-        edit { Self.applyFilm(film, to: &$0.recipe, wasPositive: wasPositive) }
+        edit { Self.applyFilmSelection(film, to: &$0.recipe) }
     }
-    func setLibraryFilm(_ film: Stock, for id: UUID) {
-        guard film.isFilm, !isInteractionLocked, !editorVisible,
+    func setLibraryFilm(_ film: Stock?, for id: UUID) {
+        guard film?.isFilm != false, !isInteractionLocked, !editorVisible,
               let index = photos.firstIndex(where: { $0.id == id }) else { return }
         let before = photos[index]
         var after = before
-        let oldID = before.recipe["film_stock"]?.stringValue ?? MobileProcessContract.defaults["film_stock"]?.stringValue
-        guard oldID != film.id else { return }
-        let wasPositive = oldID.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true
-        Self.applyFilm(film, to: &after.recipe, wasPositive: wasPositive)
+        Self.applyFilmSelection(film, to: &after.recipe)
+        guard before.recipe != after.recipe else { return }
         photos[index] = after
         if !save() { photos[index] = before; return }
         undoStack.append([id: MobileEditSnapshot(before)])
         if undoStack.count > 100 { undoStack.removeFirst() }
         redoStack = []
     }
+
+    nonisolated static func applyFilmSelection(_ film: Stock?, to recipe: inout [String: WireValue]) {
+        guard let film else {
+            // Retain the stock and paper for physical effects and restoration.
+            recipe["film_colour_active"] = .bool(false)
+            return
+        }
+        let oldID = recipe["film_stock"]?.stringValue
+            ?? MobileProcessContract.defaults["film_stock"]?.stringValue
+        if oldID != film.id {
+            let wasPositive = oldID.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true
+            applyFilm(film, to: &recipe, wasPositive: wasPositive)
+        }
+        if recipe["film_colour_active"]?.boolValue == false {
+            recipe["film_colour_active"] = .bool(true)
+        }
+    }
+
     nonisolated static func applyCapturedRecipe(_ captured: MobileCameraRecipe, to recipe: inout [String: WireValue]) throws {
         if let id = captured.filmID {
             guard let stock = StockCatalog.shared.stock(id), stock.isFilm else {

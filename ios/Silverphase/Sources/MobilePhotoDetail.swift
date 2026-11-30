@@ -365,7 +365,8 @@ struct MobilePhotoDetail: View {
 
     private func filmButton(_ photo: MobilePhoto) -> some View {
         let id = photo.recipe["film_stock"]?.stringValue ?? MobileProcessContract.defaults["film_stock"]?.stringValue
-        let name = id.flatMap { StockCatalog.shared.stock($0)?.displayName }
+        let name = photo.recipe["film_colour_active"]?.boolValue == false
+            ? MobileFilmColourChoice.shortTitle : id.flatMap { StockCatalog.shared.stock($0)?.displayName }
         let title = T("Choose Film", "切换胶片", "切換膠片")
         return Group {
             if #available(iOS 26.0, *), let labelSize = hostedFilmLabelSize {
@@ -433,11 +434,17 @@ struct MobilePhotoDetail: View {
 
     private func filmPicker(_ photo: MobilePhoto) -> some View {
         let id = photo.recipe["film_stock"]?.stringValue ?? MobileProcessContract.defaults["film_stock"]?.stringValue
-        return MobileFilmPickerGrid(stocks: StockCatalog.shared.filmsForPicker, selectedID: id, cancel: { showingFilm = false }) { film in
+        let noColour = photo.recipe["film_colour_active"]?.boolValue == false
+        return MobileFilmPickerGrid(stocks: StockCatalog.shared.filmsForPicker, selectedID: noColour ? nil : id,
+                                    cancel: { showingFilm = false }, select: { film in
             guard photoID == photo.id else { showingFilm = false; return }
             document.setLibraryFilm(film, for: photo.id)
             showingFilm = false
-        }
+        }, noFilmColourSelected: noColour, selectNoFilmColour: {
+            guard photoID == photo.id else { showingFilm = false; return }
+            document.setLibraryFilm(nil, for: photo.id)
+            showingFilm = false
+        })
     }
 
     private func shortFilmTitle(_ name: String) -> String {
@@ -986,18 +993,36 @@ struct MobilePhotoDetail: View {
     }
 }
 
+@MainActor
+enum MobileFilmColourChoice {
+    static let id = "no-film-colour"
+    static let symbol = "film"
+    static var title: String { T("No Film Colour", "不套用胶片色彩", "不套用膠片色彩") }
+    static var shortTitle: String { T("No Film Colour", "无胶片色彩", "無膠片色彩") }
+    static var detail: String { T("Keep physical effects", "保留物理效果", "保留物理效果") }
+    static func matches(_ query: String) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty || title.localizedStandardContains(query) || shortTitle.localizedStandardContains(query)
+    }
+}
+
 struct MobileFilmPickerGrid: View {
     let stocks: [Stock]
     let selectedID: String?
     let cancel: () -> Void
     let select: (Stock) -> Void
     var identifier = "photo-detail.film"
+    var noFilmColourSelected = false
+    var selectNoFilmColour: (() -> Void)? = nil
     @State private var query = ""
     @State private var filter = MobileMaterialFilter.all
 
     private let filters: [MobileMaterialFilter] = [.all, .positive, .negative, .monochrome, .experimental]
     private let gap = EditorDesign.unit * 2
     private let inset = EditorDesign.contentInset
+    private var showsNoFilmColour: Bool {
+        selectNoFilmColour != nil && filter == .all && MobileFilmColourChoice.matches(query)
+    }
     private var matches: [Stock] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let results = stocks.filter { stock in
@@ -1083,12 +1108,26 @@ struct MobileFilmPickerGrid: View {
                 .background(.primary.opacity(0.07), in: .rect(cornerRadius: 12))
             }
             .padding(.top, EditorDesign.gutter).padding(.bottom, EditorDesign.unit * 2)
-            if matches.isEmpty {
+            if matches.isEmpty && !showsNoFilmColour {
                 ContentUnavailableView(T("No matching film", "没有匹配的胶片", "沒有符合的膠片"), systemImage: "film")
                     .frame(maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(cardWidth), spacing: gap), count: columns), spacing: gap) {
+                        if showsNoFilmColour, let selectNoFilmColour {
+                            Button(action: selectNoFilmColour) {
+                                BrowserCard(title: MobileFilmColourChoice.title, subtitle: MobileFilmColourChoice.detail,
+                                            width: cardWidth, selected: noFilmColourSelected, compact: true) {
+                                    Image(systemName: MobileFilmColourChoice.symbol)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        .background(MobileStyle.well)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(MobileFilmColourChoice.title)
+                            .accessibilityAddTraits(noFilmColourSelected ? .isSelected : [])
+                            .accessibilityIdentifier(identifier + "-stock." + MobileFilmColourChoice.id)
+                        }
                         ForEach(matches) { stock in card(stock, width: cardWidth) }
                     }
                     .padding(.bottom, inset)
