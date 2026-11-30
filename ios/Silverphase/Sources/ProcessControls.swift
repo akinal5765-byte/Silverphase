@@ -12,7 +12,7 @@ struct ProcessControls: View {
                     Text(materialPair).font(EditorDesign.panelSummary).foregroundStyle(MobileStyle.secondaryText).padding(.top, 8).padding(.bottom, 12)
                     MobileLatitudeGraph(latitude: latitude).padding(.bottom, 8)
                 } else {
-                    Text(document.busy ? T("Measuring the latitude of this film and paper…", "正在测量当前胶片与相纸的宽容度…", "正在測量目前膠片與相紙的寬容度…") : (document.value("_latitudeFailure")?.stringValue ?? T("No latitude measurement is available for this pairing", "当前组合的宽容度测量不可用", "目前組合的寬容度測量不可用")))
+                    Text(document.busy ? T("Measuring the latitude of this film and paper…", "正在测量当前胶片与相纸的宽容度…", "正在測量目前膠片與相紙的寬容度…") : T("No latitude measurement is available for this pairing", "当前组合的宽容度测量不可用", "目前組合的寬容度測量不可用"))
                         .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText).frame(maxWidth: .infinity, minHeight: 64)
                 }
                 if (document.value("_placementHighlight")?.doubleValue ?? 0) > 0 ||

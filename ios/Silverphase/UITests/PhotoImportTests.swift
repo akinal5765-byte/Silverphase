@@ -1,12 +1,24 @@
 import XCTest
 
 final class PhotoImportTests: XCTestCase {
+    private typealias LocalizedCase = (String, String, String, String, String, String)
+
     @MainActor func testJapaneseKoreanGermanLibraryCameraAndExport() {
-        let cases = [
+        checkLocalizedLibraryCameraAndExport([
             ("ja", "ja_JP", "system", "写真情報", "キャンセル", "フィルムを選ぶ"),
             ("en", "ko_KR", "korean", "사진 정보", "취소", "필름 선택"),
             ("en", "de_DE", "german", "Fotoinformationen", "Abbrechen", "Film auswählen"),
-        ]
+        ])
+    }
+
+    @MainActor func testFrenchSpanishLibraryCameraAndExport() {
+        checkLocalizedLibraryCameraAndExport([
+            ("fr", "fr_FR", "system", "Informations sur la photo", "Annuler", "Choisir une pellicule"),
+            ("en", "es_MX", "spanish", "Información de la foto", "Cancelar", "Elegir película"),
+        ])
+    }
+
+    @MainActor private func checkLocalizedLibraryCameraAndExport(_ cases: [LocalizedCase]) {
         XCUIDevice.shared.orientation = .portrait
         for (language, locale, override, infoLabel, cancelLabel, filmLabel) in cases {
             let app = XCUIApplication()
@@ -30,12 +42,27 @@ final class PhotoImportTests: XCTestCase {
             captureLocalization(app, name: "Photo info \(locale)")
             app.buttons["photo-info.done"].tap()
 
+            if override == "spanish" || language == "fr" {
+                let chooser = app.buttons["photo-detail.film"]
+                guard chooser.waitForExistence(timeout: 8) else { return XCTFail("Film chooser: \(locale)") }
+                chooser.tap()
+                let noColour = app.buttons["photo-detail.film-stock.no-film-colour"]
+                guard noColour.waitForExistence(timeout: 8) else { return XCTFail("No Film Colour: \(locale)") }
+                XCTAssertEqual(noColour.label, language == "fr" ? "Sans rendu couleur" : "Sin color de película")
+                captureLocalization(app, name: "Film Colour \(locale)")
+                app.buttons["photo-detail.film-close"].tap()
+            }
+
             let export = app.buttons["photo-detail.export"]
             guard export.waitForExistence(timeout: 8) else { return XCTFail("Export entry: \(locale)") }
             export.tap()
             let cancel = app.buttons["library.export-done"]
             XCTAssertTrue(cancel.waitForExistence(timeout: 8))
             XCTAssertEqual(cancel.label, cancelLabel)
+            if override == "spanish" || language == "fr" {
+                XCTAssertEqual(app.staticTexts["export.selected-count"].label,
+                               language == "fr" ? "1 photo sélectionnée" : "1 foto seleccionada")
+            }
             captureLocalization(app, name: "Export \(locale)")
             cancel.tap()
             app.buttons["photo-detail.back"].tap()

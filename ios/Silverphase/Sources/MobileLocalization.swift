@@ -21,6 +21,8 @@ enum MobileLanguage: String, CaseIterable, Sendable {
     case japanese
     case korean
     case german
+    case french
+    case spanish
 
     nonisolated var catalogLocale: String? {
         switch self {
@@ -28,6 +30,8 @@ enum MobileLanguage: String, CaseIterable, Sendable {
         case .japanese: "ja"
         case .korean: "ko"
         case .german: "de"
+        case .french: "fr"
+        case .spanish: "es"
         }
     }
 
@@ -39,11 +43,11 @@ enum MobileLanguage: String, CaseIterable, Sendable {
 
 /// What Settings offers: complete bundled languages plus the device default.
 enum MobileLanguageSetting: String, CaseIterable, Sendable, Identifiable {
-    case system, english, simplifiedChinese, traditionalChinese, japanese, korean, german
+    case system, english, simplifiedChinese, traditionalChinese, japanese, korean, german, french, spanish
 
     /// A locale is not advertised just because the enum recognizes its tag.
     static var allCases: [Self] {
-        [.system, .english, .simplifiedChinese, .traditionalChinese, .japanese, .korean, .german]
+        [.system, .english, .simplifiedChinese, .traditionalChinese, .japanese, .korean, .german, .french, .spanish]
             .filter { $0.explicit?.isAvailable ?? true }
     }
 
@@ -61,6 +65,8 @@ enum MobileLanguageSetting: String, CaseIterable, Sendable, Identifiable {
         case .japanese: .japanese
         case .korean: .korean
         case .german: .german
+        case .french: .french
+        case .spanish: .spanish
         }
     }
 
@@ -82,6 +88,8 @@ enum MobileLanguageSetting: String, CaseIterable, Sendable, Identifiable {
         case .japanese: return "日本語"
         case .korean: return "한국어"
         case .german: return "Deutsch"
+        case .french: return "Français"
+        case .spanish: return "Español"
         }
     }
 }
@@ -197,6 +205,10 @@ final class MobileLocalization {
             return .korean
         case "de":
             return .german
+        case "fr":
+            return .french
+        case "es":
+            return .spanish
         case "zh":
             // Script beats region: `zh-Hans-TW` is Simplified and `zh-Hant-CN`
             // is Traditional, because a tag that names a script has said which

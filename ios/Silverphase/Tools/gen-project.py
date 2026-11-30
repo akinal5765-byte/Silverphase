@@ -34,7 +34,7 @@ refs.append(related_icon_ref)
 related_icon_build = obj('build:layerlight-icon', f'isa = PBXBuildFile; fileRef = {related_icon_ref};')
 # Localized OS-owned text: permission prompts, widgets and App Intents.
 existing_locales = ('en', 'zh-Hans', 'zh-Hant')
-catalog_locales = tuple(locale for locale in ('ja', 'ko', 'de')
+catalog_locales = tuple(locale for locale in ('ja', 'ko', 'de', 'fr', 'es')
                         if (root / f'Resources/MobileCopy/{locale}.lproj/MobileCopy.json').is_file())
 locales = existing_locales + catalog_locales
 def localized_group(directory, filename, languages=locales, file_type='text.plist.strings'):

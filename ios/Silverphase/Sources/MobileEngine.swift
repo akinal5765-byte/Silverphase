@@ -291,7 +291,6 @@ actor MobileEngine {
             traceExport("session-ready")
             try workGate.check()
             try Task.checkCancellation()
-            var latitudeFailure: String?
             var latitude: MobileLatitude?
             var latitudeReply: UnsafeMutablePointer<CChar>?
             let h = recipe["_placementHighlight"]?.doubleValue ?? 0
@@ -328,7 +327,8 @@ actor MobileEngine {
                 if (h > 0 || sh > 0) && delta["digital_intermediate"]?.boolValue != true {
                     guard fit["valid"] as? Bool == true, let values = fit["params_delta"] else {
                         let issues = fit["issues"] as? [[String: Any]]
-                        throw MobileFailure.message(issues?.first?["message"] as? String ?? TDetached("The scene placement is outside the usable range", "当前场景置位超出可用范围", "目前場景置位超出可用範圍"))
+                        if let detail = issues?.first?["message"] as? String { MobileFailure.logEngineDetail(detail) }
+                        throw MobileFailure.message(TDetached("The scene placement is outside the usable range", "当前场景置位超出可用范围", "目前場景置位超出可用範圍"))
                     }
                     let fitJSON = String(decoding: try JSONSerialization.data(withJSONObject: values), as: UTF8.self)
                     guard spk_set_params(session, fitJSON, nil) == SPK_OK else { throw failure() }
@@ -336,7 +336,7 @@ actor MobileEngine {
                     guard spk_set_params(session, "{\"scene_latitude_active\":false}", nil) == SPK_OK else { throw failure() }
                 }
             } else {
-                latitudeFailure = String(cString: spk_last_error(engine))
+                MobileFailure.logEngineDetail(String(cString: spk_last_error(engine)))
                 if let latitudeReply { spk_string_free(latitudeReply) }
             }
             } else if recipe["_placementHighlight"] != nil || recipe["_placementShadow"] != nil || delta["digital_intermediate"]?.boolValue == true {
@@ -382,7 +382,6 @@ actor MobileEngine {
                                       decode: nil, shouldInterpolate: true, intent: .relativeColorimetric) else {
                 throw MobileFailure.message(TDetached("The colour-managed image could not be created", "无法创建带颜色配置的图像", "無法創建帶顏色設定檔的影像"))
             }
-            if let latitudeFailure { resolved["_latitudeFailure"] = .string(latitudeFailure) }
             resolved.merge(decodeInfo) { _, new in new }
             appliedRecipe = recipe
             appliedWire = delta
@@ -701,7 +700,7 @@ actor MobileEngine {
     }
 
     private func failure() -> MobileFailure {
-        MobileFailure.message(String(cString: spk_last_error(engine)))
+        MobileFailure.engine(String(cString: spk_last_error(engine)))
     }
 
     private func crop(_ image: CIImage, aspect: Double) -> CIImage {

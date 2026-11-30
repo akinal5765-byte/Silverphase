@@ -26,7 +26,7 @@ echo "Source and gallery checks"
     python3 ios/Silverphase/Tools/gen-project.py --check
     python3 modern_UI/Spektrafilm/Tools/gen-project.py --check
     bash ios/Silverphase/Tools/check-gallery-sizing.sh
-    ios/Silverphase/Tools/export-mobile-copy.sh >"$out/catalog-inventory.json"
+    ios/Silverphase/Tools/export-mobile-copy.sh --strict-ui-literals >"$out/catalog-inventory.json"
     python3 ios/Silverphase/Tools/check-mobile-catalog.py "$out/catalog-inventory.json"
 } >"$out/source.log" 2>&1
 echo "iOS device build and localization resource check (no install)"

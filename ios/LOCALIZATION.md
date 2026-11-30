@@ -8,7 +8,7 @@ the Silverphase library in the context of the actual screen.
 
 - Existing English, Simplified Chinese and Traditional Chinese content stays
   inline in `T` and `TDetached`. New in-app locales use
-  `Silverphase/Resources/MobileCopy/<locale>.lproj/MobileCopy.json`.
+  `Silverphase/Resources/MobileCopy/<locale>.lproj/MobileCopy.json`. Japanese, Korean, German, French and Spanish use this catalog.
 - A catalog key is the English source template, optionally prefixed by
   `FileStem|` where the same English phrase requires different local wording.
   The more specific key wins. Preserve each numbered placeholder exactly;
@@ -16,7 +16,7 @@ the Silverphase library in the context of the actual screen.
   and export filename tokens such as `{original}` unchanged. A German
   singular variant can add `|one:N` to a key, where N is the count slot.
 - Run `Silverphase/Tools/export-mobile-copy.sh` to export strings with source
-  locations and existing language context, then
+  locations and existing language context. Add `--strict-ui-literals` to catch literal controls that bypass the catalog, then
   `python3 Silverphase/Tools/check-mobile-catalog.py` to reject missing or
   malformed entries. This does not replace in-context copy and layout review.
 - iOS owns permission prompts, Control Center and Shortcuts strings. Their
