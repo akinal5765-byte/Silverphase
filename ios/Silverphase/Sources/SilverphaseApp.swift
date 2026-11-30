@@ -1318,6 +1318,20 @@ struct MobileAbout: View {
     // New versions belong at the top. Keep earlier release notes as history.
     private var releaseHistory: [ReleaseEntry] {
         [
+            ReleaseEntry(version: "1.4.5", notes: [
+                T("The app is now available in eight languages.",
+                  "应用现已支持八种语言。",
+                  "App 現已支援八種語言。"),
+                T("Choose exactly which edit settings to copy to another photo.",
+                  "可以按项目选择要复制到其他照片的编辑设置。",
+                  "可逐項選擇要複製到其他照片的編輯設定。"),
+                T("On standard iPhones, swipe to switch films and papers, or tap to browse the full selection.",
+                  "普通 iPhone 可左右滑动切换胶片和相纸，也可点按浏览全部选项。",
+                  "一般 iPhone 可左右滑動切換膠片與相紙，也可點一下瀏覽所有選項。"),
+                T("Turn off film colour while keeping grain, halation and film borders.",
+                  "可关闭胶片色彩，单独保留颗粒、光晕和片边。",
+                  "可關閉膠片色彩，單獨保留顆粒、光暈與片邊。"),
+            ]),
             ReleaseEntry(version: "1.4.0", notes: [
                 T("Browse and compare photos in the library before opening the editor. Filter by file format and browse large collections more smoothly.",
                   "在图库直接浏览照片、对比原片，需要时再打开编辑器。支持按文件格式筛选，浏览大型图库更流畅。",
