@@ -272,29 +272,45 @@ struct MobileCopySettingsSheet: View {
         let members = Set(children)
         let checked = members.isSubset(of: items)
         let partial = !checked && !members.isDisjoint(with: items)
-        return HStack(spacing: 4) {
+        return HStack(spacing: 0) {
             if children.count > 1 {
                 Button {
                     withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.87)) {
                         if expanded.contains(group) { expanded.remove(group) } else { expanded.insert(group) }
                     }
                 } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .rotationEffect(.degrees(expanded.contains(group) ? 90 : 0))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .rotationEffect(.degrees(expanded.contains(group) ? 90 : 0))
+                            .frame(width: 44, height: 44)
+                            .accessibilityHidden(true)
+                        choiceTitle(group.title, isGroup: true)
+                        Spacer(minLength: 8)
+                        Text(verbatim: "\(members.intersection(items).count)/\(members.count)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.trailing, 4)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(T("Options for \(group.title)", "\(group.title)的细项", "\(group.title)的細項"))
                 .accessibilityIdentifier("clipboard.expand." + group.id)
             } else {
-                Color.clear.frame(width: 44, height: 1).accessibilityHidden(true)
+                HStack(spacing: 4) {
+                    Color.clear.frame(width: 44, height: 1)
+                    choiceTitle(group.title, isGroup: true)
+                    Spacer(minLength: 0)
+                }
+                .accessibilityHidden(true)
             }
-            choiceRow(title: group.title, hint: group.detail,
-                      count: children.count > 1 ? (members.intersection(items).count, members.count) : nil,
-                      state: checked ? .checked : (partial ? .mixed : .empty),
-                      identifier: "clipboard.group." + group.id) {
+            checkButton(title: group.title, hint: group.detail,
+                        state: checked ? .checked : (partial ? .mixed : .empty),
+                        identifier: "clipboard.group." + group.id) {
                 if checked { items.subtract(members) } else { items.formUnion(members) }
             }
         }
@@ -302,12 +318,24 @@ struct MobileCopySettingsSheet: View {
 
     private func itemRow(_ item: MobileClipboardItem) -> some View {
         let checked = items.contains(item)
-        return choiceRow(title: item.title, state: checked ? .checked : .empty,
-                         identifier: "clipboard.item." + item.id) {
-            if checked { items.remove(item) } else { items.insert(item) }
+        return HStack(spacing: 0) {
+            choiceTitle(item.title, isGroup: false)
+                .accessibilityHidden(true)
+            Spacer(minLength: 8)
+            checkButton(title: item.title, state: checked ? .checked : .empty,
+                        identifier: "clipboard.item." + item.id) {
+                if checked { items.remove(item) } else { items.insert(item) }
+            }
         }
-        // Indent one step past the parent’s disclosure target.
         .padding(.leading, 56)
+    }
+
+    private func choiceTitle(_ title: String, isGroup: Bool) -> some View {
+        Text(title)
+            .font(isGroup ? .body : .subheadline)
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .layoutPriority(1)
     }
 
     private enum CheckState {
@@ -330,31 +358,16 @@ struct MobileCopySettingsSheet: View {
         }
     }
 
-    private func choiceRow(title: String, hint: String? = nil, count: (Int, Int)? = nil,
-                           state: CheckState, identifier: String, action: @escaping () -> Void) -> some View {
+    private func checkButton(title: String, hint: String? = nil, state: CheckState,
+                             identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                Text(title)
-                    .font(hint == nil ? .subheadline : .body)
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .layoutPriority(1)
-                Spacer(minLength: 0)
-                if let (selected, total) = count {
-                    Text(verbatim: "\(selected)/\(total)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
-                        .accessibilityHidden(true)
-                }
-                Image(systemName: state.symbol)
-                    .font(.system(size: 22))
-                    .foregroundStyle(state == .empty ? Color.secondary : MobileStyle.accent)
-                    .frame(width: 28)
-                    .accessibilityHidden(true)
-            }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            Image(systemName: state.symbol)
+                .font(.system(size: 22))
+                .foregroundStyle(state == .empty ? Color.secondary : MobileStyle.accent)
+                .frame(width: 48, height: 44, alignment: .trailing)
+                .padding(.trailing, 3)
+                .contentShape(Rectangle())
+                .accessibilityHidden(true)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(title)
