@@ -460,6 +460,8 @@
   "Session|{1} from the baked print LUT in {2} ms — no glare, and not your print grade; the real print is rendering.": "{1}を事前計算したプリント用LUTで表示（{2} ms）。グレアとプリント補正は反映されません。完全なプリントは処理中です。",
   "SettingsClipboard|Camera Diffusion": "レンズソフト効果",
   "SettingsClipboard|Colour Separation": "色分離",
+  "SettingsClipboard|Copies only the aspect ratio and follows the target’s orientation. Keeps the target’s crop centre, straightening, rotation and flips.": "縦横比だけをコピーし、向きは適用先の写真に合わせます。トリミングの中心、傾き補正、回転、反転は維持されます。",
+  "SettingsClipboard|Crop Ratio": "トリミングの縦横比",
   "SettingsClipboard|Date Stamp": "日付写し込み",
   "SettingsClipboard|Development Contrast": "現像コントラスト",
   "SettingsClipboard|Development contrast and colour separation.": "現像コントラストと色分離。",

@@ -29,7 +29,7 @@ struct CopySettingsDialog: View {
                     Text(T("Select Settings", "选择设置", "選擇設定"))
                         .font(Theme.Font.modernSectionTitle).foregroundStyle(Theme.Ink.primary)
                     Spacer()
-                    Button(T("Select All", "全选", "全選")) { items = ClipboardItem.offered }
+                    Button(T("Select All", "全选", "全選")) { items = request.offered }
                         .buttonStyle(.plain).font(Theme.Font.label).foregroundStyle(Theme.accent)
                     Rectangle().fill(Theme.ruleSoft)
                         .frame(width: Theme.Metric.rule, height: Theme.Metric.gridControl)
@@ -37,26 +37,10 @@ struct CopySettingsDialog: View {
                         .buttonStyle(.plain).font(Theme.Font.label).foregroundStyle(Theme.Ink.secondary)
                 }
                 Rectangle().fill(Theme.ruleSoft).frame(height: Theme.Metric.rule)
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: Theme.Metric.space20),
-                                    GridItem(.flexible())],
-                          alignment: .leading, spacing: Theme.Metric.space8) {
-                    ForEach(ClipboardGroup.offered) { group in
-                        option(group)
-                    }
-                }
-                if let expanded {
-                    Divider()
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: Theme.Metric.space4) {
-                            ForEach(expanded.items) { item in
-                                itemRow(item)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(height: min(CGFloat(expanded.items.count) *
-                        (Theme.Metric.rowHeight + Theme.Metric.space4), 220))
-                    .accessibilityLabel(expanded.title)
+                HStack(alignment: .top, spacing: Theme.Metric.space20) {
+                    let groups = ClipboardGroup.offered.filter { $0 != .crop || request.offered.contains(.cropRatio) }
+                    groupColumn(groups.indices.filter { $0.isMultiple(of: 2) }.map { groups[$0] })
+                    groupColumn(groups.indices.filter { !$0.isMultiple(of: 2) }.map { groups[$0] })
                 }
             }
             Rectangle().fill(Theme.ruleSoft).frame(height: Theme.Metric.rule)
@@ -77,6 +61,28 @@ struct CopySettingsDialog: View {
         }
         .padding(Theme.Metric.space20)
         .frame(width: Theme.Metric.copySettingsDialogWidth)
+    }
+
+    private func groupColumn(_ groups: [ClipboardGroup]) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Metric.space8) {
+            ForEach(groups) { group in
+                VStack(alignment: .leading, spacing: Theme.Metric.space4) {
+                    option(group)
+                    if expanded == group {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: Theme.Metric.space4) {
+                                ForEach(group.items) { item in itemRow(item) }
+                            }
+                            .padding(.leading, Theme.Metric.space8)
+                        }
+                        .frame(height: min(CGFloat(group.items.count) *
+                            (Theme.Metric.rowHeight + Theme.Metric.space8), 220))
+                        .accessibilityLabel(group.title)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private func option(_ group: ClipboardGroup) -> some View {
@@ -127,6 +133,7 @@ struct CopySettingsDialog: View {
             } label: {
                 Text(item.title)
                     .font(Theme.Font.label)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }

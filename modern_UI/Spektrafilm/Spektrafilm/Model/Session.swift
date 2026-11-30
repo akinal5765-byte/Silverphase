@@ -221,7 +221,14 @@ final class Session: CanvasHost {
     }
 
     private func validateFilmImageSize(_ params: FilmParams, geometry: Geometry) -> Bool {
-        guard let target = params.filmImageLongEdge, let source = nativeSourceSize else { return true }
+        guard let source = nativeSourceSize else { return true }
+        let valid = fitsFilmImageSize(params, geometry: geometry, source: source)
+        if !valid { status = filmSizeLimitMessage }
+        return valid
+    }
+
+    private func fitsFilmImageSize(_ params: FilmParams, geometry: Geometry, source: CGSize) -> Bool {
+        guard let target = params.filmImageLongEdge else { return true }
         let picture = FilmCanvasInput.pictureSize(source, params: params, geometry: geometry)
         let frame = params.filmPresentationActive ? picture : source
         do {
@@ -231,7 +238,6 @@ final class Session: CanvasHost {
             }
             return true
         } catch {
-            status = filmSizeLimitMessage
             return false
         }
     }
@@ -992,7 +998,7 @@ final class Session: CanvasHost {
 
     private static func storedClipboardItems() -> Set<ClipboardItem> {
         guard let raw = UserDefaults.standard.stringArray(forKey: clipboardGroupsKey)
-        else { return ClipboardItem.offered }
+        else { return ClipboardItem.offered.subtracting([.cropRatio]) }
         return ClipboardItem.fromStored(raw)
     }
 
@@ -4258,8 +4264,16 @@ final class Session: CanvasHost {
 
     func requestCopySettings() {
         guard canRequestCopySettings, let url = selection else { return }
+        let size = clipboardSize(for: url)
+        let offered = size == nil ? ClipboardItem.offered.subtracting([.cropRatio]) : ClipboardItem.offered
         copySettingsRequest = SettingsCopyRequest(settings: sidecar, sourceName: url.lastPathComponent,
-            items: clipboardItems.intersection(ClipboardItem.offered))
+            items: clipboardItems.intersection(offered), sourceSize: size)
+    }
+
+    private func clipboardSize(for url: URL) -> CGSize? {
+        guard url.pathExtension.lowercased() != HalfFramePair.fileExtension else { return nil }
+        if let decoded, decoded.sourceURL == url { return decoded.pixelSize }
+        return ImageDecoder.clipboardSourceSize(url)
     }
 
     func confirmCopySettings(requestID: UUID, groups: Set<ClipboardGroup>) {
@@ -4268,10 +4282,10 @@ final class Session: CanvasHost {
 
     func confirmCopySettings(requestID: UUID, items: Set<ClipboardItem>) {
         guard !batchExporting, let request = copySettingsRequest, request.id == requestID else { return }
-        let selected = items.intersection(ClipboardItem.offered)
+        let selected = items.intersection(request.offered)
         guard !selected.isEmpty else { return }
-        clipboardItems = selected
-        clipboard = SettingsClip(items: selected, settings: request.settings, sourceName: request.sourceName)
+        clipboardItems = request.offered.contains(.cropRatio) ? selected : selected.union(clipboardItems.intersection([.cropRatio]))
+        clipboard = SettingsClip(items: selected, settings: request.settings, sourceName: request.sourceName, sourceSize: request.sourceSize)
         let selectedGroups = Set(selected.map(\.group))
         status = T("Copied \(selectedGroups.count) groups from \(request.sourceName).", "已从 \(request.sourceName) 复制 \(selectedGroups.count) 组设置。", "已從 \(request.sourceName) 拷貝 \(selectedGroups.count) 組設定。")
         copySettingsRequest = nil
@@ -4290,8 +4304,12 @@ final class Session: CanvasHost {
     /// Take the ticked groups from the frame on the canvas (RFC-027 §3).
     func copySettings() {
         guard canCopySettings, let url = selection else { return }
-        clipboard = SettingsClip(items: clipboardItems.intersection(ClipboardItem.offered), settings: sidecar,
-                                 sourceName: url.lastPathComponent)
+        let size = clipboardItems.contains(.cropRatio) ? clipboardSize(for: url) : nil
+        let offered = size == nil ? ClipboardItem.offered.subtracting([.cropRatio]) : ClipboardItem.offered
+        let selected = clipboardItems.intersection(offered)
+        guard !selected.isEmpty else { return }
+        clipboard = SettingsClip(items: selected, settings: sidecar,
+                                 sourceName: url.lastPathComponent, sourceSize: size)
         status = T("Copied \(clipboardGroups.count) of \(ClipboardGroup.allCases.count) groups from \(url.lastPathComponent).", "已从 \(url.lastPathComponent) 复制 \(clipboardGroups.count)/\(ClipboardGroup.allCases.count) 组设置。", "已從 \(url.lastPathComponent) 拷貝 \(clipboardGroups.count)/\(ClipboardGroup.allCases.count) 組設定。")
     }
 
@@ -4316,22 +4334,35 @@ final class Session: CanvasHost {
     /// effect the individual setters would have had.
     @discardableResult
     private func pasteLive(_ clip: SettingsClip) -> Bool {
-        let next = clip.applied(to: sidecar)
-        guard next != sidecar else { return false }
+        let previous = sidecar
+        let size = clip.cropRatio != nil ? selection.flatMap { clipboardSize(for: $0) } : nil
+        let next = pastedSidecar(clip, to: previous, sourceSize: size)
+        guard next != previous else { return false }
         pushUndo()
-        let decodeChanged = next.decode != sidecar.decode
+        let cropChanged = next.geometry != previous.geometry
+        let resized = next.params.filmImageLongEdge != nil &&
+            (next.geometry.crop.width != previous.geometry.crop.width ||
+             next.geometry.crop.height != previous.geometry.crop.height)
+        let mustReopen = next.decode != previous.decode || resized ||
+            next.params.filmPresentationActive != previous.params.filmPresentationActive ||
+            next.params.filmEdge.effective != previous.params.filmEdge.effective ||
+            next.params.filmEdge.format != previous.params.filmEdge.format ||
+            next.params.engineFramingKey != previous.params.engineFramingKey
         if next.params.cameraTone.matchesCameraBrightness != params.cameraTone.matchesCameraBrightness {
             cameraBrightnessRequest = UUID()
             cameraBrightnessFailure = nil
         }
         sidecar = next
-        if clip.items.contains(.filmFormat) { recomputeFilmFormat(beforeOpen: true) }
+        renderer.geometry = params.filmPresentationActive ? .default : next.geometry
+        if clip.items.contains(.filmFormat) || (cropChanged && Self.recalculateEffectsAfterCrop) {
+            recomputeFilmFormat(beforeOpen: true)
+        }
         if clip.items.contains(.filmMetering) { retargetSolvedEV() }
         if clip.items.contains(.masks) {
             selectedMaskID = sidecar.masks.first?.id
             syncMasks()
         }
-        if decodeChanged {
+        if mustReopen {
             previewSoft = true
             scheduleReopen()
         } else {
@@ -4363,8 +4394,11 @@ final class Session: CanvasHost {
     /// now, rendered when it is next opened. Its resident print is the old
     /// look and `select` would show it first, so it goes (PRD R2).
     private func pasteOffline(_ clip: SettingsClip, to url: URL) -> Bool {
-        let current = Sidecar.load(for: url) ?? Sidecar()
-        var next = clip.applied(to: current)
+        let size = clip.cropRatio != nil ? clipboardSize(for: url) : nil
+        var current = Sidecar()
+        if let saved = Sidecar.load(for: url) { current = saved }
+        else if size != nil, let seed = ImageDecoder.initialHasselbladGeometry(url) { current.geometry = seed }
+        var next = pastedSidecar(clip, to: current, sourceSize: size)
         guard next != current else { return false }
         next.state = .stale
         do {
@@ -4376,6 +4410,16 @@ final class Session: CanvasHost {
         renderer.store.setPrint(nil, for: url)
         frameStates[url] = .stale
         return true
+    }
+
+    private func pastedSidecar(_ clip: SettingsClip, to target: Sidecar, sourceSize: CGSize?) -> Sidecar {
+        let next = clip.applied(to: target, targetSize: sourceSize)
+        if next.geometry != target.geometry, let sourceSize,
+           !fitsFilmImageSize(next.params, geometry: next.geometry, source: sourceSize) {
+            // Skip an oversized crop without discarding other selected settings.
+            return clip.applied(to: target)
+        }
+        return next
     }
 
     // MARK: - solve, and looking at the original

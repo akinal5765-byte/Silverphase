@@ -465,6 +465,8 @@
   "Session|{1} from the baked print LUT in {2} ms — no glare, and not your print grade; the real print is rendering.": "{1}: Vorschau aus der vorberechneten Abzugs-LUT in {2} ms, ohne Papierreflexe und Abzugskorrekturen. Der vollständige Abzug wird noch berechnet.",
   "SettingsClipboard|Camera Diffusion": "Objektiv-Weichzeichnung",
   "SettingsClipboard|Colour Separation": "Farbtrennung",
+  "SettingsClipboard|Copies only the aspect ratio and follows the target’s orientation. Keeps the target’s crop centre, straightening, rotation and flips.": "Kopiert nur das Seitenverhältnis und übernimmt die Ausrichtung des Zielfotos. Ausschnittmitte, Begradigung, Drehung und Spiegelung bleiben erhalten.",
+  "SettingsClipboard|Crop Ratio": "Seitenverhältnis des Zuschnitts",
   "SettingsClipboard|Date Stamp": "Datumsaufdruck",
   "SettingsClipboard|Development Contrast": "Entwicklungskontrast",
   "SettingsClipboard|Development contrast and colour separation.": "Entwicklungskontrast und Farbtrennung.",

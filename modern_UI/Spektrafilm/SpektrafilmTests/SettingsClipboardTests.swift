@@ -185,7 +185,7 @@ final class SettingsClipboardTests: XCTestCase {
 
     func testEachGroupAloneChangesOnlyItsOwnFields() {
         let t = target()
-        for g in ClipboardGroup.allCases {
+        for g in ClipboardGroup.allCases where g != .crop {
             let out = SettingsClip(groups: [g], settings: source(), sourceName: "src").applied(to: t)
             let diff = changed(out, t)
             XCTAssertFalse(diff.isEmpty, "\(g.rawValue) pasted nothing")
@@ -210,6 +210,50 @@ final class SettingsClipboardTests: XCTestCase {
         XCTAssertEqual(out.adjustments, t.adjustments)
         XCTAssertEqual(out.decode.lensCorrection, t.decode.lensCorrection)
         XCTAssertEqual(out.state, t.state)
+    }
+
+    func testCropCopiesOnlyNumericRatioAndFitsTurnedTarget() throws {
+        var src = source()
+        src.geometry.crop = CropRect(x: 0.2, y: 0.1, width: 0.6, height: 0.8)
+        src.geometry.aspect = .free
+        src.geometry.flipV = true
+        let clip = SettingsClip(items: [.cropRatio], settings: src, sourceName: "src",
+                                sourceSize: CGSize(width: 4000, height: 3000))
+        XCTAssertEqual(try XCTUnwrap(clip.cropRatio), 1, accuracy: 0.000001)
+        // A 4:3 source crop, no matter what the preset label says.
+        src.geometry.crop = CropRect(x: 0.1, y: 0.2, width: 0.8, height: 0.8)
+        let ratioClip = SettingsClip(items: [.cropRatio], settings: src, sourceName: "src",
+                                     sourceSize: CGSize(width: 4000, height: 3000))
+        let size = CGSize(width: 6000, height: 4000)
+        var t = target()
+        t.geometry.crop = CropRect(x: 0.2, y: 0.15, width: 0.56, height: 0.65)
+        t.geometry.quarterTurns = 1
+        t.geometry.angle = 12
+        t.geometry.flipH = true
+        let out = ratioClip.applied(to: t, targetSize: size)
+        XCTAssertTrue(out.geometry.fits(in: size))
+        XCTAssertEqual(out.geometry.centre.x, t.geometry.centre.x, accuracy: 0.000001)
+        XCTAssertEqual(out.geometry.centre.y, t.geometry.centre.y, accuracy: 0.000001)
+        XCTAssertEqual(out.geometry.angle, 12)
+        XCTAssertEqual(out.geometry.quarterTurns, 1)
+        XCTAssertTrue(out.geometry.flipH)
+        XCTAssertFalse(out.geometry.flipV)
+        XCTAssertEqual(out.geometry.crop.height / (out.geometry.crop.width * 1.5), 0.75, accuracy: 0.000001)
+        XCTAssertEqual(out.params, t.params)
+        XCTAssertEqual(ratioClip.applied(to: out, targetSize: size), out)
+        XCTAssertEqual(ratioClip.applied(to: t), t)
+    }
+
+    func testFilmEdgeAndDateDoNotCopySourceFraming() throws {
+        var src = source()
+        src.params.filmEdge.framing = "source framing"
+        src.params.dateBack.framing = "source framing"
+        let t = target()
+        let clip = SettingsClip(items: [.filmEdge, .dateBack], settings: src, sourceName: "src")
+        let out = clip.applied(to: t)
+        XCTAssertEqual(out.geometry, t.geometry)
+        XCTAssertNotEqual(out.params.filmEdge.framing, src.params.filmEdge.framing)
+        XCTAssertNotEqual(out.params.dateBack.framing, src.params.dateBack.framing)
     }
 
     // MARK: - settings, not solved numbers

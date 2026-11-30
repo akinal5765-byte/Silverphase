@@ -470,6 +470,8 @@
   "Session|{1} from the baked print LUT in {2} ms — no glare, and not your print grade; the real print is rendering.": "Aperçu de {1} issu de la LUT de tirage précalculée en {2} ms, sans reflets ni corrections de tirage. Le tirage complet est en cours de rendu.",
   "SettingsClipboard|Camera Diffusion": "Diffusion à la prise de vue",
   "SettingsClipboard|Colour Separation": "Séparation des couleurs",
+  "SettingsClipboard|Copies only the aspect ratio and follows the target’s orientation. Keeps the target’s crop centre, straightening, rotation and flips.": "Copie uniquement le rapport largeur/hauteur et respecte l’orientation de la photo cible. Le centre du recadrage, le redressement, la rotation et les symétries sont conservés.",
+  "SettingsClipboard|Crop Ratio": "Proportions du recadrage",
   "SettingsClipboard|Date Stamp": "Date incrustée",
   "SettingsClipboard|Development Contrast": "Contraste de développement",
   "SettingsClipboard|Development contrast and colour separation.": "Contraste du développement et séparation des couleurs.",

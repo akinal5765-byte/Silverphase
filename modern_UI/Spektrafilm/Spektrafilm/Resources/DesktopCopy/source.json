@@ -460,6 +460,8 @@
   "Session|{1} from the baked print LUT in {2} ms — no glare, and not your print grade; the real print is rendering.": "{1} from the baked print LUT in {2} ms — no glare, and not your print grade; the real print is rendering.",
   "SettingsClipboard|Camera Diffusion": "Camera Diffusion",
   "SettingsClipboard|Colour Separation": "Colour Separation",
+  "SettingsClipboard|Copies only the aspect ratio and follows the target’s orientation. Keeps the target’s crop centre, straightening, rotation and flips.": "Copies only the aspect ratio and follows the target’s orientation. Keeps the target’s crop centre, straightening, rotation and flips.",
+  "SettingsClipboard|Crop Ratio": "Crop Ratio",
   "SettingsClipboard|Date Stamp": "Date Stamp",
   "SettingsClipboard|Development Contrast": "Development Contrast",
   "SettingsClipboard|Development contrast and colour separation.": "Development contrast and colour separation.",

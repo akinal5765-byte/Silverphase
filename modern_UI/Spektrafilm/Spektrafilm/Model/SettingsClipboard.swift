@@ -26,7 +26,7 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         allCases.filter { $0 != .masks || FeatureFlags.masks || FeatureFlags.toneMask }
     }
 
-    case camera, film, development, print, output, masks
+    case camera, film, development, print, output, crop, masks
 
     /// Only the remembered checkbox selection uses the old group IDs.
     /// Map their coverage onto the current process stages; photo sidecars are unchanged.
@@ -61,7 +61,10 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         "params.pairSceneLatitudeSplit": "derived from pair spacing, resolved again on reopen",
         "decode.lensCorrection": "a property of the lens, not of the look",
         "adjustments": "the Post-Dev grade, outside the 2026-09-23 positioning",
-        "geometry": "crop and framing belong to the photograph (PRD §7)",
+        "geometry.angle": "straightening stays with the target",
+        "geometry.quarterTurns": "rotation stays with the target",
+        "geometry.flipH": "mirroring stays with the target",
+        "geometry.flipV": "mirroring stays with the target",
         "solvedEV": "a report of the meter, refilled by the target's own develop",
         "state": "whether the frame has been rendered",
         "source": "which file the sidecar belongs to",
@@ -76,6 +79,7 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         case .development: InspectorStage.development.title
         case .print: InspectorStage.print.title
         case .output: InspectorStage.output.title
+        case .crop: ClipboardItem.cropRatio.title
         case .masks: L(.clipMasks)
         }
     }
@@ -87,6 +91,7 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         case .development: T("Development contrast and colour separation.", "显影反差与色彩分离。", "顯影反差與色彩分離。")
         case .print: T("Paper/output mode, print exposure, filter pack, preflash and enlarger diffusion.", "相纸与输出模式、印相曝光、滤色、预闪及柔光放大。", "相紙與輸出模式、印相曝光、濾色、預閃及柔光放大。")
         case .output: T("Scan sharpening, print glare and highlight expansion.", "扫描锐化、印相眩光与高光层次保留。", "掃描銳化、印相眩光與高光層次保留。")
+        case .crop: T("Copies only the aspect ratio and follows the target’s orientation. Keeps the target’s crop centre, straightening, rotation and flips.", "只复制宽高比，横竖跟随目标照片，保留目标的裁切中心、校直、旋转与翻转。", "只複製長寬比，橫豎跟隨目標照片，保留目標的裁切中心、校直、旋轉與翻轉。")
         case .masks: L(.clipMasksHelp)
         }
     }
@@ -132,6 +137,7 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
     case hdr
     case glare
     case scannerSharpening
+    case cropRatio
     case masks
 
     var group: ClipboardGroup {
@@ -141,6 +147,7 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .developmentContrast, .colourSeparation: .development
         case .paper, .printExposure, .printFiltration, .preflash, .printContrast, .enlargerDiffusion: .print
         case .hdr, .glare, .scannerSharpening: .output
+        case .cropRatio: .crop
         case .masks: .masks
         }
     }
@@ -173,6 +180,7 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .hdr: ["params.extendedDynamicRange"]
         case .glare: ["params.glareActive", "params.effects.glare"]
         case .scannerSharpening: ["params.scannerSharpeningActive", "params.scannerSharpeningStrength"]
+        case .cropRatio: ["geometry.crop", "geometry.aspect", "geometry.intendedSize"]
         case .masks: ["params.contrastMask", "masks"]
         }
     }
@@ -205,6 +213,7 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .hdr: T("Extended Dynamic Range", "扩展动态范围", "延伸動態範圍")
         case .glare: T("Print Glare", "印相眩光", "印相眩光")
         case .scannerSharpening: T("Scan Sharpening", "扫描锐化", "掃描銳利化")
+        case .cropRatio: T("Crop Ratio", "裁切比例", "裁切比例")
         case .masks: L(.clipMasks)
         }
     }
@@ -214,10 +223,15 @@ struct SettingsClip: Equatable, Sendable {
     let items: Set<ClipboardItem>
     var groups: Set<ClipboardGroup> { Set(items.map(\.group)) }
 
-    init(items: Set<ClipboardItem>, settings: Sidecar, sourceName: String) {
+    let cropRatio: Double?
+
+    init(items: Set<ClipboardItem>, settings: Sidecar, sourceName: String, sourceSize: CGSize? = nil) {
         self.items = items
         self.settings = settings
         self.sourceName = sourceName
+        self.cropRatio = items.contains(.cropRatio) ? sourceSize.flatMap {
+            settings.geometry.clipboardCropRatio(in: $0)
+        } : nil
     }
 
     init(groups: Set<ClipboardGroup>, settings: Sidecar, sourceName: String) {
@@ -229,7 +243,7 @@ struct SettingsClip: Equatable, Sendable {
     var sourceName: String
 
     /// `target` with this clip's groups written into it, and nothing else.
-    func applied(to target: Sidecar) -> Sidecar {
+    func applied(to target: Sidecar, targetSize: CGSize? = nil) -> Sidecar {
         var out = target
         let s = settings
         if items.contains(.lensFilter) {
@@ -307,9 +321,11 @@ struct SettingsClip: Equatable, Sendable {
         }
         if items.contains(.filmEdge) {
             out.params.filmEdge = s.params.filmEdge
+            out.params.filmEdge.framing = target.params.filmEdge.framing
         }
         if items.contains(.dateBack) {
             out.params.dateBack = s.params.dateBack
+            out.params.dateBack.framing = target.params.dateBack.framing
         }
         if items.contains(.grain) {
             out.params.grainActive = s.params.grainActive
@@ -374,6 +390,20 @@ struct SettingsClip: Equatable, Sendable {
             out.params.contrastMask = s.params.contrastMask
             out.masks = s.masks
         }
+        if let cropRatio, let targetSize {
+            out.geometry = out.geometry.applyingClipboardCropRatio(cropRatio, in: targetSize)
+        }
+        if out.geometry != target.geometry || items.contains(.filmEdge) || items.contains(.dateBack) {
+            // This is a derived engine input, never a framing copied from the source.
+            let framing = out.geometry.isIdentity ? "" : ((try? JSONEncoder().encode(out.geometry).base64EncodedString()) ?? "")
+            if out.params.filmEdge.effective && (out.geometry != target.geometry || items.contains(.filmEdge)) {
+                out.params.filmEdge.framing = framing
+            }
+            if out.params.dateBack.effective(filmEdge: out.params.filmEdge)
+                && (out.geometry != target.geometry || items.contains(.dateBack)) {
+                out.params.dateBack.framing = framing
+            }
+        }
         return out
     }
 }
@@ -385,4 +415,46 @@ struct SettingsCopyRequest: Identifiable {
     let settings: Sidecar
     let sourceName: String
     let items: Set<ClipboardItem>
+    let sourceSize: CGSize?
+
+    var offered: Set<ClipboardItem> {
+        sourceSize == nil ? ClipboardItem.offered.subtracting([.cropRatio]) : ClipboardItem.offered
+    }
+}
+
+
+// Matches the mobile copy policy: copy the numeric ratio, not the source crop.
+// At the same ratio this is a no-op, preserving the target’s intended-size memory.
+extension Geometry {
+    func clipboardCropRatio(in size: CGSize) -> Double? {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+              crop.width.isFinite, crop.height.isFinite, crop.width > 0, crop.height > 0 else { return nil }
+        let ratio = crop.width * (size.width / size.height) / crop.height
+        guard ratio.isFinite, ratio > 0 else { return nil }
+        return max(ratio, 1 / ratio)
+    }
+
+    func applyingClipboardCropRatio(_ longRatio: Double, in size: CGSize) -> Self {
+        guard clipboardCropRatio(in: size) != nil, longRatio.isFinite, longRatio >= 1 else { return self }
+        let sourceAspect = size.width / size.height
+        let unturnedRatio = crop.width * sourceAspect / crop.height
+        let turned = quarterTurns % 2 != 0
+        let currentRatio = turned ? 1 / unturnedRatio : unturnedRatio
+        let portrait = abs(currentRatio - 1) < 0.000001
+            ? (turned ? sourceAspect > 1 : sourceAspect < 1) : currentRatio < 1
+        let displayedRatio = portrait ? 1 / longRatio : longRatio
+        let ratio = turned ? 1 / displayedRatio : displayedRatio
+        guard abs(ratio - unturnedRatio) > 0.000001 else { return self }
+        let area = crop.width * size.width * crop.height * size.height
+        let width = sqrt(area * ratio) / size.width
+        let height = sqrt(area / ratio) / size.height
+        var next = self
+        next.crop = CropRect(x: centre.x - width / 2, y: centre.y - height / 2, width: width, height: height)
+        next.aspect = CropAspect.allCases.first { preset in
+            preset.fixedRatio.map { abs($0 - ratio) < 0.000001 } ?? false
+        } ?? (abs(ratio - sourceAspect) < 0.000001 ? .original : .free)
+        next = next.fitted(in: size)
+        next.intendedSize = CGSize(width: next.crop.width, height: next.crop.height)
+        return next
+    }
 }
