@@ -20,6 +20,37 @@ final class SettingsClipboardTests: XCTestCase {
         XCTAssertEqual(ClipboardGroup.fromStored(["output", "development", "unknown"]), [.output, .development])
     }
 
+    func testEachItemOnlyCopiesItsOwnFields() {
+        let t = target()
+        let before = leaves(t)
+        for group in ClipboardGroup.allCases {
+            let s = source()
+            let afterAll = leaves(SettingsClip(groups: [group], settings: s, sourceName: "src").applied(to: t))
+            for item in group.items {
+                let after = leaves(SettingsClip(items: [item], settings: s, sourceName: "src").applied(to: t))
+                for path in before.keys {
+                    let belongs = item.paths.contains { owned(path, by: $0) }
+                    let invalidatesMeter = item == .filmMetering && path == "solvedEV"
+                    XCTAssertEqual(after[path], belongs || invalidatesMeter ? afterAll[path] : before[path],
+                                   "\(item.rawValue): \(path)")
+                }
+            }
+            for path in before.keys {
+                XCTAssertLessThanOrEqual(group.items.filter { item in
+                    item.paths.contains { owned(path, by: $0) }
+                }.count, 1, "Multiple choices own \(path)")
+            }
+        }
+    }
+
+    func testRememberedSelectionsMigrateWithoutExpandingIndividualChoices() {
+        XCTAssertEqual(ClipboardItem.fromStored(["item.grain", "item.noSuchItem"]), [.grain])
+        XCTAssertEqual(ClipboardItem.fromStored(["camera", "item.grain"]),
+                       Set(ClipboardGroup.camera.items + [.grain]))
+        XCTAssertEqual(ClipboardItem.fromStored(["filmAndPaper"]),
+                       Set([ClipboardGroup.film, .print, .output].flatMap(\.items)))
+    }
+
     // MARK: - the model, walked
 
     /// Every stored leaf of a value, by its model name, as text. A struct is

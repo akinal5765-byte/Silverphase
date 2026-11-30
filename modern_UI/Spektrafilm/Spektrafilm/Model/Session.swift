@@ -975,20 +975,25 @@ final class Session: CanvasHost {
     private(set) var clipboard: SettingsClip?
     var copySettingsRequest: SettingsCopyRequest?
 
-    /// The last confirmed copy dialog selection, remembered for the next copy.
-    var clipboardGroups: Set<ClipboardGroup> = Session.storedClipboardGroups() {
+    /// Last confirmed individual choices, migrated from stage IDs if needed.
+    private(set) var clipboardItems = Session.storedClipboardItems() {
         didSet {
-            UserDefaults.standard.set(clipboardGroups.map(\.rawValue).sorted(),
+            UserDefaults.standard.set(clipboardItems.map { "item." + $0.rawValue }.sorted(),
                                       forKey: Self.clipboardGroupsKey)
         }
     }
 
+    var clipboardGroups: Set<ClipboardGroup> {
+        get { Set(clipboardItems.map(\.group)) }
+        set { clipboardItems = Set(newValue.flatMap(\.items)) }
+    }
+
     nonisolated static let clipboardGroupsKey = uiKey + "clipboard.groups"
 
-    private static func storedClipboardGroups() -> Set<ClipboardGroup> {
+    private static func storedClipboardItems() -> Set<ClipboardItem> {
         guard let raw = UserDefaults.standard.stringArray(forKey: clipboardGroupsKey)
-        else { return Set(ClipboardGroup.allCases) }
-        return ClipboardGroup.fromStored(raw)
+        else { return ClipboardItem.offered }
+        return ClipboardItem.fromStored(raw)
     }
 
     // MARK: undo and the work clock
@@ -4249,21 +4254,26 @@ final class Session: CanvasHost {
     }
 
     var canRequestCopySettings: Bool { selection != nil && selectedFrames.count <= 1 && !batchExporting && copySettingsRequest == nil }
-    var canCopySettings: Bool { selection != nil && selectedFrames.count <= 1 && !clipboardGroups.isEmpty && !batchExporting }
+    var canCopySettings: Bool { selection != nil && selectedFrames.count <= 1 && !clipboardItems.intersection(ClipboardItem.offered).isEmpty && !batchExporting }
 
     func requestCopySettings() {
         guard canRequestCopySettings, let url = selection else { return }
         copySettingsRequest = SettingsCopyRequest(settings: sidecar, sourceName: url.lastPathComponent,
-            groups: clipboardGroups.intersection(ClipboardGroup.offered))
+            items: clipboardItems.intersection(ClipboardItem.offered))
     }
 
     func confirmCopySettings(requestID: UUID, groups: Set<ClipboardGroup>) {
+        confirmCopySettings(requestID: requestID, items: Set(groups.flatMap(\.items)))
+    }
+
+    func confirmCopySettings(requestID: UUID, items: Set<ClipboardItem>) {
         guard !batchExporting, let request = copySettingsRequest, request.id == requestID else { return }
-        let selected = groups.intersection(ClipboardGroup.offered)
+        let selected = items.intersection(ClipboardItem.offered)
         guard !selected.isEmpty else { return }
-        clipboardGroups = selected
-        clipboard = SettingsClip(groups: selected, settings: request.settings, sourceName: request.sourceName)
-        status = T("Copied \(selected.count) groups from \(request.sourceName).", "已从 \(request.sourceName) 复制 \(selected.count) 组设置。", "已從 \(request.sourceName) 拷貝 \(selected.count) 組設定。")
+        clipboardItems = selected
+        clipboard = SettingsClip(items: selected, settings: request.settings, sourceName: request.sourceName)
+        let selectedGroups = Set(selected.map(\.group))
+        status = T("Copied \(selectedGroups.count) groups from \(request.sourceName).", "已从 \(request.sourceName) 复制 \(selectedGroups.count) 组设置。", "已從 \(request.sourceName) 拷貝 \(selectedGroups.count) 組設定。")
         copySettingsRequest = nil
     }
 
@@ -4280,7 +4290,7 @@ final class Session: CanvasHost {
     /// Take the ticked groups from the frame on the canvas (RFC-027 §3).
     func copySettings() {
         guard canCopySettings, let url = selection else { return }
-        clipboard = SettingsClip(groups: clipboardGroups, settings: sidecar,
+        clipboard = SettingsClip(items: clipboardItems.intersection(ClipboardItem.offered), settings: sidecar,
                                  sourceName: url.lastPathComponent)
         status = T("Copied \(clipboardGroups.count) of \(ClipboardGroup.allCases.count) groups from \(url.lastPathComponent).", "已从 \(url.lastPathComponent) 复制 \(clipboardGroups.count)/\(ClipboardGroup.allCases.count) 组设置。", "已從 \(url.lastPathComponent) 拷貝 \(clipboardGroups.count)/\(ClipboardGroup.allCases.count) 組設定。")
     }
@@ -4315,11 +4325,9 @@ final class Session: CanvasHost {
             cameraBrightnessFailure = nil
         }
         sidecar = next
-        if clip.groups.contains(.film) {
-            recomputeFilmFormat(beforeOpen: true)
-            retargetSolvedEV()
-        }
-        if clip.groups.contains(.masks) {
+        if clip.items.contains(.filmFormat) { recomputeFilmFormat(beforeOpen: true) }
+        if clip.items.contains(.filmMetering) { retargetSolvedEV() }
+        if clip.items.contains(.masks) {
             selectedMaskID = sidecar.masks.first?.id
             syncMasks()
         }
