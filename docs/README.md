@@ -10,7 +10,7 @@ Silverphase is an independent derivative of Hanze Qiu’s SpektraLab and Andrea 
 |---|---|
 | Product and basic builds | [English README](../README.en.md) |
 | macOS downloads, signing, App Store and TestFlight | [Downloads and distribution](BINARY-RELEASES.md) |
-| Latest versions, builds, and verification | [macOS 1.4.0 (build 7)](../modern_UI/Spektrafilm/releases/1.4.0.md#english) · [iOS/iPadOS 1.4.0 (build 12)](../ios/releases/1.4.0.md#english) |
+| Latest versions, builds, and verification | [macOS 1.4.5 (build 8)](../modern_UI/Spektrafilm/releases/1.4.5.md#english) · [iOS/iPadOS 1.4.5 (build 13)](../ios/releases/1.4.5.md#english) |
 | App Store upload, review, and beta records | [Distribution record](../ios/APP-STORE.md) |
 | Upgrade, support, and privacy | [macOS migration](MACOS-IDENTITY-UPGRADE.md) · [Support](SUPPORT.md#english) · [Privacy](PRIVACY.md#english) |
 | Lightroom Classic external editing | [Illustrated guide](LIGHTROOM-CLASSIC.en.md) |

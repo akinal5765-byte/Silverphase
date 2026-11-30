@@ -27,7 +27,7 @@ Silverphase 是一间在设备上运行的**开源数字暗房**，适用于 **m
 
 | 平台 | 下载入口 | 系统要求 |
 |---|---|---|
-| macOS | [1.4.0（构建 7）](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.0) · Apple Silicon DMG | macOS 15 或更高 |
+| macOS | [1.4.5（构建 8）](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.5) · Apple Silicon DMG | macOS 15 或更高 |
 | iPhone／iPad | [App Store](https://apps.apple.com/app/id6829987567) · [TestFlight 测试版](https://testflight.apple.com/join/uwY3ZYJp) | iOS／iPadOS 18 或更高 |
 
 macOS 可在「设置 → 软件更新」检查新版。GitHub DMG 使用 ad-hoc 签名，未经 Apple 公证。[安装与校验指南](docs/BINARY-RELEASES.zh-CN.md)
@@ -108,6 +108,10 @@ CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素*
 
 公开目录含 25 款常规胶片、9 款相纸和 29 款实验胶片。[材料目录](modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json) · [实验配置的来源与范围](license/DATA-SOURCES.md#experimental-fotufilm-profiles) · [封面提示词和出处](modern_UI/design/film-artwork/README.md)
 
+### 只加胶片质感，不套用胶片色彩
+
+出片的颜色已经调好了，只想加一点颗粒、光晕，或者套个片边？在编辑器的「胶片」里关掉「胶片色彩」。这样不会套用胶片或相纸的色调，颗粒、光晕和片边仍可独立调整。iPhone 和 iPad 也可在胶片选择器里选「不套用胶片色彩」。
+
 ## 各平台功能
 
 ### macOS
@@ -122,6 +126,8 @@ CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素*
 
 | 版本 | 平台 | 构建 | 主要改动 | 说明 |
 |---|---|---:|---|---|
+| 1.4.5 | macOS | 8 | 八语界面、按项目复制编辑、可关闭胶片色彩。 | [发布说明](modern_UI/Spektrafilm/releases/1.4.5.md) |
+| 1.4.5 | iOS / iPadOS | 13 | 八语界面、按项目复制编辑、常规 iPhone 可横滑切换胶片和相纸。 | [版本说明](ios/releases/1.4.5.md) · [商店状态](ios/APP-STORE.zh-CN.md#ios-145-build-13) |
 | 1.4.0 | macOS | 7 | 新胶片封面、自定义片边文字、更温和的导出色域压缩。 | [发布说明](modern_UI/Spektrafilm/releases/1.4.0.md) · [迁移指南](docs/MACOS-IDENTITY-UPGRADE.md) |
 | 1.4.0 | iOS / iPadOS | 12 | 独立看图页、原片对比、按格式筛选、大图库浏览优化、Duo 腰平滑动选片。 | [版本说明](ios/releases/1.4.0.md) |
 | 1.3.1 | macOS | 6 | 测光和胶片曝光移到「胶片」，补齐 Fotufilm 封面与来源角标，并调整部分配置的 DIR。 | [源码与验证](modern_UI/Spektrafilm/releases/1.3.1.md) |

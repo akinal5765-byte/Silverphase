@@ -27,7 +27,7 @@ One Portra 400 negative, two simulated prints: **Portra Endura** and **Supra End
 
 | Platform | Download | Requirements |
 |---|---|---|
-| macOS | [1.4.0 (build 7)](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.0) · Apple silicon DMG | macOS 15 or later |
+| macOS | [1.4.5 (build 8)](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.5) · Apple silicon DMG | macOS 15 or later |
 | iPhone and iPad | [App Store](https://apps.apple.com/app/id6829987567) · [TestFlight beta](https://testflight.apple.com/join/uwY3ZYJp) | iOS or iPadOS 18 or later |
 
 On macOS, check for updates in Settings → Software Update. The GitHub DMG uses an ad-hoc signature and has no Apple notarization. [Installation and checksum guide](docs/BINARY-RELEASES.md)
@@ -108,6 +108,10 @@ Crop (Geometry on Mac) and Film Edge are separate tools, not part of Scan. Expor
 
 The public catalog includes 25 standard film profiles, 9 papers and 29 experimental film profiles. [Material catalog](modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json) · [Experimental profile provenance and scope](license/DATA-SOURCES.md#experimental-fotufilm-profiles) · [Cover prompts and provenance](modern_UI/design/film-artwork/README.md)
 
+### Keep the film texture without the color
+
+Already happy with the colors, and just want a little grain, halation, or a film border? Turn off **Film Colour** in the editor’s **Film** panel. Silverphase skips the film and paper color rendering, while you can still adjust grain, halation, and the border independently. On iPhone and iPad, you can also choose **No Film Colour** in the film picker.
+
 ## Platform features
 
 ### macOS
@@ -122,6 +126,8 @@ Import from Photos or Files, or use the in-app camera. The editor has a local li
 
 | Version | Platform | Build | Highlights | Details |
 |---|---|---:|---|---|
+| 1.4.5 | macOS | 8 | Eight interface languages, selective copying of edits, and optional film color. | [Notes](modern_UI/Spektrafilm/releases/1.4.5.md) |
+| 1.4.5 | iOS / iPadOS | 13 | Eight interface languages, selective copying of edits, and swipe-to-switch film and paper on standard iPhones. | [Notes](ios/releases/1.4.5.md) · [Store status](ios/APP-STORE.md#ios-145-build-13) |
 | 1.4.0 | macOS | 7 | New film covers, custom film-edge text, and gentler export gamut compression. | [Notes](modern_UI/Spektrafilm/releases/1.4.0.md) · [Upgrade guide](docs/MACOS-IDENTITY-UPGRADE.md) |
 | 1.4.0 | iOS / iPadOS | 12 | Dedicated viewer, original comparison, format filters, large-library improvements, and Duo waist-level film browsing. | [Notes](ios/releases/1.4.0.md) |
 | 1.3.1 | macOS | 6 | Metering and exposure moved to Film; Fotufilm covers and badges were completed, and DIR was refined on selected profiles. | [Source notes](modern_UI/Spektrafilm/releases/1.3.1.md) |

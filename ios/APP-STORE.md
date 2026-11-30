@@ -4,6 +4,11 @@
 
 Silverphase is available on the [App Store](https://apps.apple.com/app/id6829987567), including China mainland. [TestFlight](https://testflight.apple.com/join/uwY3ZYJp) is the beta channel. Check the storefront for the currently installable version; the GitHub release tag is a source milestone. In the 2026-11-20 check, the US, Japan and Hong Kong storefronts listed **1.2.5** and the mainland China lookup returned no listing. The developer confirmed that the mainland China listing was live on 2026-11-25.
 
+<a id="ios-145-build-13"></a>
+## 1.4.5 (13) · 2026-11-30
+
+Xcode confirmed delivery to App Store Connect. The signed archive uses public materials and source commit [`dd37a36`](https://github.com/akinal5765-byte/Silverphase/commit/dd37a3682e6fc4e672e929f9db75327f4e29396d). The app, Control Center control, and Lock Screen camera extension all use 1.4.5 (13). English and Simplified Chinese version notes, review instructions, and separate TestFlight test notes were saved. The maintainer confirmed submission for App Review; approval and public availability were not confirmed. [Version notes](releases/1.4.5.md) · [GitHub source milestone](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.4.5)
+
 ## 1.4.0 (12) · 2026-11-27
 
 Xcode confirmed the upload on 2026-11-27. The signed archive uses public materials and source commit [`7ef8fd4`](https://github.com/akinal5765-byte/Silverphase/commit/7ef8fd45cd1188cfe6cb7761a7e17a234e2500cf). The app, Control Center entry and locked camera extension all use 1.4.0 (12); the package targets iOS/iPadOS 18 or later.

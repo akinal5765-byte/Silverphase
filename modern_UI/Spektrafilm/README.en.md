@@ -91,9 +91,9 @@ See the [architecture overview](../../ARCHITECTURE.md) and the dated [2026-10-28
 
 ## Release history
 
-The current desktop release is **1.4.0 (build 7)**. See the [release notes](releases/1.4.0.md) and the [migration guide](../../docs/MACOS-IDENTITY-UPGRADE.md) for existing app data. The [1.3.1 source notes](releases/1.3.1.md) cover the change to the metering and film-exposure controls, Fotufilm artwork, and DIR edge adjustments.
+The current desktop release is **1.4.5 (build 8)**. See the [release notes](releases/1.4.5.md) and the [migration guide](../../docs/MACOS-IDENTITY-UPGRADE.md) for existing app data. The [1.3.1 source notes](releases/1.3.1.md) cover the change to the metering and film-exposure controls, Fotufilm artwork, and DIR edge adjustments.
 
-The public Apple silicon DMG is [**1.4.0 (build 7)**](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.0). The [1.3.1 (build 6)](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.3.1) package is still available. The **1.3.0 (build 5)** installer is retained in the [historical release](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.3.0); its [version record](releases/1.3.0.md) covers pre-film controls, experimental film, shared-engine calibration, and validation scope.
+The public Apple silicon DMG is [**1.4.5 (build 8)**](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.5). The [1.4.0 (build 7)](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.0) package is still available. The **1.3.0 (build 5)** installer is retained in the [historical release](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.3.0); its [version record](releases/1.3.0.md) covers pre-film controls, experimental film, shared-engine calibration, and validation scope.
 
 ## Lightroom Classic external editing
 
