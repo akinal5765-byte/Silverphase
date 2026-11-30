@@ -46,7 +46,7 @@ def main():
         "input_color_space": "ProPhoto RGB", "input_cctf_decoding": False,
         "output_color_space": "ProPhoto RGB", "output_cctf_encoding": False,
         "grain_active": False, "halation_active": False, "overscan_active": False,
-        "glare_active": False, "grain_sampler": "exact", "auto_exposure": False,
+        "glare_active": False, "auto_exposure": False,
     }
 
     with engine_at(candidate) as engine:
@@ -77,12 +77,17 @@ def main():
                 return session.render("full")[0]
 
         textured = image(grain_active=True, grain_size_scale=2, film_format_mm=4)
-        rect = image(halation_active=True, antihalation_mode="none", halation_amount=3)
+        rect = image(halation_active=True, antihalation_mode="none", halation_amount=3, film_format_mm=4)
         edged = image(overscan_active=True, overscan_format="135")
         for tag, output in (("grain", textured), ("halation", rect)):
             assert output.shape == clean.shape and not np.array_equal(clean, output), tag
-        gains = textured[20:-20, 20:-20, :3].astype(np.float32) / 65535.0 / source[20:-20, 20:-20]
-        assert np.max(np.abs(gains[:, :, 0] - gains[:, :, 1])) < 0.002, "grain shifts hue"
+        # Packed 16-bit output clips to its output range. Compare hue only
+        # before that clipping boundary: a gain cannot undo a clipped channel.
+        packed = textured[:, :, :3]
+        unclipped = np.all((packed > 0) & (packed < 65535), axis=2)
+        assert np.count_nonzero(unclipped) > source.shape[0] * source.shape[1] * 0.8
+        gains = packed[unclipped].astype(np.float32) / 65535.0 / source[unclipped]
+        assert np.max(np.ptp(gains, axis=1)) < 0.002, "grain shifts hue before clipping"
         assert edged.shape[0] * edged.shape[1] > clean.shape[0] * clean.shape[1]
         all_fx = dict(grain_active=True, halation_active=True, overscan_active=True)
         assert np.array_equal(image(**all_fx), image(**all_fx, striped=True, strip_rows=32))
