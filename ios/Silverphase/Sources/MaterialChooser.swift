@@ -231,6 +231,9 @@ struct PhoneMaterialModule: View {
     @Bindable var document: MobileDocument
     let paper: Bool
     let choose: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var drag: CGFloat = 0
+    @State private var snapRevision = 0
 
     private var noColour: Bool { !paper && document.value("film_colour_active")?.boolValue == false }
     private var controlsAvailable: Bool {
@@ -264,27 +267,135 @@ struct PhoneMaterialModule: View {
         if paper {
             entry
         } else {
-            entry
-                .gesture(PhoneFilmSwipeGesture(step: stepFilm))
-                .accessibilityHint(T("Swipe left or right to switch films.", "左右滑动切换胶片。", "左右滑動切換膠片。"))
-                .accessibilityAdjustableAction { direction in
-                    switch direction {
-                    case .increment: stepFilm(1)
-                    case .decrement: stepFilm(-1)
-                    @unknown default: break
-                    }
-                }
+            filmEntry
         }
     }
 
-    private func stepFilm(_ direction: Int) {
+    private var films: [Stock] { StockCatalog.shared.filmsForPicker }
+    private var filmIndex: Int {
+        guard !noColour, let stock else { return -1 }
+        return films.firstIndex(where: { $0.id == stock.id }) ?? -1
+    }
+    private var swipeHint: String {
+        T("Swipe left or right to switch films.", "左右滑动切换胶片。", "左右滑動切換膠片。")
+    }
+
+    private var filmEntry: some View {
+        Button {
+            document.endParameterInteraction()
+            choose()
+        } label: {
+            VStack(spacing: 4) {
+                GeometryReader { geometry in
+                    filmDeck(width: geometry.size.width, height: geometry.size.height)
+                        .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84), value: snapRevision)
+                        .gesture(PhoneFilmSwipeGesture { delta, velocity, finished in
+                            moveDeck(delta: delta, velocity: velocity, width: geometry.size.width, finished: finished)
+                        })
+                }
+                .frame(height: 100)
+
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(name)
+                            .font(EditorDesign.selectedValue).foregroundStyle(.primary).lineLimit(1)
+                        Label(swipeHint, systemImage: "arrow.left.and.right")
+                            .font(EditorDesign.help).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 4) {
+                        Text(T("Change", "更换", "更換"))
+                        Image(systemName: "chevron.right")
+                    }
+                    .font(EditorDesign.parameter).foregroundStyle(MobileStyle.accent).fixedSize()
+                    .frame(minHeight: EditorDesign.hitSize)
+                }
+                .padding(.horizontal, 12).padding(.bottom, 6)
+            }
+            .background(MobileStyle.well, in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(T("Film, ", "胶片，", "膠片，") + name
+                            + (!noColour && stock?.isFotufilm == true ? ", Fotufilm" : "")
+                            + T(", change", "，更换", "，更換"))
+        .accessibilityIdentifier("editor.change-film")
+        .accessibilityHint(swipeHint)
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: settleFilm(by: 1)
+            case .decrement: settleFilm(by: -1)
+            @unknown default: break
+            }
+        }
+        .disabled(!controlsAvailable)
+        .onChange(of: document.selection) { _, _ in drag = 0 }
+    }
+
+    private func coverWidth(for width: CGFloat) -> CGFloat { min(160, width * 0.47) }
+
+    private func filmDeck(width: CGFloat, height: CGFloat) -> some View {
+        let cardWidth = coverWidth(for: width)
+        let cursor = CGFloat(filmIndex) + drag
+        let lower = max(-1, Int(floor(cursor)) - 3)
+        let upper = min(films.count - 1, Int(ceil(cursor)) + 3)
+        return ZStack {
+            ForEach(lower...max(lower, upper), id: \.self) { index in
+                let position = CGFloat(index) - cursor
+                let material = films.indices.contains(index) ? films[index] : nil
+                let distance = abs(position)
+                Group {
+                    if let artwork = material?.packagingArtworkURL {
+                        FilmstripThumbnail(url: artwork, fillsFrame: true)
+                    } else {
+                        Image(systemName: material == nil ? MobileFilmColourChoice.symbol : "film")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(.background)
+                    }
+                }
+                .frame(width: cardWidth, height: cardWidth / EditorDesign.materialArtworkAspect)
+                .clipped().fotufilmBadge(for: material)
+                .clipShape(RoundedRectangle(cornerRadius: 9))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 9)
+                        .strokeBorder(.white.opacity(Double(max(0, 1 - distance)) * 0.25 + 0.1))
+                }
+                .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+                .modifier(PhoneFilmCoverPose(position: position, coverWidth: cardWidth, reduceMotion: reduceMotion))
+                .zIndex(-Double(distance))
+            }
+        }
+        .frame(width: width, height: height)
+        .clipped()
+        .contentShape(Rectangle())
+        .accessibilityHidden(true)
+    }
+
+    private func moveDeck(delta: CGFloat, velocity: CGFloat, width: CGFloat, finished: Bool) {
+        guard controlsAvailable else { drag = 0; return }
+        let pitch = max(1, coverWidth(for: width) * 0.89)
+        let shift = -delta / pitch
+        if finished {
+            guard abs(delta) >= 16 else { settleFilm(by: 0); return }
+            let momentum = max(-0.65, min(0.65, -velocity * 0.13 / pitch))
+            let projected = shift + momentum
+            guard abs(projected) >= 0.28 else { settleFilm(by: 0); return }
+            let steps = abs(projected) > 1.6 && abs(shift) >= 0.8 ? 2 : 1
+            settleFilm(by: shift < 0 ? -steps : steps)
+        } else {
+            let bounded = min(CGFloat(films.count - 1 - filmIndex), max(CGFloat(-1 - filmIndex), shift))
+            drag = max(-2, min(2, bounded + (shift - bounded) * 0.16))
+        }
+    }
+
+    private func settleFilm(by steps: Int) {
         guard controlsAvailable else { return }
-        let films = StockCatalog.shared.filmsForPicker
-        guard !films.isEmpty else { return }
-        let current = stock.flatMap { material in films.firstIndex { $0.id == material.id } }
-        let next = current.map { $0 + direction } ?? (direction > 0 ? 0 : films.count - 1)
-        guard films.indices.contains(next) else { return }
-        document.setFilm(films[next])
+        let oldIndex = filmIndex
+        let next = min(films.count - 1, max(-1, oldIndex + steps))
+        if next != oldIndex { document.setFilm(films.indices.contains(next) ? films[next] : nil) }
+        drag = 0
+        snapRevision &+= 1
     }
 
     private var entry: some View {
@@ -307,7 +418,6 @@ struct PhoneMaterialModule: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 4) {
                         Text(paper ? T("Current paper", "当前相纸", "目前相紙") : T("Current film", "当前胶片", "目前膠片"))
-                        if !paper { Image(systemName: "arrow.left.and.right").accessibilityHidden(true) }
                     }.font(EditorDesign.help).foregroundStyle(.secondary)
                     Text(name).font(EditorDesign.selectedValue).foregroundStyle(.primary).lineLimit(2)
                     Text(subtitle).font(EditorDesign.help).foregroundStyle(.secondary)
@@ -332,10 +442,54 @@ struct PhoneMaterialModule: View {
 }
 
 
+// The former Duo tabletop cover flow projected rectangular covers from a common
+// eye. Retain that geometry here so cards recede continuously as they move,
+// without vertically stretching a cover or changing size on touch-down.
+private struct PhoneFilmCoverPose: AnimatableModifier {
+    var position: CGFloat
+    let coverWidth: CGFloat
+    let reduceMotion: Bool
+
+    nonisolated var animatableData: CGFloat {
+        get { position }
+        set { position = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let distance = abs(position)
+        let squared = distance * distance
+        let depth = 1 + 0.59 * squared / (1 + 0.42 * squared)
+        let pitch = coverWidth * 0.89
+        let x = position * pitch
+        let focalLength = max(1, pitch * 1.65)
+        let yaw = reduceMotion ? 0 : -atan(x / focalLength) * 0.66
+        let slope = sin(yaw) / focalLength
+        let perspective = slope / depth
+        let horizontalScale = (cos(yaw) - x * slope) / depth
+        let verticalScale = 1 / depth
+        // Convert the card-centered projection into SwiftUI’s top-leading space.
+        let cx = coverWidth / 2
+        let cy = cx / EditorDesign.materialArtworkAspect
+        let w = 1 - perspective * cx
+        var transform = ProjectionTransform()
+        transform.m11 = horizontalScale + cx * perspective
+        transform.m12 = cy * perspective
+        transform.m13 = perspective
+        transform.m22 = verticalScale
+        transform.m31 = cx * (w - horizontalScale)
+        transform.m32 = cy * (w - verticalScale)
+        transform.m33 = w
+        return content
+            .projectionEffect(transform)
+            .offset(x: x)
+            .opacity(Double(max(0, min(1, 1 - distance * 0.16 - max(0, distance - 2) * 0.65))))
+    }
+}
+
 // A vertical drag belongs to the inspector’s scroll view. A recognised
 // horizontal drag takes the touch from the button instead of also opening it.
 private struct PhoneFilmSwipeGesture: UIGestureRecognizerRepresentable {
-    let step: (Int) -> Void
+    let move: (CGFloat, CGFloat, Bool) -> Void
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
 
@@ -348,10 +502,13 @@ private struct PhoneFilmSwipeGesture: UIGestureRecognizerRepresentable {
     }
 
     func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
-        guard pan.state == .ended else { return }
-        let delta = pan.translation(in: pan.view)
-        guard abs(delta.x) >= 36, abs(delta.x) > 1.4 * abs(delta.y) else { return }
-        step(delta.x < 0 ? 1 : -1)
+        let x = pan.translation(in: pan.view).x
+        switch pan.state {
+        case .began, .changed: move(x, 0, false)
+        case .ended: move(x, pan.velocity(in: pan.view).x, true)
+        case .failed, .cancelled: move(0, 0, true)
+        default: break
+        }
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
