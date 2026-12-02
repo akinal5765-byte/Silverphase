@@ -8,9 +8,9 @@ import UniformTypeIdentifiers
 /// A pasted/undone edit never displays another recipe's finished photograph.
 enum MobileLibraryPreview {
     private static let lock = NSLock()
-    // The rendered defaults changed; an older finished thumbnail need not
-    // represent the same recipe in this pipeline.
-    private static let rasterVersion = 4
+    // Earlier thumbnails can carry the old edit defaults or the unguarded
+    // RAW edge. Keep those caches separate from this editor raster.
+    private static let rasterVersion = 5
     private struct Key: Encodable {
         let rasterVersion: Int
         let recipe: [String: ParamValue]
