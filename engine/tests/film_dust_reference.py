@@ -20,7 +20,7 @@ FORMATS = {
 }
 OPTICAL_WIDTH = 1600.0
 
-def render_mask(seed, format_key, full_size, crop=None):
+def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_reference=False):
     """Render dust/fibres directly into the target region, no texture input.
 
     full_size is the uncropped photo size. crop is an integer output rectangle
@@ -41,6 +41,15 @@ def render_mask(seed, format_key, full_size, crop=None):
     ss=min(6,max(1,int(np.ceil(4800/w))))
     raster_scale=(w/OPTICAL_WIDTH)*ss
     a=np.zeros(((cy1-cy0)*ss,(cx1-cx0)*ss),np.float32)
+    # A fixed subset keeps every surviving mark unchanged for the A/B.
+    # Do not change other gates or mix edge sharpness into this experiment.
+    enabled = True
+    dust_keep, fibre_keep = None, None
+    if format_key == "super8" and not super8_dense_reference:
+        chooser = np.random.default_rng(np.random.SeedSequence([seed, 0x8a862d]))
+        dust_keep = set(chooser.choice(nd, 260, replace=False))
+        fibre_keep = {int(chooser.integers(nlong))}
+        fibre_keep.update(chooser.choice(np.arange(nlong, nf), 4, replace=False))
     def stamp(x,y,rb,draw):
         px=x*raster_scale
         py=y*(h/640.0)*ss
@@ -52,7 +61,7 @@ def render_mask(seed, format_key, full_size, crop=None):
         ix1=min(cx1*ss,x1); iy1=min(cy1*ss,y1)
         # Always call the drawing function so a cropped-out speck
         # consumes exactly the same random values as a visible one.
-        if ix1<=ix0 or iy1<=iy0:
+        if not enabled or ix1<=ix0 or iy1<=iy0:
             draw(ImageDraw.Draw(Image.new("L",(1,1))),lambda xx,yy:(-1,-1))
             return
         p=Image.new("L",(x1-x0,y1-y0))
@@ -141,11 +150,13 @@ def render_mask(seed, format_key, full_size, crop=None):
                 p=[(dx[i]+n[0]*r[i],dy[i]+n[1]*r[i]),(dx[j]+m[0]*r[j],dy[j]+m[1]*r[j]),(dx[j]-m[0]*r[j],dy[j]-m[1]*r[j]),(dx[i]-n[0]*r[i],dy[i]-n[1]*r[i])]
                 d.polygon([project(x+xx,y+yy) for xx,yy in p],fill=k)
         stamp(x,y,20,draw)
-    for _ in range(nd):
+    for i in range(nd):
+        enabled = dust_keep is None or i in dust_keep
         x,y=rng.uniform(0,1600),rng.uniform(0,640)
         r=np.clip(rng.lognormal(np.log(.55),.72),.20,5.)
         flake(x,y,r,rng.uniform(9,125) if r<1.35 else rng.uniform(32,215))
     for i in range(nf):
+        enabled = fibre_keep is None or i in fibre_keep
         L=rng.uniform(75,189) if i<nlong else rng.uniform(11,49)
         fibre(rng.uniform(-6,1606),rng.uniform(-3,643),L,rng.uniform(56,251))
     np.clip(a,0,1,out=a)

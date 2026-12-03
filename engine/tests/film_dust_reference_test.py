@@ -19,6 +19,9 @@ def main():
     photo = photo.resize(SIZE, Image.Resampling.LANCZOS)
     rgb = np.asarray(photo)
     masks = {key: render_mask(SEED, key, SIZE) for key in FORMATS}
+    before8 = render_mask(SEED, "super8", SIZE, super8_dense_reference=True)
+    assert np.all(masks["super8"] <= before8), "thinning must not move or alter remaining marks"
+    assert np.count_nonzero(masks["super8"] > .05) < .5*np.count_nonzero(before8 > .05)
     baseline = masks["35mm"]
     assert np.array_equal(baseline, render_mask(SEED, "35mm", SIZE))
     assert not np.array_equal(baseline, render_mask(SEED+1, "35mm", SIZE))

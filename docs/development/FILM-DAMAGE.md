@@ -75,3 +75,10 @@ sample lattice; compare area-averaged coverage, not JPEG bytes or sequential
 resize output. The checks cover focused native-size mask samples, a separately
 rendered crop, rotation of the completed crop and seed stability. This is CPU
 geometry/SDR proof only, not a native shader, HDR, or product compatibility test.
+
+Super 8 density was then reduced against a full-frame visual reference: keep
+260 of the original 1,090 speck candidates and five of eight fibres, including
+one long fibre. These are generator counts, not visible mark counts or
+measurements of the reference. A separate seeded selection keeps surviving
+marks at identical positions and with identical geometry/compositing. Other
+formats and edge softness are unchanged. No reference pixels are used.
