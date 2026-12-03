@@ -49,3 +49,29 @@ Compile the portable RGB8 preview driver with
 It takes width, height, seed, and `legacy` or `organic35` as arguments; pass
 packed sRGB RGB8 pixels on stdin and read the same format from stdout. Use the
 same 3:2 input and resolution for both styles and include an off control.
+
+## Dust and fibres only: format and output proof
+
+The approved small-mark 35 mm study seeds a separate offline reference.
+It draws angular flakes, small specks and kinked/tapering fibres from
+procedural contours; no scratch generator or photographed texture is used.
+Geometry scales isotropically with the physical gate window. Super 8, 16 mm,
+35 mm, 645, 6×6 and 6×7 have separate nominal dimensions and curated counts,
+not measured densities. 3:2 side-by-side examples deliberately use the same
+source image framing. For editing this reference uses the unchanged full
+photo extent and a subsequent crop rectangle, rather than making a new layout
+for the crop. Native dimensions and stock metadata must be settled before app
+integration. The old C++ scratch experiment is not changed by this test.
+
+Run from the repository root with Python, NumPy, Pillow (11+) and SciPy:
+
+```sh
+python3 engine/tests/film_dust_reference_test.py \
+    docs/site/plates/lotus-vision3-500t.webp /tmp/film-dust-proof
+```
+
+The 1,600 and 4,800 outputs are independently rasterized on the same fine
+sample lattice; compare area-averaged coverage, not JPEG bytes or sequential
+resize output. The checks cover focused native-size mask samples, a separately
+rendered crop, rotation of the completed crop and seed stability. This is CPU
+geometry/SDR proof only, not a native shader, HDR, or product compatibility test.

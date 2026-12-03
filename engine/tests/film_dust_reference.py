@@ -1,0 +1,164 @@
+"""Offline geometry proof for procedurally generated film debris.
+
+Requires Python, Pillow, NumPy and SciPy; not used by app renders.
+No photographed textures, and no scratch model in this proof.
+"""
+import numpy as np
+from PIL import Image, ImageDraw
+from scipy.ndimage import gaussian_filter
+from scipy.interpolate import PchipInterpolator, CubicSpline
+
+# Nominal image gates in mm (art-directed test presets, not stock measurements).
+# A 3:2 photo uses the largest centred 3:2 window that fits each gate.
+FORMATS = {
+    "super8": (5.8, 4.0, 1090, 8, 2, 8),
+    "16mm": (10.26, 7.49, 1510, 10, 3, 16),
+    "35mm": (36.0, 24.0, 2650, 16, 5, 35),
+    "645": (56.0, 41.5, 3150, 18, 5, 645),
+    "6x6": (56.0, 56.0, 3300, 19, 5, 606),
+    "6x7": (69.0, 56.0, 3450, 20, 6, 607),
+}
+OPTICAL_WIDTH = 1600.0
+
+def render_mask(seed, format_key, full_size, crop=None):
+    """Render dust/fibres directly into the target region, no texture input.
+
+    full_size is the uncropped photo size. crop is an integer output rectangle
+    in that full raster. Returning a region does not move or re-seed marks.
+    """
+    w, h = full_size
+    if min(w,h) < 1:
+        raise ValueError("positive output dimensions required")
+    cx0,cy0,cx1,cy1 = crop if crop is not None else (0,0,w,h)
+    if not (0 <= cx0 < cx1 <= w and 0 <= cy0 < cy1 <= h):
+        raise ValueError("crop must be within the full image")
+    gw,gh,nd,nf,nlong,salt = FORMATS[format_key]
+    # An aspect-preserving centre crop of the nominal physical gate.
+    gate_mm = min(gw, gh*w/h)
+    scaling = 36.0/gate_mm
+    rng=np.random.default_rng(seed if format_key == "35mm" else
+                              np.random.SeedSequence([seed,salt]))
+    ss=min(6,max(1,int(np.ceil(4800/w))))
+    raster_scale=(w/OPTICAL_WIDTH)*ss
+    a=np.zeros(((cy1-cy0)*ss,(cx1-cx0)*ss),np.float32)
+    def stamp(x,y,rb,draw):
+        px=x*raster_scale
+        py=y*(h/640.0)*ss
+        halo=5.0*raster_scale+3
+        radius=rb*raster_scale*scaling+halo
+        x0=int(np.floor(px-radius)); y0=int(np.floor(py-radius))
+        x1=int(np.ceil(px+radius)); y1=int(np.ceil(py+radius))
+        ix0=max(cx0*ss,x0); iy0=max(cy0*ss,y0)
+        ix1=min(cx1*ss,x1); iy1=min(cy1*ss,y1)
+        # Always call the drawing function so a cropped-out speck
+        # consumes exactly the same random values as a visible one.
+        if ix1<=ix0 or iy1<=iy0:
+            draw(ImageDraw.Draw(Image.new("L",(1,1))),lambda xx,yy:(-1,-1))
+            return
+        p=Image.new("L",(x1-x0,y1-y0))
+        draw(ImageDraw.Draw(p),lambda xx,yy:(
+            px+(xx-x)*raster_scale*scaling-x0,
+            py+(yy-y)*raster_scale*scaling-y0))
+        z=np.asarray(p,dtype=np.float32)/255.
+        core=gaussian_filter(z,.44*raster_scale,mode="constant")
+        glow=gaussian_filter(z,1.05*raster_scale,mode="constant")
+        tile=(core+.20*glow)[iy0-y0:iy1-y0,ix0-x0:ix1-x0]
+        dst=a[iy0-cy0*ss:iy1-cy0*ss,ix0-cx0*ss:ix1-cx0*ss]
+        np.maximum(dst,tile,out=dst)
+    def flake(x,y,r,k):
+        n=int(rng.integers(7,16)); u=np.linspace(0,np.pi*2,n,endpoint=False)+rng.uniform(-.16,.16,n)
+        radii=r*(.42+.73*rng.beta(2,2,n))
+        flat=rng.uniform(.34,1.1);ang=rng.uniform(0,6.283)
+        scale=.50 if r>1.35 else .69
+        def points(project,s,ox=0,oy=0):
+            dx=np.cos(u)*radii*s;dy=np.sin(u)*radii*flat*s
+            return [project(x+xx*scale,y+yy*scale) for xx,yy in zip(ox+dx*np.cos(ang)-dy*np.sin(ang),oy+dx*np.sin(ang)+dy*np.cos(ang))]
+        def shape(d,project):
+            d.polygon(points(project,1.0),fill=max(1,round(k*.66)))
+            d.polygon(points(project,rng.uniform(.48,.82),r*rng.uniform(-.24,.24),r*rng.uniform(-.25,.18)),fill=round(k))
+            if r>2 and rng.random()<.57:
+                dx,dy=r*rng.uniform(-.62,.62,2)
+                d.polygon(points(project,.49,dx,dy),fill=round(k*rng.uniform(.43,.81)))
+                if rng.random()<.5: d.polygon(points(project,.19,-dx,-dy),fill=round(k*.40))
+        stamp(x,y,r*2+2,shape)
+    def fibre(x,y,L,amp):
+        # Vary curvature, thickness, focus and albedo independently.
+        knots=np.linspace(0,1,9); t=np.linspace(0,1,180)
+        heading=np.cumsum(rng.normal(0,.61,9))
+        heading[0]=rng.uniform(-.5,.5)
+        theta=CubicSpline(knots,heading)(t)+rng.uniform(0,6.283)
+        dx=np.cumsum(np.cos(theta))*L/len(t);dy=np.cumsum(np.sin(theta))*L/len(t)
+        dx-=dx.mean();dy-=dy.mean()
+        r=PchipInterpolator(knots,rng.uniform(.39,1.05,9))(t)*rng.uniform(.38,1.08)
+        shade=PchipInterpolator(knots,rng.uniform(.36,1,9))(t)
+        shade*=.81+.19*np.sin(t*rng.uniform(70,135)+rng.uniform(0,6.283))
+        shade*=np.minimum(1,np.minimum(t/.04,(1-t)/.065))
+        if rng.random()<.44:
+            u=rng.uniform(.17,.79);shade*=1-.87*np.exp(-((t-u)/.015)**2)
+        # Dedicated RNG so baseline positions/lengths and flakes are invariant.
+        alt=np.random.default_rng(np.random.SeedSequence([seed,round(x*257)%2**32,round(y*257)%2**32]))
+        # Two short bends around an unchanged long-form path, not a sine wave.
+        orient=alt.choice([-1.,1.])
+        for u,spread,sign in [(alt.uniform(.24,.40),alt.uniform(.03,.07),orient),
+                              (alt.uniform(.57,.76),alt.uniform(.025,.06),-orient)]:
+            v=np.abs((t-u)/spread)
+            # Rounded hinge: localized and continuous, with its end points fixed.
+            kink=np.maximum(0,1-v)**2*(1+2*np.minimum(v,1))
+            bend=sign*alt.uniform(.7,2.4)*kink
+            dx+=-np.sin(theta)*bend; dy+=np.cos(theta)*bend
+        # Compute perpendiculars from the perturbed path, preserving proper taper.
+        theta=np.arctan2(np.gradient(dy),np.gradient(dx))
+        knots2=np.r_[0.,np.sort(alt.uniform(.1,.9,11)),1.]
+        widths=alt.uniform(.57,1.39,len(knots2))
+        r*=PchipInterpolator(knots2,widths)(t)
+        shade*=PchipInterpolator(knots2,alt.uniform(.66,1.31,len(knots2)))(t)
+        if alt.random()<.62:
+            cut=alt.uniform(.22,.84)
+            shade*=1-alt.uniform(.72,.99)*np.exp(-((t-cut)/alt.uniform(.005,.014))**4)
+        # Brief wispy tip; less bright than core, at off-centre points only.
+        if L>55 and alt.random()<.6:
+            j=int(alt.integers(34,126)); N=int(alt.integers(8,20)); sign=alt.choice([-1.,1.])
+            branch=[]
+            for h in range(N):
+                amp2=(h/N)**1.4*sign*alt.uniform(.24,.53)*N
+                branch.append((dx[j+h]-np.sin(theta[j+h])*amp2,dy[j+h]+np.cos(theta[j+h])*amp2))
+        else:
+            branch=None
+        # Shrink each mark about its own anchor; no density, brightness
+        # or random draw changes. Width has a separate optical floor.
+        length_scale=min(.12, 17./L)
+        dx*=length_scale; dy*=length_scale; r*=.48
+        if branch:
+            branch=[(length_scale*xx,length_scale*yy) for xx,yy in branch]
+        def draw(d,project):
+            if branch:
+                coords=[project(x+xx,y+yy) for xx,yy in branch]
+                for j in range(len(coords)-1):
+                    d.line(coords[j:j+2],fill=int(amp*.35*(1-j/len(coords))),width=max(1,round(.24*raster_scale*scaling)))
+            for i in range(len(t)-1):
+                k=min(255,int(amp*shade[i])); n=(-np.sin(theta[i]),np.cos(theta[i]))
+                j=i+1; m=(-np.sin(theta[j]),np.cos(theta[j]))
+                p=[(dx[i]+n[0]*r[i],dy[i]+n[1]*r[i]),(dx[j]+m[0]*r[j],dy[j]+m[1]*r[j]),(dx[j]-m[0]*r[j],dy[j]-m[1]*r[j]),(dx[i]-n[0]*r[i],dy[i]-n[1]*r[i])]
+                d.polygon([project(x+xx,y+yy) for xx,yy in p],fill=k)
+        stamp(x,y,20,draw)
+    for _ in range(nd):
+        x,y=rng.uniform(0,1600),rng.uniform(0,640)
+        r=np.clip(rng.lognormal(np.log(.55),.72),.20,5.)
+        flake(x,y,r,rng.uniform(9,125) if r<1.35 else rng.uniform(32,215))
+    for i in range(nf):
+        L=rng.uniform(75,189) if i<nlong else rng.uniform(11,49)
+        fibre(rng.uniform(-6,1606),rng.uniform(-3,643),L,rng.uniform(56,251))
+    np.clip(a,0,1,out=a)
+    if ss != 1:
+        return a.reshape(cy1-cy0,ss,cx1-cx0,ss).mean(axis=(1,3))
+    return a
+
+def composite_photo(rgb, mask):
+    """Linear-light offline proof, with exact off/no-mark passthrough."""
+    if rgb.shape[:2] != mask.shape:
+        raise ValueError("photo and mask geometry differ")
+    x=rgb.astype(np.float32)/255.
+    lin=np.where(x<=.04045,x/12.92,((x+.055)/1.055)**2.4)
+    v=lin+.31*mask[...,None]*(1-lin)*(.52+.48*np.sqrt(lin))
+    out=np.where(v<=.0031308,12.92*v,1.055*v**(1/2.4)-.055)
+    return np.rint(np.clip(out,0,1)*255).astype(np.uint8)

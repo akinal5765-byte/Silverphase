@@ -1,0 +1,81 @@
+"""Generate film-format proofs and verify crop and resolution independence."""
+from pathlib import Path
+import argparse
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+from film_dust_reference import FORMATS, composite_photo, render_mask
+
+SIZE = (1600, 1067)
+SEED = 811
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("photo", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
+    photo = Image.open(args.photo).convert("RGB")
+    photo = photo.resize(SIZE, Image.Resampling.LANCZOS)
+    rgb = np.asarray(photo)
+    masks = {key: render_mask(SEED, key, SIZE) for key in FORMATS}
+    baseline = masks["35mm"]
+    assert np.array_equal(baseline, render_mask(SEED, "35mm", SIZE))
+    assert not np.array_equal(baseline, render_mask(SEED+1, "35mm", SIZE))
+    assert all(np.any(mask) and np.isfinite(mask).all() for mask in masks.values())
+    assert np.array_equal(composite_photo(rgb, np.zeros(baseline.shape)), rgb)
+
+    for key, m in masks.items():
+        # Pick a tile intersecting a visible mark, so zero masks cannot pass.
+        yy, xx = np.unravel_index(np.argmax(m), m.shape)
+        x0, x1 = max(0,xx-40), min(SIZE[0],xx+40)
+        y0, y1 = max(0,yy-35), min(SIZE[1],yy+35)
+        crop = render_mask(SEED, key, SIZE, (x0,y0,x1,y1))
+        assert np.array_equal(m[y0:y1,x0:x1],crop), (key, "independent crop changed masks")
+        pixels = rgb[y0:y1,x0:x1]
+        expected = np.rot90(composite_photo(pixels,crop),-1)
+        rotated = composite_photo(np.rot90(pixels,-1), np.rot90(crop,-1))
+        assert np.array_equal(expected, rotated), (key, "rotation order changed pixels")
+
+    w,h = SIZE
+    large = render_mask(SEED,"35mm",(3*w,3*h))
+    decimated = large.reshape(h,3,w,3).mean((1,3))
+    delta = np.max(np.abs(decimated-baseline))
+    assert delta < 1e-6, ("4800-to-1600 coverage drift", delta)
+    # Save each full view as one panel; never scale marks independently to
+    # improve the presentation. Each crop is from the same final pixels.
+    board = Image.new("RGB",(1920,1325),"#171613")
+    d = ImageDraw.Draw(board)
+    font = ImageFont.load_default(size=24)
+    d.text((18,12),"Same photo   /   Procedural dust, debris and fibres by format",font=font,fill="#eeeae3")
+    d.text((18,47),"Sizes follow the film gate. Densities are tuned defaults. No scratches.",font=ImageFont.load_default(size=17),fill="#bcb7ae")
+    variants = [(key,Image.fromarray(composite_photo(rgb, mask))) for key,mask in masks.items()]
+    for j,(key,image) in enumerate(variants):
+        x,y=18+j%3*632,98+j//3*614
+        d.text((x,y-26),key.upper(),font=font,fill="#eeeae3")
+        board.paste(image.resize((616,411),Image.Resampling.LANCZOS),(x,y))
+        m=masks[key]
+        yy,xx=np.unravel_index(np.argmax(m),m.shape)
+        x0=max(0,min(w-310,int(xx)-155))
+        y0=max(0,min(h-72,int(yy)-36))
+        d.text((x,y+419),"Detail (selected per format), 2x",font=ImageFont.load_default(size=16),fill="#bcb7ae")
+        board.paste(image.crop((x0,y0,x0+308,y0+72)).resize((616,144),Image.Resampling.LANCZOS),(x,y+443))
+    board.save(args.output/"silverphase-dust-formats.jpg",quality=95,subsampling=0)
+    # Exact same physical crop, with an independently rasterized 4,800-wide
+    # mask; no upscaling of the preview mask.
+    yy,xx=np.unravel_index(np.argmax(baseline),baseline.shape)
+    x0=max(0,min(w-280,int(xx)-140))
+    y0=max(0,min(h-166,int(yy)-83))
+    box=(x0,y0,x0+280,y0+166)
+    proof = Image.new("RGB",(1780,425),"#171613")
+    for j,(name,mask) in enumerate((("Off",np.zeros_like(baseline)),("1,600 px native",baseline),("4,800 px native, reduced",decimated))):
+        x=14+j*586
+        ImageDraw.Draw(proof).text((x,15),name,font=font,fill="#eeeae3")
+        tile=Image.fromarray(composite_photo(rgb,mask)).crop(box)
+        proof.paste(tile.resize((560,332),Image.Resampling.LANCZOS),(x,60))
+    proof.save(args.output/"silverphase-dust-resolution.jpg",quality=95,subsampling=0)
+    print(f"PASS six gates; seed isolation, mask off, crop and rotation; maximum 1600/4800 coverage delta {delta:.2g}")
+
+
+if __name__ == "__main__":
+    main()
