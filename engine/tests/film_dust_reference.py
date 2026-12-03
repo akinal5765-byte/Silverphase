@@ -19,6 +19,12 @@ FORMATS = {
     "6x7": (69.0, 56.0, 3450, 20, 6, 607),
 }
 OPTICAL_WIDTH = 1600.0
+# Art-directed counts for the procedural proof, not measured film properties.
+# Smaller marks on larger gates can be more numerous without appearing heavier.
+GAUGE_DUST_TRIAL = {
+    "16mm": (215, 5), "35mm": (420, 6),
+    "645": (520, 7), "6x6": (560, 7), "6x7": (620, 8),
+}
 
 def spatial_debris_sites(seed, salt, count):
     """Trial: draw from a seeded, gently uneven density over the full gate.
@@ -48,12 +54,17 @@ def spatial_debris_sites(seed, salt, count):
 def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_reference=False,
                 volumetric=False, component="all", irregular_fibre_light=False, core_fields=False,
                 continuous_optics=False, varied_optics=False, spatial_variation=False,
-                super8_light_dust=False, super8_lighter_dust=False):
+                super8_light_dust=False, super8_lighter_dust=False,
+                calibrated_gauges=False):
     """Render dust/fibres directly into the target region, no texture input.
 
     full_size is the uncropped photo size. crop is an integer output rectangle
     in that full raster. Returning a region does not move or re-seed marks.
     """
+    if calibrated_gauges and format_key == "super8":
+        if super8_dense_reference or super8_light_dust:
+            raise ValueError("the calibrated Super 8 preset uses the lighter dust trial")
+        super8_lighter_dust = True
     if sum((super8_dense_reference, super8_light_dust, super8_lighter_dust)) > 1:
         raise ValueError("choose only one Super 8 density trial")
     if varied_optics and not core_fields:
@@ -97,6 +108,13 @@ def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_referenc
             if super8_lighter_dust:
                 # Further thin the 160-mark trial, keeping its exact fibres.
                 dust_keep = set(thinning.choice(sorted(dust_keep), 125, replace=False))
+    if calibrated_gauges and format_key in GAUGE_DUST_TRIAL:
+        n_dust, n_fibres = GAUGE_DUST_TRIAL[format_key]
+        chooser = np.random.default_rng(np.random.SeedSequence([seed, salt, 0x627e]))
+        dust_keep = set(chooser.choice(nd, n_dust, replace=False))
+        long_fibre = int(chooser.integers(nlong))
+        short = chooser.choice(np.arange(nlong,nf), n_fibres-1, replace=False)
+        fibre_keep = {long_fibre, *short}
     sites = spatial_debris_sites(seed, salt, nd+nf) if spatial_variation else None
     mark_id = 0
     def stamp(x,y,rb,draw):
