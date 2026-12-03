@@ -28,3 +28,24 @@ c++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
 The reference checks layout, crop, quarter turns, strips, direct rasterization and isolated subpixel coverage at 1× and 4×. Pixel identity is expected for strips and same-pitch crops, not across resolutions. Fine rotation/mirrors, UI persistence, stock-catalog mapping, full Metal equivalence, output routing and device performance remain integration gates.
 
 [简体中文](FILM-DAMAGE.zh-CN.md)
+
+## Organic 35 mm proof (not wired)
+
+The second CPU reference generates an irregular dust body with an offset lobe,
+and short transport-axis scratches with changing width, faded ends, uneven
+intensity and occasional gaps. The long-axis assumption is specific to the
+still 35 mm proof. A single generated scratch spans at most 2.44 mm before
+breakup; the shape seed does not perturb placement, effect isolation or stock
+polarity. The legacy sampler remains available for direct comparison and is
+still the default. Other formats, the app and GPU are unchanged.
+
+MONONODES is a visual reference, not an asset source. Darkroom is an
+algorithmic comparison, not vendored code. The new shape is hand tuned, not
+measured or validated against real scans. The proof reuses Silverphase's
+published lotus plate and needs no dust or scratch textures.
+
+Compile the portable RGB8 preview driver with
+`c++ -std=c++17 -O2 engine/tests/film_damage_preview.cpp -o /tmp/damage-preview`.
+It takes width, height, seed, and `legacy` or `organic35` as arguments; pass
+packed sRGB RGB8 pixels on stdin and read the same format from stdout. Use the
+same 3:2 input and resolution for both styles and include an off control.

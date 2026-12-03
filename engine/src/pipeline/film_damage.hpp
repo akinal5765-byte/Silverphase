@@ -18,15 +18,20 @@ struct Options { bool dust = false; bool scratches = false; uint32_t seed = 0; }
 enum class Response { colour_negative, reversal, silver_bw };
 // Explicit format, never inferred from the cropped aspect ratio or emulsion.
 enum class Format : uint32_t { super8 = 8, mm16 = 16, still35 = 35, medium = 120 };
+// Keep the first reference available for matched A/B proofs. The second
+// version is opt-in until photographed results, not just math, are reviewed.
+enum class Shape { legacy, organic35 };
 struct Mark {
     float x, y;                    // centre / start of scratch, mm
     float half_width, span;        // dust half-height / scratch length, mm
     float strength;                // signed: transmission loss or highlight
-    float drift;                   // horizontal shift over the scratch
+    float drift;                   // across-axis displacement over the scratch
+    uint32_t shape_seed = 0;        // independent of placement and opacity
 };
 struct Layout {
     std::vector<Mark> dust;
     std::vector<Mark> scratches;
+    Shape shape = Shape::legacy;
 };
 
 namespace detail {
@@ -63,11 +68,62 @@ inline float tent_coverage(float lo, float hi, float centre, float radius) {
         return 1.f - std::abs((a + b) * .5f);
     return (tent_integral(b) - tent_integral(a)) * (radius / (hi - lo));
 }
+// Integrate across the thin direction analytically so a line or fibre
+// between two pixel centres does not vanish at preview sizes. Sample only
+// the covered interval in the along direction.
+template<class F>
+inline float integrate(float lo, float hi, float a, float b, F&& f) {
+    const float first = std::max(lo, a), last = std::min(hi, b);
+    if (first >= last) return 0.f;
+    constexpr int steps = 8;
+    float sum = 0.f;
+    for (int i = 0; i < steps; ++i)
+        sum += f(first + (last - first) * ((float(i) + .5f) / steps));
+    return sum * ((last - first) / ((hi - lo) * steps));
+}
+
+inline float dust_coverage(const Mark& m, float xl, float xh, float yl, float yh) {
+    if (xh <= m.x - 2.f*m.half_width || xl >= m.x + 2.f*m.half_width) return 0.f;
+    const float v = float(m.shape_seed & 255u) / 255.f;
+    const float side = m.shape_seed & 256u ? 1.f : -1.f;
+    // One asymmetric body and a smaller attached lobe, not equal circles.
+    // A soft core and a ragged perimeter are both formed in film coordinates.
+    return integrate(yl, yh, m.y - m.span, m.y + m.span, [&](float y) {
+        const float t = (y - m.y) / m.span;
+        const float body = std::sqrt(std::max(0.f, 1.f - t*t));
+        const float width = m.half_width * body *
+            (.70f + .14f*std::sin(9.f*t + 6.f*v) + .09f*std::sin(17.f*t - 4.f*v));
+        const float centre = m.x + side*m.half_width*(.20f*t + .17f*t*t);
+        const float core = width > 0.f ? tent_coverage(xl, xh, centre, width) : 0.f;
+        const float lobe = std::max(0.f, 1.f - std::abs((t - .33f) / .47f));
+        const float shoulder = lobe > 0.f ?
+            .58f*lobe*tent_coverage(xl, xh, centre + side*.55f*m.half_width, .53f*m.half_width) : 0.f;
+        return std::max(core, shoulder) * (.79f + .21f*std::sin(4.f*t + 3.f*v));
+    });
+}
+
+inline float scratch_coverage(const Mark& m, float xl, float xh, float yl, float yh) {
+    const float reach = std::abs(m.drift) + 3.f*m.half_width;
+    if (yh <= m.y-reach || yl >= m.y+reach) return 0.f;
+    const float phase = float(m.shape_seed & 255u) * (6.2831853f / 256.f);
+    // Still 35 mm film moves along its long edge in this reference.
+    return integrate(xl, xh, m.x, m.x + m.span, [&](float x) {
+        const float t = (x - m.x) / m.span;
+        const float end = std::min(1.f, std::min(t / .11f, (1.f-t) / .19f));
+        const float waviness = std::sin(5.7f*t + phase) - std::sin(phase);
+        const float yc = m.y + t*m.drift + .52f*m.half_width*waviness;
+        const float width = m.half_width * (.66f + .30f*std::sin(10.3f*t+phase));
+        const float breakup = .52f + .48f*std::sin(16.f*t + phase);
+        const float shoulder = .14f*tent_coverage(yl, yh, yc + .60f*width, 1.7f*width);
+        return end * breakup * (tent_coverage(yl, yh, yc, width) + shoulder);
+    });
+}
 }  // namespace detail
 
 inline Layout make_layout(Gate gate, Options options, Response response,
-                          Format format = Format::still35) {
+                          Format format = Format::still35, Shape shape = Shape::legacy) {
     Layout layout;
+    if (format == Format::still35) layout.shape = shape;
     if (!detail::valid_axis(gate.width_mm) || !detail::valid_axis(gate.height_mm))
         return layout;
 
@@ -100,7 +156,7 @@ inline Layout make_layout(Gate gate, Options options, Response response,
             const float amount = (.07f + opacity * .17f) *
                                  (response == Response::silver_bw ? 1.15f : 1.f);
             layout.dust.push_back({x, y, size, height,
-                                   polarity < dark_chance ? -amount : amount, 0.f});
+                                   polarity < dark_chance ? -amount : amount, 0.f, rng.state});
         }
     }
     if (options.scratches) {
@@ -123,7 +179,23 @@ inline Layout make_layout(Gate gate, Options options, Response response,
                                    ? -1.f : 1.f;
             const float broken = rng.next();
             const float split = .38f + rng.next() * .20f;
-            if (span > 1.2f && broken < .62f) {
+            if (layout.shape == Shape::organic35) {
+                const float reach = std::min(span * .53f, gate.width_mm - x);
+                const auto add = [&](float from, float to, float width_scale, float strength_scale) {
+                    const float start = x + reach*from;
+                    const float length = std::min(reach*(to-from), gate.width_mm-start);
+                    if (length > 0.f)
+                        layout.scratches.push_back({start, y+drift*from, width*width_scale,
+                            length, opacity*sign*strength_scale, drift*(to-from), rng.state});
+                };
+                if (reach > .60f && broken < .71f) {
+                    const float gap = .08f + .12f * broken;
+                    add(0.f, split, 1.f, 1.f);
+                    add(split+gap, 1.f, .74f, .64f);
+                } else {
+                    add(0.f, 1.f, 1.f, 1.f);
+                }
+            } else if (span > 1.2f && broken < .62f) {
                 const float gap = .07f + .08f * broken;
                 const float second = split + gap;
                 layout.scratches.push_back({x, y, width, span * split,
@@ -176,6 +248,13 @@ inline Coverage sample(const Layout& layout, Raster r, uint32_t x, uint32_t y) {
     const float xl = r.x0 + float(x) * dx, xh = r.x0 + float(x + 1) * dx;
     const float yl = r.y0 + float(y) * dy, yh = r.y0 + float(y + 1) * dy;
     if (!(xh > xl && yh > yl)) return out;
+    if (layout.shape == Shape::organic35) {
+        for (const Mark& m : layout.dust)
+            out.add(m.strength, detail::dust_coverage(m, xl, xh, yl, yh));
+        for (const Mark& m : layout.scratches)
+            out.add(m.strength, detail::scratch_coverage(m, xl, xh, yl, yh));
+        return out;
+    }
     using detail::tent_coverage;
     for (const Mark& m : layout.dust) {
         const float a = tent_coverage(xl, xh, m.x, m.half_width);

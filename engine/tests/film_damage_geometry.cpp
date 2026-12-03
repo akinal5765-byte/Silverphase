@@ -133,6 +133,46 @@ int main() {
             }
         check(lo > 0 && hi > lo, "not lost at preview scale, clearer pixel support at export");
     }
+    const auto organic = [&](Options options, Response response = Response::colour_negative) {
+        return make_layout(gate, options, response, Format::still35, Shape::organic35);
+    };
+    const auto shaped = organic(both), again = organic(both);
+    const auto shaped_dust = organic({true, false, 27});
+    const auto shaped_scratches = organic({false, true, 27});
+    const auto shaped_reversal = organic(both, Response::reversal);
+    check(shaped.shape == Shape::organic35 && !shaped.scratches.empty(), "organic comparator exists");
+    check(make_layout(small, both, Response::colour_negative, Format::super8,
+                      Shape::organic35).shape == Shape::legacy, "experiment is limited to still 35 mm");
+    check(shaped.dust.size() == shaped_dust.dust.size() &&
+          shaped.scratches.size() == shaped_scratches.scratches.size(), "organic layers remain independent");
+    for (size_t i = 0; i < shaped.dust.size(); ++i)
+        check(geometry(shaped.dust[i], shaped_dust.dust[i]) &&
+              shaped.dust[i].shape_seed == shaped_reversal.dust[i].shape_seed &&
+              geometry(shaped.dust[i], negative.dust[i]), "matched dust anchors, independent response");
+    bool changed = false;
+    for (uint32_t y = 0; y < crop.height; ++y)
+        for (uint32_t x = 0; x < crop.width; ++x) {
+            const auto a = sample(shaped, crop, x, y);
+            check(same(a, sample(again, crop, x, y)) &&
+                  same(a, sample(shaped, frame, 40+x, 24+y)) &&
+                  same(a, sample(shaped, clockwise, 111-y, x)), "organic seed/crop/turn stability");
+            changed |= !same(a, sample(negative, crop, x, y));
+        }
+    check(changed, "organic shape actually changes coverage");
+    for (uint32_t seed = 0; seed < 1024; ++seed)
+        for (const auto& m : organic({false, true, seed}).scratches)
+            check(m.span > 0.f && m.span <= 2.44f && m.x + m.span <= 36.00001f,
+                  "short horizontal scratches remain in the film gate");
+    const Layout fine{{}, {{.2f, .5f, .017f, .6f, -.17f, .012f, 77u}}, Shape::organic35};
+    float a_total = 0.f, b_total = 0.f;
+    for (uint32_t y = 0; y < 64; ++y)
+        for (uint32_t x = 0; x < 64; ++x)
+            b_total += sample(fine, {0,0,1,1,64,64}, x,y).dark / 16.f;
+    for (uint32_t y = 0; y < 16; ++y)
+        for (uint32_t x = 0; x < 16; ++x)
+            a_total += sample(fine, {0,0,1,1,16,16}, x,y).dark;
+    check(a_total > 0.f && std::abs(a_total-b_total)/b_total < .02f,
+          "organic subpixel scratch keeps integrated coverage within 2% at 4x");
     std::cout << "PASS: film damage geometry, seed isolation, stock response, crop, strips, "
-                 "4x direct rasterization, and HDR identity\n";
+                 "4x direct rasterization (legacy and organic), and HDR identity\n";
 }
