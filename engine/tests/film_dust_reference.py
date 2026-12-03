@@ -5,7 +5,7 @@ No photographed textures, and no scratch model in this proof.
 """
 import numpy as np
 from PIL import Image, ImageDraw
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import distance_transform_edt, gaussian_filter
 from scipy.interpolate import PchipInterpolator, CubicSpline
 
 # Nominal image gates in mm (art-directed test presets, not stock measurements).
@@ -21,7 +21,8 @@ FORMATS = {
 OPTICAL_WIDTH = 1600.0
 
 def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_reference=False,
-                volumetric=False, component="all", irregular_fibre_light=False, core_fields=False):
+                volumetric=False, component="all", irregular_fibre_light=False, core_fields=False,
+                continuous_optics=False):
     """Render dust/fibres directly into the target region, no texture input.
 
     full_size is the uncropped photo size. crop is an integer output rectangle
@@ -108,11 +109,35 @@ def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_referenc
             # opaque core. Neighbouring translucent coverage stays as before.
             crisp = gaussian_filter(z, .16*raster_scale, mode="constant")
             relative = crisp / np.max(crisp)
-            t = np.clip((relative-.62)/.38,0,1)
-            solid = (.92*t*t*(3-2*t)).astype(np.float32)
-            # Tiny cool shoulder, not a blue fill. Exclude high-coverage core.
-            spread = gaussian_filter(z, .65*raster_scale, mode="constant")
-            fringe = np.clip((spread-crisp)*2.4,0,.28)*(1-solid)
+            if continuous_optics:
+                # Approximate material depth from the distance to the contour
+                # and the locally varying transmission of the original mark.
+                # No binary white insert or threshold at the heart of a mark.
+                footprint = z > z.max()*.095
+                depth = distance_transform_edt(footprint)/(raster_scale+.001)
+                depth = depth/(depth+.73)
+                density = relative**2.20 * (.44+.56*depth)
+                tau = (2.65*density).astype(np.float32)
+                tau = gaussian_filter(tau,.26*raster_scale,mode="constant")
+                solid = -np.expm1(-tau)
+                fringe = np.zeros_like(solid)
+                # Small chromatic misregistration can show on a sharp flank.
+                # Limit this creative hypothesis to a stable minority and one
+                # sign of the gradient in the field direction. Never fill the core.
+                apply_rim = (x*.033-y*.059+seed*.092) % 1 < .43
+                if apply_rim:
+                    gx,gy=px-w*ss*.5,py-h*ss*.5
+                    direction=np.arctan2(gy,gx)
+                    fy,fx=np.gradient(crisp)
+                    side=(fx*np.cos(direction)+fy*np.sin(direction))*raster_scale
+                    slope=np.maximum(side-.035,0)
+                    fringe=np.clip(slope*.40,0,.14)*(1-relative)**1.15*(1-solid)
+            else:
+                t = np.clip((relative-.62)/.38,0,1)
+                solid = (.92*t*t*(3-2*t)).astype(np.float32)
+                # Tiny cool shoulder, not a blue fill. Exclude high-coverage core.
+                spread = gaussian_filter(z, .65*raster_scale, mode="constant")
+                fringe = np.clip((spread-crisp)*2.4,0,.28)*(1-solid)
             sl=np.s_[iy0-y0:iy1-y0,ix0-x0:ix1-x0]
             dest=np.s_[iy0-cy0*ss:iy1-cy0*ss,ix0-cx0*ss:ix1-cx0*ss]
             np.maximum(opaque[dest],solid[sl],out=opaque[dest])

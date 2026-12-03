@@ -108,3 +108,11 @@ grain, and seed fixed. Use `film_dust_pair_measure.py OFF.png ON.png --rect
 X0 Y0 X1 Y1` for the mark and again for nearby clean pixels. It measures
 linear RGB and luminance differences, not the source alpha. The tool does
 not convert profiles or align images. Do not use private pair pixels as assets.
+
+The second core trial models a continuous optical-depth field from distance
+to the particle edge and local transmission rather than pasting a flat
+white centre. Its cool fringe is a separate art-directed hypothesis, not
+a measured scanner model. Only some eligible marks exceed the local
+sharpness threshold; select the edge facing the direction of the
+image field, then suppress colour towards the core. Diffuse outlines and
+the rest of the marks remain neutral. Default and previous trials are retained.

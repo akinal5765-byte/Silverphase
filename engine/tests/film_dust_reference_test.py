@@ -56,6 +56,19 @@ def main():
     cool=composite_photo(rgb8,c8[0],opaque=c8[1],cool_rim=c8[2],linear=True)
     assert np.any(neutral>plain) and not np.any(neutral<plain)
     assert np.array_equal(neutral[c8[2]==0],cool[c8[2]==0])
+    cm, cc, cf = render_mask(SEED,"super8",SIZE,core_fields=True,
+                             continuous_optics=True,**optical)
+    assert np.array_equal(cm,bm)
+    assert np.any(cc) and np.any(cf)
+    assert np.max(cc) < .94 and np.max(cf) <= .14+1e-6
+    assert np.count_nonzero(cf>.012)<np.count_nonzero(bf>.012)
+    yy,xx=np.unravel_index(np.argmax(cf),cf.shape)
+    x0,x1=max(0,xx-12),min(SIZE[0],xx+13)
+    y0,y1=max(0,yy-12),min(SIZE[1],yy+13)
+    for full,crop in zip((cm,cc,cf),render_mask(
+        SEED,"super8",SIZE,(x0,y0,x1,y1),core_fields=True,continuous_optics=True,**optical
+    )):
+        assert np.array_equal(full[y0:y1,x0:x1],crop)
     baseline = masks["35mm"]
     assert np.array_equal(baseline, render_mask(SEED, "35mm", SIZE))
     assert not np.array_equal(baseline, render_mask(SEED+1, "35mm", SIZE))
