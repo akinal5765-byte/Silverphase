@@ -1,12 +1,21 @@
-/* Keep support in the same layout and type system as the rest of the site. */
-.support-section { max-inline-size: 50rem; padding-block: clamp(3rem, 6vw, 6rem); }
-.support-section h2 { margin-block: 0 1.5rem; }
-.support-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
-.support-method { margin: 0; padding: clamp(.85rem, 3vw, 1.4rem); border: 1px solid var(--rule); border-radius: var(--corner); background: var(--paper-shadow); }
-.support-method figcaption { display: flex; align-items: center; gap: .55rem; margin-block-end: 1rem; font-weight: 650; }
+/* Use the shared homepage chapter, overprint and lead styles. */
+.support-section { padding-block: clamp(3.5rem, 7vw, 6.5rem); }
+.support-section .story-intro .lead { max-inline-size: 34rem; }
+.support-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(1rem, 2.6vw, 3rem); max-inline-size: 54rem;
+  padding-block-start: .72rem; border-top: 1px solid var(--rule);
+}
+.support-method {
+  margin: 0; padding: clamp(1rem, 2.25vw, 1.5rem);
+  border: 1px solid var(--rule); border-radius: var(--corner); background: var(--paper);
+}
+.support-method figcaption {
+  display: flex; align-items: center; gap: .55rem; margin-block-end: 1rem;
+  font-family: var(--sans); font-size: .94rem; font-weight: 650; color: var(--ink);
+}
 .support-method svg { inline-size: 1.05rem; block-size: 1.05rem; flex: none; color: var(--accent); }
-.support-method a { display: block; inline-size: min(100%, 15rem); margin-inline: auto; }
+.support-method a { display: block; inline-size: min(100%, 13rem); margin-inline: auto; }
+.support-method a:focus-visible { outline-offset: 5px; }
 .support-section .support-method img { display: block; inline-size: 100%; block-size: auto; border-radius: 0; background: #fff; }
-.support-section > p { margin-block: 1.1rem 0; }
-.support-section > p a { text-underline-offset: .18em; }
-@media (max-width: 35rem) { .support-grid { grid-template-columns: 1fr; } }
+@media (max-width: 650px) { .support-grid { grid-template-columns: 1fr; } }
