@@ -99,6 +99,13 @@ def main():
     relaxed = render_mask(SEED, "super8", SIZE, super8_light_dust=True, **sp)
     assert all(np.all(a <= b) for a,b in zip(relaxed, localized)), "only remove marks"
     assert np.count_nonzero(relaxed[1] > .05) < np.count_nonzero(localized[1] > .05)
+    lighter = render_mask(SEED, "super8", SIZE, super8_lighter_dust=True, **sp)
+    assert all(np.all(a <= b) for a,b in zip(lighter, relaxed))
+    assert np.count_nonzero(lighter[1] > .05) < np.count_nonzero(relaxed[1] > .05)
+    fibre_opts = dict(sp, component="fibres")
+    for a,b in zip(render_mask(SEED, "super8", SIZE, super8_lighter_dust=True, **fibre_opts),
+                   render_mask(SEED, "super8", SIZE, super8_light_dust=True, **fibre_opts)):
+        assert np.array_equal(a,b), "extra thinning must not change fibres"
     baseline = masks["35mm"]
     assert np.array_equal(baseline, render_mask(SEED, "35mm", SIZE, super8_light_dust=True))
     assert np.array_equal(baseline, render_mask(SEED, "35mm", SIZE))

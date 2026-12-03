@@ -48,13 +48,13 @@ def spatial_debris_sites(seed, salt, count):
 def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_reference=False,
                 volumetric=False, component="all", irregular_fibre_light=False, core_fields=False,
                 continuous_optics=False, varied_optics=False, spatial_variation=False,
-                super8_light_dust=False):
+                super8_light_dust=False, super8_lighter_dust=False):
     """Render dust/fibres directly into the target region, no texture input.
 
     full_size is the uncropped photo size. crop is an integer output rectangle
     in that full raster. Returning a region does not move or re-seed marks.
     """
-    if super8_light_dust and super8_dense_reference:
+    if sum((super8_dense_reference, super8_light_dust, super8_lighter_dust)) > 1:
         raise ValueError("choose only one Super 8 density trial")
     if varied_optics and not core_fields:
         raise ValueError("varied optics requires diagnostic core fields")
@@ -87,13 +87,16 @@ def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_referenc
         long_fibre = int(chooser.integers(nlong))
         fibre_keep = {long_fibre}
         fibre_keep.update(chooser.choice(np.arange(nlong, nf), 4, replace=False))
-        if super8_light_dust:
+        if super8_light_dust or super8_lighter_dust:
             # Thin the already approved layout; no re-seeding, no re-weighting
             # by opacity, and no changes to the remaining marks' shapes.
             thinning = np.random.default_rng(np.random.SeedSequence([seed, salt, 0x8de8]))
             dust_keep = set(thinning.choice(sorted(dust_keep), 160, replace=False))
             short_fibres = sorted(fibre_keep - {long_fibre})
             fibre_keep = {long_fibre, *thinning.choice(short_fibres, 3, replace=False)}
+            if super8_lighter_dust:
+                # Further thin the 160-mark trial, keeping its exact fibres.
+                dust_keep = set(thinning.choice(sorted(dust_keep), 125, replace=False))
     sites = spatial_debris_sites(seed, salt, nd+nf) if spatial_variation else None
     mark_id = 0
     def stamp(x,y,rb,draw):
