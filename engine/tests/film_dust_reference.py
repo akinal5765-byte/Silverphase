@@ -22,12 +22,14 @@ OPTICAL_WIDTH = 1600.0
 
 def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_reference=False,
                 volumetric=False, component="all", irregular_fibre_light=False, core_fields=False,
-                continuous_optics=False):
+                continuous_optics=False, varied_optics=False):
     """Render dust/fibres directly into the target region, no texture input.
 
     full_size is the uncropped photo size. crop is an integer output rectangle
     in that full raster. Returning a region does not move or re-seed marks.
     """
+    if varied_optics and not core_fields:
+        raise ValueError("varied optics requires diagnostic core fields")
     if component not in {"all", "particles", "fibres"}:
         raise ValueError("invalid diagnostic component")
     w, h = full_size
@@ -56,6 +58,7 @@ def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_referenc
         dust_keep = set(chooser.choice(nd, 260, replace=False))
         fibre_keep = {int(chooser.integers(nlong))}
         fibre_keep.update(chooser.choice(np.arange(nlong, nf), 4, replace=False))
+    mark_id = 0
     def stamp(x,y,rb,draw):
         px=x*raster_scale
         py=y*(h/640.0)*ss
@@ -103,7 +106,50 @@ def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_referenc
         tile=old[iy0-y0:iy1-y0,ix0-x0:ix1-x0]
         dst=a[iy0-cy0*ss:iy1-cy0*ss,ix0-cx0*ss:ix1-cx0*ss]
         np.maximum(dst,tile,out=dst)
-        if core_fields and z.max() >= .46 and (x*.061 + y*.097 + seed*.172) % 1 < .23:
+        if varied_optics and z.max() > 0:
+            # One transmission field per mark, not a second layer on a
+            # translucent stamp. Strength and focal distance are independent.
+            optics = np.random.default_rng(np.random.SeedSequence([seed, salt, mark_id, 0xda617]))
+            strength = .08+.89*optics.beta(1.45,1.75)
+            softness = .23+.64*optics.beta(1.9,2.5)
+            phase = optics.uniform(0,2*np.pi)
+            yy,xx = np.ogrid[:z.shape[0],:z.shape[1]]
+            u=((xx+x0-px)*np.cos(phase)+(yy+y0-py)*np.sin(phase))/raster_scale
+            # Transmission varies smoothly through and along the silhouette.
+            # A tiny or faint source still cannot turn into a bright dot.
+            distance = distance_transform_edt(z>0)/raster_scale
+            volume = .52+.48*(-np.expm1(-distance/.91))
+            variation = .83+.17*np.sin(u*optics.uniform(.5,1.4)+phase)
+            response = np.power(z,.72)*volume*variation
+            # Local focus also changes across the same mark without creating
+            # a separate outline. Widen the PSF for the out-of-focus side.
+            focus = .5+.4*np.tanh(u*.62 + optics.uniform(-1,1))
+            near = gaussian_filter(response,softness*raster_scale,mode="constant")
+            far = gaussian_filter(response,(softness+.36)*raster_scale,mode="constant")
+            footprint = near*focus + far*(1-focus)
+            target = strength * (.25+.75*min(1.,float(z.max())/.58)**.8)
+            if mark_id >= nd:
+                # Fibres are thin and partially resolved: preserve the changes
+                # in local transmission instead of normalizing a whole strand
+                # into one bright line.
+                target *= .72
+            tau = -np.log1p(-target)*footprint/(.22+.78*float(footprint.max()))
+            solid = -np.expm1(-tau)
+
+            # Colour is an occasional asymmetric residual, proportional to
+            # directional edge contrast; dispersed edges and cores stay neutral.
+            fringe = np.zeros_like(solid)
+            if optics.random() < .17:
+                direction = np.arctan2(py-h*ss*.5,px-w*ss*.5)
+                fy,fx=np.gradient(solid)
+                side=(fx*np.cos(direction)+fy*np.sin(direction))*raster_scale
+                edge=np.maximum(side-.075,0)
+                fringe = np.minimum(.14,edge*.43)*(1-solid)**1.65
+            sl=np.s_[iy0-y0:iy1-y0,ix0-x0:ix1-x0]
+            dest=np.s_[iy0-cy0*ss:iy1-cy0*ss,ix0-cx0*ss:ix1-cx0*ss]
+            np.maximum(opaque[dest],solid[sl],out=opaque[dest])
+            np.maximum(rim[dest],fringe[sl],out=rim[dest])
+        elif not varied_optics and core_fields and z.max() >= .46 and (x*.061 + y*.097 + seed*.172) % 1 < .23:
             # Select a minority of stronger marks without consuming layout RNG.
             # Only occupied samples near a local maximum get a substantial
             # opaque core. Neighbouring translucent coverage stays as before.
@@ -248,11 +294,13 @@ def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_referenc
                 d.polygon([project(x+xx,y+yy) for xx,yy in p],fill=k)
         stamp(x,y,20,draw)
     for i in range(nd):
+        mark_id = i
         enabled = component != "fibres" and (dust_keep is None or i in dust_keep)
         x,y=rng.uniform(0,1600),rng.uniform(0,640)
         r=np.clip(rng.lognormal(np.log(.55),.72),.20,5.)
         flake(x,y,r,rng.uniform(9,125) if r<1.35 else rng.uniform(32,215))
     for i in range(nf):
+        mark_id = nd+i
         enabled = component != "particles" and (fibre_keep is None or i in fibre_keep)
         L=rng.uniform(75,189) if i<nlong else rng.uniform(11,49)
         fibre(rng.uniform(-6,1606),rng.uniform(-3,643),L,rng.uniform(56,251))
@@ -265,13 +313,15 @@ def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_referenc
         return tuple(reduce_field(field) for field in (a,opaque,rim))
     return reduce_field(a)
 
-def composite_photo(rgb, mask, *, opaque=None, cool_rim=None, linear=False):
+def composite_photo(rgb, mask, *, opaque=None, cool_rim=None, linear=False, unified_transmission=False):
     """Linear-light offline proof, with exact off/no-mark passthrough."""
     if rgb.shape[:2] != mask.shape:
         raise ValueError("photo and mask geometry differ")
     x=rgb.astype(np.float32)/255.
     lin=np.where(x<=.04045,x/12.92,((x+.055)/1.055)**2.4)
-    v=lin+.31*mask[...,None]*(1-lin)*(.52+.48*np.sqrt(lin))
+    if unified_transmission and opaque is None:
+        raise ValueError("unified transmission requires a transmission field")
+    v=lin if unified_transmission else lin+.31*mask[...,None]*(1-lin)*(.52+.48*np.sqrt(lin))
     if opaque is not None:
         if opaque.shape != mask.shape:
             raise ValueError("core and mask geometry differ")

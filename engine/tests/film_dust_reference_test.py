@@ -69,6 +69,22 @@ def main():
         SEED,"super8",SIZE,(x0,y0,x1,y1),core_fields=True,continuous_optics=True,**optical
     )):
         assert np.array_equal(full[y0:y1,x0:x1],crop)
+    settings = dict(core_fields=True, varied_optics=True, **optical)
+    vm, va, vf = render_mask(SEED, "super8", SIZE, **settings)
+    assert np.array_equal(vm, bm), "optics must not advance the geometry RNG"
+    from scipy.ndimage import maximum_filter
+    peaks = va[(maximum_filter(va, size=9) == va) & (va > .03)]
+    for lo, hi in ((.1, .3), (.3, .5), (.5, .72), (.72, .97)):
+        assert np.any((peaks > lo) & (peaks < hi)), ("missing opacity range", lo, hi)
+    assert np.any(vf) and np.max(vf) <= .14+1e-6
+    y,x = np.unravel_index(np.argmax(vf), vf.shape)
+    box = max(0,x-8),max(0,y-8),min(SIZE[0],x+9),min(SIZE[1],y+9)
+    x0,y0,x1,y1 = box
+    for full,tile in zip((vm,va,vf),render_mask(SEED, "super8", SIZE, box, **settings)):
+        assert np.array_equal(full[y0:y1,x0:x1],tile)
+    newer = composite_photo(rgb, vm, opaque=va, cool_rim=vf, unified_transmission=True)
+    off = (va == 0) & (vf == 0)
+    assert np.array_equal(rgb[off], newer[off])
     baseline = masks["35mm"]
     assert np.array_equal(baseline, render_mask(SEED, "35mm", SIZE))
     assert not np.array_equal(baseline, render_mask(SEED+1, "35mm", SIZE))
