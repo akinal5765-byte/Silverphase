@@ -173,3 +173,9 @@ See the [iOS guide](ios/README.md) for the project, device signing, and simulato
 - **Stage-by-stage validation** · Negs’s verification approach informed Silverphase’s own Kodak 5219 checks for negative density, grain, and measured spectral patches. [Negs validation report](https://github.com/noahhaasis/negs/blob/479a5674bb9d43af5c08fbd7307b367bec7bf10b/docs/gpu-vs-cpu-quality.md) · [Silverphase’s 5219 checks](modern_UI/Spektrafilm/VALIDATION.md#5219-底片与光谱色样)
 
 </details>
+
+## Buy me a coffee
+
+Have a feature idea or feedback? Let me know in [GitHub Issues](https://github.com/akinal5765-byte/Silverphase/issues). · [Support on the website](https://akinal5765-byte.github.io/Silverphase/site/en.html#support)
+
+<a href="docs/site/support/coffee.png"><img src="docs/site/support/coffee.png" width="640" height="400" alt="Silverphase support QR codes: WeChat Pay and Alipay. Open for the full-size image."></a>
