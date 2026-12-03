@@ -96,7 +96,11 @@ def main():
     x0,y0,x1,y1 = max(x-22,0),max(y-22,0),min(x+23,SIZE[0]),min(y+23,SIZE[1])
     for full,tile in zip(localized,render_mask(SEED,"super8",SIZE,(x0,y0,x1,y1),**sp)):
         assert np.array_equal(full[y0:y1,x0:x1],tile)
+    relaxed = render_mask(SEED, "super8", SIZE, super8_light_dust=True, **sp)
+    assert all(np.all(a <= b) for a,b in zip(relaxed, localized)), "only remove marks"
+    assert np.count_nonzero(relaxed[1] > .05) < np.count_nonzero(localized[1] > .05)
     baseline = masks["35mm"]
+    assert np.array_equal(baseline, render_mask(SEED, "35mm", SIZE, super8_light_dust=True))
     assert np.array_equal(baseline, render_mask(SEED, "35mm", SIZE))
     assert not np.array_equal(baseline, render_mask(SEED+1, "35mm", SIZE))
     assert all(np.any(mask) and np.isfinite(mask).all() for mask in masks.values())
