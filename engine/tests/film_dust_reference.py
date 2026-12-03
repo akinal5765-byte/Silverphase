@@ -20,12 +20,15 @@ FORMATS = {
 }
 OPTICAL_WIDTH = 1600.0
 
-def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_reference=False):
+def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_reference=False,
+                volumetric=False, component="all"):
     """Render dust/fibres directly into the target region, no texture input.
 
     full_size is the uncropped photo size. crop is an integer output rectangle
     in that full raster. Returning a region does not move or re-seed marks.
     """
+    if component not in {"all", "particles", "fibres"}:
+        raise ValueError("invalid diagnostic component")
     w, h = full_size
     if min(w,h) < 1:
         raise ValueError("positive output dimensions required")
@@ -71,7 +74,30 @@ def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_referenc
         z=np.asarray(p,dtype=np.float32)/255.
         core=gaussian_filter(z,.44*raster_scale,mode="constant")
         glow=gaussian_filter(z,1.05*raster_scale,mode="constant")
-        tile=(core+.20*glow)[iy0-y0:iy1-y0,ix0-x0:ix1-x0]
+        old=core+.20*glow
+        if volumetric:
+            # Shared depth/focus field for angular debris and narrow fibres.
+            # The light/core is not a single uniform opaque silhouette.
+            phase=(x*.127+y*.091)%6.2831853
+            yy,xx=np.ogrid[:z.shape[0],:z.shape[1]]
+            radius_px=max(1.,rb*raster_scale*scaling*.46)
+            xx=(xx+x0-px)/radius_px
+            yy=(yy+y0-py)/radius_px
+            along=xx*np.cos(phase)+yy*np.sin(phase)
+            across=-xx*np.sin(phase)+yy*np.cos(phase)
+            focus=np.clip(.55+.43*np.tanh(3*along+.78*np.sin(4.1*across+phase))
+                          +.12*np.sin(11*along-5*across),.08,.94)
+            texture=.84+.24*np.sin(5.2*along+2.6*across+phase)**2
+            texture*=.88+.22*np.cos(12.3*along-8.4*across+phase)**2
+            field=(z*texture).astype(np.float32)
+            sharp=gaussian_filter(field,.16*raster_scale,mode="constant")
+            soft=gaussian_filter(field,.78*raster_scale,mode="constant")
+            shaped=(sharp*focus+soft*(1-focus)+.09*glow).astype(np.float32)
+            energy=shaped.sum()
+            if energy > 0:
+                shaped *= np.clip(old.sum()/energy,.70,1.40)
+            old=shaped
+        tile=old[iy0-y0:iy1-y0,ix0-x0:ix1-x0]
         dst=a[iy0-cy0*ss:iy1-cy0*ss,ix0-cx0*ss:ix1-cx0*ss]
         np.maximum(dst,tile,out=dst)
     def flake(x,y,r,k):
@@ -151,12 +177,12 @@ def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_referenc
                 d.polygon([project(x+xx,y+yy) for xx,yy in p],fill=k)
         stamp(x,y,20,draw)
     for i in range(nd):
-        enabled = dust_keep is None or i in dust_keep
+        enabled = component != "fibres" and (dust_keep is None or i in dust_keep)
         x,y=rng.uniform(0,1600),rng.uniform(0,640)
         r=np.clip(rng.lognormal(np.log(.55),.72),.20,5.)
         flake(x,y,r,rng.uniform(9,125) if r<1.35 else rng.uniform(32,215))
     for i in range(nf):
-        enabled = fibre_keep is None or i in fibre_keep
+        enabled = component != "particles" and (fibre_keep is None or i in fibre_keep)
         L=rng.uniform(75,189) if i<nlong else rng.uniform(11,49)
         fibre(rng.uniform(-6,1606),rng.uniform(-3,643),L,rng.uniform(56,251))
     np.clip(a,0,1,out=a)

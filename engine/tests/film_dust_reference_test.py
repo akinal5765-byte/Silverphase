@@ -22,6 +22,17 @@ def main():
     before8 = render_mask(SEED, "super8", SIZE, super8_dense_reference=True)
     assert np.all(masks["super8"] <= before8), "thinning must not move or alter remaining marks"
     assert np.count_nonzero(masks["super8"] > .05) < .5*np.count_nonzero(before8 > .05)
+    v8 = render_mask(SEED, "super8", SIZE, volumetric=True)
+    p8 = render_mask(SEED, "super8", SIZE, volumetric=True, component="particles")
+    f8 = render_mask(SEED, "super8", SIZE, volumetric=True, component="fibres")
+    assert np.any(f8) and np.all(v8 + 1e-7 >= np.maximum(p8, f8))
+    assert np.all(v8 <= p8 + f8 + 1e-7)
+    assert not np.array_equal(v8, masks["super8"])
+    yy, xx = np.unravel_index(np.argmax(f8), f8.shape)
+    x0, x1 = max(0,xx-43), min(SIZE[0],xx+43)
+    y0, y1 = max(0,yy-37), min(SIZE[1],yy+37)
+    assert np.array_equal(v8[y0:y1,x0:x1], render_mask(
+        SEED, "super8", SIZE, (x0,y0,x1,y1), volumetric=True))
     baseline = masks["35mm"]
     assert np.array_equal(baseline, render_mask(SEED, "35mm", SIZE))
     assert not np.array_equal(baseline, render_mask(SEED+1, "35mm", SIZE))

@@ -82,3 +82,10 @@ one long fibre. These are generator counts, not visible mark counts or
 measurements of the reference. A separate seeded selection keeps surviving
 marks at identical positions and with identical geometry/compositing. Other
 formats and edge softness are unchanged. No reference pixels are used.
+
+An optional mixed-focus experiment applies one shared optical treatment to
+particles and fibres. A local focus field mixes a firmer core and a soft
+shoulder, with nonuniform transmission inside the same mark. The shapes,
+count, and seed do not change. The diagnostic component masks are solely for
+pointing out fibres in comparisons; one Dust control would include both.
+This does not activate the alternative in app or change default rendering.
