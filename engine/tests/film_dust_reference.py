@@ -21,7 +21,7 @@ FORMATS = {
 OPTICAL_WIDTH = 1600.0
 
 def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_reference=False,
-                volumetric=False, component="all", irregular_fibre_light=False):
+                volumetric=False, component="all", irregular_fibre_light=False, core_fields=False):
     """Render dust/fibres directly into the target region, no texture input.
 
     full_size is the uncropped photo size. crop is an integer output rectangle
@@ -46,6 +46,8 @@ def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_referenc
     a=np.zeros(((cy1-cy0)*ss,(cx1-cx0)*ss),np.float32)
     # A fixed subset keeps every surviving mark unchanged for the A/B.
     # Do not change other gates or mix edge sharpness into this experiment.
+    opaque = np.zeros_like(a) if core_fields else None
+    rim = np.zeros_like(a) if core_fields else None
     enabled = True
     dust_keep, fibre_keep = None, None
     if format_key == "super8" and not super8_dense_reference:
@@ -100,6 +102,21 @@ def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_referenc
         tile=old[iy0-y0:iy1-y0,ix0-x0:ix1-x0]
         dst=a[iy0-cy0*ss:iy1-cy0*ss,ix0-cx0*ss:ix1-cx0*ss]
         np.maximum(dst,tile,out=dst)
+        if core_fields and z.max() >= .46 and (x*.061 + y*.097 + seed*.172) % 1 < .23:
+            # Select a minority of stronger marks without consuming layout RNG.
+            # Only occupied samples near a local maximum get a substantial
+            # opaque core. Neighbouring translucent coverage stays as before.
+            crisp = gaussian_filter(z, .16*raster_scale, mode="constant")
+            relative = crisp / np.max(crisp)
+            t = np.clip((relative-.62)/.38,0,1)
+            solid = (.92*t*t*(3-2*t)).astype(np.float32)
+            # Tiny cool shoulder, not a blue fill. Exclude high-coverage core.
+            spread = gaussian_filter(z, .65*raster_scale, mode="constant")
+            fringe = np.clip((spread-crisp)*2.4,0,.28)*(1-solid)
+            sl=np.s_[iy0-y0:iy1-y0,ix0-x0:ix1-x0]
+            dest=np.s_[iy0-cy0*ss:iy1-cy0*ss,ix0-cx0*ss:ix1-cx0*ss]
+            np.maximum(opaque[dest],solid[sl],out=opaque[dest])
+            np.maximum(rim[dest],fringe[sl],out=rim[dest])
     def flake(x,y,r,k):
         n=int(rng.integers(7,16)); u=np.linspace(0,np.pi*2,n,endpoint=False)+rng.uniform(-.16,.16,n)
         radii=r*(.42+.73*rng.beta(2,2,n))
@@ -215,16 +232,33 @@ def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_referenc
         L=rng.uniform(75,189) if i<nlong else rng.uniform(11,49)
         fibre(rng.uniform(-6,1606),rng.uniform(-3,643),L,rng.uniform(56,251))
     np.clip(a,0,1,out=a)
-    if ss != 1:
-        return a.reshape(cy1-cy0,ss,cx1-cx0,ss).mean(axis=(1,3))
-    return a
+    def reduce_field(field):
+        if ss != 1:
+            return field.reshape(cy1-cy0,ss,cx1-cx0,ss).mean(axis=(1,3))
+        return field
+    if core_fields:
+        return tuple(reduce_field(field) for field in (a,opaque,rim))
+    return reduce_field(a)
 
-def composite_photo(rgb, mask):
+def composite_photo(rgb, mask, *, opaque=None, cool_rim=None, linear=False):
     """Linear-light offline proof, with exact off/no-mark passthrough."""
     if rgb.shape[:2] != mask.shape:
         raise ValueError("photo and mask geometry differ")
     x=rgb.astype(np.float32)/255.
     lin=np.where(x<=.04045,x/12.92,((x+.055)/1.055)**2.4)
     v=lin+.31*mask[...,None]*(1-lin)*(.52+.48*np.sqrt(lin))
+    if opaque is not None:
+        if opaque.shape != mask.shape:
+            raise ValueError("core and mask geometry differ")
+        # Neutral high-opacity plateau, below output white clipping.
+        v=v+opaque[...,None]*np.maximum(0.,.79-v)
+    if cool_rim is not None:
+        if cool_rim.shape != mask.shape:
+            raise ValueError("rim and mask geometry differ")
+        # Approximately zero-luma axis in linear Rec.709; deliberately subtle.
+        cool=np.array([-.028,-.004,.122],dtype=np.float32)
+        v=np.clip(v+cool_rim[...,None]*cool,0.,1.)
+    if linear:
+        return v
     out=np.where(v<=.0031308,12.92*v,1.055*v**(1/2.4)-.055)
     return np.rint(np.clip(out,0,1)*255).astype(np.uint8)

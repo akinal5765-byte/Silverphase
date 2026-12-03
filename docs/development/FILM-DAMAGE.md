@@ -96,3 +96,15 @@ and fading on each side; some long threads also have short dim interruptions.
 Approximately normalize integrated fibre brightness for the comparison.
 Particles are bit-identical with this option on or off. The shared mixed-focus
 optical pass remains the same and no separate user control is implied.
+
+The optional firm-core study keeps the same morphology and count. It only
+raises part of selected high-coverage marks toward a neutral plateau (test
+maximum alpha 0.92); the translucent shoulder is retained. A separate weak
+cool-rim trial changes only tint near the boundary. Neither is the default,
+and neither coefficient is evidence of another product's parameters.
+
+For a matched RGB8 **sRGB** PNG off/on pair, hold framing, output settings,
+grain, and seed fixed. Use `film_dust_pair_measure.py OFF.png ON.png --rect
+X0 Y0 X1 Y1` for the mark and again for nearby clean pixels. It measures
+linear RGB and luminance differences, not the source alpha. The tool does
+not convert profiles or align images. Do not use private pair pixels as assets.

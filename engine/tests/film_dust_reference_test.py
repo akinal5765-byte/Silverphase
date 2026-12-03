@@ -41,6 +41,21 @@ def main():
     assert np.array_equal(varied, render_mask(SEED, "super8", SIZE, **optical))
     assert np.array_equal(varied[y0:y1,x0:x1], render_mask(
         SEED, "super8", SIZE, (x0,y0,x1,y1), **optical))
+    bm, bc, bf = render_mask(SEED, "super8", SIZE, core_fields=True, **optical)
+    assert np.array_equal(bm, varied) and np.any(bc) and np.any(bf)
+    assert np.max(bc) <= .92 + 1e-6
+    y,x=np.unravel_index(np.argmax(bc),bc.shape)
+    x0,x1=max(0,x-20),min(SIZE[0],x+21)
+    y0,y1=max(0,y-20),min(SIZE[1],y+21)
+    c8=render_mask(SEED,"super8",SIZE,(x0,y0,x1,y1),core_fields=True,**optical)
+    for full, crop in zip((bm,bc,bf),c8):
+        assert np.array_equal(full[y0:y1,x0:x1],crop)
+    rgb8=rgb[y0:y1,x0:x1]
+    neutral=composite_photo(rgb8,c8[0],opaque=c8[1],linear=True)
+    plain=composite_photo(rgb8,c8[0],linear=True)
+    cool=composite_photo(rgb8,c8[0],opaque=c8[1],cool_rim=c8[2],linear=True)
+    assert np.any(neutral>plain) and not np.any(neutral<plain)
+    assert np.array_equal(neutral[c8[2]==0],cool[c8[2]==0])
     baseline = masks["35mm"]
     assert np.array_equal(baseline, render_mask(SEED, "35mm", SIZE))
     assert not np.array_equal(baseline, render_mask(SEED+1, "35mm", SIZE))
