@@ -110,3 +110,33 @@ def apply_scratch(linear, fields):
     result=linear*(1-.72*base[...,None])
     result=result+(deep[...,None]*.76)*(.86-result)
     return result+(partial[...,None]*.48)*(np.array([.81,.76,.69],dtype=np.float32)-result)
+
+
+def oriented_scratch_fields(seed, gate, size, crop=None, *,
+                            transport, turns=0, mirror=False, marks=None):
+    """Rotate the existing gate; do not regenerate tracks in display space.
+
+    size and transport describe the untransformed film view. turns is clockwise
+    quarter turns. mirror is a horizontal display-space flip after rotation.
+    crop, when supplied, is a half-open integer box in the transformed view.
+    """
+    if not isinstance(turns,int) or not 0<=turns<=3:
+        raise ValueError("turns must be a clockwise quarter-turn index")
+    w,h=size
+    ow,oh=(h,w) if turns%2 else (w,h)
+    x0,y0,x1,y1=crop if crop is not None else (0,0,ow,oh)
+    if not (0<=x0<x1<=ow and 0<=y0<y1<=oh):
+        raise ValueError("crop outside oriented gate")
+    if mirror:
+        x0,x1=ow-x1,ow-x0
+    if turns==0:
+        roi=x0,y0,x1,y1
+    elif turns==1:
+        roi=y0,h-x1,y1,h-x0
+    elif turns==2:
+        roi=w-x1,h-y1,w-x0,h-y0
+    else:
+        roi=w-y1,x0,w-y0,x1
+    fields=scratch_fields(seed,gate,size,roi,transport=transport,marks=marks)
+    fields=np.rot90(fields,-turns,axes=(1,2))
+    return fields[:,:,::-1] if mirror else fields
