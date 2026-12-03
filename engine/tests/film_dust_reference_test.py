@@ -33,6 +33,14 @@ def main():
     y0, y1 = max(0,yy-37), min(SIZE[1],yy+37)
     assert np.array_equal(v8[y0:y1,x0:x1], render_mask(
         SEED, "super8", SIZE, (x0,y0,x1,y1), volumetric=True))
+    optical = dict(volumetric=True, irregular_fibre_light=True)
+    varied = render_mask(SEED, "super8", SIZE, **optical)
+    modified_fibres = render_mask(SEED, "super8", SIZE, component="fibres", **optical)
+    assert not np.array_equal(f8, modified_fibres) and np.any(modified_fibres)
+    assert np.array_equal(p8, render_mask(SEED, "super8", SIZE, component="particles", **optical))
+    assert np.array_equal(varied, render_mask(SEED, "super8", SIZE, **optical))
+    assert np.array_equal(varied[y0:y1,x0:x1], render_mask(
+        SEED, "super8", SIZE, (x0,y0,x1,y1), **optical))
     baseline = masks["35mm"]
     assert np.array_equal(baseline, render_mask(SEED, "35mm", SIZE))
     assert not np.array_equal(baseline, render_mask(SEED+1, "35mm", SIZE))

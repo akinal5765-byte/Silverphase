@@ -89,3 +89,10 @@ shoulder, with nonuniform transmission inside the same mark. The shapes,
 count, and seed do not change. The diagnostic component masks are solely for
 pointing out fibres in comparisons; one Dust control would include both.
 This does not activate the alternative in app or change default rendering.
+
+The optional longitudinal fibre proof keeps a faint continuous centreline.
+Nonperiodic highlight intervals on that line have independent length, strength
+and fading on each side; some long threads also have short dim interruptions.
+Approximately normalize integrated fibre brightness for the comparison.
+Particles are bit-identical with this option on or off. The shared mixed-focus
+optical pass remains the same and no separate user control is implied.

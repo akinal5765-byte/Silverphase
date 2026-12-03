@@ -21,7 +21,7 @@ FORMATS = {
 OPTICAL_WIDTH = 1600.0
 
 def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_reference=False,
-                volumetric=False, component="all"):
+                volumetric=False, component="all", irregular_fibre_light=False):
     """Render dust/fibres directly into the target region, no texture input.
 
     full_size is the uncropped photo size. crop is an integer output rectangle
@@ -165,6 +165,35 @@ def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_referenc
         dx*=length_scale; dy*=length_scale; r*=.48
         if branch:
             branch=[(length_scale*xx,length_scale*yy) for xx,yy in branch]
+        if irregular_fibre_light:
+            # One continuous centreline. Sample irregular contact/occlusion
+            # intervals on that line, not a row of equally spaced dots.
+            # An independent seed keeps every position, contour and dust draw.
+            light_rng=np.random.default_rng(np.random.SeedSequence([
+                seed, int(round(x*257)) % 2**32, int(round(y*257)) % 2**32,
+                0xf1b385e1]))
+            count=int(light_rng.integers(2,5 if L>55 else 4))
+            # Stratification prevents every bright interval piling into one end
+            # without imposing a common spacing or a repeated pulse width.
+            centres=(np.arange(count)+light_rng.uniform(.11,.89,count))/count
+            links=np.full_like(t,.28)
+            for center in centres:
+                rise=light_rng.uniform(.023,.09)
+                fall=light_rng.uniform(.035,.16)
+                u=(t-center)/np.where(t<center,rise,fall)
+                shoulder=np.clip(1-np.abs(u),0.,1.)
+                links=np.maximum(links,.28+light_rng.uniform(.7,1.7)*shoulder**.72)
+            if L>55:
+                for center in light_rng.uniform(.20,.82,int(light_rng.integers(1,3))):
+                    width=light_rng.uniform(.021,.055)
+                    links*=1-light_rng.uniform(.54,.83)*np.exp(-((t-center)/width)**4)
+            links=np.maximum(links,.12)
+            # Hold approximate total light so the comparison is not simply
+            # an increase in overall opacity.
+            if np.sum(shade*links)>0:
+                links*=np.clip(np.sum(shade)/np.sum(shade*links),.65,1.85)
+            shade*=links
+
         def draw(d,project):
             if branch:
                 coords=[project(x+xx,y+yy) for xx,yy in branch]
