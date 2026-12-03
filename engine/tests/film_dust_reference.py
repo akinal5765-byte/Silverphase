@@ -20,9 +20,34 @@ FORMATS = {
 }
 OPTICAL_WIDTH = 1600.0
 
+def spatial_debris_sites(seed, salt, count):
+    """Trial: draw from a seeded, gently uneven density over the full gate.
+
+    Sample independent positions conditional on the field. A uniform
+    background leaves isolated marks between the broad concentrations.
+    Nothing here depends on the image, crop, raster size, or debris shape RNG.
+    """
+    rng = np.random.default_rng(np.random.SeedSequence([seed, salt, 0xf17d]))
+    n = int(rng.integers(4, 8))
+    centers = rng.uniform(-.05, 1.05, (n, 2))
+    spread = rng.uniform([.048, .070], [.125, .23], (n, 2))
+    weight = rng.uniform(.65, 1.45, n)
+    bound = .32 + weight.sum()
+    sites = rng.random((count, 2))
+    remaining = np.flatnonzero(rng.random(count) >= .28)
+    while remaining.size:
+        xy = rng.random((remaining.size, 2))
+        radius2 = np.square((xy[:, None, :] - centers) / spread).sum(axis=2)
+        density = .32 + (np.exp(-.5 * radius2) * weight).sum(axis=1)
+        accepted = rng.random(len(xy)) * bound < density
+        sites[remaining[accepted]] = xy[accepted]
+        remaining = remaining[~accepted]
+    return sites * [1600., 640.]
+
+
 def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_reference=False,
                 volumetric=False, component="all", irregular_fibre_light=False, core_fields=False,
-                continuous_optics=False, varied_optics=False):
+                continuous_optics=False, varied_optics=False, spatial_variation=False):
     """Render dust/fibres directly into the target region, no texture input.
 
     full_size is the uncropped photo size. crop is an integer output rectangle
@@ -58,10 +83,12 @@ def render_mask(seed, format_key, full_size, crop=None, *, super8_dense_referenc
         dust_keep = set(chooser.choice(nd, 260, replace=False))
         fibre_keep = {int(chooser.integers(nlong))}
         fibre_keep.update(chooser.choice(np.arange(nlong, nf), 4, replace=False))
+    sites = spatial_debris_sites(seed, salt, nd+nf) if spatial_variation else None
     mark_id = 0
     def stamp(x,y,rb,draw):
-        px=x*raster_scale
-        py=y*(h/640.0)*ss
+        sx,sy = (x,y) if sites is None else sites[mark_id]
+        px=sx*raster_scale
+        py=sy*(h/640.0)*ss
         halo=5.0*raster_scale+3
         radius=rb*raster_scale*scaling+halo
         x0=int(np.floor(px-radius)); y0=int(np.floor(py-radius))

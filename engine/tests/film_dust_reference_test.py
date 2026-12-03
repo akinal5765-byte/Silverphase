@@ -85,6 +85,17 @@ def main():
     newer = composite_photo(rgb, vm, opaque=va, cool_rim=vf, unified_transmission=True)
     off = (va == 0) & (vf == 0)
     assert np.array_equal(rgb[off], newer[off])
+    # The optional placement model must rasterize the same gate for a crop.
+    sp = dict(settings, spatial_variation=True)
+    localized = render_mask(SEED, "super8", SIZE, **sp)
+    again = render_mask(SEED, "super8", SIZE, **sp)
+    assert all(np.array_equal(a, b) for a, b in zip(localized, again))
+    assert not np.array_equal(localized[1], va)
+    assert not np.array_equal(localized[1], render_mask(SEED+1,"super8",SIZE,**sp)[1])
+    y,x = np.unravel_index(np.argmax(localized[1]),localized[1].shape)
+    x0,y0,x1,y1 = max(x-22,0),max(y-22,0),min(x+23,SIZE[0]),min(y+23,SIZE[1])
+    for full,tile in zip(localized,render_mask(SEED,"super8",SIZE,(x0,y0,x1,y1),**sp)):
+        assert np.array_equal(full[y0:y1,x0:x1],tile)
     baseline = masks["35mm"]
     assert np.array_equal(baseline, render_mask(SEED, "35mm", SIZE))
     assert not np.array_equal(baseline, render_mask(SEED+1, "35mm", SIZE))
