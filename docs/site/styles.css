@@ -426,6 +426,8 @@ body {background:var(--paper);color:var(--ink)}
 }
 /* Tone-on-tone second impression and a deliberate English weight hierarchy. */
 @font-face {font-family:"Silverphase Display";src:url("fonts/silverphase-display-bold.woff") format("woff");font-style:normal;font-weight:700;font-display:swap}
+/* Keep the Latin masthead wordmark in the same display face as English titles. */
+.mast .brand > span {font-family:"Silverphase Display","Iowan Old Style",Baskerville,Georgia,serif;font-weight:700}
 .overprint .overprint-ghost,.hero .overprint .overprint-ghost,.detail-study .overprint .overprint-ghost {
   font-family:"Silverphase Display","Iowan Old Style",Georgia,serif;
   font-weight:400;letter-spacing:-.05em;-webkit-text-stroke:.75px #624431;
