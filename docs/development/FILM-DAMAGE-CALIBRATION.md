@@ -66,3 +66,50 @@ The native density proof writes a window snapshot and real export files for all 
 ```sh
 "$tools/native-proof.sh" "/tmp/sp-lab-local/Silverphase Film Damage Lab.app" /path/to/public-test.jpg /tmp/sp-cleanliness-proof --cleanliness
 ```
+
+### Same-scale scan check for macOS lab v0.6.7
+
+We compared one 135/Portra 400 native export (seed 125, three cleanliness
+levels) with all 15 full-frame FILM-R 135 original/restoration pairs. All inputs
+use a 1,920 px long edge, Rec.709 luma of the encoded RGB, a 3% edge exclusion,
+8-connected same-sign residuals, at least six pixels, and bounding-box aspect
+ratio below 3 for compact candidates. Native pairs use the same render with
+dust/fibres off; scratches are off in both. Real pairs use expert restoration
+as the baseline. Those residuals may include retouching, so do not equate them
+with physical dust or compare them as population counts.
+
+| Absolute luma threshold | Lab Clean / Standard / More Traces | FILM-R min / median / max |
+| --- | --- | --- |
+| 12/255 | 12 / 29 / 65 | 24 / 283 / 527 |
+| 18/255 | 7 / 21 / 49 | 16 / 150 / 289 |
+| 24/255 | 7 / 17 / 34 | 9 / 86 / 150 |
+
+At 18/255 the 135 Standard diameter median/P90 is 3.19/3.39 px; the median
+per-frame FILM-R P90 is 4.51 px. Standard's nearest-neighbour median is 0.49
+times the fixed-count uniform comparator, versus 0.72 median across real
+frames. That puts one rendered seed near the sparser damaged examples for
+counts, but more tightly clustered than the typical reference in this set.
+This does not settle the default for clean commercial scanning or imply that
+a tighter cluster is typical over seeds.
+
+At a 2,048 px long edge, Super 8 native seed 125 yielded 16/37/83 compact
+candidates at 18/255. Compared locally with the [first Kinograph scan’s
+active frame](https://forums.kinograph.cc/t/scan-examples-of-super-8-material/1970/1):
+the dark real strand crosses uneven focus patches, while the strongest
+simulated compact marks often read as isolated round specks. The dark strand
+is a morphology reference, not a count target. With no matching clean scan,
+no Super 8 real/simulated count or point-spread comparison can be inferred.
+Neither 16 mm nor 120 is calibrated by this pair of tests.
+
+16 mm and 120 single-level follow-up: the native Standard exports also ran on
+16 mm and 120 (square). Compare the 16 mm result against the active frame, not
+the sprocket/overscan borders, in [Niagara's 16 mm negative
+sample](https://niagaracustomlab.com/wp-content/uploads/2021/04/16OCNHD.png).
+The lab example leaves visibly bright isolated marks on a dark background;
+the real example is unpaired and its cleaning history is unknown. Do not
+tune density or blur from that contrast alone. At the comparable 333 px
+width of [Oscans' 6×6 Digital ICE example](https://www.oscans.com/samples.html),
+downsampling the native Standard effect leaves only 29 pixels at 4/255 and
+none at 12/255. The real before/after clearly changes glass-mount streaks.
+This sample demonstrates cleaning changes but cannot resolve normal 120
+particles, quantify film-only dust or set a physical scale.
