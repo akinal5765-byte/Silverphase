@@ -99,12 +99,10 @@ struct FilmDamageSection: View {
                 damageToggle(T("Dust & Fibres", "灰尘与毛发", "灰塵與毛髮"), setting: \.dust)
                 if availability.showsCleanliness {
                     scanCleanlinessPicker
-                        .padding(.leading, Theme.Metric.space12)
                 }
                 damageToggle(T("Scratches", "划痕", "刮痕"), setting: \.scratches)
                 if availability.showsDirection {
                     filmDirectionPicker
-                        .padding(.leading, Theme.Metric.space12)
                 }
                 regenerateButton(availability)
             }
@@ -142,7 +140,7 @@ struct FilmDamageSection: View {
                  options: FilmDamageSettings.Cleanliness.allCases.map(Optional.some),
                  title: scanCleanlinessTitle,
                  selection: damage(\.scanCleanliness),
-                 labelWidth: nestedLabelWidth,
+                 labelWidth: pickerLabelWidth,
                  enabled: session.canApplyFilmDamage, reason: damageUnavailable)
             .modifier(DisabledReason(show: session.canApplyFilmDamage, reason:
                 T("Changes the amount of dust and fibres, not scratches or sharpness.",
@@ -154,16 +152,17 @@ struct FilmDamageSection: View {
                  options: [0, 1, 2],
                  title: filmDirectionTitle,
                  selection: damage(\.direction),
-                 labelWidth: nestedLabelWidth,
+                 labelWidth: pickerLabelWidth,
                  enabled: session.canApplyFilmDamage, reason: damageUnavailable)
             .modifier(DisabledReason(show: session.canApplyFilmDamage, reason:
                 T("Relative to the upright photo before cropping or rotation. In Automatic, 135 follows the original frame’s long axis.",
                   "以裁切和旋转前的正向画面为准。135 的自动方向沿原图长边。", "以裁切和旋轉前的正向畫面為準。135 的自動方向沿原圖長邊。")))
     }
 
-    // Shared label column on both nested menus, sized for the longest localized
-    // heading at the inspector's fixed width; their values start on one axis.
-    private var nestedLabelWidth: CGFloat {
+    // Keep the ordinary full-width PillMenu geometry. The parent/child
+    // relationship is shown by the row order, not another rail inset.
+    // Match the two menus' value column and keep localized labels readable.
+    private var pickerLabelWidth: CGFloat {
         let standardWidth: CGFloat
         switch Localization.shared.resolved {
         case .japanese, .korean, .simplifiedChinese, .traditionalChinese: standardWidth = 102

@@ -4,7 +4,7 @@
 
 ## Current scope
 
-**v0.6.15 is the macOS lab inspector follow-up to v0.6.14**, built only when the
+**v0.6.16 is the macOS lab inspector follow-up to v0.6.14**, built only when the
 Swift and Metal lab flags are both enabled. It uses the v0.6.14 renderer, which
 passed fit-size whole-photo review across 19 tested physical apertures spanning
 all ten gate settings, including representative Custom sizes. It is not a public
