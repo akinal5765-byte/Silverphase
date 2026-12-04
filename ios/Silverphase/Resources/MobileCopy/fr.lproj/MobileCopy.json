@@ -348,6 +348,7 @@
   "MobileFilmstrip|{1} selected": "Sélection : {1}",
   "MobileFilmstrip|{1} stars": "{1} étoiles",
   "MobileFilmstrip|{1} stars|one:1": "{1} étoile",
+  "MobileFilmDamage|Film damage could not be rendered": "Impossible de générer les défauts de pellicule",
   "MobileGeometry|The crop failed": "Le recadrage a échoué.",
   "MobileGeometry|The requested size and crop exceed the film frame’s pixel limit.": "Les dimensions et le recadrage demandés dépassent la limite de pixels du cadre de la pellicule.",
   "MobileIntroduction|Adjust grain and halation, add the film rebate, keep the whole frame.": "Réglez le grain et le halo, ajoutez la bordure de pellicule et conservez l’intégralité du cadre.",

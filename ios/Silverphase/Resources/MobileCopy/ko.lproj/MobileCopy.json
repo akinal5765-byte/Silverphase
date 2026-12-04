@@ -340,6 +340,7 @@
   "MobileFilmstrip|{1} photos selected": "사진 {1}장 선택됨",
   "MobileFilmstrip|{1} selected": "{1}장 선택됨",
   "MobileFilmstrip|{1} stars": "별 {1}개",
+  "MobileFilmDamage|Film damage could not be rendered": "필름 흔적을 렌더링할 수 없습니다",
   "MobileGeometry|The crop failed": "자르기를 완료하지 못했습니다.",
   "MobileGeometry|The requested size and crop exceed the film frame’s pixel limit.": "요청한 크기와 자르기 영역이 필름 프레임의 최대 화소 수를 초과합니다.",
   "MobileIntroduction|Adjust grain and halation, add the film rebate, keep the whole frame.": "입자와 할레이션을 조절하고 필름 테두리를 더해 프레임 전체를 살려 보세요.",

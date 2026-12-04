@@ -349,6 +349,7 @@
   "MobileFilmstrip|{1} selected": "{1} ausgewählt",
   "MobileFilmstrip|{1} stars": "{1} Sterne",
   "MobileFilmstrip|{1} stars|one:1": "{1} Stern",
+  "MobileFilmDamage|Film damage could not be rendered": "Die Filmspuren konnten nicht gerendert werden",
   "MobileGeometry|The crop failed": "Der Zuschnitt ist fehlgeschlagen",
   "MobileGeometry|The requested size and crop exceed the film frame’s pixel limit.": "Die gewünschte Größe und der Zuschnitt überschreiten die Pixelgrenze des Filmformats.",
   "MobileIntroduction|Adjust grain and halation, add the film rebate, keep the whole frame.": "Passe Korn und Lichthöfe an, blende den Filmrand ein und behalte das ganze Bild im Blick.",

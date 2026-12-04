@@ -340,6 +340,7 @@
   "MobileFilmstrip|{1} photos selected": "{1}枚を選択中",
   "MobileFilmstrip|{1} selected": "{1}枚を選択中",
   "MobileFilmstrip|{1} stars": "星{1}",
+  "MobileFilmDamage|Film damage could not be rendered": "フィルムの傷や汚れを描画できませんでした",
   "MobileGeometry|The crop failed": "切り取れませんでした",
   "MobileGeometry|The requested size and crop exceed the film frame’s pixel limit.": "指定されたサイズと切り取り範囲では、フィルムのコマのピクセル数上限を超えます。",
   "MobileIntroduction|Adjust grain and halation, add the film rebate, keep the whole frame.": "粒状感とハレーションを調整し、フィルム枠を入れてコマ全体を残せます。",

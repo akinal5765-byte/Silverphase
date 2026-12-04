@@ -166,6 +166,8 @@ for name in ['Debug', 'Release']:
         'SWIFT_VERSION': '6.0', 'GENERATE_INFOPLIST_FILE': 'YES', 'TEST_TARGET_NAME': 'Silverphase',
         'CODE_SIGN_STYLE': 'Automatic', 'ALWAYS_SEARCH_USER_PATHS': 'NO',
     }
+    if damage_lab and name == 'Debug':
+        settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = 'SILVERPHASE_FILM_DAMAGE_LAB'
     test_config_ids.append(obj('uitest-config:' + name, 'isa = XCBuildConfiguration; name = ' + name + '; buildSettings = {' + ''.join(k + ' = ' + quote(v) + ';' for k,v in settings.items()) + '};'))
 test_configs = obj('uitest-configs', f'isa = XCConfigurationList; buildConfigurations = ({",".join(test_config_ids)}); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;')
 proxy = obj('uitest-proxy', f'isa = PBXContainerItemProxy; containerPortal = {uid("project")}; proxyType = 1; remoteGlobalIDString = {target}; remoteInfo = Silverphase;')

@@ -348,6 +348,7 @@
   "MobileFilmstrip|{1} selected": "Selección: {1}",
   "MobileFilmstrip|{1} stars": "{1} estrellas",
   "MobileFilmstrip|{1} stars|one:1": "{1} estrella",
+  "MobileFilmDamage|Film damage could not be rendered": "No se pudieron aplicar las marcas de película",
   "MobileGeometry|The crop failed": "No se ha podido recortar la imagen.",
   "MobileGeometry|The requested size and crop exceed the film frame’s pixel limit.": "El tamaño y el recorte solicitados superan el límite de píxeles del fotograma.",
   "MobileIntroduction|Adjust grain and halation, add the film rebate, keep the whole frame.": "Ajusta el grano y el halo, añade el borde de la película y conserva el fotograma entero.",

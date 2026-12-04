@@ -677,36 +677,12 @@ actor MobileEngine {
                 return files
             }
             guard let renderedImage = rendered?.image else { throw MobileFailure.message(TDetached("No image was exported", "没有导出图像", "沒有匯出影像")) }
-            var cropped = try MobileFilmGate.presents(recipe) ? renderedImage : geometry.apply(to: renderedImage)
-#if SILVERPHASE_FILM_DAMAGE_LAB
-            let damageWire = rendered?.resolved ?? [:]
-            let damageSourceSize = CGSize(width: renderedImage.width, height: renderedImage.height)
-#endif
+            let cropped = try MobileFilmGate.presents(recipe) ? renderedImage : geometry.apply(to: renderedImage)
+            let wire = rendered?.resolved ?? [:]
+            let sourceSize = CGSize(width: renderedImage.width, height: renderedImage.height)
             rendered = nil
-            let resize: Double
-            if options.sizeMode == "longEdge" { resize = min(1, Double(options.longEdge) / Double(max(cropped.width, cropped.height))) }
-            else if options.sizeMode == "megapixels" { resize = min(1, sqrt(options.maximumMegapixels * 1_000_000 / Double(cropped.width * cropped.height))) }
-            else { resize = 1 }
-            if resize < 1 {
-                let resized = CIImage(cgImage: cropped).transformed(by: .init(scaleX: resize, y: resize))
-                guard let image = CIContext(options: [.cacheIntermediates: false]).createCGImage(resized, from: resized.extent.integral, format: .RGBA16, colorSpace: cropped.colorSpace) else { throw MobileFailure.message(TDetached("The output size could not be scaled", "无法缩放输出尺寸", "無法縮放輸出尺寸")) }
-                cropped = image
-            }
-            let colors = try colorPipeline()
-            // Fetch/copy the desktop transform's setup, then release the large
-            // engine arena before allocating conversion and encoding buffers.
-            if let engine, let probe = cropped.cropping(to: CGRect(x: 0, y: 0, width: 1, height: 1)) { _ = try colors.convert(probe, engine: engine, target: options.colorSpace) }
-            close()
-#if SILVERPHASE_FILM_DAMAGE_LAB
-            cropped = try finishFilmDamage(cropped, recipe: recipe, wire: damageWire,
-                                           sourceSize: damageSourceSize, geometry: geometry)
-#endif
-            traceExport("before-output-conversion")
-            let converted = try colors.convert(cropped, engine: nil, target: options.colorSpace)
-            traceExport("after-output-conversion")
-            traceExport("before-jpeg-write")
-            try writeExport(converted, source: url, output: output, options: options, rating: rating)
-            traceExport("file-ready")
+            try writeStandardOutput(cropped, source: url, output: output, options: options, rating: rating,
+                                    recipe: recipe, wire: wire, sourceSize: sourceSize, geometry: geometry)
             return [output]
         } catch {
             try? FileManager.default.removeItem(at: folder)
@@ -714,6 +690,56 @@ actor MobileEngine {
         }
         }
     }
+
+    private func writeStandardOutput(
+        _ input: CGImage, source url: URL, output: URL, options: MobileExportRecipe, rating: Int?,
+        recipe: [String: WireValue], wire: [String: WireValue], sourceSize: CGSize, geometry: MobileGeometry
+    ) throws {
+        var cropped = input
+        let resize: Double
+        if options.sizeMode == "longEdge" { resize = min(1, Double(options.longEdge) / Double(max(cropped.width, cropped.height))) }
+        else if options.sizeMode == "megapixels" { resize = min(1, sqrt(options.maximumMegapixels * 1_000_000 / Double(cropped.width * cropped.height))) }
+        else { resize = 1 }
+        if resize < 1 {
+            let resized = CIImage(cgImage: cropped).transformed(by: .init(scaleX: resize, y: resize))
+            guard let image = CIContext(options: [.cacheIntermediates: false]).createCGImage(resized, from: resized.extent.integral, format: .RGBA16, colorSpace: cropped.colorSpace) else { throw MobileFailure.message(TDetached("The output size could not be scaled", "无法缩放输出尺寸", "無法縮放輸出尺寸")) }
+            cropped = image
+        }
+        let colors = try colorPipeline()
+        // Fetch/copy the desktop transform's setup, then release the large
+        // engine arena before allocating conversion and encoding buffers.
+        if let engine, let probe = cropped.cropping(to: CGRect(x: 0, y: 0, width: 1, height: 1)) { _ = try colors.convert(probe, engine: engine, target: options.colorSpace) }
+        close()
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        cropped = try finishFilmDamage(cropped, recipe: recipe, wire: wire,
+                                       sourceSize: sourceSize, geometry: geometry)
+#endif
+        traceExport("before-output-conversion")
+        let converted = try colors.convert(cropped, engine: nil, target: options.colorSpace)
+        traceExport("after-output-conversion")
+        traceExport("before-jpeg-write")
+        try writeExport(converted, source: url, output: output, options: options, rating: rating)
+        traceExport("file-ready")
+    }
+
+#if DEBUG && SILVERPHASE_FILM_DAMAGE_LAB
+    // Simulator memory reporting is often unavailable. Exercise the same
+    // final-size rendering and writing on bounded diagnostics without
+    // overriding the device's actual request and memory checks.
+    func writeFilmDamageFixture(url: URL, recipe: [String: WireValue], geometry: MobileGeometry,
+                                options: MobileExportRecipe, output: URL) throws {
+        let metadata = MobileImageMetadata.read(url)
+        guard metadata.megapixels <= 1, options.format != .di,
+              options.sizeMode == "longEdge", (1...640).contains(options.longEdge) else {
+            throw MobileFailure.message("Lab export fixture exceeds its diagnostic limit.")
+        }
+        let rendered = try render(url: url, recipe: recipe, megapixels: 1, geometry: geometry, inputMetadata: metadata)
+        let cropped = try geometry.apply(to: rendered.image)
+        try writeStandardOutput(cropped, source: url, output: output, options: options, rating: nil,
+                                recipe: recipe, wire: rendered.resolved,
+                                sourceSize: CGSize(width: rendered.image.width, height: rendered.image.height), geometry: geometry)
+    }
+#endif
 
 #if DEBUG
     // Exercise the real encoder/metadata boundary on an already rendered tiny

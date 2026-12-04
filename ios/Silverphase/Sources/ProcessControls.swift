@@ -219,16 +219,14 @@ struct ProcessControls: View {
                 if settings.dust {
                     choice(T("Scan Cleanliness", "扫描洁净度", "掃描潔淨度"), MobileFilmDamageRecipe.cleanliness,
                         [("clean", T("Clean", "洁净", "潔淨")), ("standard", T("Standard", "标准", "標準")),
-                         ("moreTraces", T("More Traces", "保留更多痕迹", "保留更多痕跡"))])
-                        .accessibilityIdentifier("filmDamageCleanliness")
+                         ("moreTraces", T("More Traces", "保留更多痕迹", "保留更多痕跡"))], identifier: "filmDamageCleanliness")
                 }
                 flag(T("Scratches", "划痕", "刮痕"), MobileFilmDamageRecipe.scratches)
                     .accessibilityIdentifier("filmDamageScratches")
                 if settings.scratches {
                     choice(T("Film Advance", "过片方向", "過片方向"), MobileFilmDamageRecipe.transport,
                         [("automatic", T("Automatic", "自动", "自動")), ("horizontal", T("Horizontal", "横向", "橫向")),
-                         ("vertical", T("Vertical", "纵向", "縱向"))])
-                        .accessibilityIdentifier("filmDamageTransport")
+                         ("vertical", T("Vertical", "纵向", "縱向"))], identifier: "filmDamageTransport")
                 }
                 Button {
                     var next = UInt32.random(in: 1...UInt32.max)
@@ -376,7 +374,7 @@ struct ProcessControls: View {
             }.buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(value ? T("On", "已开启", "已開啟") : T("Off", "已关闭", "已關閉"))
         }
     }
-    @ViewBuilder private func choice(_ title: String, _ key: String, _ options: [(String, String)]) -> some View {
+    @ViewBuilder private func choice(_ title: String, _ key: String, _ options: [(String, String)], identifier: String? = nil) -> some View {
         if let value = document.value(key)?.stringValue {
             HStack(spacing: 8) {
                 Text(title).font(EditorDesign.parameter).foregroundStyle(MobileStyle.secondaryText)
@@ -391,8 +389,16 @@ struct ProcessControls: View {
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .medium))
                     }.font(EditorDesign.parameter).frame(maxWidth: .infinity, minHeight: EditorDesign.hitSize)
-                }.accessibilityLabel(title).tint(.primary)
+                }.accessibilityLabel(title).modifier(ProcessChoiceIdentifier(identifier: identifier)).tint(.primary)
             }.frame(height: EditorDesign.hitSize)
         }
+    }
+}
+
+private struct ProcessChoiceIdentifier: ViewModifier {
+    let identifier: String?
+    func body(content: Content) -> some View {
+        if let identifier { content.accessibilityIdentifier(identifier) }
+        else { content }
     }
 }
