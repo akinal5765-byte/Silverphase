@@ -1,0 +1,413 @@
+#if SILVERPHASE_FILM_DAMAGE_LAB
+import CoreGraphics
+import Darwin
+import Foundation
+import ImageIO
+import Metal
+import UniformTypeIdentifiers
+
+/// iOS stores these choices alongside the existing per-photo recipe and undo
+/// snapshot. Underscore keys are host-only and never cross the engine ABI.
+enum MobileFilmDamageRecipe {
+    static let dust = "_filmDamageDust"
+    static let scratches = "_filmDamageScratches"
+    static let cleanliness = "_filmDamageCleanliness"
+    static let transport = "_filmDamageTransport"
+    static let seed = "_filmDamageSeed"
+
+    static let defaults: [String: WireValue] = [
+        dust: .bool(false), scratches: .bool(false), cleanliness: .string("standard"),
+        transport: .string("automatic"), seed: .double(125),
+    ]
+
+    static func settings(_ recipe: [String: WireValue]) -> FilmDamageSettings {
+        let seedValue = recipe[seed]?.doubleValue ?? 125
+        let safeSeed = seedValue.isFinite && seedValue >= 1 && seedValue <= Double(UInt32.max)
+            ? UInt32(seedValue) : 125
+        let tier: FilmDamageSettings.Cleanliness
+        switch recipe[cleanliness]?.stringValue {
+        case "clean": tier = .clean
+        case "moreTraces": tier = .moreTraces
+        default: tier = .standard
+        }
+        let direction: Int
+        switch recipe[transport]?.stringValue {
+        case "horizontal": direction = 1
+        case "vertical": direction = 2
+        default: direction = 0
+        }
+        return FilmDamageSettings(dust: recipe[dust]?.boolValue == true,
+                                  scratches: recipe[scratches]?.boolValue == true,
+                                  seed: safeSeed, direction: direction, scanCleanliness: tier)
+    }
+
+    static func eligible(recipe: [String: WireValue], wire: [String: WireValue],
+                         stock: Stock?) -> Bool {
+        !MobileFilmGate.presents(recipe)
+            && wire["digital_intermediate"]?.boolValue != true
+            && (wire["scan_film"]?.boolValue != true || stock?.isPositive == true)
+    }
+
+    static func plan(recipe: [String: WireValue], wire: [String: WireValue],
+                     uprightAspect: Double, stock: Stock?) -> FilmDamagePlan? {
+        let settings = settings(recipe)
+        guard settings.dust || settings.scratches, eligible(recipe: recipe, wire: wire, stock: stock),
+              uprightAspect.isFinite, uprightAspect > 0 else { return nil }
+        let format = recipe["_filmFrame"]?.stringValue ?? "135"
+        // A regular process can opt to rescale the grain to a crop. Damage
+        // belongs to the original exposed gate and must not grow/reseed.
+        let length = recipe["_sideLengthMM"]?.doubleValue ?? 24
+        let ratio = recipe["_filmSide"]?.stringValue == "long" ? 1 : max(uprightAspect, 1 / uprightAspect)
+        let explicitLong = (recipe["_filmFrame"] == nil && recipe["_filmSide"] == nil)
+            ? recipe["film_format_mm"]?.doubleValue : nil
+        let long = explicitLong ?? length * ratio
+        guard long.isFinite, long > 0 else { return nil }
+        let calibratedColour = wire["film_colour_active"]?.boolValue != false
+            && stock != nil && stock?.isMonochrome == false
+        let isPositive = stock?.isPositive == true
+        return FilmDamagePlan(
+            settings: settings, format: format, longMM: min(200, max(4, long)), uprightAspect: uprightAspect,
+            scanned135: calibratedColour && format == "135" ? (isPositive ? .colorReversal : .colorNegative) : nil,
+            observedSuper8Fibers: format == "Super 8", super8DustLook: .shapeAndOptics,
+            selectModulatedBrightTracks: true,
+            super8BrightTrackShoulder: FilmDamagePlan.calibratedSuper8TrackShoulder,
+            super8ShadowDebrisMix: FilmDamagePlan.calibratedSuper8ShadowDebrisMix,
+            super8ReversalBrightDustFraction: calibratedColour && isPositive && format == "Super 8"
+                ? FilmDamagePlan.calibratedSuper8ReversalBrightDustFraction : nil
+        )
+    }
+}
+
+/// The atlas is injected only into an opted-in local lab app. Validate the
+/// manifest and byte length before advertising controls. Load pixels lazily
+/// on the render actor, not while building the inspector's view hierarchy.
+struct MobileFilmDamageSource: Sendable {
+    static let bundled: MobileFilmDamageSource? = {
+        guard let root = Bundle.main.resourceURL?.appendingPathComponent(StockCatalog.resourceDirectory + "/FilmDamageV06") else { return nil }
+        return load(root)
+    }()
+    let catalogData: Data
+    let bytes: URL
+    static func load(_ root: URL) -> MobileFilmDamageSource? {
+        let bytes = root.appendingPathComponent("atlas.u8")
+        guard let data = try? Data(contentsOf: root.appendingPathComponent("atlas.json")),
+              let catalog = try? JSONDecoder().decode(DamageAtlasCatalog.self, from: data),
+              catalog.valid(),
+              let size = try? bytes.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size == catalog.width * catalog.height else { return nil }
+        return .init(catalogData: data, bytes: bytes)
+    }
+}
+
+
+/// Kept inside MobileEngine's actor. It owns only a small atlas, the current
+/// sparse grid, and two reusable row textures; there is never a second
+/// full-size GPU image allocating alongside the film renderer.
+final class MobileFilmDamageRenderer {
+    private let device: MTLDevice
+    private let queue: MTLCommandQueue
+    private let pipeline: MTLComputePipelineState
+    private let catalog: DamageAtlasCatalog
+    private let atlas: MTLTexture
+    private struct Binding {
+        let plan: FilmDamagePlan
+        let aspect: Double
+        let spec: FilmDamagePlan.Spec
+        let marks: MTLBuffer
+        let cells: MTLBuffer
+    }
+    private var binding: Binding?
+
+    init(device: MTLDevice, library: MTLLibrary, source: MobileFilmDamageSource) throws {
+        self.device = device
+        let catalog = try JSONDecoder().decode(DamageAtlasCatalog.self, from: source.catalogData)
+        self.catalog = catalog
+        let data = try Data(contentsOf: source.bytes, options: .mappedIfSafe)
+        guard let queue = device.makeCommandQueue(), let function = library.makeFunction(name: "mobileFilmDamageStrip"),
+              data.count == catalog.width * catalog.height else { throw Self.failure() }
+        self.queue = queue
+        pipeline = try device.makeComputePipelineState(function: function)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: catalog.width,
+                                                                   height: catalog.height, mipmapped: false)
+        descriptor.usage = .shaderRead
+        descriptor.storageMode = .shared
+        guard let atlas = device.makeTexture(descriptor: descriptor) else { throw Self.failure() }
+        data.withUnsafeBytes { raw in
+            if let bytes = raw.baseAddress {
+                atlas.replace(region: MTLRegionMake2D(0, 0, catalog.width, catalog.height), mipmapLevel: 0,
+                              withBytes: bytes, bytesPerRow: catalog.width)
+            }
+        }
+        self.atlas = atlas
+    }
+
+    func apply(_ plan: FilmDamagePlan, to source: CGImage, originalSize: CGSize,
+               geometry: MobileGeometry, maximumStripRows: Int = 256) throws -> CGImage {
+        try autoreleasepool {
+            try Task.checkCancellation()
+            let width = source.width, height = source.height
+            guard width > 0, height > 0, source.bitsPerComponent == 16, source.bitsPerPixel == 64,
+                  source.bytesPerRow >= width * 8, let sourceSpace = source.colorSpace,
+                  let bytes = source.dataProvider?.data, let input = CFDataGetBytePtr(bytes),
+                  CFDataGetLength(bytes) >= source.bytesPerRow * height else { throw Self.failure() }
+            let rowBytes = width * 8
+            // Limit each reusable texture to 8 MiB in addition to the row cap.
+            let rows = max(1, min(height, max(1, maximumStripRows), (8 * 1_024 * 1_024) / rowBytes))
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Unorm, width: width,
+                                                                       height: rows, mipmapped: false)
+            descriptor.usage = [.shaderRead, .shaderWrite]
+            descriptor.storageMode = .shared
+            guard let inputStrip = device.makeTexture(descriptor: descriptor),
+                  let outputStrip = device.makeTexture(descriptor: descriptor) else { throw Self.failure() }
+            let aspect = plan.uprightAspect ?? Double(originalSize.width / originalSize.height)
+            let binding = try buffers(for: plan, aspect: aspect)
+            var geometryUniform = geometry.value.uniform(for: originalSize)
+            var spec = binding.spec
+            var result = Data(count: rowBytes * height)
+            try result.withUnsafeMutableBytes { output in
+                guard let destination = output.baseAddress else { throw Self.failure() }
+                let w = pipeline.threadExecutionWidth
+                let h = max(1, min(8, pipeline.maxTotalThreadsPerThreadgroup / w))
+                for y in stride(from: 0, to: height, by: rows) {
+                    try Task.checkCancellation()
+                    let count = min(rows, height - y)
+                    let region = MTLRegionMake2D(0, 0, width, count)
+                    inputStrip.replace(region: region, mipmapLevel: 0,
+                                       withBytes: input.advanced(by: y * source.bytesPerRow), bytesPerRow: source.bytesPerRow)
+                    guard let command = queue.makeCommandBuffer(), let encoder = command.makeComputeCommandEncoder() else { throw Self.failure() }
+                    encoder.setComputePipelineState(pipeline)
+                    encoder.setTexture(inputStrip, index: 0)
+                    encoder.setTexture(outputStrip, index: 1)
+                    encoder.setTexture(atlas, index: 2)
+                    encoder.setBytes(&geometryUniform, length: MemoryLayout<Geometry.Uniform>.stride, index: 0)
+                    encoder.setBytes(&spec, length: MemoryLayout<FilmDamagePlan.Spec>.stride, index: 1)
+                    encoder.setBuffer(binding.marks, offset: 0, index: 2)
+                    encoder.setBuffer(binding.cells, offset: 0, index: 3)
+                    var viewport = SIMD4<UInt32>(UInt32(width), UInt32(height), UInt32(y), UInt32(count))
+                    encoder.setBytes(&viewport, length: MemoryLayout<SIMD4<UInt32>>.stride, index: 4)
+                    encoder.dispatchThreads(.init(width: width, height: count, depth: 1),
+                                            threadsPerThreadgroup: .init(width: w, height: h, depth: 1))
+                    encoder.endEncoding()
+                    command.commit()
+                    command.waitUntilCompleted()
+                    if let error = command.error { throw error }
+                    outputStrip.getBytes(destination.advanced(by: y * rowBytes), bytesPerRow: rowBytes, from: region, mipmapLevel: 0)
+                }
+            }
+            guard let provider = CGDataProvider(data: result as CFData),
+                  let image = CGImage(width: width, height: height, bitsPerComponent: 16, bitsPerPixel: 64,
+                                      bytesPerRow: rowBytes, space: sourceSpace, bitmapInfo: source.bitmapInfo,
+                                      provider: provider, decode: nil, shouldInterpolate: source.shouldInterpolate,
+                                      intent: source.renderingIntent) else { throw Self.failure() }
+            return image
+        }
+    }
+
+    private func buffers(for plan: FilmDamagePlan, aspect: Double) throws -> Binding {
+        if let binding, binding.plan == plan, binding.aspect == aspect { return binding }
+        let grid = plan.grid(aspect: aspect, atlas: catalog)
+        let records = grid.marks.isEmpty ? [FilmDamagePlan.Mark(shape: .zero, optics: .zero)] : grid.marks
+        guard let marks = records.withUnsafeBytes({ input in
+            input.baseAddress.flatMap { device.makeBuffer(bytes: $0, length: input.count, options: .storageModeShared) }
+        }), let cells = grid.cells.withUnsafeBytes({ input in
+            input.baseAddress.flatMap { device.makeBuffer(bytes: $0, length: input.count, options: .storageModeShared) }
+        }) else { throw Self.failure() }
+        let result = Binding(plan: plan, aspect: aspect, spec: grid.spec, marks: marks, cells: cells)
+        binding = result
+        return result
+    }
+
+    private static func failure() -> MobileFailure {
+        MobileFailure.message("The experimental film damage pass could not be rendered.")
+    }
+}
+
+
+#if DEBUG
+enum MobileFilmDamageChecks {
+    static func run() async {
+        let report = URL.documentsDirectory.appendingPathComponent("film-damage-report.json")
+        let folder = URL.temporaryDirectory.appendingPathComponent("FilmDamageCheck-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var result: [String: Any] = ["passed": false]
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try require(MobileFilmDamageSource.bundled != nil, "The expected local lab atlas is missing.")
+            let url = folder.appendingPathComponent("fixture.png")
+            let baseWhite = CGColorSpace(name: CGColorSpace.rommrgb)!
+            let portrait = CGSize(width: 960, height: 640)
+            let img = try plate(width: 960, height: 640, space: baseWhite)
+            guard let written = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+                throw MobileFailure.message("Could not open diagnostic fixture.")
+            }
+            CGImageDestinationAddImage(written, img, nil)
+            try require(CGImageDestinationFinalize(written), "Could not save diagnostic fixture.")
+            let engine = MobileEngine()
+            let initial: [String: WireValue] = ["_filmFrame": .string("Super 8"), "_filmSide": .string("long"),
+                "_sideLengthMM": .double(5.79), "film_stock": .string("kodak_ektachrome_100"),
+                "auto_exposure": .bool(false), "grain_active": .bool(true)]
+            var on = initial
+            on[MobileFilmDamageRecipe.dust] = .bool(true); on[MobileFilmDamageRecipe.scratches] = .bool(true)
+            on[MobileFilmDamageRecipe.seed] = .double(172)
+            let frames = FilmFrame.all
+            var physicalChecks: [String] = []
+            for frame in frames {
+                var recipe = on
+                recipe["_filmFrame"] = .string(frame.id); recipe["_sideLengthMM"] = .double(frame.long)
+                let wire = try MobileProcessContract.wire(recipe, aspect: 1.5)
+                let stock = wire["film_stock"]?.stringValue.flatMap { StockCatalog.shared.stock($0) }
+                let plan = MobileFilmDamageRecipe.plan(recipe: recipe, wire: wire, uprightAspect: 1.5, stock: stock)
+                try require(plan?.format == frame.id && plan?.longMM == frame.long && plan?.settings.scanCleanliness == .standard,
+                            "Physical gate mismatch: " + frame.id)
+                physicalChecks.append(frame.id)
+            }
+            let wire = try MobileProcessContract.wire(on, aspect: 1.5)
+            let def = MobileGeometry()
+            let base = try await engine.filmDamageForChecks(img, recipe: initial, wire: wire,
+                originalSize: portrait, geometry: def, stripRows: 128)
+            try require(base === img, "Disabled pipeline must return the same image without processing it.")
+            let effect = try await engine.filmDamageForChecks(img, recipe: on, wire: wire,
+                originalSize: portrait, geometry: def, stripRows: 128)
+            let replay = try await engine.filmDamageForChecks(img, recipe: on, wire: wire,
+                originalSize: portrait, geometry: def, stripRows: 37)
+            let effectBytes = try pixels(effect)
+            try require(effectBytes != pixels(img) && effectBytes == pixels(replay),
+                        "The same seed changed at a strip boundary or was not applied.")
+            var regenerated = on
+            regenerated[MobileFilmDamageRecipe.seed] = .double(191)
+            let new = try await engine.filmDamageForChecks(img, recipe: regenerated, wire: wire,
+                originalSize: portrait, geometry: def, stripRows: 128)
+            try require(effectBytes != pixels(new), "Regenerate did not change the pattern.")
+
+            let cropRect = CGRect(x: 240, y: 160, width: 480, height: 320)
+            var g = Geometry()
+            g.crop = .init(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
+            let crop = MobileGeometry(value: g)
+            // Pack these exact pixels ourselves; cropped CGImage providers may
+            // retain the parent image's layout to support lazy display.
+            let cropInput = try tightlyCropped(img, cropRect)
+            let expected = try tightlyCropped(effect, cropRect)
+            let cropped = try await engine.filmDamageForChecks(cropInput, recipe: on, wire: wire,
+                originalSize: portrait, geometry: crop, stripRows: 29)
+            let cropPeak = try peakDifference(pixels(expected), pixels(cropped))
+            try require(cropPeak <= 2, "Integer crop shifted the damage: difference \(cropPeak)")
+            let rotatedGeometry = MobileGeometry(value: g.turned(by: 1))
+            let rotatedInput = try rotatedGeometry.apply(to: img)
+            let rotated = try await engine.filmDamageForChecks(rotatedInput, recipe: on, wire: wire,
+                originalSize: portrait, geometry: rotatedGeometry, stripRows: 39)
+            let rotatedReplay = try await engine.filmDamageForChecks(rotatedInput, recipe: on, wire: wire,
+                originalSize: portrait, geometry: rotatedGeometry, stripRows: 113)
+            try require(rotated.width == 320 && rotated.height == 480 && pixels(rotated) == pixels(rotatedReplay),
+                        "Quarter turn, crop, or replay changed the output geometry.")
+            var di = wire; di["digital_intermediate"] = .bool(true)
+            let diOut = try await engine.filmDamageForChecks(img, recipe: on, wire: di,
+                originalSize: portrait, geometry: def, stripRows: 32)
+            try require(diOut === img, "Digital Intermediate must bypass damage.")
+            var framed = on; framed["overscan_active"] = .bool(true)
+            let edge = try await engine.filmDamageForChecks(img, recipe: framed, wire: wire,
+                originalSize: portrait, geometry: def, stripRows: 32)
+            try require(edge === img, "Film edge must bypass damage.")
+
+            let render = try await engine.render(url: url, recipe: on, megapixels: 1, geometry: crop)
+            let previewBase = try crop.apply(to: render.image)
+            let preview = try await engine.presentationImage(render, recipe: on, geometry: crop)
+            let original = try crop.apply(to: render.original)
+            let origDisplay = try await engine.canvasImage(original)
+            let origReference = try await engine.canvasImage(original)
+            try require(pixels(preview) != pixels(previewBase) && pixels(origDisplay) == pixels(origReference),
+                        "Presentation must not add damage to compare/original.")
+
+            let budget = Double(os_proc_available_memory())
+            var exports: [String] = []
+            // Keep the shipping availability guard. When CoreSimulator reports
+            // inadequate headroom, the deterministic GPU checks above still
+            // run but JPEG/PNG export is separately reported as unverified.
+            if budget > 720_000_000 {
+                var options = MobileExportRecipe()
+                options.sizeMode = "longEdge"; options.longEdge = 384
+                options.colorSpace = .p3; options.metadata = false
+                for format: MobileExportFormat in [.png, .tiff, .jpeg] {
+                    options.format = format
+                    let off = try await engine.exportFiles(url: url, recipe: initial, geometry: crop, options: options, stem: "off")
+                    defer { for file in off { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) } }
+                    let damaged = try await engine.exportFiles(url: url, recipe: on, geometry: crop, options: options, stem: "on")
+                    defer { for file in damaged { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) } }
+                    let a = try exportedImage(off[0]); let b = try exportedImage(damaged[0])
+                    try require(max(b.width, b.height) == 384 && a.width == b.width && a.height == b.height
+                                && a.colorSpace?.name == b.colorSpace?.name && pixels(a) != pixels(b),
+                                "Final-size, colour-managed export missing damage: " + format.rawValue)
+                    exports.append(format.rawValue)
+                }
+            }
+            result = ["passed": true, "physicalGates": physicalChecks, "stripSizes": [37, 128],
+                      "integerCropPeak16bit": cropPeak, "quarterTurn": true, "defaultAndDIBypass": true,
+                      "filmEdgeBypass": true, "originalUnaffected": true, "nativePreview": true,
+                      "fileExports": exports, "fileExportsComplete": !exports.isEmpty,
+                      "availableMemory": budget]
+        } catch {
+            result["error"] = error.localizedDescription
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: report, options: .atomic)
+        }
+    }
+
+    private static func require(_ value: @autoclosure () throws -> Bool, _ why: String) throws {
+        guard try value() else { throw MobileFailure.message(why) }
+    }
+
+    private static func plate(width: Int, height: Int, space: CGColorSpace) throws -> CGImage {
+        let bytes = (0..<(width * height)).flatMap { i -> [UInt16] in
+            let x = i % width, y = i / width
+            return [UInt16(7000 + x * 22), UInt16(10000 + y * 19), UInt16(14000 + (x + y) * 7), UInt16.max]
+        }.withUnsafeBytes { Data($0) }
+        return try makeImage(width, height, bytes: bytes, space: space)
+    }
+
+    private static func makeImage(_ width: Int, _ height: Int, bytes: Data, space: CGColorSpace) throws -> CGImage {
+        guard let provider = CGDataProvider(data: bytes as CFData),
+              let image = CGImage(width: width, height: height, bitsPerComponent: 16, bitsPerPixel: 64,
+                                  bytesPerRow: width * 8, space: space,
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue).union(.byteOrder16Little),
+                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .relativeColorimetric) else {
+            throw MobileFailure.message("Invalid diagnostic RGBA16 image.")
+        }
+        return image
+    }
+
+    private static func tightlyCropped(_ image: CGImage, _ rect: CGRect) throws -> CGImage {
+        let source = try pixels(image)
+        let x = Int(rect.minX), y = Int(rect.minY), width = Int(rect.width), height = Int(rect.height)
+        var packed = Data()
+        packed.reserveCapacity(width * height * 8)
+        for row in y..<(y+height) {
+            let i = row * image.bytesPerRow + x * 8
+            packed.append(source[i..<(i+width*8)])
+        }
+        return try makeImage(width, height, bytes: packed, space: image.colorSpace!)
+    }
+
+    private static func pixels(_ image: CGImage) throws -> Data {
+        guard let data = image.dataProvider?.data else { throw MobileFailure.message("Missing diagnostic pixels.") }
+        return data as Data
+    }
+
+    private static func peakDifference(_ a: Data, _ b: Data) throws -> Int {
+        try require(a.count == b.count, "Mismatched crop size.")
+        return a.withUnsafeBytes { pa in
+            b.withUnsafeBytes { pb in
+                zip(pa.bindMemory(to: UInt16.self), pb.bindMemory(to: UInt16.self))
+                    .map { abs(Int($0) - Int($1)) }.max() ?? 0
+            }
+        }
+    }
+
+    private static func exportedImage(_ url: URL) throws -> CGImage {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              image.colorSpace?.name != nil else { throw MobileFailure.message("Missing exported image or ICC profile.") }
+        return image
+    }
+}
+#endif
+#endif

@@ -194,6 +194,12 @@ import OSLog
 
     private func prepareLaunch() async {
 #if DEBUG
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        if ProcessInfo.processInfo.arguments.contains("--film-damage-regression") {
+            await MobileFilmDamageChecks.run()
+            return
+        }
+#endif
         if ProcessInfo.processInfo.arguments.contains("--gallery-native-comparison") {
             await document.runGalleryNativeComparison()
         } else if ProcessInfo.processInfo.arguments.contains("--gallery-jpeg-comparison") {

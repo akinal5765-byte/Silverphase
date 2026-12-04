@@ -163,6 +163,9 @@ struct ProcessControls: View {
                 number(Copy.paperGlareStrength, "glare_amount", 0...4)
                     .disabled(printBypassed || document.value("glare_active")?.boolValue == false)
                 flag(Copy.highlightExpansion, "extended_dynamic_range").disabled(printBypassed || paperIsMonochrome)
+#if SILVERPHASE_FILM_DAMAGE_LAB
+                filmDamageControls
+#endif
             case .filmEdge:
                 section(T("Film Edge", "片边", "片邊"))
                 flag(Copy.filmEdge, "overscan_active")
@@ -199,6 +202,58 @@ struct ProcessControls: View {
             }
         }.disabled(document.current == nil || document.resolved.isEmpty || document.delivering)
     }
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    private var filmDamageControls: some View {
+        let recipe = document.current?.recipe ?? [:]
+        let settings = MobileFilmDamageRecipe.settings(recipe)
+        let supplied = MobileFilmDamageSource.bundled != nil
+        let frame = document.value("film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }
+        let controlsEnabled = supplied && (try? MobileProcessContract.wire(recipe, aspect: 1))
+            .map { MobileFilmDamageRecipe.eligible(recipe: recipe, wire: $0, stock: frame) } == true
+        return VStack(alignment: .leading, spacing: 0) {
+            ToolSectionTitle(title: T("Film Damage", "胶片瑕疵", "膠片瑕疵"),
+                             status: T("Experimental", "实验", "實驗"))
+            Group {
+                flag(T("Dust & Fibres", "灰尘与毛发", "灰塵與毛髮"), MobileFilmDamageRecipe.dust)
+                    .accessibilityIdentifier("filmDamageDust")
+                if settings.dust {
+                    choice(T("Scan Cleanliness", "扫描洁净度", "掃描潔淨度"), MobileFilmDamageRecipe.cleanliness,
+                        [("clean", T("Clean", "洁净", "潔淨")), ("standard", T("Standard", "标准", "標準")),
+                         ("moreTraces", T("More Traces", "保留更多痕迹", "保留更多痕跡"))])
+                        .accessibilityIdentifier("filmDamageCleanliness")
+                }
+                flag(T("Scratches", "划痕", "刮痕"), MobileFilmDamageRecipe.scratches)
+                    .accessibilityIdentifier("filmDamageScratches")
+                if settings.scratches {
+                    choice(T("Film Advance", "过片方向", "過片方向"), MobileFilmDamageRecipe.transport,
+                        [("automatic", T("Automatic", "自动", "自動")), ("horizontal", T("Horizontal", "横向", "橫向")),
+                         ("vertical", T("Vertical", "纵向", "縱向"))])
+                        .accessibilityIdentifier("filmDamageTransport")
+                }
+                Button {
+                    var next = UInt32.random(in: 1...UInt32.max)
+                    while next == settings.seed { next = UInt32.random(in: 1...UInt32.max) }
+                    document.setDiscrete(MobileFilmDamageRecipe.seed, .double(Double(next)))
+                } label: {
+                    Label(T("Regenerate", "重新生成", "重新產生"), systemImage: "arrow.clockwise")
+                        .font(EditorDesign.parameter)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!settings.dust && !settings.scratches)
+                .frame(maxWidth: .infinity, minHeight: EditorDesign.hitSize, alignment: .trailing)
+                .accessibilityIdentifier("filmDamageRegenerate")
+            }.disabled(!controlsEnabled)
+            if !controlsEnabled {
+                Text(supplied
+                    ? T("Available for positive images without a film edge.", "只适用于未加片边的正像。", "只適用於未加片邊的正像。")
+                    : T("Film damage resources are missing or invalid.", "缺少有效的胶片瑕疵素材。", "缺少有效的膠片瑕疵素材。"))
+                    .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+#endif
+
     private var materialPair: String {
         let film = document.value("film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0)?.name } ?? T("Film", "胶片", "膠片")
         if document.value("scan_film")?.boolValue == true { return film }
