@@ -1815,7 +1815,8 @@ final class PhotoImportTests: XCTestCase {
                                  top: visibleDate.frame.maxY + 20, bottom: grid.frame.maxY - 42)
     }
 
-    private func assertGalleryPaintedGaps(_ image: UIImage, in app: CGRect, columns: [Int], top: CGFloat, bottom: CGFloat) {
+    private func assertGalleryPaintedGaps(_ image: UIImage, in app: CGRect, columns: [Int], top: CGFloat,
+                                         bottom: CGFloat, exact: Bool = false) {
         guard let cgImage = image.cgImage else { return XCTFail("Gallery screenshot has no pixel data") }
         let width = cgImage.width, height = cgImage.height
         let scaleX = CGFloat(width) / app.width, scaleY = CGFloat(height) / app.height
@@ -1844,6 +1845,7 @@ final class PhotoImportTests: XCTestCase {
                         // The fitted raster can add padding inside the tile,
                         // but it must not draw into the planned gap.
                         XCTAssertGreaterThanOrEqual(size, 3, "Raster does not intrude into the tile gap")
+                        if exact { XCTAssertEqual(size, 4, accuracy: 1.2, "The raster fills the native tile without padding") }
                         if abs(size - 4) <= 1.2 { gaps += 1 }
                     }
                     gapStart = nil
@@ -1852,6 +1854,35 @@ final class PhotoImportTests: XCTestCase {
             }
         }
         XCTAssertGreaterThanOrEqual(gaps, 3, "Check rendered gaps across the recycled grid")
+    }
+
+    @MainActor func testGalleryRasterEdgesAreStableWithDifferentPreviewAspect() {
+        for square in ["NO", "YES"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                                   "--gallery-raster-mismatch", "-mobile.library.squareThumbnails", square,
+                                   "-mobile.library.newestFirst", "NO", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+            app.launch()
+            defer { app.terminate() }
+            let grid = app.collectionViews["library.native-grid"]
+            let date = app.staticTexts["library.visible-date"]
+            XCTAssertTrue(grid.waitForExistence(timeout: 20))
+            XCTAssertTrue(date.waitForExistence(timeout: 6))
+            let initialDate = date.label
+            grid.swipeUp(velocity: .fast)
+            grid.swipeUp(velocity: .fast)
+            XCTAssertNotEqual(date.label, initialDate)
+            let photos = grid.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.photo.Frame "))
+                .allElementsBoundByIndex.filter(\.isHittable)
+            let columns = Set(photos.map { Int($0.frame.midX.rounded()) }).sorted()
+            let screenshot = app.screenshot()
+            let attachment = XCTAttachment(screenshot: screenshot)
+            attachment.name = "Raster fills visible gallery tiles (square " + square + ")"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            assertGalleryPaintedGaps(screenshot.image, in: app.frame, columns: columns,
+                                     top: date.frame.maxY + 25, bottom: grid.frame.maxY - 48, exact: true)
+        }
     }
 
     @MainActor func testLibraryLongPressThenReturnToOffscreenDetailPhoto() {

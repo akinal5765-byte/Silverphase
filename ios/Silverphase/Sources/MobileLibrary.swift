@@ -544,7 +544,7 @@ struct MobileLibrary: View {
             },
             plan: { width, minimum in masonryCache.plan(snapshot: snapshot, width: width, minimumWidth: minimum, square: squareThumbnails) },
             request: { photo, size in thumbnailRequest(photo, size: size, square: squareThumbnails) },
-            tileContent: { photo, size in AnyView(photoCell(photo, size: size, square: squareThumbnails)) },
+            tileContent: { photo, size in AnyView(photoCell(photo, size: size)) },
             onMoving: { setGridMoving($0) },
             onRest: { viewport, id in
                 if gridViewport != viewport { gridViewport = viewport }
@@ -553,53 +553,40 @@ struct MobileLibrary: View {
             commitSelection: { document.selectAllPhotos(Array($0)) })
     }
 
-    private func photoCell(_ photo: MobilePhoto, size: CGSize, square: Bool) -> some View {
+    private func photoCell(_ photo: MobilePhoto, size: CGSize) -> some View {
         Button {
             if document.isSelectingPhotos { document.togglePhotoSelection(photo.id) }
             else { showDetail(photo) }
         } label: {
             Color.clear.frame(width: size.width, height: size.height)
-                .overlay {
-                    let request = thumbnailRequest(photo, size: size, square: square)
-                    let entry = thumbnails.entry(for: request)
-                    LibraryThumbnailRaster(entry: entry, size: size, square: square)
-                            .task(id: request) {
-                                // A mounted cell owns its load; speculative
-                                // viewport warming may be cancelled at any time.
-                                await thumbnails.loadVisible(request, entry: entry)
-                            }
-                            .background(MobileStyle.canvas)
-                            .clipShape(.rect(cornerRadius: square ? 0 : LibraryMasonryPlan.radius))
-                            .overlay(alignment: .topTrailing) {
-                                if document.isSelectingPhotos {
-                                    let isSelected = document.selectedPhotoIDs.contains(photo.id)
-                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                        .font(.title3).foregroundStyle(isSelected ? MobileStyle.accent : .white)
-                                        .background(.black.opacity(0.65), in: Circle()).padding(6)
-                                }
-                            }
-                            .overlay(alignment: .bottomLeading) {
-                                HStack(spacing: EditorDesign.unit) {
-                                    if isRAW(photo) { Text("RAW") }
-                                    if photo.rating > 0 {
-                                        Label("\(photo.rating)", systemImage: "star.fill").foregroundStyle(MobileStyle.accent)
-                                    }
-                                    if photo.flag != "none" {
-                                        Image(systemName: photo.flag == "pick" ? "flag.fill" : "flag.slash")
-                                    }
-                                }
-                                .font(EditorDesign.badge)
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 5).padding(.vertical, 3)
-                                .background {
-                                    if isRAW(photo) || photo.rating > 0 || photo.flag != "none" {
-                                        RoundedRectangle(cornerRadius: 4).fill(.black.opacity(0.7))
-                                    }
-                                }
-                                .padding(EditorDesign.unit)
-                                .accessibilityHidden(true)
-                            }
-                            .frame(width: size.width, height: size.height)
+                .overlay(alignment: .topTrailing) {
+                    if document.isSelectingPhotos {
+                        let isSelected = document.selectedPhotoIDs.contains(photo.id)
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.title3).foregroundStyle(isSelected ? MobileStyle.accent : .white)
+                            .background(.black.opacity(0.65), in: Circle()).padding(6)
+                    }
+                }
+                .overlay(alignment: .bottomLeading) {
+                    HStack(spacing: EditorDesign.unit) {
+                        if isRAW(photo) { Text("RAW") }
+                        if photo.rating > 0 {
+                            Label("\(photo.rating)", systemImage: "star.fill").foregroundStyle(MobileStyle.accent)
+                        }
+                        if photo.flag != "none" {
+                            Image(systemName: photo.flag == "pick" ? "flag.fill" : "flag.slash")
+                        }
+                    }
+                    .font(EditorDesign.badge)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5).padding(.vertical, 3)
+                    .background {
+                        if isRAW(photo) || photo.rating > 0 || photo.flag != "none" {
+                            RoundedRectangle(cornerRadius: 4).fill(.black.opacity(0.7))
+                        }
+                    }
+                    .padding(EditorDesign.unit)
+                    .accessibilityHidden(true)
                 }
                 .clipped()
                 .contentShape(Rectangle())
@@ -1162,39 +1149,9 @@ struct LibraryThumbnailRequest: Hashable, Sendable {
 
 @MainActor @Observable final class LibraryThumbnailEntry {
     var image: CGImage?
-    var framingAspect: CGFloat?
     @ObservationIgnored var hasResult = false
 
-    init(fallback: CGImage?, framingAspect: CGFloat? = nil) {
-        self.image = fallback
-        self.framingAspect = framingAspect
-    }
-}
-
-private struct LibraryThumbnailRaster: View {
-    var entry: LibraryThumbnailEntry
-    let size: CGSize
-    let square: Bool
-
-    var body: some View {
-        Color.clear.frame(width: size.width, height: size.height)
-            .overlay {
-                if let image = entry.image {
-                    let aspect = entry.framingAspect ?? (CGFloat(image.width) / CGFloat(max(1, image.height)))
-                    let tileAspect = size.width / max(1, size.height)
-                    let full = square || abs(aspect / max(0.001, tileAspect) - 1) <= 0.025
-                    // Choose the rectangle once for this rendition identity.
-                    // Different decoded tiers change pixels, not its position.
-                    let width = full ? size.width : min(size.width, size.height * aspect)
-                    let height = full ? size.height : width / max(0.001, aspect)
-                    Image(decorative: image, scale: 1).resizable().scaledToFill()
-                        .frame(width: width, height: height).clipped()
-
-                }
-            }
-            .clipped()
-            .transaction { $0.animation = nil; $0.disablesAnimations = true }
-    }
+    init(fallback: CGImage?) { self.image = fallback }
 }
 
 private actor LibraryThumbnailDecoder {
@@ -1230,7 +1187,6 @@ private actor LibraryThumbnailDecoder {
 @MainActor final class LibraryThumbnailCache {
     private let decoded = NSCache<NSString, LibraryThumbnailEntry>()
     private let previous = NSCache<NSURL, CGImage>()
-    private let framingAspects = NSCache<NSURL, NSNumber>()
     private let lastPreviewBySource = NSCache<NSURL, NSURL>()
     private final class EntryReference {
         weak var value: LibraryThumbnailEntry?
@@ -1275,11 +1231,6 @@ private actor LibraryThumbnailDecoder {
     private func publish(_ item: Refinement) {
         let cost = item.raster.bytesPerRow * item.raster.height
         let preview = item.request.preview as NSURL
-        let aspect = item.entry.framingAspect
-            ?? framingAspects.object(forKey: preview).map { CGFloat(truncating: $0) }
-            ?? (CGFloat(item.raster.width) / CGFloat(max(1, item.raster.height)))
-        item.entry.framingAspect = aspect
-        framingAspects.setObject(NSNumber(value: Double(aspect)), forKey: preview)
         item.entry.image = item.raster
         if latest.object(forKey: item.request.original as NSURL) == item.request.cacheKey {
             previous.setObject(item.raster, forKey: preview, cost: cost)
@@ -1298,7 +1249,6 @@ private actor LibraryThumbnailDecoder {
         qualityAttempts.countLimit = 1024
         latest.countLimit = 1024
         lastPreviewBySource.countLimit = 1024
-        framingAspects.countLimit = 2048
         prepared.countLimit = 1024
         previous.totalCostLimit = 16 * 1024 * 1024
     }
@@ -1324,7 +1274,7 @@ private actor LibraryThumbnailDecoder {
         cache.decoded.removeAllObjects()
         guard cache.entry(for: request) === entry else { return false }
         cache.setScrolling(false)
-        return entry.image === refined && entry.framingAspect == CGFloat(preview.width) / CGFloat(preview.height)
+        return entry.image === refined
     }
     #endif
 
@@ -1357,8 +1307,7 @@ private actor LibraryThumbnailDecoder {
         if let entry = decoded.object(forKey: key) ?? liveEntries[key]?.value { return entry }
         let preview = request.preview as NSURL
         let fallback = previous.object(forKey: preview)
-        let framing = framingAspects.object(forKey: preview).map { CGFloat(truncating: $0) }
-        let entry = LibraryThumbnailEntry(fallback: fallback, framingAspect: framing)
+        let entry = LibraryThumbnailEntry(fallback: fallback)
         // Cache eviction must not disconnect a visible SwiftUI tile from the
         // async decoder's completion. Keep one identity while it's observed.
         if liveEntries.count >= 2048 { liveEntries = liveEntries.filter { $0.value.value != nil } }
@@ -1615,14 +1564,56 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
     }
     private final class TileCell: UICollectionViewCell {
         fileprivate var key: CellKey?
+        private let rasterView = UIImageView()
+        private var rasterEntry: LibraryThumbnailEntry?
+        private var loadingRaster: Task<Void, Never>?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
             clipsToBounds = true
             contentView.clipsToBounds = true
+            rasterView.contentMode = .scaleAspectFill
+            rasterView.clipsToBounds = true
+            rasterView.layer.cornerCurve = .continuous
+            rasterView.isUserInteractionEnabled = false
+            rasterView.accessibilityElementsHidden = true
+            backgroundView = rasterView
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            // The actual UICollectionView frame is the only owner of image
+            // edges. SwiftUI owns controls, never raster position or scale.
+            rasterView.frame = bounds
+        }
+
+        func bindRaster(_ request: LibraryThumbnailRequest, cache: LibraryThumbnailCache, cornerRadius: CGFloat) {
+            rasterView.layer.cornerRadius = cornerRadius
+            let entry = cache.entry(for: request)
+            guard rasterEntry !== entry else { return }
+            loadingRaster?.cancel()
+            rasterEntry = entry
+            observeRaster(entry)
+            loadingRaster = Task(priority: .userInitiated) {
+                await cache.loadVisible(request, entry: entry)
+            }
+        }
+
+        private func observeRaster(_ entry: LibraryThumbnailEntry) {
+            let raster = withObservationTracking { entry.image } onChange: { [weak self, weak entry] in
+                Task { @MainActor in
+                    guard let self, let entry, self.rasterEntry === entry else { return }
+                    self.observeRaster(entry)
+                }
+            }
+            guard rasterView.image?.cgImage !== raster else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            rasterView.image = raster.map { UIImage(cgImage: $0) }
+            CATransaction.commit()
+        }
 
         override func preferredLayoutAttributesFitting(
             _ layoutAttributes: UICollectionViewLayoutAttributes
@@ -1634,6 +1625,10 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
         override func prepareForReuse() {
             super.prepareForReuse()
             key = nil
+            loadingRaster?.cancel()
+            loadingRaster = nil
+            rasterEntry = nil
+            rasterView.image = nil
             contentConfiguration = nil
         }
     }
@@ -1719,7 +1714,9 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
                   plan.tiles.indices.contains(indexPath.item), parent.snapshot.photos.indices.contains(indexPath.item) else { return }
             let frame = plan.tiles[indexPath.item].frame
             let photo = parent.snapshot.photos[indexPath.item]
-            let key = CellKey(request: parent.request(photo, frame.size), selectionEnabled: parent.selectionEnabled,
+            let request = parent.request(photo, frame.size)
+            cell.bindRaster(request, cache: parent.thumbnails, cornerRadius: parent.square ? 0 : LibraryMasonryPlan.radius)
+            let key = CellKey(request: request, selectionEnabled: parent.selectionEnabled,
                 selected: parent.selected.contains(photo.id), rating: photo.rating, flag: photo.flag, size: frame.size, square: parent.square)
             guard key != cell.key else { return }
             cell.key = key
