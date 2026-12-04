@@ -44,6 +44,7 @@ struct MobileLibrary: View {
     @State private var originalVisiblePhotoID: UUID?
     @State private var nativeGrid = NativeLibraryGridStore()
     @State private var liveHeading = LibraryLiveHeading()
+    @State private var nativeHeaderBottom: CGFloat = 0
     @State private var originalViewport = LibraryMasonryViewport()
     @State private var masonryCache = LibraryMasonryCache()
     @State private var legacyPhotoDates: [UUID: (date: Date?, day: Int?)] = [:]
@@ -94,17 +95,22 @@ struct MobileLibrary: View {
 
     private var libraryGrid: some View {
         let snapshot = gridSnapshot
-        let photos = snapshot.photos
+        let usesNativeGrid = !squareThumbnails && document.libraryReadError == nil && !snapshot.photos.isEmpty
         return NavigationStack {
             Group {
-                if !squareThumbnails, document.libraryReadError == nil, !photos.isEmpty {
+                if usesNativeGrid {
                     nativeOriginalRatioGrid(snapshot)
-                        .ignoresSafeArea(.container, edges: .bottom)
+                        .ignoresSafeArea(.container, edges: [.top, .bottom])
                 } else {
                     swiftUIGrid(snapshot)
-                        .modifier(LibraryHeaderBar { libraryTopBar() })
                 }
             }
+            .modifier(LibraryHeaderBar {
+                libraryTopBar(live: usesNativeGrid ? liveHeading : nil)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { bottom in
+                        if usesNativeGrid && nativeHeaderBottom != bottom { nativeHeaderBottom = bottom }
+                    }
+            })
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridScrollWidth = $0 }
             .task(id: qualityWindow(snapshot)) { await improveIdleThumbnails(snapshot) }
             .background(MobileStyle.canvas.ignoresSafeArea())
@@ -562,11 +568,9 @@ struct MobileLibrary: View {
             store: nativeGrid, thumbnails: thumbnails, previewRevision: document.libraryPreviewRevision,
             selectionEnabled: document.isSelectingPhotos && !document.isInteractionLocked,
             selected: document.selectedPhotoIDs, displayScale: displayScale,
-            headerVisible: !document.isSelectingPhotos,
-            searchVisible: showingSearch,
+            headerBottom: document.isSelectingPhotos ? nil : nativeHeaderBottom,
             bottomControls: usesProminentCamera && !document.isSelectingPhotos && !searchFocused
                 ? 64 + 2 * EditorDesign.gutter : (document.isSelectingPhotos && !document.selectedPhotoIDs.isEmpty && !verticalToolbar ? 50 : 0),
-            header: AnyView(libraryTopBar(live: liveHeading)),
             onVisibleDay: { photo in
                 let day = libraryDay(photo)
                 if liveHeading.day != day { liveHeading.day = day }
@@ -1374,8 +1378,6 @@ enum LibraryEntryTilePolicy {
 /// Access to live UIKit coordinates without publishing a SwiftUI update per frame.
 @MainActor private final class NativeLibraryGridStore {
     weak var view: UICollectionView?
-    weak var controller: NativeLibraryGridController?
-    func updateHeadingBackdrop() { controller?.updateHeadingBackdrop() }
     var layout: NativeLibraryWaterfallLayout? { view?.collectionViewLayout as? NativeLibraryWaterfallLayout }
 
     func visibleFrames() -> [UUID: CGRect] {
@@ -1449,10 +1451,8 @@ private struct NativeOriginalLibraryGrid: UIViewControllerRepresentable {
     let selectionEnabled: Bool
     let selected: Set<UUID>
     let displayScale: CGFloat
-    let headerVisible: Bool
-    let searchVisible: Bool
+    let headerBottom: CGFloat?
     let bottomControls: CGFloat
-    let header: AnyView
     let onVisibleDay: (MobilePhoto) -> Void
     let plan: (CGFloat, CGFloat) -> LibraryMasonryPlan
     let request: (MobilePhoto, CGSize) -> LibraryThumbnailRequest
@@ -1471,6 +1471,7 @@ private struct NativeOriginalLibraryGrid: UIViewControllerRepresentable {
         view.backgroundColor = .clear
         view.alwaysBounceVertical = true
         view.allowsSelection = false
+        view.selfSizingInvalidation = .disabled
         view.accessibilityIdentifier = "library.native-original-grid"
         view.register(TileCell.self, forCellWithReuseIdentifier: Self.reuseID)
         let coordinator = context.coordinator
@@ -1479,13 +1480,11 @@ private struct NativeOriginalLibraryGrid: UIViewControllerRepresentable {
         view.delegate = coordinator
         view.addSubview(coordinator.selectionProbe)
         store.view = view
-        let controller = NativeLibraryGridController(collection: view, header: header)
-        store.controller = controller
-        return controller
+        return NativeLibraryGridController(collection: view)
     }
 
     func updateUIViewController(_ controller: NativeLibraryGridController, context: Context) {
-        controller.updateHeader(header, visible: headerVisible, searchVisible: searchVisible, bottomControls: bottomControls)
+        controller.updateInsets(headerBottom: headerBottom, bottomControls: bottomControls)
         context.coordinator.update(self)
     }
 
@@ -1494,7 +1493,6 @@ private struct NativeOriginalLibraryGrid: UIViewControllerRepresentable {
         controller.detachScrollEdge()
         if coordinator.parent.store.view === controller.collection {
             coordinator.parent.store.view = nil
-            coordinator.parent.store.controller = nil
         }
     }
 
@@ -1508,6 +1506,22 @@ private struct NativeOriginalLibraryGrid: UIViewControllerRepresentable {
     }
     private final class TileCell: UICollectionViewCell {
         fileprivate var key: CellKey?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            clipsToBounds = true
+            contentView.clipsToBounds = true
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func preferredLayoutAttributesFitting(
+            _ layoutAttributes: UICollectionViewLayoutAttributes
+        ) -> UICollectionViewLayoutAttributes {
+            // The waterfall plan owns the frame, not the hosted raster or badges.
+            layoutAttributes
+        }
+
         override func prepareForReuse() {
             super.prepareForReuse()
             key = nil
@@ -1613,8 +1627,6 @@ private struct NativeOriginalLibraryGrid: UIViewControllerRepresentable {
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             warmAroundViewport()
             updateHeading()
-            // UIKit updates the backdrop locally without invalidating SwiftUI.
-            parent.store.updateHeadingBackdrop()
         }
 
         private func updateHeading(force: Bool = false) {
@@ -1727,121 +1739,59 @@ private struct LibraryHeaderTitle: View {
     }
 }
 
-/// Native list and heading are siblings, so photos really scroll under the
-/// heading. UIKit supplies the actual material; only its lower edge fades.
+/// The collection owns scrolling; the original SwiftUI safeAreaBar owns
+/// the heading and its system scroll-edge treatment in both layout modes.
 @MainActor private final class NativeLibraryGridController: UIViewController {
     let collection: UICollectionView
-    private let heading: UIHostingController<AnyView>
-    private var headerVisible = true
-    private var searchVisible = false
-    private var measuredWidth: CGFloat = -1
-    private var headerHeight: CGFloat = 0
+    private var headerBottom: CGFloat?
     private var bottomControls: CGFloat = 0
-    private let edgeBackdrop = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
-    private let backdropMask = UIView()
-    private let backdropFade = CAGradientLayer()
     private weak var scrollObserver: UIViewController?
 
-    init(collection: UICollectionView, header: AnyView) {
+    init(collection: UICollectionView) {
         self.collection = collection
-        let root: AnyView
-        if #available(iOS 26.0, *) { root = header }
-        else { root = AnyView(header.background(.ultraThinMaterial)) }
-        self.heading = UIHostingController(rootView: root)
         super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .clear
-        collection.contentInsetAdjustmentBehavior = .never
-        view.addSubview(collection)
+    override func loadView() {
+        view = collection
+        collection.contentInsetAdjustmentBehavior = .always
         if #available(iOS 26.0, *) {
-            edgeBackdrop.isUserInteractionEnabled = false
-            edgeBackdrop.accessibilityElementsHidden = true
-            edgeBackdrop.isHidden = true
-            backdropFade.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
-            backdropFade.locations = [0, 0.68, 1]
-            backdropMask.layer.addSublayer(backdropFade)
-            edgeBackdrop.mask = backdropMask
-            view.addSubview(edgeBackdrop)
-        }
-        addChild(heading)
-        heading.view.backgroundColor = .clear
-        view.addSubview(heading.view)
-        heading.didMove(toParent: self)
-        if #available(iOS 26.0, *) {
-            // An embedded SwiftUI heading is not a UIKit toolbar; the
-            // automatic edge effect can see no text elements to protect.
-            // Use the system's chrome material under that heading directly.
-            collection.topEdgeEffect.isHidden = true
+            collection.topEdgeEffect.style = .automatic
             collection.bottomEdgeEffect.isHidden = true
         }
     }
 
-    func updateHeader(_ header: AnyView, visible: Bool, searchVisible: Bool, bottomControls: CGFloat) {
-        if #available(iOS 26.0, *) { heading.rootView = header }
-        else { heading.rootView = AnyView(header.background(.ultraThinMaterial)) }
-        if self.bottomControls != bottomControls {
-            self.bottomControls = bottomControls
-            view.setNeedsLayout()
-        }
-        if headerVisible != visible || self.searchVisible != searchVisible {
-            measuredWidth = -1
-            headerVisible = visible
-            self.searchVisible = searchVisible
-            view.setNeedsLayout()
-        }
+    func updateInsets(headerBottom: CGFloat?, bottomControls: CGFloat) {
+        guard headerBottom != self.headerBottom || bottomControls != self.bottomControls else { return }
+        self.headerBottom = headerBottom
+        self.bottomControls = bottomControls
+        view.setNeedsLayout()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if collection.frame != view.bounds { collection.frame = view.bounds }
-        let width = view.bounds.width
-        if width > 0 && measuredWidth != width {
-            measuredWidth = width
-            headerHeight = headerVisible
-                ? ceil(heading.sizeThatFits(in: CGSize(width: width, height: 500)).height) : 0
+        // Reserve scroll room, not a fixed backdrop. The first row starts
+        // below the real heading but can scroll under it and the status area.
+        let windowTop = view.convert(view.bounds.origin, to: view.window).y
+        let automaticTop = collection.adjustedContentInset.top - collection.contentInset.top
+        let top = max(0, (headerBottom ?? windowTop) - windowTop - automaticTop)
+        let missingSystemBottom = max(0, (view.window?.safeAreaInsets.bottom ?? 0) - view.safeAreaInsets.bottom)
+        let bottom = missingSystemBottom + bottomControls
+        if collection.contentInset.top != top || collection.contentInset.bottom != bottom {
             let atTop = collection.contentOffset.y <= -collection.adjustedContentInset.top + 1
-            collection.contentInset.top = headerHeight
-            collection.verticalScrollIndicatorInsets.top = headerHeight
+            collection.contentInset = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
             if atTop {
-                collection.setContentOffset(CGPoint(x: 0, y: -headerHeight), animated: false)
+                collection.setContentOffset(CGPoint(x: 0, y: -collection.adjustedContentInset.top), animated: false)
             }
-        }
-        // The collection fills the home-indicator region. The inset is
-        // trailing scroll room for the last row, not a fixed opaque strip.
-        let systemBottom = view.window?.safeAreaInsets.bottom ?? view.safeAreaInsets.bottom
-        let bottom = max(0, systemBottom) + bottomControls
-        if collection.contentInset.bottom != bottom {
-            collection.contentInset.bottom = bottom
-            collection.verticalScrollIndicatorInsets.bottom = bottom
-        }
-        heading.view.frame = CGRect(x: 0, y: 0, width: width, height: headerHeight)
-        heading.view.isHidden = !headerVisible
-        if #available(iOS 26.0, *) {
-            let frame = CGRect(x: 0, y: 0, width: width, height: headerHeight + 16)
-            if edgeBackdrop.frame != frame {
-                edgeBackdrop.frame = frame
-                backdropMask.frame = edgeBackdrop.bounds
-                backdropFade.frame = backdropMask.bounds
-            }
-            updateHeadingBackdrop()
         }
         let host = navigationController?.topViewController ?? parent
-        if let host, scrollObserver !== host {
+        if let host, host !== self, scrollObserver !== host {
             detachScrollEdge()
             host.setContentScrollView(collection, for: .top)
             scrollObserver = host
         }
-    }
-
-    func updateHeadingBackdrop() {
-        guard #available(iOS 26.0, *), isViewLoaded else { return }
-        let hidden = !headerVisible || collection.contentOffset.y + collection.adjustedContentInset.top <= 1
-        if edgeBackdrop.isHidden != hidden { edgeBackdrop.isHidden = hidden }
     }
 
     func detachScrollEdge() {

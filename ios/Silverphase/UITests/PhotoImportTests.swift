@@ -1789,12 +1789,31 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(visibleDate.waitForExistence(timeout: 5))
         let initialDate = visibleDate.label
         XCTAssertFalse(initialDate.isEmpty)
+        XCTAssertEqual(grid.frame.minY, app.frame.minY, accuracy: 2, "Grid extends behind the system top edge")
         XCTAssertEqual(grid.frame.maxY, app.frame.maxY, accuracy: 2, "Grid extends behind the bottom safe area")
         XCTAssertNotEqual(initialDate, "Date unknown")
+        let first = app.buttons["library.photo.Frame 000"]
+        XCTAssertTrue(first.isHittable)
+        XCTAssertGreaterThanOrEqual(first.frame.minY, visibleDate.frame.maxY,
+                                    "At rest the first row is not underneath the heading")
         grid.swipeUp(velocity: .fast)
         grid.swipeUp(velocity: .fast)
         XCTAssertNotEqual(visibleDate.label, initialDate)
         XCTAssertTrue(heading.isHittable)
+        let candidates = grid.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.photo.Frame "))
+            .allElementsBoundByIndex.filter(\.isHittable).map(\.frame)
+            .filter { $0.minY > visibleDate.frame.maxY && $0.maxY < grid.frame.maxY }
+        var checkedGaps = 0
+        for upper in candidates {
+            let lower = candidates.filter { abs($0.minX - upper.minX) < 1 && $0.minY > upper.minY }
+                .min { $0.minY < $1.minY }
+            if let lower {
+                XCTAssertEqual(lower.minY - upper.maxY, 4, accuracy: 0.6,
+                               "Reused cells in the same column retain the planned gap")
+                checkedGaps += 1
+            }
+        }
+        XCTAssertGreaterThan(checkedGaps, 0, "Verify actual frames for adjacent visible tiles")
         let scrolledHeader = XCTAttachment(screenshot: app.screenshot())
         scrolledHeader.name = "Native scroll edge and updated gallery date"
         scrolledHeader.lifetime = .keepAlways
