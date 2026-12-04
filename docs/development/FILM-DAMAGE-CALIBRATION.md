@@ -15,9 +15,8 @@ candidates, and about 40%, 70% and 100% of the fibre candidates (rounded down).
 The named levels only compare the visual effect; “Standard” is not a measured
 industry baseline or a default. Switching retains the surviving positions,
 shapes, physical sizes and optical response. It does not affect scratches,
-scan sharpness or final resolution. “Previous Setting” preserves existing
-recipes, including the old 135-only 420/84/168-candidate test with unchanged
-fibres. Candidate counts are not visible spot counts.
+scan sharpness or final resolution. Existing recipes keep their former result until a level is chosen. The old
+135-only choice has no separate UI. Candidate counts are not visible spot counts.
 
 The lab uses a sparse local atlas for canvas and final-size native export. It
 preserves the upright, uncropped film coordinates through crops and transforms.

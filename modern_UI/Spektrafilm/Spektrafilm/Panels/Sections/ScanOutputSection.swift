@@ -36,18 +36,7 @@ struct ScanOutputSection: View {
                           isOn: damage(\.dust), enabled: session.canApplyFilmDamage, reason: damageUnavailable)
                 ToggleRow(label: T("Scratches", "划痕", "刮痕"),
                           isOn: damage(\.scratches), enabled: session.canApplyFilmDamage, reason: damageUnavailable)
-                if session.params.filmDamage.dust {
-                    Picker(T("Scan Cleanliness (Lab)", "扫描洁净度（实验）", "掃描潔淨度（實驗）"),
-                           selection: damage(\.scanCleanliness)) {
-                        Text(T("Previous Setting", "沿用旧设置", "沿用舊設定")).tag(nil as FilmDamageSettings.Cleanliness?)
-                        Text(T("Clean", "洁净", "潔淨")).tag(Optional(FilmDamageSettings.Cleanliness.clean))
-                        Text(T("Standard", "标准", "標準")).tag(Optional(FilmDamageSettings.Cleanliness.standard))
-                        Text(T("More Traces", "保留更多痕迹", "保留更多痕跡")).tag(Optional(FilmDamageSettings.Cleanliness.moreTraces))
-                    }.disabled(!session.canApplyFilmDamage)
-                      .help(T("Changes how much dust and fibre appears, without changing scratch marks or image sharpness.",
-                              "只改变灰尘和毛发的数量，不影响划痕或画面锐度。",
-                              "只改變灰塵和毛髮的數量，不影響刮痕或畫面銳利度。"))
-                }
+                scanCleanlinessPicker
                 if session.params.filmDamage.scratches {
                     Picker(T("Film advance", "过片方向", "過片方向"), selection: damage(\.direction)) {
                         Text(T("Automatic", "自动", "自動")).tag(0)
@@ -110,6 +99,41 @@ struct ScanOutputSection: View {
         }
         return T("Requires a positive image without a film edge in this build.",
           "此开发版仅支持未加片边的正像。", "此開發版僅支援未加片邊的正像。")
+    }
+
+    private var scanCleanlinessPicker: some View {
+        let selection = session.params.filmDamage.scanCleanliness
+        let title = T("Scan Cleanliness (Lab)", "扫描洁净度（实验）", "掃描潔淨度（實驗）")
+        return LabeledContent(title) {
+            Menu {
+                ForEach(FilmDamageSettings.Cleanliness.allCases, id: \.self) { level in
+                    Button {
+                        damage(\.scanCleanliness).wrappedValue = level
+                    } label: {
+                        if selection == level {
+                            Label(scanCleanlinessTitle(level), systemImage: "checkmark")
+                        } else {
+                            Text(scanCleanlinessTitle(level))
+                        }
+                    }
+                }
+            } label: {
+                Text(selection.map { scanCleanlinessTitle($0) } ?? T("Choose…", "选择…", "選擇…"))
+            }
+            .accessibilityLabel(title)
+        }
+        .disabled(!session.canApplyFilmDamage || !session.params.filmDamage.dust)
+        .help(T("Changes how much dust and fibre appears, without changing scratch marks or image sharpness.",
+                "只改变灰尘和毛发的数量，不影响划痕或画面锐度。",
+                "只改變灰塵和毛髮的數量，不影響刮痕或畫面銳利度。"))
+    }
+
+    private func scanCleanlinessTitle(_ level: FilmDamageSettings.Cleanliness) -> String {
+        switch level {
+        case .clean: T("Clean", "洁净", "潔淨")
+        case .standard: T("Standard", "标准", "標準")
+        case .moreTraces: T("More Traces", "保留更多痕迹", "保留更多痕跡")
+        }
     }
 
     private func damage<Value>(_ keyPath: WritableKeyPath<FilmDamageSettings, Value>) -> Binding<Value> {
