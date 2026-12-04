@@ -368,30 +368,30 @@
     },
     {
       "path": "docs/site/gallery/film-damage-black-compare.webp",
-      "sha256": "92d72a1df1800d0bafcfe598fda85842453faf4bd3c923e2a7c248d5bf962bb3",
+      "sha256": "0a4deab0779ca49b33294e2c604784a693036f81958854f40262fbe371ed47da",
       "kind": "web-diagnostic",
       "evidence": "docs/site/media-provenance.json: 135 Portra 400 near-black fixture — two direct 1200 × 800 crops, dust and fibers left, scratch right. docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan; rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
       "rights_scope": "Self-authored synthetic input and Silverphase-controlled render for project demonstration only; no third-party scan or photo embedded."
     },
     {
       "path": "docs/site/gallery/film-damage-black-dust.webp",
-      "sha256": "e20dc9eef8dc4f1218e35ff112d0ad23520b6861a6242d5243e24a59ad40790a",
+      "sha256": "cb64f2d7b2c0cac9c5e3a4949f8726aafae7a42cc4eb1db95bda83cfe83b7e92",
       "kind": "web-diagnostic",
       "evidence": "docs/site/media-provenance.json: 135 Portra 400 near-black fixture — dust and fibers only, 1200 × 800 native crop. docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan; rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
       "rights_scope": "Self-authored synthetic input and Silverphase-controlled render for project demonstration only; no third-party scan or photo embedded."
     },
     {
       "path": "docs/site/gallery/film-damage-black-effect.webp",
-      "sha256": "fa3ab7abaae77d908d847d605c4139bc585980136b858083680ca0ce8794e3e5",
+      "sha256": "fc8740b0b67af87e5ef993c8bfcf96861ffde26aecf19e0a1671bfb02f3ce526",
       "kind": "web-diagnostic",
       "evidence": "docs/site/media-provenance.json: 135 Portra 400 near-black fixture — 6000 × 4000 full frame, both damage layers on. docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan; rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
       "rights_scope": "Self-authored synthetic input and Silverphase-controlled render for project demonstration only; no third-party scan or photo embedded."
     },
     {
       "path": "docs/site/gallery/film-damage-black-scratch.webp",
-      "sha256": "47249a44a50a12416b6db6673305bbb8e02ddf638f34bb6de15d29615435c052",
+      "sha256": "d1d3d3f1f1cf7b557cd128dbe0f233f4578c1524877dc90eac67ed099a17ce71",
       "kind": "web-diagnostic",
-      "evidence": "docs/site/media-provenance.json: 135 Portra 400 near-black fixture — scratches only, 1200 × 800 native crop. docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan; rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
+      "evidence": "docs/site/media-provenance.json: 135 Portra 400 near-black fixture — 1200 × 800 native crop with a longer horizontal scratch. docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan; rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
       "rights_scope": "Self-authored synthetic input and Silverphase-controlled render for project demonstration only; no third-party scan or photo embedded."
     },
     {
