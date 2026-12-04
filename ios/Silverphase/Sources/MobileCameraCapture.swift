@@ -137,6 +137,7 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
     @MainActor var hasLivePreview: Bool { previewLayer?.isPreviewing == true }
     @MainActor private var rotation: AVCaptureDevice.RotationCoordinator?
     @MainActor private weak var previewLayer: AVCaptureVideoPreviewLayer?
+    @MainActor private var previewDeviceID: String?
     private let queue = DispatchQueue(label: "silverphase.camera")
     private var output = AVCapturePhotoOutput()
     private var previewOutput: AVCaptureVideoDataOutput?
@@ -165,13 +166,19 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         layer.session = session
         let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
         previewLayer = layer
+        previewDeviceID = device.uniqueID
         rotation = coordinator
         return coordinator
+    }
+
+    @MainActor func hasAttachedPreview(for device: AVCaptureDevice) -> Bool {
+        previewDeviceID == device.uniqueID && previewLayer?.session === session
     }
 
     @MainActor func detachPreview() {
         previewLayer?.session = nil
         previewLayer = nil
+        previewDeviceID = nil
         rotation = nil
     }
 
