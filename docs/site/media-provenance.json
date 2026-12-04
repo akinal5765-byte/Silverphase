@@ -120,6 +120,13 @@
       "render_commit": "8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d",
       "sha256": "dea255b03c313cb04aef556c6ad9b77cca1f819d4dcaeca6a7b09c6429628975"
     },
+    "docs/site/gallery/film-damage-photo-compare.webp": {
+      "kind": "web-photo",
+      "case": "Red eaves under clear blue sky — static, matched Super 8 comparison with damage off on the left and on on the right.",
+      "evidence": "docs/showcase/README.md#film-damage-preview; source: docs/site/gallery/02-raw.webp (approved Red eaves display decode)",
+      "render_commit": "8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d",
+      "sha256": "5ef8b280162bb0bcd368c8cd53a9c90b9b1b3e6bc67029ff86125d8e0f545913"
+    },
     "docs/site/gallery/film-damage-photo-effect.webp": {
       "kind": "web-photo",
       "case": "Red eaves under clear blue sky — matched Super 8 render, dust, fibers and scratches enabled.",

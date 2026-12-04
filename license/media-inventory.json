@@ -402,6 +402,13 @@
       "rights_scope": "Published Silverphase website demonstration only. No RAW redistribution or general photograph reuse grant."
     },
     {
+      "path": "docs/site/gallery/film-damage-photo-compare.webp",
+      "sha256": "5ef8b280162bb0bcd368c8cd53a9c90b9b1b3e6bc67029ff86125d8e0f545913",
+      "kind": "web-photo",
+      "evidence": "docs/site/media-provenance.json: Red eaves under clear blue sky — static, matched Super 8 comparison with damage off on the left and on on the right. docs/showcase/README.md#film-damage-preview; source: docs/site/gallery/02-raw.webp (approved Red eaves display decode); rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
+      "rights_scope": "Published Silverphase website demonstration only. No RAW redistribution or general photograph reuse grant."
+    },
+    {
       "path": "docs/site/gallery/film-damage-photo-effect.webp",
       "sha256": "93bf3f827383ce72d3662bda92942feceaa286b3f0a50d1cca371abf5e7d7f88",
       "kind": "web-photo",

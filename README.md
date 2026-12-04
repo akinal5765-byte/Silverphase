@@ -58,14 +58,21 @@ Layerlight 的应用与图标保留其独立权利，不适用 Silverphase 的�
 
 CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素**渲染，招牌边缘和路面的局部直接从渲染像素提取，未放大或额外锐化。颗粒与光晕是模拟工艺本身的一部分。
 
-
 ### 胶片灰尘与划痕 · macOS 实验预览
 
-灰尘、细纤维和过片划痕是独立于画面颗粒的痕迹，随模拟片幅和扫描洁净度变化。下图取自 6000 × 4000 的 135 黑底测试渲染。左右各是不同位置的 1200 × 800 原生局部：左侧只开灰尘与纤维，右侧只开划痕。同宽显示相当于整图的 5 倍。点击查看局部原尺寸。
+胶片瑕疵是独立于画面颗粒的实验效果；[开发中的 macOS 功能](https://github.com/akinal5765-byte/Silverphase/pull/71)尚未包含在当前下载版。
 
-[![135 高分辨率黑底局部：左侧为灰尘和纤维，右侧为划痕](docs/site/gallery/film-damage-black-compare.webp)](docs/site/gallery/film-damage-black-compare.webp)
+**同一张实拍，瑕疵开关。** 左边关闭灰尘、纤维和划痕，右边开启；胶片、构图与颗粒不变。留意蓝天中的细小痕迹。
 
-[去官网拖动对比同一张屋檐照片](https://akinal5765-byte.github.io/Silverphase/#film-damage) · [样片与测试说明](docs/showcase/README.zh-CN.md#film-damage-preview)。这是 [macOS 开发预览](https://github.com/akinal5765-byte/Silverphase/pull/71)，不在当前下载版内。
+[![蓝天下的红檐：左边关闭瑕疵，右边开启](docs/site/gallery/film-damage-photo-compare.webp)](docs/site/gallery/film-damage-photo-compare.webp)
+
+[去官网拖动对比](https://akinal5765-byte.github.io/Silverphase/#film-damage)
+
+**135 黑底局部。** 左边只开灰尘与纤维，右边只开划痕。两张是 6000 × 4000 测试渲染的不同部位，各截取 1200 × 800 像素；同宽显示相当于整张的 5 倍。这是渲染，不是实扫。
+
+[![135 黑底原生局部：左侧灰尘与纤维，右侧较长的横向划痕](docs/site/gallery/film-damage-black-compare.webp)](docs/site/gallery/film-damage-black-compare.webp)
+
+[查看整张 135 黑底测试图](docs/site/gallery/film-damage-black-effect.webp) · [样片、配方与来源](docs/showcase/README.zh-CN.md#film-damage-preview)
 
 <details>
 <summary>展开看三款胶片样片、135 片边和材料库封面</summary>
@@ -80,7 +87,7 @@ CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素*
 
 </details>
 
-四张展示卡均为 **2560 × 1600（16:10）**；点击可看原尺寸。画面为软件模拟，不是实体相纸扫描；所用 RAW 不随仓库分发。[配方、照片来源与授权范围](docs/showcase/README.md) · [桌面界面存档](screenshots/current/README.md) · [iPhone 布局存档](screenshots/ios/2026-11-02/README.md)
+编号 01–04 的四张展示卡均为 **2560 × 1600（16:10）**；点击可看原尺寸。画面为软件模拟，不是实体相纸扫描；所用 RAW 不随仓库分发。[配方、照片来源与授权范围](docs/showcase/README.md) · [桌面界面存档](screenshots/current/README.md) · [iPhone 布局存档](screenshots/ios/2026-11-02/README.md)
 
 ## 胶片封面
 
