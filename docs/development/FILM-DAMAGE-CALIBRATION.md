@@ -321,3 +321,62 @@ appearance, not a guarantee that every bright spot is weaker. The dark
 Super 8 control, 16 mm, 135 and 6×7 were pixel-identical; off/dust-only and
 seed replay checks also passed in all native pairs. This remains an
 appearance test without grain; no iOS or large-RAW work was run.
+
+### Grain-on Mac appearance gate (v0.6.11 candidate)
+
+Keep v0.6.10's mask selection, geometry and dust/fibre settings. A nonzero
+soft shoulder acts only on positive scatter in the strongest Super 8
+bright scratch samples. It leaves the low-amplitude response untouched,
+rolls off progressively in encoded working luma, and recovers the linear
+mix via the inverse encoding. This is not a fixed output code-value
+cutoff and does not blur the image, dissolve the scratch, change its
+seed/physical core/axis, or alter grain or other gauges.
+
+Reference: [PFClean's camera-original Super 8 Ektachrome scanned/restored
+demo](https://www.pfclean.com/post/restoration-super-8-ektachrome-film-scratches).
+The active image (without labels, sprocket and wipe) was viewed at a
+670 px long edge, alongside the native trials. Three separated frames
+are one reel, not three independent samples. Their photographed sky and
+dark ground show low-contrast intermittent/variable marks. Local
+cross-track luma differences are an observational check; we have neither
+a clean raw acquisition nor the original scan pass metadata. We also
+ran the native candidate on the restored half of the same scene privately
+for a same-content comparison; the processing/film tone differs and the
+original pixels are not recycled into a mask or deliverable.
+The archived scans and references remain unbundled.
+
+There were 36 native proof runs for no shoulder and trial values 0.12,
+0.17 and 0.23 (including one no-grain control). We enabled normal grain
+for the verdict and verified the no-damage base differs with grain on
+versus off (over 1.13M full-size pixels changed by >2/255 on the dark
+control). For each mode we compare against its own same-grain base.
+Across five previously difficult dark views, the 0.12 trial lowered the
+670 px peak from 77.2–108.8/255 to 36.9–41.2/255, with no connected
+segment above 42/255. In the 1,920 px native file those same marks still
+span 160–200 px at the weaker 18/255 measurement. With the two most
+difficult views at 0.23, bright lines were still appreciable in the
+whole image; with 0.17 the lines were less distracting, but still left
+3–10 px bright sections across the five dark views. In the same-content
+Ektachrome reference scene the v0.6.10 fit peak was 21.6/255 and 0.12
+yielded 17.4/255; the actual reel's faint measured trace(s) are not
+reproduced exactly. These thresholds summarize observations and do not
+set a universal real-scan contrast target.
+
+Keep 0.12 for the isolated lab. At normal viewing size with grain it
+avoids the white-stroke artifact on the tested dark views, while the
+native-size check still reads as a physical scratch. Other gauges,
+the Super 8 dark-scratch control, dust-only and bypass outputs matched
+pixel for pixel across trials; same-seed combined replay passed.
+This is a Mac visual sign-off for the lab candidate, not release
+acceptance or proof about real RAW, iOS, HDR or every scanner.
+
+Final default-path recheck: three cases (the two previous dark failures
+and the matched Ektachrome reference scene) reproduced the trial's off,
+dust, scratch and combined files exactly, without a shoulder override.
+Holdout 152 with grain on had a positive fit-size maximum of 41.1/255,
+no bright pixels at 42/255, and a visible positive scratch span of 125 px
+over 18/255 in the native image. It also contains a separate negative
+scratch (fit maximum absolute darkening 69.3/255). We inspected it
+separately and did not erase it or classify its darkening as an
+overbright pixel. The default screenshot and native-detail review pass
+the bright-track visual gate in this set; all materials remain unchanged.

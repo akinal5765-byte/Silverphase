@@ -546,7 +546,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 #if SILVERPHASE_FILM_DAMAGE_LAB
             if CommandLine.arguments.contains("--film-damage-proof-folder") {
                 var p = session.params
-                p.grainActive = false
+                p.grainActive = CommandLine.arguments.contains("--film-damage-proof-with-grain")
                 session.params = p
                 let args = CommandLine.arguments
                 func value(_ flag: String) -> String? {
@@ -591,6 +591,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
                 let base = try await session.client.render(.export, RenderRequest(sessionID:id,tier:"full"))
+                print("FILM_DAMAGE_PROOF_GRAIN", session.params.grainActive)
                 let args = CommandLine.arguments
                 func value(_ flag: String) -> String? {
                     guard let i = args.firstIndex(of: flag), args.indices.contains(i+1) else { return nil }

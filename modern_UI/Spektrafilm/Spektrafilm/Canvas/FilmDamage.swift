@@ -107,6 +107,9 @@ struct FilmDamagePlan: Equatable {
     var revisedDustCalibration = true
     var super8DustLook: Super8DustLook = .baseline
     var selectModulatedBrightTracks = false
+    // An opt-in soft shoulder for bright Super 8 scratch scatter only.
+    // This is a working-space response, not a hard limit on output codes.
+    var super8BrightTrackShoulder: Float = 0
     enum Super8DustLook: String { case baseline, shape, shapeAndOptics }
 
     enum ScanPolarity: Equatable { case colorNegative, colorReversal }
@@ -141,7 +144,7 @@ struct FilmDamagePlan: Equatable {
         var shape: SIMD4<Float>  // center and local half-extents, all in mm
         var optics: SIMD4<Float> // target, opacity, edge response, angle
         var atlas: SIMD4<Float> = .zero // normalized top/left and extent
-        var scan: SIMD4<Float> = .zero // footprint radius in mm (x), signed focal slope (y)
+        var scan: SIMD4<Float> = .zero // footprint (x), focal slope (y), bright-track shoulder (z)
     }
     struct Spec {
         var gate = SIMD2<Float>(1, 1)
@@ -204,7 +207,7 @@ struct FilmDamagePlan: Equatable {
         var fiberResponse = Random(n:settings.seed ^ key ^ 0x798DE157)
         let wAtlas=Float(atlas.width),hAtlas=Float(atlas.height)
         func place(_ stamp:DamageAtlasCatalog.Stamp,_ u:Float,_ v:Float,_ extent:Float,
-                   _ angle:Float,_ alpha:Float,_ target:Float,_ rim:Float,_ coreMM:Float?=nil, scanRadiusMM: Float=0, focalSlope: Float=0) {
+                   _ angle:Float,_ alpha:Float,_ target:Float,_ rim:Float,_ coreMM:Float?=nil, scanRadiusMM: Float=0, focalSlope: Float=0, brightTrackShoulder: Float=0) {
             let r=stamp.pixels
             let scale=extent/Float(stamp.visible)
             // Every scratch mask is packed along x. Its y scale comes from
@@ -212,7 +215,7 @@ struct FilmDamagePlan: Equatable {
             let crossScale = coreMM.map { $0 / max(1, Float(stamp.core)) } ?? scale
             marks.append(.init(shape:.init(u*w,v*h,Float(r[2])*scale*0.5,Float(r[3])*crossScale*0.5),
                   optics:.init(target,alpha,rim,angle),
-                  atlas:.init(Float(r[0])/wAtlas,Float(r[1])/hAtlas,Float(r[2])/wAtlas,Float(r[3])/hAtlas),scan:.init(scanRadiusMM,focalSlope,0,0)))
+                  atlas:.init(Float(r[0])/wAtlas,Float(r[1])/hAtlas,Float(r[2])/wAtlas,Float(r[3])/hAtlas),scan:.init(scanRadiusMM,focalSlope,brightTrackShoulder,0)))
         }
         if settings.dust {
             let specks=atlas.stamps.filter{$0.category=="dust"}
@@ -391,7 +394,9 @@ struct FilmDamagePlan: Equatable {
                         used.insert(stamp.id)
                     }
                 }
-                place(stamp,mark.u,mark.v,mark.length,angle,mark.alpha,mark.bright ? 0.96 : 0,mark.rim,mark.core)
+                let shoulder = s8 && mark.bright ? super8BrightTrackShoulder : 0
+                place(stamp,mark.u,mark.v,mark.length,angle,mark.alpha,mark.bright ? 0.96 : 0,mark.rim,mark.core,
+                      brightTrackShoulder: shoulder)
             }
         }
         var tiled=[[Mark]](repeating:[],count:256)

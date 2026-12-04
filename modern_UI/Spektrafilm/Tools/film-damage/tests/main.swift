@@ -26,11 +26,11 @@ let catalogWidth = atlas.width, catalogHeight = atlas.height
 func layout(_ frame: FilmFrame, _ seed: UInt32, _ trial: Int?, _ aspect: Double,
             cleanliness: FilmDamageSettings.Cleanliness? = nil,
             revised: Bool = true, super8Look: FilmDamagePlan.Super8DustLook = .baseline,
-            scratchSelection: Bool = false) -> Set<MarkSignature> {
+            scratchSelection: Bool = false, shoulder: Float = 0) -> Set<MarkSignature> {
     let v = FilmDamagePlan(settings: .init(dust: true, scratches: true, seed: seed, densityTrial: trial, scanCleanliness: cleanliness),
         format: frame.id, longMM: frame.long, uprightAspect: frame.short / frame.long,
         scanned135: .colorNegative, observedSuper8Fibers: true, revisedDustCalibration: revised, super8DustLook: super8Look,
-        selectModulatedBrightTracks: scratchSelection)
+        selectModulatedBrightTracks: scratchSelection, super8BrightTrackShoulder: shoulder)
     return Set(v.grid(aspect: aspect, atlas: atlas).marks.map(MarkSignature.init))
 }
 
@@ -219,3 +219,25 @@ for f in FilmFrame.all {
 }
 precondition(hasTrackProfiles ? sourceChanges > 0 : sourceChanges == 0)
 print("PASS: 1280 seeded format comparisons; \(sourceChanges) bright Super 8 source substitutions only; physical dimensions, angle, opacity and other marks unchanged.")
+
+var shouldered = 0
+for f in FilmFrame.all {
+    for seed in UInt32(112)..<UInt32(176) {
+        let a = layout(f, seed, nil, 1.5, cleanliness: .standard, scratchSelection: true)
+        let b = layout(f, seed, nil, 1.5, cleanliness: .standard, scratchSelection: true, shoulder: 0.12)
+        if f.id != "Super 8" { precondition(a == b); continue }
+        precondition(a.count == b.count)
+        precondition(a.filter{$0.category != "scratch"} == b.filter{$0.category != "scratch"})
+        let baseline = Dictionary(uniqueKeysWithValues:a.filter{$0.category=="scratch"}.map{($0.center,$0)})
+        for m in b where m.category=="scratch" {
+            let p=baseline[m.center]!
+            precondition(m.optics == p.optics && m.shape == p.shape && m.atlas == p.atlas)
+            if m.optics.x > 0 {
+                precondition(m.scan.z == 0.12 && p.scan.z == 0)
+                shouldered += 1
+            } else { precondition(m == p) }
+        }
+    }
+}
+precondition(shouldered > 0)
+print("PASS: 640 gauge/seed comparisons; only \(shouldered) bright Super 8 scratch marks receive a shoulder; geometry and other marks match.")

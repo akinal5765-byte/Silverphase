@@ -564,7 +564,27 @@ static inline float3 filmDamageRGB(float3 color,float2 uv,float2 sx,float2 sy,
         if(aa<=0.00001f)continue;
         if(!entered){c=damageLinear(color);entered=true;}
         const float3 scene=c;
-        c=mix(c,float3(m.optics.x),aa*m.optics.y);
+        float brightScatter = 1.0f;
+        if(m.scan.z > 0) {
+            // Preserve low-contrast parts of the mask and smoothly compress
+            // only strong positive scatter. Compute the shoulder in encoded
+            // working luma, then use its inverse to recover a linear mix.
+            // The scan material, grain and all negative marks stay intact.
+            const float y=dot(scene,float3(.288f,.712f,0.0f));
+            const float rise=(m.optics.x-y)*aa*m.optics.y;
+            if(rise>1e-6f) {
+                const float bg=damageEncoded(float3(y)).x;
+                const float delta=damageEncoded(float3(y+rise)).x-bg;
+                const float knee=.33f*m.scan.z, span=m.scan.z-knee;
+                if(delta>knee) {
+                    const float excess=delta-knee;
+                    const float soft=knee+span*excess/(span+excess);
+                    const float outY=damageLinear(float3(bg+soft)).x;
+                    brightScatter=clamp((outY-y)/rise,0.0f,1.0f);
+                }
+            }
+        }
+        c=mix(c,float3(m.optics.x),aa*m.optics.y*brightScatter);
         const float2 radial=m.shape.xy/spec.gate-.5f;
         const float f=length(radial);
         if(m.optics.z!=0 && f>.17f && aa<.80f) {
@@ -578,7 +598,7 @@ static inline float3 filmDamageRGB(float3 color,float2 uv,float2 sx,float2 sy,
             // with a warmer opposite side. Preserve HDR and negative values.
             const float r=m.optics.z>0 ? .017f : -.103f;
             const float3 chroma=float3(r,-r*.404494f,.79f);
-            const float gain=clamp(rim*edge*m.optics.y*(m.optics.x-y)*1.65f,-.018f,.018f);
+            const float gain=clamp(rim*edge*m.optics.y*brightScatter*(m.optics.x-y)*1.65f,-.018f,.018f);
             c+=gain*chroma;
         }
     }
