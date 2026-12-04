@@ -157,6 +157,48 @@ import UniformTypeIdentifiers
         return true
     }
 
+    private static func masonryGeometryAndPrefetch() -> Bool {
+        let aspects: [CGFloat] = [1.5, 2.0 / 3, 1, 3, 0.5, .nan, 0, 4.0 / 3]
+        let photos = (0..<8_000).map { (id: UUID(), aspect: aspects[$0 % aspects.count]) }
+        let width: CGFloat = 402
+        func plan(_ minimum: CGFloat) -> LibraryMasonryPlan {
+            LibraryMasonryPlan(width: width, minimumWidth: minimum, photos: photos)
+        }
+        let small = plan(72), medium = plan(96), large = plan(146)
+        guard small.columnCount > medium.columnCount, medium.columnCount > large.columnCount,
+              medium.tiles.map(\.id) == photos.map(\.id), medium.firstVisibleIndex(at: 0) == 0,
+              LibraryMasonryPlan(width: 0, minimumWidth: 96, photos: []).height == 0 else { return false }
+        let gap = LibraryMasonryPlan.gap
+        let grouped = Dictionary(grouping: medium.tiles) { $0.frame.minX }.sorted { $0.key < $1.key }
+        func equals(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.00001 }
+        for tile in medium.tiles {
+            let aspect = photos[tile.index].aspect
+            let expected = aspect.isFinite && aspect > 0 ? aspect : 1
+            guard equals(tile.frame.width / tile.frame.height, expected),
+                  equals(tile.frame.width, medium.tiles[0].frame.width) else { return false }
+        }
+        for (_, column) in grouped {
+            guard column.first?.frame.minY == 0 else { return false }
+            for (first, second) in zip(column, column.dropFirst()) {
+                guard equals(second.frame.minY - first.frame.maxY, gap) else { return false }
+            }
+        }
+        for ((_, left), (_, right)) in zip(grouped, grouped.dropFirst()) {
+            guard let l = left.first, let r = right.first,
+                  equals(r.frame.minX - l.frame.maxX, gap) else { return false }
+        }
+        for index in [0, 423, 4_000, 7_980] {
+            let y = medium.tiles[index].frame.minY
+            let range = max(0, y - 650)...(y + 1_300)
+            let visible = medium.tiles(in: range)
+            let expected = medium.tiles.filter { $0.frame.minY <= range.upperBound && $0.frame.maxY >= range.lowerBound }
+            guard visible.count < 150, visible.map(\.id) == expected.map(\.id),
+                  visible.contains(where: { $0.index == index }),
+                  medium.firstVisibleIndex(at: y) != nil else { return false }
+        }
+        return true
+    }
+
     static func run() {
         let directory = URL.temporaryDirectory.appendingPathComponent("Library-Checks-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -166,6 +208,7 @@ import UniformTypeIdentifiers
             func require(_ value: Bool, _ label: String) throws {
                 guard value else { throw MobileFailure.message(label) }; checks.append(label)
             }
+            try require(masonryGeometryAndPrefetch(), "original-ratio layout keeps photo proportions, equal gaps and a bounded viewport in an 8,000-photo library")
             try require(galleryRasterEdgesMatchInterior(), "thumbnail and draft resampling preserve portrait and landscape edge pixels")
             try require(photoPreviewAlphaEdgesAreRepaired(), "preview raster repairs only outer partial-alpha samples before film inversion")
             try require(scaledRAWPreviewReplicatesOnlyTheGuardBand(), "scaled RAW preview preserves extent and interior without brightness thresholds")

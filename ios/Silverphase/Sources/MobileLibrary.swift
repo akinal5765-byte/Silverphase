@@ -35,6 +35,10 @@ struct MobileLibrary: View {
     @State private var showingCamera = false
     @State private var cameraDetail: LibraryPhotoDetailRequest?
     @State private var visiblePhotoID: UUID?
+    @State private var originalVisiblePhotoID: UUID?
+    @State private var originalScroll = ScrollPosition()
+    @State private var originalViewport = LibraryMasonryViewport()
+    @State private var masonryCache = LibraryMasonryCache()
     @State private var legacyPhotoDates: [UUID: (date: Date?, day: Int?)] = [:]
     @State private var settings: MobilePagePresentation?
     @State private var about: MobilePagePresentation?
@@ -64,7 +68,8 @@ struct MobileLibrary: View {
     }
     private var headerPhoto: MobilePhoto? {
         let snapshot = gridSnapshot
-        return visiblePhotoID.flatMap { snapshot.indexes[$0] }.map { snapshot.photos[$0] } ?? snapshot.photos.first
+        let id = squareThumbnails ? visiblePhotoID : originalVisiblePhotoID
+        return id.flatMap { snapshot.indexes[$0] }.map { snapshot.photos[$0] } ?? snapshot.photos.first
     }
     private var legacyPhotoIDs: [UUID] { gridSnapshot.legacyDateIDs }
     private var canHandleCameraShortcut: Bool {
@@ -105,12 +110,18 @@ struct MobileLibrary: View {
                         ContentUnavailableView.search(text: search)
                     }
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbnailSize.minimumWidth(regular: horizontalSizeClass == .regular)),
-                                                     spacing: EditorDesign.unit, alignment: .top)], spacing: EditorDesign.unit) {
-                        ForEach(photos) { photo in photoCell(photo) }
+                    Group {
+                        if squareThumbnails {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbnailSize.minimumWidth(regular: horizontalSizeClass == .regular)),
+                                                             spacing: EditorDesign.unit, alignment: .top)], spacing: EditorDesign.unit) {
+                                ForEach(photos) { photo in photoCell(photo) }
+                            }
+                            .scrollTargetLayout()
+                            .padding(.horizontal, EditorDesign.unit)
+                        } else {
+                            originalRatioGrid(snapshot)
+                        }
                     }
-                        .scrollTargetLayout()
-                        .padding(.horizontal, EditorDesign.unit)
                         .coordinateSpace(name: "library.grid")
                         .onPreferenceChange(LibraryCellFrames.self) { cellFrames = $0 }
                         .onPreferenceChange(DetailGridTileFrames.self) { detailGridTiles = $0 }
@@ -121,7 +132,8 @@ struct MobileLibrary: View {
                         }
                 }
             }
-            .scrollPosition(id: $visiblePhotoID, anchor: .top)
+            .modifier(LibraryGridScroll(square: squareThumbnails, squareID: $visiblePhotoID,
+                                        originalScroll: $originalScroll, viewport: $originalViewport))
             .background(MobileStyle.canvas.ignoresSafeArea())
             .navigationTitle(document.isSelectingPhotos ? T("\(selected.count) selected", "已选 \(selected.count) 张", "已選 \(selected.count) 張") : "")
             .navigationBarTitleDisplayMode(.inline)
@@ -292,8 +304,16 @@ struct MobileLibrary: View {
         let screen = CGRect(origin: .zero, size: size)
         if let target = detailGridTiles[detailID], screen.contains(target) {
             // No scrolling necessary.
-        } else {
+        } else if squareThumbnails {
             visiblePhotoID = detailID
+        } else {
+            let snapshot = gridSnapshot
+            if let index = snapshot.indexes[detailID],
+               originalViewport.width > LibraryMasonryPlan.inset * 2 {
+                let y = originalRatioPlan(snapshot).tiles[index].frame.minY
+                originalVisiblePhotoID = detailID
+                originalScroll.scrollTo(y: y)
+            }
         }
         detailGridBackdrop = nil
         capturedGridTiles = [:]
@@ -465,26 +485,48 @@ struct MobileLibrary: View {
         document.endParameterInteraction()
         copyRequest = MobileSettingsCopyRequest(source: photo, items: document.copyItems)
     }
-    private func photoCell(_ photo: MobilePhoto) -> some View {
+    private func originalRatioPlan(_ snapshot: LibraryGridCache.Snapshot) -> LibraryMasonryPlan {
+        masonryCache.plan(snapshot: snapshot, width: originalViewport.width,
+                          minimumWidth: thumbnailSize.minimumWidth(regular: horizontalSizeClass == .regular))
+    }
+
+    private func originalRatioGrid(_ snapshot: LibraryGridCache.Snapshot) -> some View {
+        let plan = originalRatioPlan(snapshot)
+        let visible = plan.tiles(in: originalViewport.prefetchRange)
+        let topID = plan.firstVisibleIndex(at: originalViewport.top).map { snapshot.ids[$0] }
+        return Color.clear
+            .frame(height: max(1, plan.height))
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) {
+                    ForEach(visible) { tile in
+                        photoCell(snapshot.photos[tile.index], size: tile.frame.size)
+                            .position(x: tile.frame.midX, y: tile.frame.midY)
+                    }
+                }
+                .frame(width: plan.width, height: max(1, plan.height), alignment: .topLeading)
+            }
+            .onChange(of: topID, initial: true) { _, id in originalVisiblePhotoID = id }
+    }
+
+    private func photoCell(_ photo: MobilePhoto, size: CGSize? = nil) -> some View {
         let preview = document.libraryPreviewURL(photo)
         let hasPreview = FileManager.default.fileExists(atPath: preview.path)
-        let sourceAspect = photo.sourceAspect.isFinite && photo.sourceAspect > 0 ? photo.sourceAspect : 1
-        let size = CGSize(width: sourceAspect * 1000, height: 1000)
-        let displayedSize = hasPreview ? photo.geometry.outputSize(for: size) : size
-        let aspect = squareThumbnails ? 1 : displayedSize.width / max(1, displayedSize.height)
         return Button {
             if document.isSelectingPhotos { document.togglePhotoSelection(photo.id) }
             else { showDetail(photo) }
         } label: {
-            Color.clear.aspectRatio(1, contentMode: .fit)
+            Group {
+                if let size { Color.clear.frame(width: size.width, height: size.height) }
+                else { Color.clear.aspectRatio(1, contentMode: .fit) }
+            }
                 .overlay {
                     GeometryReader { tile in
-                        let side = tile.size.width
-                        FilmstripThumbnail(url: hasPreview ? preview : document.url(for: photo), fillsFrame: squareThumbnails,
+                        FilmstripThumbnail(url: hasPreview ? preview : document.url(for: photo), fillsFrame: size == nil,
                                            version: document.libraryPreviewVersions[photo.id, default: 0])
-                            .frame(width: side * min(1, aspect), height: side / max(1, aspect))
+                            .frame(width: tile.size.width, height: tile.size.height)
                             .background(MobileStyle.canvas)
-                            .clipShape(.rect(cornerRadius: squareThumbnails ? 0 : EditorDesign.artworkRadius))
+                            .clipShape(.rect(cornerRadius: size == nil ? 0 : LibraryMasonryPlan.radius))
                             .overlay(alignment: .topTrailing) {
                                 if document.isSelectingPhotos {
                                     let isSelected = document.selectedPhotoIDs.contains(photo.id)
@@ -882,6 +924,7 @@ private struct LibraryFormatBadge: View {
     }
 
     struct Snapshot {
+        let key: Key
         let photos: [MobilePhoto]
         let formats: [String]
         let legacyDateIDs: [UUID]
@@ -921,9 +964,155 @@ private struct LibraryFormatBadge: View {
         }
         let ids = photos.map(\.id)
         let indexes = ids.enumerated().reduce(into: [UUID: Int]()) { $0[$1.element] = $1.offset }
-        let value = Snapshot(photos: photos, formats: formatList, legacyDateIDs: legacyDateIDs,
+        let value = Snapshot(key: key, photos: photos, formats: formatList, legacyDateIDs: legacyDateIDs,
                              newestPhoto: newest, ids: ids, indexes: indexes)
         last = (key, value)
         return value
+    }
+}
+
+private struct LibraryMasonryViewport: Equatable {
+    var width: CGFloat = 0
+    var top: CGFloat = 0
+    var height: CGFloat = 0
+
+    init() {}
+
+    init(_ geometry: ScrollGeometry) {
+        width = geometry.containerSize.width
+        // Quantize scrolling updates; the overscan keeps cells mounted well
+        // before they enter the screen, including during fast momentum scrolling.
+        top = (max(0, geometry.visibleRect.minY) / 48).rounded(.down) * 48
+        height = geometry.visibleRect.height
+    }
+
+    var prefetchRange: ClosedRange<CGFloat> {
+        let margin = max(256, height)
+        return max(0, top - margin)...(top + height + margin + 48)
+    }
+}
+
+private struct LibraryGridScroll: ViewModifier {
+    let square: Bool
+    @Binding var squareID: UUID?
+    @Binding var originalScroll: ScrollPosition
+    @Binding var viewport: LibraryMasonryViewport
+
+    func body(content: Content) -> some View {
+        if square {
+            content.scrollPosition(id: $squareID, anchor: .top)
+        } else {
+            content
+                .scrollPosition($originalScroll)
+                .onScrollGeometryChange(for: LibraryMasonryViewport.self) {
+                    LibraryMasonryViewport($0)
+                } action: { _, value in
+                    viewport = value
+                }
+        }
+    }
+}
+
+/// Value-only layout: place each photo on the shortest column (left wins ties),
+/// in the already-filtered capture order. Reserve every frame up front, but
+/// instantiate only nearby views, so decoding cannot shift the layout.
+struct LibraryMasonryPlan {
+    static let inset: CGFloat = 6
+    static let gap: CGFloat = 4
+    static let radius: CGFloat = 4
+
+    struct Tile: Identifiable {
+        let id: UUID
+        let index: Int
+        let frame: CGRect
+    }
+
+    let width: CGFloat
+    let height: CGFloat
+    let columnCount: Int
+    let tiles: [Tile]
+    private let columns: [[Tile]]
+
+    init(width: CGFloat, minimumWidth: CGFloat, photos: [(id: UUID, aspect: CGFloat)]) {
+        self.width = max(0, width)
+        let available = max(1, width - 2 * Self.inset)
+        let count = max(1, Int((available + Self.gap) / (minimumWidth + Self.gap)))
+        columnCount = count
+        let tileWidth = (available - CGFloat(count - 1) * Self.gap) / CGFloat(count)
+        var bottom = Array(repeating: CGFloat.zero, count: count)
+        var columns = Array(repeating: [Tile](), count: count)
+        var ordered: [Tile] = []
+        ordered.reserveCapacity(photos.count)
+        for (index, photo) in photos.enumerated() {
+            var column = 0
+            for candidate in bottom.indices where bottom[candidate] < bottom[column] {
+                column = candidate
+            }
+            let aspect = (0.000001...1_000_000).contains(photo.aspect) ? photo.aspect : 1
+            let frame = CGRect(x: Self.inset + CGFloat(column) * (tileWidth + Self.gap),
+                               y: bottom[column], width: tileWidth, height: tileWidth / aspect)
+            let tile = Tile(id: photo.id, index: index, frame: frame)
+            ordered.append(tile)
+            columns[column].append(tile)
+            bottom[column] = frame.maxY + Self.gap
+        }
+        self.columns = columns
+        tiles = ordered
+        height = max(0, (bottom.max() ?? 0) - Self.gap)
+    }
+
+    func tiles(in range: ClosedRange<CGFloat>) -> [Tile] {
+        var result: [Tile] = []
+        for column in columns {
+            let start = Self.firstIndex(count: column.count) { column[$0].frame.maxY >= range.lowerBound }
+            let end = Self.firstIndex(count: column.count) { column[$0].frame.minY > range.upperBound }
+            if start < end { result.append(contentsOf: column[start..<end]) }
+        }
+        // Preserve capture order for accessibility and deterministic identity.
+        return result.sorted { $0.index < $1.index }
+    }
+
+    func firstVisibleIndex(at y: CGFloat) -> Int? {
+        guard !tiles.isEmpty else { return nil }
+        if let hit = tiles(in: y...y).max(by: {
+            if $0.frame.minY == $1.frame.minY { return $0.index > $1.index }
+            return $0.frame.minY < $1.frame.minY
+        }) {
+            return hit.index
+        }
+        let anchor = Self.firstIndex(count: tiles.count) { tiles[$0].frame.minY >= y }
+        if anchor < tiles.count { return anchor }
+        return tiles.indices.last
+    }
+
+    private static func firstIndex(count: Int, where predicate: (Int) -> Bool) -> Int {
+        var low = 0
+        var high = count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if predicate(mid) { high = mid } else { low = mid + 1 }
+        }
+        return low
+    }
+}
+
+@MainActor private final class LibraryMasonryCache {
+    private var last: (key: LibraryGridCache.Key, width: CGFloat, minimumWidth: CGFloat, plan: LibraryMasonryPlan)?
+
+    func plan(snapshot: LibraryGridCache.Snapshot, width: CGFloat, minimumWidth: CGFloat) -> LibraryMasonryPlan {
+        guard width > LibraryMasonryPlan.inset * 2 else {
+            return LibraryMasonryPlan(width: width, minimumWidth: minimumWidth, photos: [])
+        }
+        if let last, last.key == snapshot.key, last.width == width, last.minimumWidth == minimumWidth {
+            return last.plan
+        }
+        let photos = snapshot.photos.map { photo in
+            let source = photo.sourceAspect.isFinite && photo.sourceAspect > 0 ? photo.sourceAspect : 1
+            let size = photo.geometry.outputSize(for: CGSize(width: source * 1000, height: 1000))
+            return (id: photo.id, aspect: size.width / max(1, size.height))
+        }
+        let plan = LibraryMasonryPlan(width: width, minimumWidth: minimumWidth, photos: photos)
+        last = (snapshot.key, width, minimumWidth, plan)
+        return plan
     }
 }
