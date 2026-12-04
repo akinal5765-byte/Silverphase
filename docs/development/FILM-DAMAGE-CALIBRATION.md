@@ -4,19 +4,22 @@
 
 ## Current scope
 
-This is a **macOS-only experimental host path**, compiled only when the Swift and
-Metal lab flags are both enabled. The App Store/GitHub release path is unchanged.
-No 135 density has been accepted, and no iOS device or 61/100 MP native export is implied.
+**v0.6.14 is a macOS lab candidate**, built only when the Swift and Metal lab flags
+are both enabled. It passed fit-size whole-photo review across 19 tested physical
+apertures spanning all ten gate settings, including representative Custom sizes.
+It is not part of a public release. The review does not establish typical scan
+density, iOS behaviour, HDR export parity, or native export for 61/100 MP originals.
 
-Under **Scan Rendering**, Dust & Fibres and Scratches default off. Regenerate
-changes the per-edit seed. **Scan Cleanliness (Lab)** offers Clean, Standard
-and More Traces for every gauge. These retain 20%, 40% and 100% of the dust
-candidates, and about 40%, 70% and 100% of the fibre candidates (rounded down).
-The named levels only compare the visual effect; “Standard” is not a measured
-industry baseline or a default. Switching retains the surviving positions,
-shapes, physical sizes and optical response. It does not affect scratches,
-scan sharpness or final resolution. Existing recipes keep their former result until a level is chosen. The old
-135-only choice has no separate UI. Candidate counts are not visible spot counts.
+Under **Scan Rendering**, **Dust & Fibres** and **Scratches** are separate and
+default off. **Regenerate** changes the edit's seed. **Scan Cleanliness (Lab)**
+offers **Clean**, **Standard** and **More Traces** for every gate, including
+Custom. With a given seed, these retain 20%, 40% and 100% of that gate's dust
+candidates and about 40%, 70% and 100% of its fibre candidates (rounded down).
+Switching tiers keeps the surviving marks' positions, shapes, physical sizes and
+optical response. It does not affect scratches, scan sharpness or resolution.
+New recipes use Standard; prior recipes with no tier keep their previous result
+until a tier is chosen. Standard is not a measured industry baseline, and
+candidate counts are not counts of visible marks.
 
 The lab uses a sparse local atlas for canvas and final-size native export. It
 preserves the upright, uncropped film coordinates through crops and transforms.
@@ -405,7 +408,7 @@ A separate default build, with no polarity override, reproduced all five output 
 The acceptance criterion is the view of the whole photograph at normal size. Standard should read as a photograph first, even on a blank bright or dark surface; Clean is not guaranteed to be dust-free; More Traces may visibly age an image but should not look like digital grit. A large gate may show much less dirt at fit size: verify the pixels rather than inflating the traces to make the UI look more responsive.
 
 - Use the ten app gate entries. The 19 physical test cases are Super 8, regular 16, Super 16, Super 35, 65 mm, 110, APS, 135; 120 at 645, 6×6, 6×7, 6×8, 6×9, 6×12, 6×17; and Custom at 4×4, 4×1.33, portrait 24×36 and 200×50 mm. The 120 tests use a physical 56 mm **long** edge for 645; square and larger formats use 56 mm **short**. Different camera masks and lab cropping can change the exact dimensions. The Custom entries cover both UI long-edge bounds and two anchor/orientation choices, not all possible aspect ratios.
-- Five renders per aperture, all with native grain: dark Earth scene at Clean/Standard/More Traces with seed 172 unchanged; a textured colour scene with bright and relatively flat areas at Standard (327); a high-contrast scene with a light table and a dark backdrop at Standard (604). Keep the input and export at the intended aperture ratio, render a 1,440 px long edge, and judge fit-size sheets before inspecting individual marks. Each case also exports bypass, dust/fibres, scratch-only and replay PNGs to verify identity and effect paths. Public visual sheets use only the Earth source; the other two plates and scan references remain local.
+- Five renders per aperture, all with native grain: dark Earth scene at Clean/Standard/More Traces with seed 172 unchanged; a textured colour scene with bright and relatively flat areas at Standard (327); a high-contrast scene with a light table and a dark backdrop at Standard (604). Keep the input and export at the intended aperture ratio, render a 1,440 px long edge, and judge fit-size sheets before inspecting individual marks. Each case also exports bypass, dust/fibres, scratch-only and replay PNGs to verify identity and effect paths. The public visual sheets for this matrix use only the Earth source; the other two test inputs and third-party scan references remain local.
 - The baseline issue was at the minimum Custom size. The 4 mm wide strip saw the same small-format dust reservoir as much larger frames, so there were conspicuous clusters of bright debris in shadows and the flower. The same minimum-size set also produced hard bright strokes. Sample only the dust reservoir that a smaller area would see, anchored to existing Super 8 and regular 16 densities; retained marks are identical, the three tiers are nested, and fibre placements are unchanged. Limit just the strong bright track scattering below Super 8 area using the existing soft response, without substituting, shortening or redrawing the track. Ordinary Custom frames, named apertures and previously saved nil-tier recipes are unchanged by this adjustment.
 - New recipes start at Standard rather than the legacy full-density fallback. A missing cleanliness field still decodes as nil, preserving earlier sidecars. The proof option for exercising the fresh constructor is --film-damage-proof-fresh-recipe; use it without --film-damage-proof-cleanliness.
 - Read these as perceptual Mac lab checks, not a determination of how much dust a typical scan from each gate contains. The original/repaired references for Super 8 and 135, the 16 mm same-frame processes and 645/6×6/6×7 scan examples give separate visual controls. Super 16, Super 35, 65 mm, 110, APS and the other evaluated physical sizes get their own native before/after visual review, not a claim of exact scan pair calibration. No new scan assets are required for this result. There is no iOS, HDR, or large RAW verification in this matrix.
@@ -420,3 +423,37 @@ The acceptance criterion is the view of the whole photograph at normal size. Sta
 | Custom 24×36 portrait and 200×50 wide | Pass unchanged: no artificial banding or oversized defects caused by orientation or the upper limit. |
 
 The post-change verification contains a second run of the 95-case matrix (85 byte-identical controls), 10 final extremal Custom rechecks and 19 fresh recipe checks matching explicit Standard independently. At 670 px fit the 4×1.33 mm dark case's dust-only pixels lifting luma by at least 32/255 fell from 553 to 103; a separate bright-colour case went from 886 to 87. These are diagnostic differences from the same native baseline, not spot counts from a real scan.
+
+### Matched demonstration plates (Mac v0.6.14)
+
+These prepared demonstration plates come from native PNG export at commit
+`8e7bf7a`, with the 374-mask v0.6 atlas. Each endpoint is 1,440 × 997 px
+(Super 8, Ektachrome 100, Standard, with grain enabled). Each pair uses the
+same plate, framing, print, exposure and seed. “Off” disables just Dust &
+Fibres and Scratches, not the film simulation or grain. These are examples
+of the Mac lab, not photographs of damaged film or proof of scanner behaviour.
+
+| Plate | Input, recipe and use |
+| --- | --- |
+| Photograph | The [project-approved pink lotus reference](../site/plates/raw.webp), a display-decoded image, not the RAW file. Center crop to the intended gate and render with seed 172. This pair is for judging the whole image at a normal viewing size. |
+| Black field | A generated flat RGB (12, 12, 12) image, with automatic exposure switched off so the plate retains a black appearance. Use seed 152. Export both controls off, both on, Dust & Fibres only and Scratches only. There is no added contrast, enlargement of the marks or increase in density. Against black, light traces are easier to see and dark traces are not; this is a diagnostic, not a substitute for the photographic pair or real-scan references. |
+
+Use the grain-on native proof path with
+`--film-damage-proof-format 'Super 8' --film-damage-proof-side long
+--film-damage-proof-stock kodak_ektachrome_100 --film-damage-proof-size 1440
+--film-damage-proof-cleanliness 1 --film-damage-proof-with-grain` and the indicated
+`--film-damage-proof-seed`. For the black fixture, use a saved recipe with
+film auto-exposure off; do not adjust the image after export. The demonstration
+WebPs convert all endpoints from the embedded Display P3 profile to sRGB
+with the same transform, retain the resulting pixels losslessly and omit the
+export metadata. The stitched stills place the off view left and the on view
+right; neither slider endpoint has a baked label.
+
+The combined/replay native PNGs matched byte-for-byte for both plates. After
+the common sRGB conversion, 6,438 of 1,435,680 pixels differ in the lotus pair
+and 12,171 in the black pair. On both plates, every differing pixel is within
+the footprint of one or both independently rendered effects. These checks
+establish alignment and isolate the toggles; they are not counts of real
+defects. The lotus reference is for Silverphase demonstration only, not a
+RAW redistribution or broader photo licence. The black fixture is synthetic.
+No third-party scan, private original, sidecar or mask archive is included.
