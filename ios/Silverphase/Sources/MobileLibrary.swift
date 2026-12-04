@@ -1374,6 +1374,8 @@ enum LibraryEntryTilePolicy {
 /// Access to live UIKit coordinates without publishing a SwiftUI update per frame.
 @MainActor private final class NativeLibraryGridStore {
     weak var view: UICollectionView?
+    weak var controller: NativeLibraryGridController?
+    func updateHeadingBackdrop() { controller?.updateHeadingBackdrop() }
     var layout: NativeLibraryWaterfallLayout? { view?.collectionViewLayout as? NativeLibraryWaterfallLayout }
 
     func visibleFrames() -> [UUID: CGRect] {
@@ -1477,7 +1479,9 @@ private struct NativeOriginalLibraryGrid: UIViewControllerRepresentable {
         view.delegate = coordinator
         view.addSubview(coordinator.selectionProbe)
         store.view = view
-        return NativeLibraryGridController(collection: view, header: header)
+        let controller = NativeLibraryGridController(collection: view, header: header)
+        store.controller = controller
+        return controller
     }
 
     func updateUIViewController(_ controller: NativeLibraryGridController, context: Context) {
@@ -1488,7 +1492,10 @@ private struct NativeOriginalLibraryGrid: UIViewControllerRepresentable {
     static func dismantleUIViewController(_ controller: NativeLibraryGridController, coordinator: Coordinator) {
         coordinator.stop()
         controller.detachScrollEdge()
-        if coordinator.parent.store.view === controller.collection { coordinator.parent.store.view = nil }
+        if coordinator.parent.store.view === controller.collection {
+            coordinator.parent.store.view = nil
+            coordinator.parent.store.controller = nil
+        }
     }
 
     private struct CellKey: Equatable {
@@ -1606,6 +1613,8 @@ private struct NativeOriginalLibraryGrid: UIViewControllerRepresentable {
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             warmAroundViewport()
             updateHeading()
+            // UIKit updates the backdrop locally without invalidating SwiftUI.
+            parent.store.updateHeadingBackdrop()
         }
 
         private func updateHeading(force: Bool = false) {
@@ -1719,7 +1728,7 @@ private struct LibraryHeaderTitle: View {
 }
 
 /// Native list and heading are siblings, so photos really scroll under the
-/// heading. UIKit, not a drawn gradient, supplies the iOS scroll-edge effect.
+/// heading. UIKit supplies the actual material; only its lower edge fades.
 @MainActor private final class NativeLibraryGridController: UIViewController {
     let collection: UICollectionView
     private let heading: UIHostingController<AnyView>
@@ -1728,6 +1737,9 @@ private struct LibraryHeaderTitle: View {
     private var measuredWidth: CGFloat = -1
     private var headerHeight: CGFloat = 0
     private var bottomControls: CGFloat = 0
+    private let edgeBackdrop = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+    private let backdropMask = UIView()
+    private let backdropFade = CAGradientLayer()
     private weak var scrollObserver: UIViewController?
 
     init(collection: UICollectionView, header: AnyView) {
@@ -1746,16 +1758,25 @@ private struct LibraryHeaderTitle: View {
         view.backgroundColor = .clear
         collection.contentInsetAdjustmentBehavior = .never
         view.addSubview(collection)
+        if #available(iOS 26.0, *) {
+            edgeBackdrop.isUserInteractionEnabled = false
+            edgeBackdrop.accessibilityElementsHidden = true
+            edgeBackdrop.isHidden = true
+            backdropFade.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+            backdropFade.locations = [0, 0.68, 1]
+            backdropMask.layer.addSublayer(backdropFade)
+            edgeBackdrop.mask = backdropMask
+            view.addSubview(edgeBackdrop)
+        }
         addChild(heading)
         heading.view.backgroundColor = .clear
         view.addSubview(heading.view)
         heading.didMove(toParent: self)
         if #available(iOS 26.0, *) {
-            let edge = UIScrollEdgeElementContainerInteraction()
-            edge.scrollView = collection
-            edge.edge = .top
-            heading.view.addInteraction(edge)
-            collection.topEdgeEffect.style = .automatic
+            // An embedded SwiftUI heading is not a UIKit toolbar; the
+            // automatic edge effect can see no text elements to protect.
+            // Use the system's chrome material under that heading directly.
+            collection.topEdgeEffect.isHidden = true
             collection.bottomEdgeEffect.isHidden = true
         }
     }
@@ -1800,13 +1821,27 @@ private struct LibraryHeaderTitle: View {
         }
         heading.view.frame = CGRect(x: 0, y: 0, width: width, height: headerHeight)
         heading.view.isHidden = !headerVisible
-        if #available(iOS 26.0, *) { collection.topEdgeEffect.isHidden = !headerVisible }
+        if #available(iOS 26.0, *) {
+            let frame = CGRect(x: 0, y: 0, width: width, height: headerHeight + 16)
+            if edgeBackdrop.frame != frame {
+                edgeBackdrop.frame = frame
+                backdropMask.frame = edgeBackdrop.bounds
+                backdropFade.frame = backdropMask.bounds
+            }
+            updateHeadingBackdrop()
+        }
         let host = navigationController?.topViewController ?? parent
         if let host, scrollObserver !== host {
             detachScrollEdge()
             host.setContentScrollView(collection, for: .top)
             scrollObserver = host
         }
+    }
+
+    func updateHeadingBackdrop() {
+        guard #available(iOS 26.0, *), isViewLoaded else { return }
+        let hidden = !headerVisible || collection.contentOffset.y + collection.adjustedContentInset.top <= 1
+        if edgeBackdrop.isHidden != hidden { edgeBackdrop.isHidden = hidden }
     }
 
     func detachScrollEdge() {
