@@ -12,18 +12,23 @@ struct MarkSignature: Hashable {
     init(_ m: FilmDamagePlan.Mark) {
         shape=m.shape; optics=m.optics; atlas=m.atlas; scan=m.scan
     }
-    var category: String {
+    var stamp: DamageAtlasCatalog.Stamp {
         masks[SIMD2(Int((atlas.x * Float(catalogWidth)).rounded()),
-                    Int((atlas.y * Float(catalogHeight)).rounded()))]!.category
+                    Int((atlas.y * Float(catalogHeight)).rounded()))]!
     }
+    var category: String { stamp.category }
+    var center: SIMD2<Float> { .init(shape.x, shape.y) }
+
+
 }
 let catalogWidth = atlas.width, catalogHeight = atlas.height
 
 func layout(_ frame: FilmFrame, _ seed: UInt32, _ trial: Int?, _ aspect: Double,
-            cleanliness: FilmDamageSettings.Cleanliness? = nil) -> Set<MarkSignature> {
+            cleanliness: FilmDamageSettings.Cleanliness? = nil,
+            revised: Bool = true) -> Set<MarkSignature> {
     let v = FilmDamagePlan(settings: .init(dust: true, scratches: true, seed: seed, densityTrial: trial, scanCleanliness: cleanliness),
         format: frame.id, longMM: frame.long, uprightAspect: frame.short / frame.long,
-        scanned135: .colorNegative, observedSuper8Fibers: true)
+        scanned135: .colorNegative, observedSuper8Fibers: true, revisedDustCalibration: revised)
     return Set(v.grid(aspect: aspect, atlas: atlas).marks.map(MarkSignature.init))
 }
 
@@ -75,3 +80,68 @@ for frame in FilmFrame.all + extraGates {
     }
 }
 print("PASS: \(cases) seeded layouts; nested 135 counts, legacy sidecars, non-dust equality; nested cleanliness for all built-in gates and extra custom/120 sizes, unchanged scratches.")
+
+
+func measure(_ marks: Set<MarkSignature>) -> (Float, Int) {
+    // Normalize each axis independently like the same-scale real-scan audit.
+    let xy = marks.filter { $0.category == "dust" }.map { $0.center / SIMD2<Float>(24,36) }
+    var nearest: [Float] = []
+    var localCounts: [Int] = []
+    for (i,p) in xy.enumerated() {
+        var d2 = Float.infinity
+        var nearby = 0
+        for (j,q) in xy.enumerated() where i != j {
+            let v = p-q, ds = v.x*v.x+v.y*v.y
+            d2 = min(d2, ds)
+            if ds < 0.05*0.05 { nearby += 1 }
+        }
+        nearest.append(sqrt(d2))
+        localCounts.append(nearby)
+    }
+    return (nearest.sorted()[nearest.count/2], localCounts.sorted()[localCounts.count*95/100])
+}
+
+let hasRoundCore = atlas.stamps.contains { ($0.roundCore ?? 0) > 0.6 }
+var oldNeighbours: [Float] = [], revisedNeighbours: [Float] = []
+var oldOccupancy: [Int] = [], revisedOccupancy: [Int] = []
+var roundSoftened = 0
+for seed in UInt32(100)..<UInt32(164) {
+    for id in ["135", "Super 8", "16mm", "120"] {
+        let frame = FilmFrame.named(id)
+        let old = layout(frame, seed, nil, 1.5, cleanliness: .standard, revised: false)
+        let current = layout(frame, seed, nil, 1.5, cleanliness: .standard)
+        precondition(old.count == current.count)
+        precondition(old.filter { $0.category != "dust" } == current.filter { $0.category != "dust" })
+        if id == "135" {
+            let o = measure(old), n = measure(current)
+            oldNeighbours.append(o.0); revisedNeighbours.append(n.0)
+            oldOccupancy.append(o.1); revisedOccupancy.append(n.1)
+            // Moving an existing dust stamp cannot change its physical size,
+            // orientation, contrast, or mask. Compare keys without their center.
+            func profile(_ m: MarkSignature) -> [Float] {
+                [m.shape.z,m.shape.w,m.optics.x,m.optics.y,m.optics.z,m.optics.w,
+                 m.atlas.x,m.atlas.y,m.atlas.z,m.atlas.w,m.scan.x]
+            }
+            precondition(Set(old.filter {$0.category=="dust"}.map(profile))
+                      == Set(current.filter {$0.category=="dust"}.map(profile)))
+        } else if id == "Super 8" {
+            let before = Dictionary(uniqueKeysWithValues: old.filter { $0.category == "dust" }.map { ($0.center, $0) })
+            for n in current where n.category == "dust" {
+                let o = before[n.center]!
+                precondition(o.atlas == n.atlas && o.optics.x == n.optics.x && o.optics.w == n.optics.w)
+                if o != n {
+                    precondition(n.optics.x > 0 && (n.stamp.roundCore ?? 0) > 0.37)
+                    precondition(n.optics.y < o.optics.y && n.shape.z <= o.shape.z && n.scan.x > 0)
+                    roundSoftened += 1
+                }
+            }
+        } else {
+            precondition(old == current)
+        }
+    }
+}
+let oldNN = oldNeighbours.sorted()[32], revisedNN = revisedNeighbours.sorted()[32]
+let oldLocal = oldOccupancy.reduce(0,+), revisedLocal = revisedOccupancy.reduce(0,+)
+precondition(revisedNN > oldNN && revisedLocal < oldLocal)
+precondition(hasRoundCore ? roundSoftened > 0 : roundSoftened == 0)
+print("PASS: 64 seeds; 135 normalized nearest median \(oldNN) -> \(revisedNN), summed per-frame P95 local neighbors \(oldLocal) -> \(revisedLocal); Super 8 softened \(roundSoftened)/3200 dust candidates (large bright round cores only).")

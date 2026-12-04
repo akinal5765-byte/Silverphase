@@ -11,6 +11,16 @@ import numpy as np
 from PIL import Image
 from scipy.ndimage import distance_transform_edt, maximum_filter
 
+def mask_round_core(a: np.ndarray) -> float:
+    """Compactness of the bright core, independent of padded mask size."""
+    yy, xx = np.where(a >= a.max() * .55)
+    if len(xx) < 4:
+        return 0.0
+    lo, hi = np.linalg.eigvalsh(np.cov(np.stack((xx, yy)), bias=True))
+    fill = len(xx) / ((np.ptp(xx) + 1) * (np.ptp(yy) + 1))
+    return float(np.sqrt(max(0.0, lo) / max(1e-9, hi)) * min(1, fill / .76))
+
+
 def pack(source: Path, out: Path) -> None:
     source_root = "Silverphase-Film-Damage-Library-v0.6/"
     accepted = {"dust": 168, "hair-fiber": 125, "scratch": 81}
@@ -56,6 +66,7 @@ def pack(source: Path, out: Path) -> None:
                      visible=max(item["visible_px"]), core=item["measured_line_core_px"] or 0)
         if entry["category"] == "dust":
             entry["coverageP90"] = float(np.quantile(a[a > peak * .25], .9))
+            entry["roundCore"] = mask_round_core(a)
         if entry["category"] == "hair-fiber":
             d = distance_transform_edt(a > peak * .5)
             ridges = d[(d == maximum_filter(d, 3)) & (d > 0)]

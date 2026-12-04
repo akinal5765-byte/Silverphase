@@ -132,7 +132,8 @@ final class Session: CanvasHost {
         return .init(settings: damage, format: params.filmFrame, longMM: long, uprightAspect: uprightAspect,
                      restrained135: !CommandLine.arguments.contains("--film-damage-proof-keep-135-highlights"),
                      scanned135: canUse135 ? (filmIsPositive ? .colorReversal : .colorNegative) : nil,
-                     observedSuper8Fibers: matchesScan && params.filmFrame == "Super 8")
+                     observedSuper8Fibers: matchesScan && params.filmFrame == "Super 8",
+                     revisedDustCalibration: !CommandLine.arguments.contains("--film-damage-proof-previous-dust"))
     }
 #endif
     var halfFramePair: HalfFramePair?

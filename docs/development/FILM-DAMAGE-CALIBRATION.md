@@ -113,3 +113,35 @@ downsampling the native Standard effect leaves only 29 pixels at 4/255 and
 none at 12/255. The real before/after clearly changes glass-mount streaks.
 This sample demonstrates cleaning changes but cannot resolve normal 120
 particles, quantify film-only dust or set a physical scale.
+
+### Local concentration and round-core refinement
+
+The 135 trial redistributes some existing dust from the tighter cluster cores
+back into the ambient field. Dust shape, size, alpha, mask and angle are
+identical at the stamp level. The 64-seed Standard layout fixture preserves
+every candidate; the average per-frame P95 neighbor count within 5% of the
+normalized frame falls from 5.11 to 4.23, and the median normalized nearest
+distance rises from 0.0323 to 0.0354. These are layout statistics, not counts
+of visually resolved dust or a fitted real-scan distribution.
+
+For Super 8 only, the atlas records a compactness score of each dust mask's
+55%-of-peak core (covariance axis ratio combined with bounding-box occupancy).
+The refinement gently tapers size and opacity, and adds a small optical
+footprint, on the tail of **both bright and round and relatively large**
+marks. It changed 205 of 3,200 Standard candidates over the same seeds, without
+changing their centers or their masks. A legacy atlas without the compactness
+field still works, but does not enable that taper. No mask pixels are changed.
+Dust tiers, hairs and scratches are unchanged in both formats. Other formats
+are not recalibrated. The internal native A/B flag is
+`--film-damage-proof-previous-dust`.
+
+Native A/B: the same lab build rendered 2,048 px outputs in both modes,
+testing seeds 125, 126 and 133 for each gauge. Scratch-
+only and damage-off pixels matched exactly in every pair, and combined
+output replayed exactly. At the 18/255 compact-residual test, 135's uniform-
+normalized median nearest distance moved from 0.665/0.738/0.902 to
+0.760/0.965/0.864. It is less crowded in aggregate, not in every seed.
+Super 8 pixels lifted more than 40 levels fell from 2,409/2,473/2,154 to
+2,365/2,391/2,142. These are paired-image changes, not calibration of a
+commercial clean-scan default. The four-row visual board uses the
+same crop on each image pair; it does not redistribute third-party scans.

@@ -42,6 +42,7 @@ struct DamageAtlasCatalog: Decodable {
         let core: Double
         let opticalCorePixels: Double?
         let coverageP90: Double?
+        let roundCore: Double?
     }
     let width: Int
     let height: Int
@@ -97,6 +98,7 @@ struct FilmDamagePlan: Equatable {
     var restrained135 = true // debug comparison can temporarily leave highlights unchanged
     var scanned135: ScanPolarity? = nil
     var observedSuper8Fibers = false
+    var revisedDustCalibration = true
     enum ScanPolarity: Equatable { case colorNegative, colorReversal }
 
     // Thresholded FILM-R compact marks, equal-frame quartile aggregation.
@@ -209,10 +211,23 @@ struct FilmDamagePlan: Equatable {
             for i in 0..<density {
                 if i>0 && i%order.count==0 { dust.shuffle(&order) }
                 var u=dust.unit(),v=dust.unit()
-                if dust.unit()<0.68 {
+                let clusterDraw = dust.unit()
+                if clusterDraw < 0.68 {
                     let c=groups[min(groups.count-1,Int(dust.unit()*Float(groups.count)))]
-                    u=Self.foldClusterCoordinate(c.x+0.11*dust.gaussian())
-                    v=Self.foldClusterCoordinate(c.y+0.16*dust.gaussian())
+                    let du = dust.gaussian(), dv = dust.gaussian()
+                    if format == "135" && revisedDustCalibration {
+                        // Keep irregular clusters, but spread their weighted
+                        // tails and return some candidates to ambient dust.
+                        // Always consume the old draws so stamp identity,
+                        // all other mark properties and other layers are stable.
+                        if clusterDraw < 0.52 {
+                            u=Self.foldClusterCoordinate(c.x+0.125*du)
+                            v=Self.foldClusterCoordinate(c.y+0.175*dv)
+                        }
+                    } else {
+                        u=Self.foldClusterCoordinate(c.x+0.11*du)
+                        v=Self.foldClusterCoordinate(c.y+0.16*dv)
+                    }
                 }
                 let sizePick=dust.gaussian()
                 let bright=dust.unit()<0.74
@@ -236,8 +251,21 @@ struct FilmDamagePlan: Equatable {
                 }
                 let angle=dust.unit()*2 * .pi
                 let rim: Float=dust.unit()<0.22 ? (dust.unit()<0.5 ? 1 : -1) : 0
+                var fittedExtent = dim
+                var dustRadius: Float = 0
+                if s8 && revisedDustCalibration && bright, let roundCore = stamp.roundCore {
+                    // Only the large, bright and round core tail. Preserve
+                    // wispy/irregular debris, dark particles and hard cores
+                    // on other stamps. This does not delete any candidates.
+                    let rounded = min(1, max(0, (Float(roundCore) - 0.37) / 0.45))
+                    let large = min(1, max(0, (dim - 0.026) / 0.027))
+                    let weight = rounded * large
+                    opacity *= 1 - 0.46 * weight
+                    fittedExtent *= 1 - 0.12 * weight
+                    dustRadius = 0.0028 * weight
+                }
                 if visibleCandidates.contains(i) {
-                    place(stamp,u,v,dim,angle,opacity,target,rim)
+                    place(stamp,u,v,fittedExtent,angle,opacity,target,rim,scanRadiusMM:dustRadius)
                 }
             }
             let hair=atlas.stamps.filter{$0.category=="hair-fiber"}
