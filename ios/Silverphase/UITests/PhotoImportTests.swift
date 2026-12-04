@@ -1773,6 +1773,34 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(app.buttons["photo-detail.info"].waitForExistence(timeout: 10))
     }
 
+    @MainActor func testOriginalRatioGalleryEdgesAndLiveDate() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "-mobile.library.squareThumbnails", "NO", "-mobile.library.newestFirst", "NO",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let grid = app.descendants(matching: .any).matching(identifier: "library.native-original-grid").firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 20))
+        let heading = app.staticTexts["library.brand"]
+        let visibleDate = app.staticTexts["library.visible-date"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        XCTAssertEqual(heading.label, "Silverphase")
+        XCTAssertTrue(visibleDate.waitForExistence(timeout: 5))
+        let initialDate = visibleDate.label
+        XCTAssertFalse(initialDate.isEmpty)
+        XCTAssertEqual(grid.frame.maxY, app.frame.maxY, accuracy: 2, "Grid extends behind the bottom safe area")
+        XCTAssertNotEqual(initialDate, "Date unknown")
+        grid.swipeUp(velocity: .fast)
+        grid.swipeUp(velocity: .fast)
+        XCTAssertNotEqual(visibleDate.label, initialDate)
+        XCTAssertTrue(heading.isHittable)
+        let scrolledHeader = XCTAttachment(screenshot: app.screenshot())
+        scrolledHeader.name = "Native scroll edge and updated gallery date"
+        scrolledHeader.lifetime = .keepAlways
+        add(scrolledHeader)
+    }
+
     @MainActor func testLibrarySwipeSelection() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture"]

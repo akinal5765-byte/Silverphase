@@ -383,8 +383,9 @@ import UniformTypeIdentifiers
             let variant = index % sizes.count
             let size = sizes[variant]
             let name = String(format: "Frame %03d", index)
+            let date = base.addingTimeInterval(Double(index) * 86_400)
             var photo = MobilePhoto(name: name, filename: "scroll-fixture-\(index).jpg",
-                                    libraryDate: base.addingTimeInterval(Double(index)))
+                                    libraryDay: MobileImageMetadata.day(containing: date), libraryDate: date)
             photo.sourceAspect = size.width / size.height
             photo.sourceMegapixels = size.width * size.height / 1_000_000
             do { try encoded[variant].write(to: document.url(for: photo)) }

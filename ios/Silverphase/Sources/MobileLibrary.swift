@@ -43,6 +43,7 @@ struct MobileLibrary: View {
     @State private var visiblePhotoID: UUID?
     @State private var originalVisiblePhotoID: UUID?
     @State private var nativeGrid = NativeLibraryGridStore()
+    @State private var liveHeading = LibraryLiveHeading()
     @State private var originalViewport = LibraryMasonryViewport()
     @State private var masonryCache = LibraryMasonryCache()
     @State private var legacyPhotoDates: [UUID: (date: Date?, day: Int?)] = [:]
@@ -98,8 +99,10 @@ struct MobileLibrary: View {
             Group {
                 if !squareThumbnails, document.libraryReadError == nil, !photos.isEmpty {
                     nativeOriginalRatioGrid(snapshot)
+                        .ignoresSafeArea(.container, edges: .bottom)
                 } else {
                     swiftUIGrid(snapshot)
+                        .modifier(LibraryHeaderBar { libraryTopBar() })
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridScrollWidth = $0 }
@@ -107,7 +110,6 @@ struct MobileLibrary: View {
             .background(MobileStyle.canvas.ignoresSafeArea())
             .navigationTitle(document.isSelectingPhotos ? T("\(selected.count) selected", "已选 \(selected.count) 张", "已選 \(selected.count) 張") : "")
             .navigationBarTitleDisplayMode(.inline)
-            .modifier(LibraryHeaderBar { libraryTopBar })
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if usesProminentCamera && !document.isSelectingPhotos && !searchFocused {
                     cameraButton(prominent: true).padding(.vertical, EditorDesign.gutter)
@@ -178,6 +180,7 @@ struct MobileLibrary: View {
                         }
                 }
             }
+            .modifier(LibraryBottomEdgeTreatment())
             .scrollPosition(id: $visiblePhotoID, anchor: .top)
             .onScrollPhaseChange { _, phase in
                 setGridMoving(phase != .idle)
@@ -406,38 +409,23 @@ struct MobileLibrary: View {
                             thumbnailURL: cameraThumbnail(for: photo))
     }
 
-    @ViewBuilder private var libraryTopBar: some View {
+    @ViewBuilder private func libraryTopBar(live: LibraryLiveHeading? = nil) -> some View {
         if !document.isSelectingPhotos {
             VStack(alignment: .leading, spacing: EditorDesign.unit) {
-                libraryHeader
+                if let live {
+                    LibraryHeaderTitle(hasPhoto: true, date: nil, live: live)
+                } else {
+                    let photo = headerPhoto
+                    LibraryHeaderTitle(hasPhoto: photo != nil, date: photo.flatMap(libraryDay), live: nil)
+                }
                 if showingSearch { searchBar }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private var libraryHeader: some View {
-        let photo = headerPhoto
-        let day = photo.flatMap { legacyPhotoDates[$0.id]?.day ?? $0.libraryDay }
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(T("Library", "图库", "圖庫"))
-                .font(.title2.bold())
-                .accessibilityAddTraits(.isHeader)
-            if photo != nil {
-                Text(libraryDateText(day))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .modifier(AdjustmentNumberTransition(value: day.map(Double.init), fractionDigits: 0))
-                    .accessibilityIdentifier("library.visible-date")
-            }
-        }
-        .padding(.horizontal, EditorDesign.contentInset)
-        .padding(.vertical, EditorDesign.unit)
-    }
-
-    private func libraryDateText(_ day: Int?) -> String {
-        guard let day else { return T("Date unknown", "日期未知", "日期未知") }
-        return T("\(day / 10000)-\(day / 100 % 100)-\(day % 100)", "\(day / 10000)年\(day / 100 % 100)月\(day % 100)日", "\(day / 10000)年\(day / 100 % 100)月\(day % 100)日")
+    private func libraryDay(_ photo: MobilePhoto) -> Int? {
+        legacyPhotoDates[photo.id]?.day ?? photo.libraryDay ?? photo.libraryDate.map(MobileImageMetadata.day(containing:))
     }
 
     private func loadLegacyPhotoDates() async {
@@ -574,6 +562,15 @@ struct MobileLibrary: View {
             store: nativeGrid, thumbnails: thumbnails, previewRevision: document.libraryPreviewRevision,
             selectionEnabled: document.isSelectingPhotos && !document.isInteractionLocked,
             selected: document.selectedPhotoIDs, displayScale: displayScale,
+            headerVisible: !document.isSelectingPhotos,
+            searchVisible: showingSearch,
+            bottomControls: usesProminentCamera && !document.isSelectingPhotos && !searchFocused
+                ? 64 + 2 * EditorDesign.gutter : (document.isSelectingPhotos && !document.selectedPhotoIDs.isEmpty && !verticalToolbar ? 50 : 0),
+            header: AnyView(libraryTopBar(live: liveHeading)),
+            onVisibleDay: { photo in
+                let day = libraryDay(photo)
+                if liveHeading.day != day { liveHeading.day = day }
+            },
             plan: { width, minimum in masonryCache.plan(snapshot: snapshot, width: width, minimumWidth: minimum) },
             request: { photo, size in thumbnailRequest(photo, size: size, square: false) },
             tileContent: { photo, size in AnyView(photoCell(photo, size: size)) },
@@ -1441,7 +1438,7 @@ enum LibraryEntryTilePolicy {
 
 /// UIKit owns vertical momentum, viewport and cell reuse. SwiftUI is used only
 /// inside a visible cell and for the existing surrounding toolbar.
-private struct NativeOriginalLibraryGrid: UIViewRepresentable {
+private struct NativeOriginalLibraryGrid: UIViewControllerRepresentable {
     let snapshot: LibraryGridCache.Snapshot
     let minimumWidth: CGFloat
     let store: NativeLibraryGridStore
@@ -1450,6 +1447,11 @@ private struct NativeOriginalLibraryGrid: UIViewRepresentable {
     let selectionEnabled: Bool
     let selected: Set<UUID>
     let displayScale: CGFloat
+    let headerVisible: Bool
+    let searchVisible: Bool
+    let bottomControls: CGFloat
+    let header: AnyView
+    let onVisibleDay: (MobilePhoto) -> Void
     let plan: (CGFloat, CGFloat) -> LibraryMasonryPlan
     let request: (MobilePhoto, CGSize) -> LibraryThumbnailRequest
     let tileContent: (MobilePhoto, CGSize) -> AnyView
@@ -1461,7 +1463,7 @@ private struct NativeOriginalLibraryGrid: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> UICollectionView {
+    func makeUIViewController(context: Context) -> NativeLibraryGridController {
         let layout = NativeLibraryWaterfallLayout()
         let view = UICollectionView(frame: .zero, collectionViewLayout: layout)
         view.backgroundColor = .clear
@@ -1475,14 +1477,18 @@ private struct NativeOriginalLibraryGrid: UIViewRepresentable {
         view.delegate = coordinator
         view.addSubview(coordinator.selectionProbe)
         store.view = view
-        return view
+        return NativeLibraryGridController(collection: view, header: header)
     }
 
-    func updateUIView(_ view: UICollectionView, context: Context) { context.coordinator.update(self) }
+    func updateUIViewController(_ controller: NativeLibraryGridController, context: Context) {
+        controller.updateHeader(header, visible: headerVisible, searchVisible: searchVisible, bottomControls: bottomControls)
+        context.coordinator.update(self)
+    }
 
-    static func dismantleUIView(_ view: UICollectionView, coordinator: Coordinator) {
+    static func dismantleUIViewController(_ controller: NativeLibraryGridController, coordinator: Coordinator) {
         coordinator.stop()
-        if coordinator.parent.store.view === view { coordinator.parent.store.view = nil }
+        controller.detachScrollEdge()
+        if coordinator.parent.store.view === controller.collection { coordinator.parent.store.view = nil }
     }
 
     private struct CellKey: Equatable {
@@ -1513,6 +1519,8 @@ private struct NativeOriginalLibraryGrid: UIViewRepresentable {
         private var lastWarmWidth: CGFloat?
         private var lastBoundWidth: CGFloat?
         private var touching = false
+        private var lastDateSample: CFTimeInterval = 0
+        private var lastDateID: UUID?
 
         init(_ parent: NativeOriginalLibraryGrid) { self.parent = parent }
 
@@ -1544,6 +1552,7 @@ private struct NativeOriginalLibraryGrid: UIViewRepresentable {
                     configure(view.cellForItem(at: path), at: path)
                 }
                 lastWarmBand = nil
+                lastDateID = nil
                 warmAroundViewport()
                 scheduleRest()
             }
@@ -1594,7 +1603,25 @@ private struct NativeOriginalLibraryGrid: UIViewRepresentable {
             touching = true; restTask?.cancel(); parent.onMoving(true)
         }
 
-        func scrollViewDidScroll(_ scrollView: UIScrollView) { warmAroundViewport() }
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            warmAroundViewport()
+            updateHeading()
+        }
+
+        private func updateHeading(force: Bool = false) {
+            let time = CACurrentMediaTime()
+            // Only the date label observes this; UIKit cells and the parent
+            // SwiftUI gallery never redraw to reflect the date while scrolling.
+            guard force || time - lastDateSample >= 1.0 / 20 else { return }
+            lastDateSample = time
+            guard let view, let plan = parent.store.layout?.plan,
+                  let index = plan.firstVisibleIndex(at: viewport(view).top),
+                  parent.snapshot.photos.indices.contains(index) else { return }
+            let photo = parent.snapshot.photos[index]
+            guard force || lastDateID != photo.id else { return }
+            lastDateID = photo.id
+            parent.onVisibleDay(photo)
+        }
 
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             if !decelerate { endScroll() }
@@ -1648,8 +1675,151 @@ private struct NativeOriginalLibraryGrid: UIViewRepresentable {
                       let plan = parent.store.layout?.plan else { return }
                 let window = viewport(view)
                 let id = plan.firstVisibleIndex(at: window.top).map { plan.tiles[$0].id }
+                updateHeading(force: true)
                 parent.onRest(window, id)
             }
         }
+    }
+}
+
+@MainActor @Observable private final class LibraryLiveHeading {
+    var day: Int?
+}
+
+private struct LibraryHeaderTitle: View {
+    let hasPhoto: Bool
+    let date: Int?
+    let live: LibraryLiveHeading?
+
+    var body: some View {
+        let day = live == nil ? date : live?.day
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: "Silverphase")
+                .font(.title2.bold())
+                .accessibilityIdentifier("library.brand")
+                .accessibilityAddTraits(.isHeader)
+            if hasPhoto {
+                Text(dateText(day))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .modifier(AdjustmentNumberTransition(value: day.map(Double.init), fractionDigits: 0))
+                    .accessibilityIdentifier("library.visible-date")
+            }
+        }
+        .padding(.horizontal, EditorDesign.contentInset)
+        .padding(.vertical, EditorDesign.unit)
+    }
+
+    private func dateText(_ day: Int?) -> String {
+        guard let day else { return T("Date unknown", "日期未知", "日期未知") }
+        return T("\(day / 10000)-\(day / 100 % 100)-\(day % 100)",
+                 "\(day / 10000)年\(day / 100 % 100)月\(day % 100)日",
+                 "\(day / 10000)年\(day / 100 % 100)月\(day % 100)日")
+    }
+}
+
+/// Native list and heading are siblings, so photos really scroll under the
+/// heading. UIKit, not a drawn gradient, supplies the iOS scroll-edge effect.
+@MainActor private final class NativeLibraryGridController: UIViewController {
+    let collection: UICollectionView
+    private let heading: UIHostingController<AnyView>
+    private var headerVisible = true
+    private var searchVisible = false
+    private var measuredWidth: CGFloat = -1
+    private var headerHeight: CGFloat = 0
+    private var bottomControls: CGFloat = 0
+    private weak var scrollObserver: UIViewController?
+
+    init(collection: UICollectionView, header: AnyView) {
+        self.collection = collection
+        let root: AnyView
+        if #available(iOS 26.0, *) { root = header }
+        else { root = AnyView(header.background(.ultraThinMaterial)) }
+        self.heading = UIHostingController(rootView: root)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        collection.contentInsetAdjustmentBehavior = .never
+        view.addSubview(collection)
+        addChild(heading)
+        heading.view.backgroundColor = .clear
+        view.addSubview(heading.view)
+        heading.didMove(toParent: self)
+        if #available(iOS 26.0, *) {
+            let edge = UIScrollEdgeElementContainerInteraction()
+            edge.scrollView = collection
+            edge.edge = .top
+            heading.view.addInteraction(edge)
+            collection.topEdgeEffect.style = .automatic
+            collection.bottomEdgeEffect.isHidden = true
+        }
+    }
+
+    func updateHeader(_ header: AnyView, visible: Bool, searchVisible: Bool, bottomControls: CGFloat) {
+        if #available(iOS 26.0, *) { heading.rootView = header }
+        else { heading.rootView = AnyView(header.background(.ultraThinMaterial)) }
+        if self.bottomControls != bottomControls {
+            self.bottomControls = bottomControls
+            view.setNeedsLayout()
+        }
+        if headerVisible != visible || self.searchVisible != searchVisible {
+            measuredWidth = -1
+            headerVisible = visible
+            self.searchVisible = searchVisible
+            view.setNeedsLayout()
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if collection.frame != view.bounds { collection.frame = view.bounds }
+        let width = view.bounds.width
+        if width > 0 && measuredWidth != width {
+            measuredWidth = width
+            headerHeight = headerVisible
+                ? ceil(heading.sizeThatFits(in: CGSize(width: width, height: 500)).height) : 0
+            let atTop = collection.contentOffset.y <= -collection.adjustedContentInset.top + 1
+            collection.contentInset.top = headerHeight
+            collection.verticalScrollIndicatorInsets.top = headerHeight
+            if atTop {
+                collection.setContentOffset(CGPoint(x: 0, y: -headerHeight), animated: false)
+            }
+        }
+        // The collection fills the home-indicator region. The inset is
+        // trailing scroll room for the last row, not a fixed opaque strip.
+        let systemBottom = view.window?.safeAreaInsets.bottom ?? view.safeAreaInsets.bottom
+        let bottom = max(0, systemBottom) + bottomControls
+        if collection.contentInset.bottom != bottom {
+            collection.contentInset.bottom = bottom
+            collection.verticalScrollIndicatorInsets.bottom = bottom
+        }
+        heading.view.frame = CGRect(x: 0, y: 0, width: width, height: headerHeight)
+        heading.view.isHidden = !headerVisible
+        if #available(iOS 26.0, *) { collection.topEdgeEffect.isHidden = !headerVisible }
+        let host = navigationController?.topViewController ?? parent
+        if let host, scrollObserver !== host {
+            detachScrollEdge()
+            host.setContentScrollView(collection, for: .top)
+            scrollObserver = host
+        }
+    }
+
+    func detachScrollEdge() {
+        if let host = scrollObserver, host.contentScrollView(for: .top) === collection {
+            host.setContentScrollView(nil, for: .top)
+        }
+        scrollObserver = nil
+    }
+}
+
+private struct LibraryBottomEdgeTreatment: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) { content.scrollEdgeEffectHidden(true, for: .bottom) }
+        else { content }
     }
 }
