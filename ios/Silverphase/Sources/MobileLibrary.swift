@@ -8,6 +8,7 @@ struct MobileLibrary: View {
     @Environment(\.accessibilityReduceMotion) private var reducePhotoTransitionMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.displayScale) private var displayScale
     @FocusState private var searchFocused: Bool
     @AppStorage("mobile.library.squareThumbnails") private var squareThumbnails = true
     @AppStorage("mobile.library.thumbnailSize") private var thumbnailSize = LibraryThumbnailSize.medium
@@ -22,6 +23,9 @@ struct MobileLibrary: View {
     @State private var detailGridBackdrop: UIImage?
     @State private var gridTransitionFrames = LibraryGridTransitionFrames()
     @State private var thumbnails = LibraryThumbnailCache()
+    @State private var gridScrollWidth: CGFloat = 0
+    @State private var gridIsMoving = false
+    @State private var gridQualityRenderer: MobileEngine?
     @State private var capturedGridTiles: [UUID: CGRect] = [:]
     @State private var detailEditor: LibraryEditorRequest?
     @State private var detailCopy: MobileSettingsCopyRequest?
@@ -136,6 +140,12 @@ struct MobileLibrary: View {
             }
             .modifier(LibraryGridScroll(square: squareThumbnails, squareID: $visiblePhotoID,
                                         originalScroll: $originalScroll, viewport: $originalViewport))
+            .onScrollPhaseChange { _, phase in
+                let moving = phase != .idle
+                if gridIsMoving != moving { gridIsMoving = moving }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridScrollWidth = $0 }
+            .task(id: qualityWindow(snapshot)) { await improveIdleThumbnails(snapshot) }
             .background(MobileStyle.canvas.ignoresSafeArea())
             .navigationTitle(document.isSelectingPhotos ? T("\(selected.count) selected", "已选 \(selected.count) 张", "已選 \(selected.count) 張") : "")
             .navigationBarTitleDisplayMode(.inline)
@@ -295,7 +305,9 @@ struct MobileLibrary: View {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            detail = LibraryPhotoDetailRequest(id: photo.id, ids: ids.contains(photo.id) ? ids : [photo.id])
+            detail = LibraryPhotoDetailRequest(id: photo.id, ids: ids.contains(photo.id) ? ids : [photo.id],
+                entryImage: thumbnails.transitionImage(for: document.url(for: photo)),
+                entryRadius: squareThumbnails ? 0 : LibraryMasonryPlan.radius)
         }
     }
 
@@ -346,6 +358,7 @@ struct MobileLibrary: View {
                           gridBackdrop: fromCamera ? nil : detailGridBackdrop,
                           gridTarget: fromCamera ? nil : capturedGridTiles[detailID],
                           entryTarget: fromCamera ? nil : capturedGridTiles[request.id], entryPhotoID: request.id,
+                          entryImage: fromCamera ? nil : request.entryImage, entryRadius: request.entryRadius,
                           backLabel: fromCamera ? T("Back to Camera", "返回相机", "返回相機")
                                                : T("Back to Library", "返回图库", "返回圖庫"),
                           onPullDismiss: dismissDetail,
@@ -487,6 +500,53 @@ struct MobileLibrary: View {
         document.endParameterInteraction()
         copyRequest = MobileSettingsCopyRequest(source: photo, items: document.copyItems)
     }
+    private struct QualityWindow: Equatable {
+        let gridKey: LibraryGridCache.Key
+        let anchor: UUID?
+        let modeSquare: Bool
+        let tier: LibraryThumbnailSize
+        let width: CGFloat
+        let scale: CGFloat
+    }
+
+    private func qualityWindow(_ snapshot: LibraryGridCache.Snapshot) -> QualityWindow? {
+        guard !gridIsMoving, scenePhase == .active, !document.isInteractionLocked,
+              !document.isSelectingPhotos, !document.editorVisible, detail == nil,
+              !showingCamera, !pickingPhotos, !importing, gridScrollWidth > 0,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled else { return nil }
+        return QualityWindow(gridKey: snapshot.key, anchor: squareThumbnails ? visiblePhotoID : originalVisiblePhotoID,
+            modeSquare: squareThumbnails, tier: thumbnailSize, width: gridScrollWidth, scale: displayScale)
+    }
+
+    private func improveIdleThumbnails(_ snapshot: LibraryGridCache.Snapshot) async {
+        guard let request = qualityWindow(snapshot) else { return }
+        // A rapid flick should only decode the existing files. Start a single
+        // preview renderer after the grid has had time to stop.
+        do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+        guard qualityWindow(gridSnapshot) == request, !Task.isCancelled else { return }
+        let choices: [(MobilePhoto, CGSize)]
+        if request.modeSquare {
+            let i = request.anchor.flatMap { snapshot.indexes[$0] } ?? 0
+            let available = max(1, request.width - 2 * EditorDesign.unit)
+            let minimum = request.tier.minimumWidth(regular: horizontalSizeClass == .regular)
+            let cols = max(1, Int((available + EditorDesign.unit) / (minimum + EditorDesign.unit)))
+            let side = (available - CGFloat(cols - 1) * EditorDesign.unit) / CGFloat(cols)
+            choices = snapshot.photos.dropFirst(i).prefix(14).map { ($0, CGSize(width: side, height: side)) }
+        } else {
+            let range = originalViewport.top...(originalViewport.top + originalViewport.height + LibraryMasonryViewport.scrollStep)
+            choices = originalRatioPlan(snapshot).tiles(in: range).prefix(14).map { (snapshot.photos[$0.index], $0.frame.size) }
+        }
+        for (photo, size) in choices {
+            guard !Task.isCancelled, qualityWindow(gridSnapshot) == request else { return }
+            let thumb = thumbnailRequest(photo, size: size, square: request.modeSquare)
+            guard thumb.pixelEdge >= 448, thumbnails.beginQualityUpgrade(thumb) else { continue }
+            let renderer = gridQualityRenderer ?? MobileEngine()
+            gridQualityRenderer = renderer
+            await document.sharpenCachedLibraryThumbnail(photo, to: thumb.pixelEdge, using: renderer)
+            if Task.isCancelled { thumbnails.retryQualityUpgrade(thumb); return }
+        }
+    }
+
     private func originalRatioPlan(_ snapshot: LibraryGridCache.Snapshot) -> LibraryMasonryPlan {
         masonryCache.plan(snapshot: snapshot, width: originalViewport.width,
                           minimumWidth: thumbnailSize.minimumWidth(regular: horizontalSizeClass == .regular))
@@ -501,9 +561,14 @@ struct MobileLibrary: View {
         })
     }
 
-    private func thumbnailRequest(_ photo: MobilePhoto) -> LibraryThumbnailRequest {
-        LibraryThumbnailRequest(original: document.url(for: photo), preview: document.libraryPreviewURL(photo),
-                                version: document.libraryPreviewVersions[photo.id, default: 0])
+    private func thumbnailRequest(_ photo: MobilePhoto, size: CGSize, square: Bool) -> LibraryThumbnailRequest {
+        let sourceAspect = LibraryThumbnailSizePolicy.normalized(photo.sourceAspect)
+        let source = CGSize(width: sourceAspect * 1000, height: 1000)
+        let output = photo.geometry.outputSize(for: source)
+        let aspect = LibraryThumbnailSizePolicy.normalized(output.width / max(1, output.height))
+        return LibraryThumbnailRequest(original: document.url(for: photo), preview: document.libraryPreviewURL(photo),
+            version: document.libraryPreviewVersions[photo.id, default: 0],
+            pixelEdge: LibraryThumbnailSizePolicy.pixelEdge(size: size, scale: displayScale, squareAspect: square ? aspect : nil))
     }
 
     private func originalRatioGrid(_ snapshot: LibraryGridCache.Snapshot) -> some View {
@@ -511,7 +576,8 @@ struct MobileLibrary: View {
         let visible = plan.tiles(in: originalViewport.mountRange)
         let topID = plan.firstVisibleIndex(at: originalViewport.top).map { snapshot.ids[$0] }
         let warmKey = LibraryThumbnailWindowKey(gridKey: snapshot.key, viewport: originalViewport,
-                                               size: thumbnailSize, previewRevision: document.libraryPreviewRevision)
+                                               size: thumbnailSize, displayScale: displayScale,
+                                               previewRevision: document.libraryPreviewRevision)
         return Color.clear
             .frame(height: max(1, plan.height))
             .frame(maxWidth: .infinity)
@@ -531,16 +597,14 @@ struct MobileLibrary: View {
             }
             .task(id: warmKey, priority: .userInitiated) {
                 let requests = plan.prioritizedTiles(near: originalViewport)
-                    .map { thumbnailRequest(snapshot.photos[$0.index]) }
+                    .map { thumbnailRequest(snapshot.photos[$0.index], size: $0.frame.size, square: false) }
                 await thumbnails.prepare(requests)
             }
             .onChange(of: topID, initial: true) { _, id in originalVisiblePhotoID = id }
     }
 
     private func photoCell(_ photo: MobilePhoto, size: CGSize? = nil) -> some View {
-        let request = thumbnailRequest(photo)
-        let entry = thumbnails.entry(for: request)
-        return Button {
+        Button {
             if document.isSelectingPhotos { document.togglePhotoSelection(photo.id) }
             else { showDetail(photo) }
         } label: {
@@ -550,7 +614,8 @@ struct MobileLibrary: View {
             }
                 .overlay {
                     GeometryReader { tile in
-                        LibraryThumbnailRaster(entry: entry, fillsFrame: size == nil)
+                        let request = thumbnailRequest(photo, size: size ?? tile.size, square: size == nil)
+                        LibraryThumbnailRaster(entry: thumbnails.entry(for: request), fillsFrame: size == nil)
                             .task(id: request, priority: .userInitiated) {
                                 // The original-ratio window already schedules
                                 // nearby frames in priority order.
@@ -814,6 +879,8 @@ private struct DetailGridTileFrames: PreferenceKey {
 private struct LibraryPhotoDetailRequest: Identifiable {
     let id: UUID
     let ids: [UUID]
+    var entryImage: CGImage? = nil
+    var entryRadius: CGFloat = 0
 }
 private enum LibraryThumbnailSize: String, CaseIterable {
     case small = "小", medium = "中", large = "大"
@@ -1178,6 +1245,7 @@ private struct LibraryThumbnailWindowKey: Equatable {
     let gridKey: LibraryGridCache.Key
     let viewport: LibraryMasonryViewport
     let size: LibraryThumbnailSize
+    let displayScale: CGFloat
     let previewRevision: UInt64
 }
 
@@ -1185,8 +1253,9 @@ struct LibraryThumbnailRequest: Hashable, Sendable {
     let original: URL
     let preview: URL
     let version: Int
+    var pixelEdge: Int = 224
 
-    var cacheKey: NSString { "\(original.absoluteString)\n\(preview.absoluteString)\n\(version)" as NSString }
+    var cacheKey: NSString { "\(original.absoluteString)\n\(preview.absoluteString)\n\(version)\n\(pixelEdge)" as NSString }
 }
 
 @MainActor @Observable final class LibraryThumbnailEntry {
@@ -1213,24 +1282,27 @@ private struct LibraryThumbnailRaster: View {
 private actor LibraryThumbnailDecoder {
     func decode(_ request: LibraryThumbnailRequest) -> CGImage? {
         autoreleasepool {
-            Self.decode(request.preview, embeddedFirst: false)
-                ?? Self.decode(request.original, embeddedFirst: true)
+            Self.decode(request.preview, edge: request.pixelEdge, embeddedFirst: false)
+                ?? Self.decode(request.original, edge: request.pixelEdge, embeddedFirst: true)
         }
     }
 
-    private static func decode(_ url: URL, embeddedFirst: Bool) -> CGImage? {
+    private static func decode(_ url: URL, edge: Int, embeddedFirst: Bool) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL,
                 [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         var options: [CFString: Any] = [
-            kCGImageSourceThumbnailMaxPixelSize: 224,
+            kCGImageSourceThumbnailMaxPixelSize: edge,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true
         ]
-        if embeddedFirst, let embedded = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
-            return embedded
-        }
+        let embedded = embeddedFirst ? CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) : nil
+        if let embedded, max(embedded.width, embedded.height) >= edge * 9 / 10 { return embedded }
         options[kCGImageSourceCreateThumbnailFromImageAlways] = true
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        // Keep an embedded RAW preview even if it is smaller than the display
+        // tier; only files without a preview take the slower fallback.
+        if embeddedFirst, let embedded, let type = CGImageSourceGetType(source),
+           UTType(type as String)?.conforms(to: .rawImage) == true { return embedded }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) ?? embedded
     }
 }
 
@@ -1240,6 +1312,7 @@ private actor LibraryThumbnailDecoder {
 @MainActor final class LibraryThumbnailCache {
     private let decoded = NSCache<NSString, LibraryThumbnailEntry>()
     private let previous = NSCache<NSURL, CGImage>()
+    private let qualityAttempts = NSCache<NSString, NSNumber>()
     private let decoders = [LibraryThumbnailDecoder(), LibraryThumbnailDecoder()]
     private var pending: [LibraryThumbnailRequest: Task<Void, Never>] = [:]
     private var nextLane = 0
@@ -1247,8 +1320,22 @@ private actor LibraryThumbnailDecoder {
     init() {
         decoded.totalCostLimit = 64 * 1024 * 1024
         decoded.countLimit = 1024
+        qualityAttempts.countLimit = 1024
         latest.countLimit = 1024
         previous.totalCostLimit = 16 * 1024 * 1024
+    }
+
+    func transitionImage(for original: URL) -> CGImage? { previous.object(forKey: original as NSURL) }
+
+    func beginQualityUpgrade(_ request: LibraryThumbnailRequest) -> Bool {
+        let key = request.cacheKey
+        guard qualityAttempts.object(forKey: key) == nil else { return false }
+        qualityAttempts.setObject(true, forKey: key)
+        return true
+    }
+
+    func retryQualityUpgrade(_ request: LibraryThumbnailRequest) {
+        qualityAttempts.removeObject(forKey: request.cacheKey)
     }
 
     func entry(for request: LibraryThumbnailRequest) -> LibraryThumbnailEntry {
@@ -1308,5 +1395,29 @@ private actor LibraryThumbnailDecoder {
                 group.addTask { await self.load(next) }
             }
         }
+    }
+}
+
+enum LibraryThumbnailSizePolicy {
+    static let maximumEdge = 768
+
+    static func normalized(_ aspect: CGFloat) -> CGFloat {
+        aspect.isFinite && aspect >= 0.000001 && aspect <= 1_000_000 ? aspect : 1
+    }
+
+    static func pixelEdge(size: CGSize, scale: CGFloat, squareAspect: CGFloat?) -> Int {
+        let points = max(size.width, size.height)
+        let aspect = normalized(squareAspect ?? 1)
+        let crop = squareAspect == nil ? 1 : max(aspect, 1 / aspect)
+        let wanted = points * max(1, scale) * crop
+        guard wanted.isFinite, wanted > 0 else { return 224 }
+        return [224, 320, 448, 576, maximumEdge].first { CGFloat($0) >= wanted } ?? maximumEdge
+    }
+}
+
+enum LibraryEntryTilePolicy {
+    static func canAnimate(_ tile: CGRect, within bounds: CGRect) -> Bool {
+        let visible = tile.intersection(bounds)
+        return !visible.isNull && visible.width >= 8 && visible.height >= 8
     }
 }

@@ -396,11 +396,42 @@ struct MobilePhoto: Codable, Identifiable {
                 galleryBorderSizes.countLimit = 64
                 galleryBorderSizes.setObject(NSValue(cgSize: native), forKey: key as NSURL)
             }
-            if !FileManager.default.fileExists(atPath: key.path) {
-                cacheLibraryPreview(image, photo: resolvedPhoto, key: key)
-            }
+            cacheLibraryPreview(image, photo: resolvedPhoto, key: key, longerEdgeOnly: true)
         }
         return (image, key)
+    }
+
+    /// Upgrade an existing edited thumbnail, not its source or its recipe.
+    /// The grid calls this only when idle, with a dedicated cancellable renderer.
+    func sharpenCachedLibraryThumbnail(_ photo: MobilePhoto, to edge: Int, using renderer: MobileEngine) async {
+        guard !isInteractionLocked, !editorVisible, !Task.isCancelled else { return }
+        let key = libraryPreviewURL(photo)
+        let original = url(for: photo)
+        let old = await Task.detached(priority: .utility) { MobileLibraryPreview.pixelEdge(at: key) }.value
+        guard let old, old * 6 / 5 < edge, !Task.isCancelled else { return }
+        let aspect = LibraryThumbnailSizePolicy.normalized(photo.sourceAspect)
+        let estimated = MobilePreviewPolicy.megapixels(edge: edge, aspect: aspect)
+        let sourceMP = photo.sourceMegapixels > 0 ? photo.sourceMegapixels : estimated
+        let height = sqrt(sourceMP * 1_000_000 / aspect)
+        let source = CGSize(width: height * aspect, height: height)
+        let input = simulationWorkingSize(photo) ?? source
+        let output = galleryPictureSize(photo, input: input)
+        let megapixels = MobilePreviewPolicy.fitInputMegapixels(edge: edge, sourceAspect: aspect, sourceMP: sourceMP,
+            outputLongEdge: max(output.width, output.height), simulationSize: simulationWorkingSize(photo),
+            simulationEdge: MobileSimulationSize.edge(in: photo.recipe))
+        let recipe = cameraRenderRecipe(photo)
+        guard let image = try? await withTaskCancellationHandler(operation: {
+            try await renderer.renderGalleryFrame(url: original, recipe: recipe, geometry: photo.geometry,
+                                                   megapixels: megapixels)
+        }, onCancel: { renderer.workGate.cancel() }),
+              !Task.isCancelled, !isInteractionLocked,
+              let current = libraryPhoto(withID: photo.id), libraryPreviewURL(current) == key else { return }
+        let written = await Task.detached(priority: .utility) {
+            MobileLibraryPreview.write(image, to: key, source: original, longerEdgeOnly: true)
+        }.value
+        if written, let current = libraryPhoto(withID: photo.id), libraryPreviewURL(current) == key {
+            libraryPreviewDidWrite(photo.id)
+        }
     }
 
     func renderLibraryDraft(_ photo: MobilePhoto, using renderer: MobileEngine) async throws -> CGImage {
@@ -568,11 +599,11 @@ struct MobilePhoto: Codable, Identifiable {
         try await PhotoLibraryWriter.save(finished, pairedRAW: pairedRAW)
     }
 
-    private func cacheLibraryPreview(_ image: CGImage, photo: MobilePhoto, key: URL) {
+    private func cacheLibraryPreview(_ image: CGImage, photo: MobilePhoto, key: URL, longerEdgeOnly: Bool = false) {
         let previewURL = key
         let source = url(for: photo)
         Task.detached(priority: .utility) { [weak self] in
-            if MobileLibraryPreview.write(image, to: previewURL, source: source) {
+            if MobileLibraryPreview.write(image, to: previewURL, source: source, longerEdgeOnly: longerEdgeOnly) {
                 await self?.libraryPreviewDidWrite(photo.id)
             }
         }

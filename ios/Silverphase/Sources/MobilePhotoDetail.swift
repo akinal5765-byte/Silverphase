@@ -13,6 +13,8 @@ struct MobilePhotoDetail: View {
     let gridTarget: CGRect?
     let entryTarget: CGRect?
     let entryPhotoID: UUID
+    let entryImage: CGImage?
+    let entryRadius: CGFloat
     let backLabel: String
     let onPullDismiss: () -> Void
     let onEdit: (MobilePhoto) -> Void
@@ -809,8 +811,10 @@ struct MobilePhotoDetail: View {
     }
 
     private func picture(_ photo: MobilePhoto) -> some View {
-        ZStack {
-            DetailZoomCanvas(photoID: photo.id, name: photo.name, image: previewID == photo.id ? preview : nil,
+        let seed = photo.id == entryPhotoID ? entryImage : nil
+        let ready = (previewID == photo.id ? preview : nil) ?? seed
+        return ZStack {
+            DetailZoomCanvas(photoID: photo.id, name: photo.name, image: ready,
                              reduceMotion: reduceMotion, developed: developedPreview,
                              tile: galleryTile?.key == document.libraryPreviewURL(photo) ? galleryTile?.tile : nil,
                              comparisonTile: originalHoldID == photo.id && originalTile?.key == document.libraryPreviewURL(photo) ? originalTile?.tile : nil,
@@ -832,14 +836,15 @@ struct MobilePhotoDetail: View {
 #endif
                 }
             }, prefersCoverFill: isDuo, neighbors: neighbors,
-                             gridBackdrop: gridBackdrop, gridTarget: gridTarget, entryTarget: entryTarget, backCommand: backCommand,
+                             gridBackdrop: gridBackdrop, gridTarget: gridTarget, entryTarget: entryTarget,
+                             entryImage: seed, entryRadius: entryRadius, backCommand: backCommand,
                              onEntryStarted: { entryCurtain = false }, onPage: page, onPull: { active in
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { pulling = active }
             }, onDismiss: onPullDismiss, onTap: {
                 guard !voiceOver else { return }
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { chromeVisible.toggle() }
             })
-            if preview == nil || previewID != photo.id {
+            if ready == nil {
                 if previewLoading { ProgressView().allowsHitTesting(false).accessibilityHidden(true) }
                 else {
                     Label(T("Preview unavailable", "无法显示预览", "無法顯示預覽"), systemImage: "photo")
@@ -1324,6 +1329,8 @@ private struct DetailZoomCanvas: UIViewRepresentable {
     let gridBackdrop: UIImage?
     let gridTarget: CGRect?
     let entryTarget: CGRect?
+    let entryImage: CGImage?
+    let entryRadius: CGFloat
     let backCommand: Int
     let onEntryStarted: () -> Void
     let onPage: (Int) -> Void
@@ -1342,7 +1349,8 @@ private struct DetailZoomCanvas: UIViewRepresentable {
         view.onPage = onPage; view.onTap = onTap; view.reduceMotion = reduceMotion
         view.neighbors = neighbors; view.gridBackdrop = gridBackdrop; view.gridTarget = gridTarget
         view.onPull = onPull; view.onDismiss = onDismiss
-        view.entryTarget = entryTarget; view.onEntryStarted = onEntryStarted
+        view.entryTarget = entryTarget; view.entryImage = entryImage; view.entryRadius = entryRadius
+        view.onEntryStarted = onEntryStarted
         view.onDemand = onDemand
         view.onCompare = onCompare
         view.update(photoID: photoID, name: name, image: image, developed: developed, prefersCoverFill: prefersCoverFill)
@@ -1395,6 +1403,8 @@ private struct DetailZoomCanvas: UIViewRepresentable {
         private var scheduledEntry = false
         private var handledBack = 0
         var entryTarget: CGRect?
+        var entryImage: CGImage?
+        var entryRadius: CGFloat = 0
         var onEntryStarted: (() -> Void)?
         var neighbors: [Int: DetailPageNeighbor] = [:]
         var gridBackdrop: UIImage?
@@ -1920,17 +1930,19 @@ private struct DetailZoomCanvas: UIViewRepresentable {
                 self.scheduledEntry = false
                 self.entered = true
                 guard !self.reduceMotion, self.transitionHost == nil, let tile = self.entryTarget,
-                      !tile.isEmpty, window.bounds.insetBy(dx: -2, dy: -2).contains(tile),
-                      self.gridBackdrop != nil else {
+                      LibraryEntryTilePolicy.canAnimate(tile, within: window.bounds) else {
                     self.onEntryStarted?()
                     return
                 }
                 self.startTransition(showsGrid: true)
                 self.settling = true
                 self.transitionGrid.alpha = 1
+                if let seed = self.entryImage {
+                    self.transitionCurrent.image = UIImage(cgImage: seed)
+                }
                 self.transitionCurrent.contentMode = .scaleAspectFill
                 self.transitionCurrent.frame = self.transitionHost?.convert(tile, from: window) ?? tile
-                self.transitionCurrent.layer.cornerRadius = 7
+                self.transitionCurrent.layer.cornerRadius = self.entryRadius
                 self.onEntryStarted?()
                 UIView.animate(withDuration: 0.30, delay: 0,
                                options: [.curveEaseInOut, .beginFromCurrentState]) {

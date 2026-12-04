@@ -208,6 +208,21 @@ import UniformTypeIdentifiers
         return true
     }
 
+    private static func galleryThumbnailAndEntryPolicy() -> Bool {
+        let window = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let cropped = CGRect(x: 80, y: 804, width: 160, height: 130)
+        let offscreen = CGRect(x: 80, y: 904, width: 160, height: 130)
+        let sliver = CGRect(x: 80, y: 870, width: 160, height: 130)
+        return LibraryEntryTilePolicy.canAnimate(cropped, within: window)
+            && !LibraryEntryTilePolicy.canAnimate(offscreen, within: window)
+            && !LibraryEntryTilePolicy.canAnimate(sliver, within: window)
+            && !LibraryEntryTilePolicy.canAnimate(.zero, within: window)
+            && LibraryThumbnailSizePolicy.pixelEdge(size: CGSize(width: 90, height: 100), scale: 2, squareAspect: nil) == 224
+            && LibraryThumbnailSizePolicy.pixelEdge(size: CGSize(width: 180, height: 180), scale: 3, squareAspect: nil) == 576
+            && LibraryThumbnailSizePolicy.pixelEdge(size: CGSize(width: 180, height: 180), scale: 3, squareAspect: 1.5) == 768
+            && LibraryThumbnailSizePolicy.pixelEdge(size: CGSize(width: 500, height: 300), scale: 3, squareAspect: nil) == 768
+    }
+
     static func run() {
         let directory = URL.temporaryDirectory.appendingPathComponent("Library-Checks-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -217,6 +232,7 @@ import UniformTypeIdentifiers
             func require(_ value: Bool, _ label: String) throws {
                 guard value else { throw MobileFailure.message(label) }; checks.append(label)
             }
+            try require(galleryThumbnailAndEntryPolicy(), "entry accepts a partially visible tile; thumbnail tiers use screen pixels, crop and a capped maximum")
             try require(masonryGeometryAndPrefetch(), "original-ratio layout keeps photo proportions, equal gaps and a bounded viewport in an 8,000-photo library")
             try require(galleryRasterEdgesMatchInterior(), "thumbnail and draft resampling preserve portrait and landscape edge pixels")
             try require(photoPreviewAlphaEdgesAreRepaired(), "preview raster repairs only outer partial-alpha samples before film inversion")
