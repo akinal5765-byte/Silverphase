@@ -66,6 +66,11 @@ struct MobilePhotoDetail: View {
 
     private var showsControls: Bool { chromeVisible && !pulling }
 
+    private func setChromeVisible(_ visible: Bool) {
+        guard chromeVisible != visible else { return }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { chromeVisible = visible }
+    }
+
     private enum HingeReading { case pending, measured(Bool?) }
     private enum Placement: Equatable { case bottom, systemSide, duoPortrait, iPad }
     private var usesSpreadPhotoActions: Bool { placement == .duoPortrait }
@@ -133,7 +138,10 @@ struct MobilePhotoDetail: View {
             if let photo {
                 content(photo)
                     .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { navigationItems(photo) }
+                    // Duo's system side lane is fed by these same items.
+                    // Remove the items as well as hiding the bars, so the OS
+                    // cannot leave a side-lane button behind.
+                    .toolbar { if showsControls { navigationItems(photo) } }
                     .toolbar(showsControls ? .visible : .hidden, for: .navigationBar)
                     .toolbar(showsControls ? .visible : .hidden, for: .bottomBar)
                     .toolbarBackground(.hidden, for: .navigationBar, .bottomBar)
@@ -329,21 +337,27 @@ struct MobilePhotoDetail: View {
             picture(photo).ignoresSafeArea(.container, edges: .all)
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                filmstrip.frame(height: Self.stripBand)
+                // Don't leave UIKit's embedded strip as an invisible,
+                // discoverable or touchable native view while zoomed.
+                if showsControls {
+                    filmstrip.frame(height: Self.stripBand).transition(.opacity)
+                }
             }
             // The strip may go to the bottom edge only when the actions
             // are in the system side lane, not above a real bottom toolbar.
             .padding(.bottom, placement == .systemSide ? EditorDesign.contentInset : 0)
             .ignoresSafeArea(.container, edges: placement == .systemSide ? .bottom : [])
-            .opacity(showsControls ? 1 : 0)
             .allowsHitTesting(showsControls)
             .accessibilityHidden(!showsControls)
         }
         .overlay(alignment: .top) {
-            previewStatus(photo)
-                .padding(.horizontal, EditorDesign.gutter)
-                .padding(.top, 6)
-                .allowsHitTesting(false)
+            if showsControls {
+                previewStatus(photo)
+                    .padding(.horizontal, EditorDesign.gutter)
+                    .padding(.top, 6)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
         }
         .background(MobileStyle.canvas.ignoresSafeArea())
         .sensoryFeedback(.selection, trigger: photoID)
@@ -842,7 +856,12 @@ struct MobilePhotoDetail: View {
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { pulling = active }
             }, onDismiss: onPullDismiss, onTap: {
                 guard !voiceOver else { return }
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { chromeVisible.toggle() }
+                setChromeVisible(!chromeVisible)
+            }, onZoomChrome: { id, visible in
+                // Keep navigation accessible to VoiceOver and ignore a
+                // deferred callback from a photo that has already paged out.
+                guard !voiceOver, photoID == id else { return }
+                setChromeVisible(visible)
             })
             if ready == nil {
                 if previewLoading { ProgressView().allowsHitTesting(false).accessibilityHidden(true) }
@@ -1337,6 +1356,7 @@ private struct DetailZoomCanvas: UIViewRepresentable {
     let onPull: (Bool) -> Void
     let onDismiss: () -> Void
     let onTap: () -> Void
+    let onZoomChrome: (UUID, Bool) -> Void
 
     func makeUIView(context: Context) -> ZoomView { ZoomView() }
 
@@ -1347,6 +1367,7 @@ private struct DetailZoomCanvas: UIViewRepresentable {
 
     func updateUIView(_ view: ZoomView, context: Context) {
         view.onPage = onPage; view.onTap = onTap; view.reduceMotion = reduceMotion
+        view.onZoomChrome = onZoomChrome
         view.neighbors = neighbors; view.gridBackdrop = gridBackdrop; view.gridTarget = gridTarget
         view.onPull = onPull; view.onDismiss = onDismiss
         view.entryTarget = entryTarget; view.entryImage = entryImage; view.entryRadius = entryRadius
@@ -1417,13 +1438,19 @@ private struct DetailZoomCanvas: UIViewRepresentable {
         var reduceMotion = false
         var onPage: ((Int) -> Void)?
         var onTap: (() -> Void)?
+        var onZoomChrome: ((UUID, Bool) -> Void)?
+        private var restoreChromeAtFit = false
+        private var pinchActive = false
 
         init() {
             super.init(frame: .zero)
             delegate = self
             minimumZoomScale = 1
             maximumZoomScale = 6
+            // UIKit owns the below-fit rubber band and snaps back to 1×.
+            // Chrome waits for both the pinch and that settling animation.
             bouncesZoom = true
+            pinchGestureRecognizer?.addTarget(self, action: #selector(pinchChanged(_:)))
             decelerationRate = MobilePhotoPan.decelerationRate
             showsVerticalScrollIndicator = false
             showsHorizontalScrollIndicator = false
@@ -1495,6 +1522,8 @@ private struct DetailZoomCanvas: UIViewRepresentable {
                 updateTile(nil)
                 updateComparison(nil, detail: nil)
                 nativeZoom = false
+                restoreChromeAtFit = false
+                pinchActive = false
                 setZoomScale(1, animated: false)
                 source = nil
                 photoView.image = nil
@@ -1591,8 +1620,44 @@ private struct DetailZoomCanvas: UIViewRepresentable {
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { source == nil ? nil : photoView }
 
-        func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
-            if pinchGestureRecognizer?.state == .began { nativeZoom = false }
+        @objc private func pinchChanged(_ gesture: UIPinchGestureRecognizer) {
+            switch gesture.state {
+            case .began:
+                guard source != nil else { return }
+                pinchActive = true
+                nativeZoom = false
+                beginInteractiveZoomChrome()
+            case .ended, .cancelled, .failed:
+                pinchActive = false
+                restoreChromeWhenSettled()
+            default: break
+            }
+        }
+
+        private func beginInteractiveZoomChrome() {
+            restoreChromeAtFit = true
+            publishZoomChrome(false)
+        }
+
+        private func publishZoomChrome(_ visible: Bool) {
+            guard let id = photoID else { return }
+            // A fit command can enter the scroll delegate during updateUIView.
+            // Publish once, outside the representable's update pass.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.photoID == id, self.window != nil else { return }
+                self.onZoomChrome?(id, visible)
+            }
+        }
+
+        private func restoreChromeWhenSettled() {
+            guard restoreChromeAtFit, let id = photoID else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.photoID == id, self.window != nil, self.restoreChromeAtFit,
+                      !self.pinchActive, !self.isZooming, !self.isZoomAnimating,
+                      abs(self.zoomScale - self.minimumZoomScale) <= 0.015 else { return }
+                self.restoreChromeAtFit = false
+                self.onZoomChrome?(id, true)
+            }
         }
 
         func scrollViewDidZoom(_ scrollView: UIScrollView) {
@@ -1607,7 +1672,15 @@ private struct DetailZoomCanvas: UIViewRepresentable {
             centerFittedPhoto()
             updateZoomState()
             layoutTile()
+            restoreChromeWhenSettled()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in self?.scheduleDemand() }
+        }
+
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            // A tap may reveal controls while zoomed. Any subsequent drag
+            // hides them again; their visibility is never driven by direction.
+            guard !settingGeometry, !isFitted else { return }
+            publishZoomChrome(false)
         }
 
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { scheduleDemand() }
@@ -1691,8 +1764,10 @@ private struct DetailZoomCanvas: UIViewRepresentable {
             fitCommand = command
             nativeZoom = false
             lastScheduledDemand = nil
-            setZoomScale(1, animated: !reduceMotion)
+            restoreChromeAtFit = true
+            setZoomScale(minimumZoomScale, animated: !reduceMotion)
             centerFittedPhoto()
+            restoreChromeWhenSettled()
             scheduleDemand()
         }
 
@@ -2104,17 +2179,23 @@ private struct DetailZoomCanvas: UIViewRepresentable {
             settling = false
         }
 
-        @objc private func singleTap() { onTap?() }
+        @objc private func singleTap() {
+            guard !pinchActive, !isZooming, !isZoomAnimating, !settling else { return }
+            onTap?()
+        }
 
         @objc private func doubleTap(_ gesture: UITapGestureRecognizer) {
             toggleZoom(at: gesture.location(in: photoView))
         }
 
         private func toggleZoom(at point: CGPoint) {
+            guard source != nil, !pinchActive, !isZooming, !isZoomAnimating, !settling,
+                  bounds.width > 0, bounds.height > 0 else { return }
             nativeZoom = false
-            guard source != nil, !isZooming, bounds.width > 0, bounds.height > 0 else { return }
+            beginInteractiveZoomChrome()
             if !isFitted {
                 setZoomScale(minimumZoomScale, animated: !reduceMotion)
+                restoreChromeWhenSettled()
                 return
             }
             let target: CGFloat = min(2.5, maximumZoomScale)

@@ -505,18 +505,36 @@ final class PhotoImportTests: XCTestCase {
             let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: photo)
             return XCTWaiter.wait(for: [expectation], timeout: 5) == .completed
         }
+        let edit = app.buttons["photo-detail.edit"]
+        let strip = app.descendants(matching: .any).matching(identifier: "photo-detail.filmstrip").firstMatch
         XCTAssertTrue(waitForZoom("100%"))
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
         photo.doubleTap()
         XCTAssertTrue(waitForZoom("250%"))
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(strip.waitForNonExistence(timeout: 5))
+        for id in ["photo-detail.back", "photo-detail.info", "photo-detail.film", "photo-detail.export"] {
+            XCTAssertTrue(app.buttons[id].waitForNonExistence(timeout: 5), "Zoom must hide \(id) in every toolbar lane")
+        }
         photo.swipeLeft()
         XCTAssertEqual(photo.label, "来源")
+        XCTAssertFalse(edit.exists)
+        photo.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        photo.swipeUp()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+        photo.swipeDown()
+        XCTAssertFalse(edit.exists)
         photo.doubleTap()
         XCTAssertTrue(waitForZoom("100%"))
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
         photo.pinch(withScale: 1.6, velocity: 1)
         let zoomed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@ AND value != nil", "100%"), object: photo)
         XCTAssertEqual(XCTWaiter.wait(for: [zoomed], timeout: 5), .completed)
-        photo.doubleTap()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+        photo.pinch(withScale: 0.45, velocity: -1)
         XCTAssertTrue(waitForZoom("100%"))
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
         photo.swipeLeft()
         let next = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "目标 A"), object: photo)
         XCTAssertEqual(XCTWaiter.wait(for: [next], timeout: 5), .completed)
@@ -634,11 +652,15 @@ final class PhotoImportTests: XCTestCase {
                               "Fit should reach a window edge without cropping the photograph")
             }
             #endif
+            if zoom == 100 { XCTAssertTrue(edit.waitForExistence(timeout: 5)) }
+            else { XCTAssertTrue(edit.waitForNonExistence(timeout: 5)) }
             canvas.tap()
-            XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+            if zoom == 100 { XCTAssertTrue(edit.waitForNonExistence(timeout: 5)) }
+            else { XCTAssertTrue(edit.waitForExistence(timeout: 5)) }
             XCTAssertEqual(canvas.value as? String, before)
             canvas.tap()
-            XCTAssertTrue(edit.waitForExistence(timeout: 5))
+            if zoom == 100 { XCTAssertTrue(edit.waitForExistence(timeout: 5)) }
+            else { XCTAssertTrue(edit.waitForNonExistence(timeout: 5)) }
             XCTAssertEqual(canvas.value as? String, before)
         }
     }
