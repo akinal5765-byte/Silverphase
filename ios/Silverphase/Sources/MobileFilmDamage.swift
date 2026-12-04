@@ -48,6 +48,29 @@ enum MobileFilmDamageRecipe {
             && (wire["scan_film"]?.boolValue != true || stock?.isPositive == true)
     }
 
+    /// The damage grid works in the upright, uncropped raster's axes.
+    /// RAW nativeSize can still be in sensor axes even when outputImage has
+    /// already applied EXIF orientation. Match full-resolution dimensions
+    /// to the actual raster before using them to remove rounding jitter.
+    static func uprightAspect(raster: CGSize, metadata: Double, sensor: Double?) -> Double? {
+        guard raster.width.isFinite, raster.height.isFinite,
+              raster.width > 0, raster.height > 0 else { return nil }
+        let measured = Double(raster.width / raster.height)
+        let candidates = [sensor, sensor.map { 1 / $0 }, metadata].compactMap { $0 }
+            .filter { $0.isFinite && $0 > 0 && ($0 < 1) == (measured < 1) }
+        func relativeError(_ aspect: Double) -> Double {
+            abs(log(aspect / measured))
+        }
+        // A scaled CI raster is rounded to whole pixels. Permit only that
+        // scale of discrepancy, not a differently cropped or oriented source.
+        let tolerance = 1.25 / Double(min(raster.width, raster.height))
+        if let nearest = candidates.min(by: { relativeError($0) < relativeError($1) }),
+           relativeError(nearest) <= tolerance {
+            return nearest
+        }
+        return measured
+    }
+
     static func plan(recipe: [String: WireValue], wire: [String: WireValue],
                      uprightAspect: Double, stock: Stock?) -> FilmDamagePlan? {
         let settings = settings(recipe)
@@ -107,6 +130,9 @@ final class MobileFilmDamageRenderer {
     private let device: MTLDevice
     private let queue: MTLCommandQueue
     private let pipeline: MTLComputePipelineState
+#if DEBUG
+    private let desktopReferencePipeline: MTLComputePipelineState?
+#endif
     private let catalog: DamageAtlasCatalog
     private let atlas: MTLTexture
     private struct Binding {
@@ -127,6 +153,10 @@ final class MobileFilmDamageRenderer {
               data.count == catalog.width * catalog.height else { throw Self.failure() }
         self.queue = queue
         pipeline = try device.makeComputePipelineState(function: function)
+#if DEBUG
+        desktopReferencePipeline = library.makeFunction(name: "filmDamageOutput")
+            .flatMap { try? device.makeComputePipelineState(function: $0) }
+#endif
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: catalog.width,
                                                                    height: catalog.height, mipmapped: false)
         descriptor.usage = .shaderRead
@@ -142,7 +172,8 @@ final class MobileFilmDamageRenderer {
     }
 
     func apply(_ plan: FilmDamagePlan, to source: CGImage, originalSize: CGSize,
-               geometry: MobileGeometry, maximumStripRows: Int = 256) throws -> CGImage {
+               geometry: MobileGeometry, maximumStripRows: Int = 256,
+               useDesktopKernelForChecks: Bool = false) throws -> CGImage {
         try autoreleasepool {
             try Task.checkCancellation()
             let width = source.width, height = source.height
@@ -152,7 +183,15 @@ final class MobileFilmDamageRenderer {
                   CFDataGetLength(bytes) >= source.bytesPerRow * height else { throw Self.failure() }
             let rowBytes = width * 8
             // Limit each reusable texture to 8 MiB in addition to the row cap.
-            let rows = max(1, min(height, max(1, maximumStripRows), (8 * 1_024 * 1_024) / rowBytes))
+            var rows = max(1, min(height, max(1, maximumStripRows), (8 * 1_024 * 1_024) / rowBytes))
+            var activePipeline = pipeline
+#if DEBUG
+            if useDesktopKernelForChecks {
+                guard rowBytes * height <= 8 * 1_024 * 1_024, let desktopReferencePipeline else { throw Self.failure() }
+                activePipeline = desktopReferencePipeline
+                rows = height
+            }
+#endif
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Unorm, width: width,
                                                                        height: rows, mipmapped: false)
             descriptor.usage = [.shaderRead, .shaderWrite]
@@ -166,8 +205,8 @@ final class MobileFilmDamageRenderer {
             var result = Data(count: rowBytes * height)
             try result.withUnsafeMutableBytes { output in
                 guard let destination = output.baseAddress else { throw Self.failure() }
-                let w = pipeline.threadExecutionWidth
-                let h = max(1, min(8, pipeline.maxTotalThreadsPerThreadgroup / w))
+                let w = activePipeline.threadExecutionWidth
+                let h = max(1, min(8, activePipeline.maxTotalThreadsPerThreadgroup / w))
                 for y in stride(from: 0, to: height, by: rows) {
                     try Task.checkCancellation()
                     let count = min(rows, height - y)
@@ -175,7 +214,7 @@ final class MobileFilmDamageRenderer {
                     inputStrip.replace(region: region, mipmapLevel: 0,
                                        withBytes: input.advanced(by: y * source.bytesPerRow), bytesPerRow: source.bytesPerRow)
                     guard let command = queue.makeCommandBuffer(), let encoder = command.makeComputeCommandEncoder() else { throw Self.failure() }
-                    encoder.setComputePipelineState(pipeline)
+                    encoder.setComputePipelineState(activePipeline)
                     encoder.setTexture(inputStrip, index: 0)
                     encoder.setTexture(outputStrip, index: 1)
                     encoder.setTexture(atlas, index: 2)
@@ -184,7 +223,9 @@ final class MobileFilmDamageRenderer {
                     encoder.setBuffer(binding.marks, offset: 0, index: 2)
                     encoder.setBuffer(binding.cells, offset: 0, index: 3)
                     var viewport = SIMD4<UInt32>(UInt32(width), UInt32(height), UInt32(y), UInt32(count))
-                    encoder.setBytes(&viewport, length: MemoryLayout<SIMD4<UInt32>>.stride, index: 4)
+                    if !useDesktopKernelForChecks {
+                        encoder.setBytes(&viewport, length: MemoryLayout<SIMD4<UInt32>>.stride, index: 4)
+                    }
                     encoder.dispatchThreads(.init(width: width, height: count, depth: 1),
                                             threadsPerThreadgroup: .init(width: w, height: h, depth: 1))
                     encoder.endEncoding()
@@ -243,6 +284,17 @@ enum MobileFilmDamageChecks {
             CGImageDestinationAddImage(written, img, nil)
             try require(CGImageDestinationFinalize(written), "Could not save diagnostic fixture.")
             let engine = MobileEngine()
+            let oldSensorAspect = 4.0 / 3.0
+            for size in [CGSize(width: 3024, height: 4032), .init(width: 1210, height: 1613), .init(width: 515, height: 686)] {
+                let upright = MobileFilmDamageRecipe.uprightAspect(raster: size, metadata: 0.75, sensor: oldSensorAspect)
+                try require(upright == 0.75, "An EXIF-rotated RAW cannot inherit its landscape sensor's aspect.")
+            }
+            try require(MobileFilmDamageRecipe.uprightAspect(raster: .init(width: 1613, height: 1210),
+                             metadata: 0.75, sensor: oldSensorAspect) == oldSensorAspect,
+                         "A landscape raster must not inherit portrait metadata.")
+            try require(MobileFilmDamageRecipe.uprightAspect(raster: .init(width: 400, height: 900),
+                             metadata: 0.75, sensor: oldSensorAspect) == 400.0 / 900.0,
+                         "A genuinely different footprint must not inherit aspect from metadata.")
             let initial: [String: WireValue] = ["_filmFrame": .string("Super 8"), "_filmSide": .string("long"),
                 "_sideLengthMM": .double(5.79), "film_stock": .string("kodak_ektachrome_100"),
                 "auto_exposure": .bool(false), "grain_active": .bool(true)]
@@ -353,7 +405,97 @@ enum MobileFilmDamageChecks {
                             "Final-size, colour-managed export missing damage: " + format.rawValue)
                 exports.append(format.rawValue)
             }
+            // The two platforms bind the same physical plan at the same
+            // output dimensions. Use the actual Mac export Metal entry point
+            // as the oracle, not a second rendering of the iOS shader.
+            guard let metalDevice = MTLCreateSystemDefaultDevice(),
+                  let metalURL = Bundle.main.url(forResource: "SilverphaseUI", withExtension: "metallib",
+                                                   subdirectory: StockCatalog.resourceDirectory),
+                  let atlas = MobileFilmDamageSource.bundled else { throw MobileFailure.message("No desktop reference kernel.") }
+            let comparator = try MobileFilmDamageRenderer(device: metalDevice,
+                library: metalDevice.makeLibrary(URL: metalURL), source: atlas)
+            let sampleSizes = [CGSize(width: 576, height: 432), .init(width: 432, height: 576),
+                               .init(width: 288, height: 216), .init(width: 216, height: 288)]
+            var desktopParityMax = 0
+            var desktopParityChecks = 0
+            for size in sampleSizes {
+                let sourcePlate = try plate(width: Int(size.width), height: Int(size.height), space: baseWhite)
+                let aspect = Double(size.width / size.height)
+                var turned = Geometry()
+                turned.quarterTurns = 1
+                turned.angle = 6
+                turned.flipH = true
+                turned.crop = .init(x: 0.12, y: 0.17, width: 0.67, height: 0.63)
+                turned = turned.fitted(in: size)
+                for geometry in [def, MobileGeometry(value: turned)] {
+                    let fixture = try geometry.apply(to: sourcePlate)
+                    for frame in frames {
+                        var recipe = on
+                        recipe["_filmFrame"] = .string(frame.id)
+                        recipe["_sideLengthMM"] = .double(frame.long)
+                        let w = try MobileProcessContract.wire(recipe, aspect: aspect)
+                        let stock = w["film_stock"]?.stringValue.flatMap { StockCatalog.shared.stock($0) }
+                        guard let plan = MobileFilmDamageRecipe.plan(recipe: recipe, wire: w, uprightAspect: aspect, stock: stock)
+                        else { throw MobileFailure.message("No matched physical film plan.") }
+                        let ios = try comparator.apply(plan, to: fixture, originalSize: size,
+                                                       geometry: geometry, maximumStripRows: 37)
+                        let mac = try comparator.apply(plan, to: fixture, originalSize: size,
+                                                       geometry: geometry, useDesktopKernelForChecks: true)
+                        let peak = try peakDifference(pixels(ios), pixels(mac))
+                        desktopParityMax = max(desktopParityMax, peak)
+                        try require(peak <= 3, "Mac/iOS damage geometry or sampling diverged: " + frame.id)
+                        desktopParityChecks += 1
+                    }
+                }
+            }
+            // Optional local fixture, never bundled: a 4:3 sensor DNG whose
+            // EXIF orientation yields a portrait 3:4 raster like Duo captures.
+            let raw = URL.documentsDirectory.appendingPathComponent("FilmDamagePortraitFixture.dng")
+            var portraitRAW: [String: Any] = ["provided": false]
+            if FileManager.default.fileExists(atPath: raw.path) {
+                var sizes: [String] = []
+                var rawRecipe = on
+                rawRecipe["_filmFrame"] = .string("135"); rawRecipe["_filmSide"] = .string("short")
+                rawRecipe["_sideLengthMM"] = .double(24); rawRecipe["grain_active"] = .bool(false)
+                for mp in [0.25, 1.0] {
+                    let rawRender = try await engine.render(url: raw, recipe: rawRecipe, megapixels: mp, geometry: def)
+                    let rw = rawRender.image.width, rh = rawRender.image.height
+                    try require(rw < rh && rawRender.resolved["_filmDamageUprightAspect"]?.doubleValue == 0.75,
+                                "Portrait RAW after decode must use the Mac's 3:4 gate at each render size.")
+                    var referenceWire = rawRender.resolved
+                    referenceWire["_filmDamageUprightAspect"] = .double(0.75)
+                    let ref = try await engine.filmDamageForChecks(rawRender.image, recipe: rawRecipe,
+                        wire: referenceWire, originalSize: CGSize(width: rw, height: rh), geometry: def, stripRows: 71)
+                    let actual = try await engine.presentationImage(rawRender, recipe: rawRecipe, geometry: def)
+                    referenceWire["_filmDamageUprightAspect"] = .double(oldSensorAspect)
+                    let old = try await engine.filmDamageForChecks(rawRender.image, recipe: rawRecipe,
+                        wire: referenceWire, originalSize: CGSize(width: rw, height: rh), geometry: def, stripRows: 71)
+                    try require(pixels(ref) == pixels(actual) && pixels(old) != pixels(actual),
+                                "Preview must match the upright reference, not the old landscape gate.")
+                    sizes.append("\(rw)x\(rh)")
+                }
+                var offRecipe = rawRecipe
+                offRecipe[MobileFilmDamageRecipe.dust] = .bool(false)
+                offRecipe[MobileFilmDamageRecipe.scratches] = .bool(false)
+                options.format = .png
+                var outputSizes: [String] = []
+                for edge in [384, 640] {
+                    options.longEdge = edge
+                    let offURL = folder.appendingPathComponent("portrait-off-\(edge).png")
+                    let onURL = folder.appendingPathComponent("portrait-on-\(edge).png")
+                    try await engine.writeFilmDamageFixture(url: raw, recipe: offRecipe, geometry: def, options: options, output: offURL)
+                    try await engine.writeFilmDamageFixture(url: raw, recipe: rawRecipe, geometry: def, options: options, output: onURL)
+                    let a = try exportedImage(offURL); let b = try exportedImage(onURL)
+                    try require(a.width == b.width && a.height == b.height && b.height == edge
+                                && b.width == edge * 3 / 4 && pixels(a) != pixels(b),
+                                "Portrait RAW exported damage must use the upright portrait raster.")
+                    outputSizes.append("\(b.width)x\(b.height)")
+                }
+                portraitRAW = ["provided": true, "aspect": 0.75, "renderSizes": sizes, "exportSizes": outputSizes]
+            }
             result = ["passed": true, "physicalGates": physicalChecks, "stripSizes": [37, 128],
+                      "uprightGeometryChecks": true, "portraitRAW": portraitRAW,
+                      "desktopKernelParityChecks": desktopParityChecks, "desktopKernelParityPeak16bit": desktopParityMax,
                       "integerCropPeak16bit": cropPeak, "quarterTurn": true, "defaultAndDIBypass": true,
                       "filmEdgeBypass": true, "originalUnaffected": true, "nativePreview": true,
                       "fileFormats": exports, "deviceExportRequestExercised": budget > 720_000_000,

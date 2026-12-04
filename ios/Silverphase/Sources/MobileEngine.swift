@@ -392,9 +392,6 @@ actor MobileEngine {
                 throw MobileFailure.message(TDetached("The colour-managed image could not be created", "无法创建带颜色配置的图像", "無法創建帶顏色設定檔的影像"))
             }
             resolved.merge(decodeInfo) { _, new in new }
-#if SILVERPHASE_FILM_DAMAGE_LAB
-            resolved["_filmDamageUprightAspect"] = decodeInfo["_sourceAspect"] ?? .double(metadata.aspect)
-#endif
             appliedRecipe = recipe
             appliedWire = delta
             appliedGeometry = geometry
@@ -701,8 +698,21 @@ actor MobileEngine {
         else if options.sizeMode == "megapixels" { resize = min(1, sqrt(options.maximumMegapixels * 1_000_000 / Double(cropped.width * cropped.height))) }
         else { resize = 1 }
         if resize < 1 {
-            let resized = CIImage(cgImage: cropped).transformed(by: .init(scaleX: resize, y: resize))
-            guard let image = CIContext(options: [.cacheIntermediates: false]).createCGImage(resized, from: resized.extent.integral, format: .RGBA16, colorSpace: cropped.colorSpace) else { throw MobileFailure.message(TDetached("The output size could not be scaled", "无法缩放输出尺寸", "無法縮放輸出尺寸")) }
+            let ci = CIImage(cgImage: cropped)
+#if SILVERPHASE_FILM_DAMAGE_LAB
+            // Match the desktop output raster: round both sides, then
+            // resample to those whole pixels. Taking .integral on a scaled
+            // extent always rounds the partial edge outwards.
+            let outputSize = CGSize(width: max(1, (Double(cropped.width) * resize).rounded()),
+                                    height: max(1, (Double(cropped.height) * resize).rounded()))
+            let resized = ci.transformed(by: .init(scaleX: outputSize.width / ci.extent.width,
+                                                   y: outputSize.height / ci.extent.height))
+            let bounds = CGRect(origin: .zero, size: outputSize)
+#else
+            let resized = ci.transformed(by: .init(scaleX: resize, y: resize))
+            let bounds = resized.extent.integral
+#endif
+            guard let image = CIContext(options: [.cacheIntermediates: false]).createCGImage(resized, from: bounds, format: .RGBA16, colorSpace: cropped.colorSpace) else { throw MobileFailure.message(TDetached("The output size could not be scaled", "无法缩放输出尺寸", "無法縮放輸出尺寸")) }
             cropped = image
         }
         let colors = try colorPipeline()
@@ -729,7 +739,9 @@ actor MobileEngine {
     func writeFilmDamageFixture(url: URL, recipe: [String: WireValue], geometry: MobileGeometry,
                                 options: MobileExportRecipe, output: URL) throws {
         let metadata = MobileImageMetadata.read(url)
-        guard metadata.megapixels <= 1, options.format != .di,
+        let orientedRAWFixture = metadata.isRaw && metadata.megapixels <= 16
+            && url == URL.documentsDirectory.appendingPathComponent("FilmDamagePortraitFixture.dng")
+        guard (metadata.megapixels <= 1 || orientedRAWFixture), options.format != .di,
               options.sizeMode == "longEdge", (1...640).contains(options.longEdge) else {
             throw MobileFailure.message("Lab export fixture exceeds its diagnostic limit.")
         }
@@ -946,6 +958,13 @@ actor MobileEngine {
         }
         if !gallery { comparison = prepared(comparison ?? image) }
         image = prepared(image)
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        if !MobileFilmGate.presents(recipe),
+           let upright = MobileFilmDamageRecipe.uprightAspect(raster: image.extent.size,
+                        metadata: inputMetadata.aspect, sensor: decodeInfo["_sourceAspect"]?.doubleValue) {
+            decodeInfo["_filmDamageUprightAspect"] = .double(upright)
+        }
+#endif
         galleryTrace?.mark("input geometry ready")
         let extent = image.extent.integral
         let width = Int(extent.width), height = Int(extent.height)
