@@ -242,3 +242,43 @@ byte-identical at each size. Minimum reported free memory was 29% and
 and deterministic effect rendering in one lab condition; it does not
 validate raw decoding, typical latency, sustained batch thermals, iOS,
 HDR export, or additional image detail at that source resolution.
+
+### Mac appearance gate before iOS or RAW performance work
+
+Freeze the v0.6.9 effect. Twelve gated native cases used a colored photograph
+and a dark/high-contrast photograph, each at Super 8, 16 mm, 135, 645 (56×42),
+6×6 (56×56), and 6×7 (69×56); a separate stock set covered Super 8 Ektachrome,
+16 mm Vision3 500T, and 135 Ektachrome. The native test i/o side flag now
+allows a preset 120 short-side anchor: setting a numeric custom length
+would activate Custom and has not been used as proof of a named gauge.
+Earlier 6×7 regression renders anchored 56 mm to the long edge; their
+equality still tests isolation, not the true medium-format physical scale.
+
+The whole-frame visual check used a 670 px long edge and the cropped check
+used one export pixel per image pixel, 1,920 px long edge before cropping.
+Each has the same scene with effects disabled, just dust/fibres, just
+scratches, and both. Film grain was deliberately off to isolate the
+effect. It does not establish the look with normal grain or HDR enabled.
+
+- **135:** on matched content, Portra FILM-R frames 1 and 3 gave 16 and
+  170 compact visible residual candidates at 18/255, while Standard placed
+  over their manually restored counterparts measured 17 and 17. Scene and
+  format are matched; the rendered tone differs, so use each branch's own
+  no-effect reference. The current setting reads close to the less
+  damaged case, not the heavily damaged frame or an industry default.
+- **Super 8:** dust/fibres alone were acceptable for a test iteration, but
+  the combined Standard look did not pass the dark-scene gate. Seed 143
+  produced a continuous bright scratch even at 670 px. In the scratch-only
+  file the peak absolute encoded-luma difference was about 100/255 in
+  Portra and 107/255 in Ektachrome. This is not proof of population
+  frequency. Keep the dust layer stable, and target just the conspicuous
+  bright tail of Super 8 scratches before reviewing the combined default.
+- **16 mm / 120:** in these examples, isolated tracks were not as
+  conspicuous at fit size. The two everyday 120 seeds produced no tracks;
+  separate stress seed 125 tested each true medium-format geometry, with
+  scratch-only peak fit differences about 30, 31 and 22/255 (645/6×6/6×7).
+  This is a visual check, not density validation against unmatched real
+  scan examples. Do not apply a global weakening from the Super 8 failure.
+
+All results are from Mac only. No rendering parameters were changed by
+this review; it defers iOS and real large RAW work.

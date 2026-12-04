@@ -557,7 +557,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     session.selectFilmStock(stock)
                 }
                 if let format = value("--film-damage-proof-format") {
-                    session.setFilmSide(.long)
+                    // 120 presets in the UI use their physical 56 mm short
+                    // side. A proof of 645/6×6/6×7 must use that same anchor.
+                    let side: FilmSide = value("--film-damage-proof-side") == "short" ? .short : .long
+                    session.setFilmSide(side)
                     session.setFilmFrame(FilmFrame.named(format))
                     if let mm = value("--film-damage-proof-custom-mm").flatMap(Double.init) {
                         session.setSideLengthMM(mm)
