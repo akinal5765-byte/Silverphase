@@ -1725,6 +1725,32 @@ final class PhotoImportTests: XCTestCase {
         app.terminate()
     }
 
+    @MainActor func testOriginalRatioGalleryScrollAndEntry() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "-mobile.library.squareThumbnails", "NO", "-mobile.library.newestFirst", "NO"]
+        app.launch()
+        defer { app.terminate() }
+        let grid = app.descendants(matching: .any).matching(identifier: "library.native-original-grid").firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 20))
+        let first = app.buttons["library.photo.Frame 000"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertTrue(first.isHittable)
+        let scrollOptions = XCTMeasureOptions()
+        scrollOptions.iterationCount = 3
+        measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: scrollOptions) {
+            grid.swipeUp(velocity: .fast)
+            grid.swipeDown(velocity: .fast)
+        }
+        grid.swipeUp(velocity: .fast)
+        grid.swipeUp(velocity: .fast)
+        XCTAssertFalse(first.isHittable, "A fast swipe must move the native gallery past its first tile")
+        let visible = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.photo.Frame ")).allElementsBoundByIndex
+        guard let tile = visible.first(where: { $0.isHittable }) else { return XCTFail("No reusable photo cell is hittable") }
+        tile.tap()
+        XCTAssertTrue(app.buttons["photo-detail.info"].waitForExistence(timeout: 10))
+    }
+
     @MainActor func testLibrarySwipeSelection() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture"]

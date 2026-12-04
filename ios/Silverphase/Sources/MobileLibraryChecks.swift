@@ -364,9 +364,43 @@ import UniformTypeIdentifiers
             try? JSONSerialization.data(withJSONObject: ["passed": false, "error": error.localizedDescription], options: [.prettyPrinted, .sortedKeys]).write(to: report, options: .atomic)
         }
     }
+    private static func prepareScrollFixture(_ document: MobileDocument) {
+        let context = CIContext()
+        let sizes: [CGSize] = [.init(width: 720, height: 480), .init(width: 480, height: 720),
+                              .init(width: 640, height: 640), .init(width: 720, height: 320)]
+        let encoded: [Data] = sizes.enumerated().compactMap { index, size in
+            let input = CIImage(color: CIColor(red: Double(index + 1) * 0.14, green: 0.43, blue: 0.62))
+                .cropped(to: CGRect(origin: .zero, size: size))
+            guard let image = context.createCGImage(input, from: input.extent) else { return nil }
+            let data = NSMutableData()
+            guard let writer = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+            CGImageDestinationAddImage(writer, image, nil)
+            return CGImageDestinationFinalize(writer) ? data as Data : nil
+        }
+        guard encoded.count == sizes.count else { return }
+        let base = Date(timeIntervalSince1970: 1_600_000_000)
+        document.photos = (0..<240).compactMap { index in
+            let variant = index % sizes.count
+            let size = sizes[variant]
+            let name = String(format: "Frame %03d", index)
+            var photo = MobilePhoto(name: name, filename: "scroll-fixture-\(index).jpg",
+                                    libraryDate: base.addingTimeInterval(Double(index)))
+            photo.sourceAspect = size.width / size.height
+            photo.sourceMegapixels = size.width * size.height / 1_000_000
+            do { try encoded[variant].write(to: document.url(for: photo)) }
+            catch { return nil }
+            return photo
+        }
+        document.save()
+    }
+
     static func prepareUI(_ document: MobileDocument) {
         document.active = false; document.editorVisible = false
         guard document.photos.isEmpty else { return }
+        if ProcessInfo.processInfo.arguments.contains("--library-scroll-fixture") {
+            prepareScrollFixture(document)
+            return
+        }
         let documentation = ProcessInfo.processInfo.arguments.contains("--documentation-captures")
         let tileFixture = ProcessInfo.processInfo.arguments.contains("--gallery-tile-audit")
             || ProcessInfo.processInfo.arguments.contains("--gallery-compare-audit")
