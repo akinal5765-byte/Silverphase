@@ -53,6 +53,6 @@ Mac、iPhone 和 iPad 截图均来自运行中的原生 App，分别取简体中
 | 样片 | 对照条件 |
 | --- | --- |
 | [蓝天下的红色屋檐](../site/gallery/film-damage-photo-effect.webp) | 使用已获准展示的[官网解码图](../site/gallery/02-raw.webp)，不使用原始 RAW，裁成 1,440 × 997，构图向天空留白。模拟 Super 8／Ektachrome 100，「标准」扫描洁净度，开启原生颗粒，种子 217。[关闭瑕疵](../site/gallery/film-damage-photo-clean.webp)只关掉灰尘、纤维和划痕，底图仍是同一张模拟成片，不是原片。 |
-| [中性近黑底](../site/gallery/film-damage-black-compare.webp) | 使用自制测试底图，胶片和扫描设定同上；关闭自动测光；中性底图 RGB (32, 32, 32)，种子 143。并排图为不同位置的 720 × 498 原生局部，各自单开一种效果，不是同一位置的开关对比。[查看整幅测试图](../site/gallery/film-damage-black-effect.webp)。[只看灰尘和纤维](../site/gallery/film-damage-black-dust.webp) · [只看划痕](../site/gallery/film-damage-black-scratch.webp)。 |
+| [135 近黑底局部](../site/gallery/film-damage-black-compare.webp) | 自制中性 RGB (32, 32, 32) 测试底图，Kodak Portra 400，36 × 24 mm，「标准」，颗粒开启、关闭自动测光，种子 125。[6000 × 4000 整张测试图（WebP 预览）](../site/gallery/film-damage-black-effect.webp)。两张分别取自不同位置，均为 1200 × 800 原生局部，不插值；同宽显示相当于整图的 5 倍。[只看灰尘和纤维](../site/gallery/film-damage-black-dust.webp) · [只看划痕](../site/gallery/film-damage-black-scratch.webp)。 |
 
 WebP 按 sRGB 输出，开关前后保持同一构图。黑底便于观察亮痕；它不是实体胶片实扫，也不适合判断暗痕在照片上的可见程度。这里不分发第三方实扫、瑕疵蒙版库或原始 RAW；屋檐照片的授权范围仍限于项目展示。

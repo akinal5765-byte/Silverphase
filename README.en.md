@@ -61,9 +61,9 @@ CineStill 800T printed on Kodak Vision 2383, rendered at **7008 × 4672 px**. Th
 
 ### Film dust and scratches · macOS preview
 
-Dust, fine fibers, and transport scratches are separate from film grain. Their appearance varies with the simulated film format and scan cleanliness. The two native crops isolate the effects on the same near-black test background: dust and fibers on the left, scratches on the right. Click to see the original pixels.
+Dust, fine fibers, and transport scratches are separate from film grain. Their appearance varies with the simulated film format and scan cleanliness. The 6,000 × 4,000 render uses the 135 film format. Two 1,200 × 800 crops show different regions: dust and fibers on the left, a scratch on the right. At equal display width, these details are 5× the scale of the full frame. Click to see the crops at their original size.
 
-[![Native Super 8 black-backdrop comparison: dust and fibers on the left; scratches on the right](docs/site/gallery/film-damage-black-compare.webp)](docs/site/gallery/film-damage-black-compare.webp)
+[![Native 135 close-ups on a black backdrop: dust and fibers on the left; scratches on the right](docs/site/gallery/film-damage-black-compare.webp)](docs/site/gallery/film-damage-black-compare.webp)
 
 [Drag to compare the same red-eaves photograph on the website](https://akinal5765-byte.github.io/Silverphase/site/en.html#film-damage) · [Image and test notes](docs/showcase/README.md#film-damage-preview). This is a [macOS development preview](https://github.com/akinal5765-byte/Silverphase/pull/71), not part of the current download.
 

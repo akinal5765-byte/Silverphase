@@ -61,9 +61,9 @@ CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素*
 
 ### 胶片灰尘与划痕 · macOS 实验预览
 
-灰尘、细纤维和过片划痕是独立于画面颗粒的痕迹，随模拟片幅和扫描洁净度变化。下图从同一张近黑测试底图截取原生局部：左侧只开灰尘和纤维，右侧只开划痕。点击可看原尺寸。
+灰尘、细纤维和过片划痕是独立于画面颗粒的痕迹，随模拟片幅和扫描洁净度变化。下图取自 6000 × 4000 的 135 黑底测试渲染。左右各是不同位置的 1200 × 800 原生局部：左侧只开灰尘与纤维，右侧只开划痕。同宽显示相当于整图的 5 倍。点击查看局部原尺寸。
 
-[![Super 8 黑底实渲染对照：左侧为灰尘和纤维，右侧为划痕](docs/site/gallery/film-damage-black-compare.webp)](docs/site/gallery/film-damage-black-compare.webp)
+[![135 高分辨率黑底局部：左侧为灰尘和纤维，右侧为划痕](docs/site/gallery/film-damage-black-compare.webp)](docs/site/gallery/film-damage-black-compare.webp)
 
 [去官网拖动对比同一张屋檐照片](https://akinal5765-byte.github.io/Silverphase/#film-damage) · [样片与测试说明](docs/showcase/README.zh-CN.md#film-damage-preview)。这是 [macOS 开发预览](https://github.com/akinal5765-byte/Silverphase/pull/71)，不在当前下载版内。
 
