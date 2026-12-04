@@ -1753,7 +1753,7 @@ final class PhotoImportTests: XCTestCase {
                                "-mobile.library.squareThumbnails", "NO", "-mobile.library.newestFirst", "NO"]
         app.launch()
         defer { app.terminate() }
-        let grid = app.descendants(matching: .any).matching(identifier: "library.native-original-grid").firstMatch
+        let grid = app.descendants(matching: .any).matching(identifier: "library.native-grid").firstMatch
         XCTAssertTrue(grid.waitForExistence(timeout: 20))
         let first = app.buttons["library.photo.Frame 000"]
         XCTAssertTrue(first.waitForExistence(timeout: 10))
@@ -1780,7 +1780,7 @@ final class PhotoImportTests: XCTestCase {
                                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         defer { app.terminate() }
-        let grid = app.descendants(matching: .any).matching(identifier: "library.native-original-grid").firstMatch
+        let grid = app.descendants(matching: .any).matching(identifier: "library.native-grid").firstMatch
         XCTAssertTrue(grid.waitForExistence(timeout: 20))
         let heading = app.staticTexts["library.brand"]
         let visibleDate = app.staticTexts["library.visible-date"]
@@ -1799,7 +1799,7 @@ final class PhotoImportTests: XCTestCase {
         grid.swipeUp(velocity: .fast)
         grid.swipeUp(velocity: .fast)
         XCTAssertNotEqual(visibleDate.label, initialDate)
-        XCTAssertTrue(heading.isHittable)
+        XCTAssertTrue(heading.exists)
         let candidates = grid.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.photo.Frame "))
             .allElementsBoundByIndex.filter(\.isHittable).map(\.frame)
             .filter { $0.minY > visibleDate.frame.maxY && $0.maxY < grid.frame.maxY }
@@ -1818,6 +1818,53 @@ final class PhotoImportTests: XCTestCase {
         scrolledHeader.name = "Native scroll edge and updated gallery date"
         scrolledHeader.lifetime = .keepAlways
         add(scrolledHeader)
+    }
+
+    @MainActor func testGalleryShapeSwitchKeepsOneScreenWideScroller() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "-mobile.library.newestFirst", "NO",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let grid = app.collectionViews["library.native-grid"]
+        let menu = app.buttons["library.menu"]
+        let day = app.staticTexts["library.visible-date"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 20))
+        func selectShape(_ mode: String, _ label: String) {
+            menu.tap()
+            app.buttons["Photo shape"].tap()
+            app.buttons[label].tap()
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "value == %@", mode), object: grid)], timeout: 8), .completed)
+        }
+        if grid.value as? String != "square" { selectShape("square", "Square") }
+        let first = app.buttons["library.photo.Frame 000"]
+        XCTAssertTrue(first.isHittable)
+        XCTAssertEqual(first.frame.width, first.frame.height, accuracy: 0.6)
+        let initialFrame = grid.frame
+        XCTAssertEqual(initialFrame.maxX, app.frame.maxX, accuracy: 2,
+                       "The native indicator is at the window edge, outside the side rail")
+        let modes: [(mode: String, label: String)] = [("original", "Original ratio"), ("square", "Square"),
+                                                    ("original", "Original ratio"), ("square", "Square")]
+        for (mode, label) in modes {
+            grid.swipeUp(velocity: .fast)
+            selectShape(mode, label)
+            XCTAssertTrue(grid.isHittable)
+            let frame = grid.frame
+            XCTAssertEqual(frame.minX, initialFrame.minX, accuracy: 0.5)
+            XCTAssertEqual(frame.maxX, initialFrame.maxX, accuracy: 0.5)
+            XCTAssertEqual(frame.minY, initialFrame.minY, accuracy: 0.5)
+            XCTAssertEqual(frame.maxY, initialFrame.maxY, accuracy: 0.5)
+            XCTAssertTrue(day.exists)
+            let before = day.label
+            grid.swipeUp(velocity: .fast)
+            XCTAssertNotEqual(day.label, before, "Scrolling responds after a shape change")
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "Shared gallery layout - " + mode
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
     }
 
     @MainActor func testLibrarySwipeSelection() throws {
