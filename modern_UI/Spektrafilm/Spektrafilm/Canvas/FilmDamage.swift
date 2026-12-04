@@ -9,6 +9,27 @@ struct FilmDamageSettings: Equatable, Codable, Sendable {
     var direction = 0
     // Optional on disk so pre-trial recipes decode without changing their look.
     var densityTrial: Int? = nil
+    enum Cleanliness: Int, Codable, CaseIterable, Sendable {
+        case clean, standard, moreTraces
+
+        func dustLimit(_ total: Int) -> Int {
+            switch self {
+            case .clean: max(1, total / 5)
+            case .standard: max(1, total * 2 / 5)
+            case .moreTraces: total
+            }
+        }
+
+        func fiberLimit(_ total: Int) -> Int {
+            switch self {
+            case .clean: max(1, total * 2 / 5)
+            case .standard: max(1, total * 7 / 10)
+            case .moreTraces: total
+            }
+        }
+    }
+    // nil preserves prior lab recipes, including old 135-only trial values.
+    var scanCleanliness: Cleanliness? = nil
     var effectiveDensityTrial: Int { min(2, max(0, densityTrial ?? 0)) }
 }
 
@@ -152,15 +173,21 @@ struct FilmDamagePlan: Equatable {
         let s8=format=="Super 8"
         let small=s8 || short < 10
         let density=s8 ? 125 : short < 10 ? 215 : short < 27 ? 420 : short < 49 ? 520 : 570
-        let candidateLimit: Int = format=="135"
-            ? [density, density/5, density*2/5][settings.effectiveDensityTrial] : density
-        // Rank independently of the physical mark RNG. Sparse is a subset of
-        // Moderate; both preserve every surviving mark and the non-dust layers.
-        var densityRandom = Random(n:settings.seed ^ key ^ 0x3DE7B469)
-        var orderForDensity=Array(0..<density)
-        if candidateLimit != density { densityRandom.shuffle(&orderForDensity) }
-        let visibleCandidates = Set(orderForDensity.prefix(candidateLimit))
+        let candidateLimit = settings.scanCleanliness?.dustLimit(density) ??
+            (format=="135" ? [density, density/5, density*2/5][settings.effectiveDensityTrial] : density)
         let fiberCount=s8 ? 4 : short < 10 ? 5 : short < 27 ? 6 : 7
+        let fiberLimit = settings.scanCleanliness?.fiberLimit(fiberCount) ?? fiberCount
+        // Stable independent ranks preserve all surviving geometry and optics.
+        func selected(_ total: Int, _ count: Int, salt: UInt32) -> Set<Int> {
+            var order = Array(0..<total)
+            if count < total {
+                var rng = Random(n:settings.seed ^ key ^ salt)
+                rng.shuffle(&order)
+            }
+            return Set(order.prefix(count))
+        }
+        let visibleCandidates = selected(density, candidateLimit, salt: 0x3DE7B469)
+        let visibleFibers = selected(fiberCount, fiberLimit, salt: 0x6A10EB59)
         var scanResponse = Random(n:settings.seed ^ key ^ 0x2B66E588)
         var fiberResponse = Random(n:settings.seed ^ key ^ 0x798DE157)
         let wAtlas=Float(atlas.width),hAtlas=Float(atlas.height)
@@ -233,8 +260,10 @@ struct FilmDamagePlan: Equatable {
                     let sigma=min(0.0045,0.36*sqrt(max(0,measured*measured-current*current))/2.355)
                     radius=sigma*sqrt(2)
                 }
-                place(stamp,u,v,len,angle,bright ? 0.75*strength*taper : strength,bright ? 0.96 : 0,rim,
-                      scanRadiusMM:radius)
+                if visibleFibers.contains(i) {
+                    place(stamp,u,v,len,angle,bright ? 0.75*strength*taper : strength,bright ? 0.96 : 0,rim,
+                          scanRadiusMM:radius)
+                }
             }
         }
         if settings.scratches {

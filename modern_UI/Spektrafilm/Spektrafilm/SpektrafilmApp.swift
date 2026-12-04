@@ -597,6 +597,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard target > 0, session.canApplyFilmDamage else { throw CocoaError(.fileReadCorruptFile) }
                 let seed = value("--film-damage-proof-seed").flatMap(UInt32.init) ?? 125
                 let densityTrial = value("--film-damage-proof-density").flatMap(Int.init)
+                let scanCleanliness = value("--film-damage-proof-cleanliness").flatMap(Int.init)
+                    .flatMap(FilmDamageSettings.Cleanliness.init(rawValue:))
                 if args.contains("--film-damage-proof-square") {
                     let q = min(1, session.sourceImageSize.height / session.sourceImageSize.width)
                     let r = min(1, session.sourceImageSize.width / session.sourceImageSize.height)
@@ -607,7 +609,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 for item in [("off", false, false), ("dust", true, false), ("scratches", false, true), ("both", true, true), ("replay", true, true)] {
                     var p=session.params
-                    p.filmDamage = .init(dust:item.1,scratches:item.2,seed:seed,densityTrial:densityTrial)
+                    p.filmDamage = .init(dust:item.1,scratches:item.2,seed:seed,densityTrial:densityTrial,scanCleanliness:scanCleanliness)
                     session.params=p
                     let recipe=ExportRecipe(format:.png,outputSize:.longEdge(target))
                     let out=try await Exporter.filePixels(session:session,recipe:recipe,sessionID:id,fixedTestInput:base)

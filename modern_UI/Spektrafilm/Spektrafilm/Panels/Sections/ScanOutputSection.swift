@@ -36,18 +36,17 @@ struct ScanOutputSection: View {
                           isOn: damage(\.dust), enabled: session.canApplyFilmDamage, reason: damageUnavailable)
                 ToggleRow(label: T("Scratches", "划痕", "刮痕"),
                           isOn: damage(\.scratches), enabled: session.canApplyFilmDamage, reason: damageUnavailable)
-                if session.params.filmDamage.dust && session.params.filmFrame == "135" {
-                    Picker(T("135 density trial", "135 密度对照", "135 密度對照"),
-                           selection: Binding(
-                            get: { session.params.filmDamage.effectiveDensityTrial },
-                            set: { damage(\.densityTrial).wrappedValue = $0 == 0 ? nil : $0 })) {
-                        Text(T("Reference", "原版", "原版")).tag(0)
-                        Text(T("Sparse (20%)", "稀疏（20%）", "稀疏（20%）")).tag(1)
-                        Text(T("Moderate (40%)", "中等（40%）", "中等（40%）")).tag(2)
+                if session.params.filmDamage.dust {
+                    Picker(T("Scan Cleanliness (Lab)", "扫描洁净度（实验）", "掃描潔淨度（實驗）"),
+                           selection: damage(\.scanCleanliness)) {
+                        Text(T("Previous Setting", "沿用旧设置", "沿用舊設定")).tag(nil as FilmDamageSettings.Cleanliness?)
+                        Text(T("Clean", "洁净", "潔淨")).tag(Optional(FilmDamageSettings.Cleanliness.clean))
+                        Text(T("Standard", "标准", "標準")).tag(Optional(FilmDamageSettings.Cleanliness.standard))
+                        Text(T("More Traces", "保留更多痕迹", "保留更多痕跡")).tag(Optional(FilmDamageSettings.Cleanliness.moreTraces))
                     }.disabled(!session.canApplyFilmDamage)
-                      .help(T("Candidate count only; visible dust varies by scene and output size.",
-                              "只调整候选点数，可见数量随照片和输出尺寸变化。",
-                              "只調整候選點數，可見數量隨照片與輸出尺寸變化。"))
+                      .help(T("Changes how much dust and fibre appears, without changing scratch marks or image sharpness.",
+                              "只改变灰尘和毛发的数量，不影响划痕或画面锐度。",
+                              "只改變灰塵和毛髮的數量，不影響刮痕或畫面銳利度。"))
                 }
                 if session.params.filmDamage.scratches {
                     Picker(T("Film advance", "过片方向", "過片方向"), selection: damage(\.direction)) {

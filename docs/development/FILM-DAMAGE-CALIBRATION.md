@@ -9,12 +9,15 @@ Metal lab flags are both enabled. The App Store/GitHub release path is unchanged
 No 135 density has been accepted, and no iOS device or 61/100 MP native export is implied.
 
 Under **Scan Rendering**, Dust & Fibres and Scratches default off. Regenerate
-changes the per-edit seed. In the 135 lab-only density comparator, Legacy
-Reference, Sparse, and Moderate are nested subsets of 420, 84, and 168 **candidates**
-respectively for classic 24 × 36 mm. This does not predict the visible count.
-Changing the comparator preserves size, position, alpha and masks of every
-retained point and does not change fibres or scratches. Other gauges ignore
-this comparison. Existing lab edits without a comparator keep the legacy look.
+changes the per-edit seed. **Scan Cleanliness (Lab)** offers Clean, Standard
+and More Traces for every gauge. These retain 20%, 40% and 100% of the dust
+candidates, and about 40%, 70% and 100% of the fibre candidates (rounded down).
+The named levels only compare the visual effect; “Standard” is not a measured
+industry baseline or a default. Switching retains the surviving positions,
+shapes, physical sizes and optical response. It does not affect scratches,
+scan sharpness or final resolution. “Previous Setting” preserves existing
+recipes, including the old 135-only 420/84/168-candidate test with unchanged
+fibres. Candidate counts are not visible spot counts.
 
 The lab uses a sparse local atlas for canvas and final-size native export. It
 preserves the upright, uncropped film coordinates through crops and transforms.
@@ -62,5 +65,5 @@ performance from the atlas packer or CPU fixtures.
 The native density proof writes a window snapshot and real export files for all three settings, using a temporary copy of the input. Use a public photograph with enough highlight/shadow detail to resolve dust.
 
 ```sh
-"$tools/native-proof.sh" "/tmp/sp-lab-local/Silverphase Film Damage Lab.app" /path/to/public-test.jpg /tmp/sp-density-proof
+"$tools/native-proof.sh" "/tmp/sp-lab-local/Silverphase Film Damage Lab.app" /path/to/public-test.jpg /tmp/sp-cleanliness-proof --cleanliness
 ```
