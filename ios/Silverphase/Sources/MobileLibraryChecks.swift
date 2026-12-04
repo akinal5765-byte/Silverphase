@@ -232,6 +232,7 @@ import UniformTypeIdentifiers
             func require(_ value: Bool, _ label: String) throws {
                 guard value else { throw MobileFailure.message(label) }; checks.append(label)
             }
+            try require(LibraryThumbnailCache.scrollingHandoffCheck(), "first thumbnail displays during motion; replacing a displayed raster waits until scrolling ends")
             try require(galleryThumbnailAndEntryPolicy(), "entry accepts a partially visible tile; thumbnail tiers use screen pixels, crop and a capped maximum")
             try require(masonryGeometryAndPrefetch(), "original-ratio layout keeps photo proportions, equal gaps and a bounded viewport in an 8,000-photo library")
             try require(galleryRasterEdgesMatchInterior(), "thumbnail and draft resampling preserve portrait and landscape edge pixels")

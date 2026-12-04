@@ -1800,24 +1800,58 @@ final class PhotoImportTests: XCTestCase {
         grid.swipeUp(velocity: .fast)
         XCTAssertNotEqual(visibleDate.label, initialDate)
         XCTAssertTrue(heading.exists)
-        let candidates = grid.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.photo.Frame "))
+        let buttons = grid.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.photo.Frame "))
             .allElementsBoundByIndex.filter(\.isHittable).map(\.frame)
-            .filter { $0.minY > visibleDate.frame.maxY && $0.maxY < grid.frame.maxY }
-        var checkedGaps = 0
-        for upper in candidates {
-            let lower = candidates.filter { abs($0.minX - upper.minX) < 1 && $0.minY > upper.minY }
-                .min { $0.minY < $1.minY }
-            if let lower {
-                XCTAssertEqual(lower.minY - upper.maxY, 4, accuracy: 0.6,
-                               "Reused cells in the same column retain the planned gap")
-                checkedGaps += 1
-            }
-        }
-        XCTAssertGreaterThan(checkedGaps, 0, "Verify actual frames for adjacent visible tiles")
-        let scrolledHeader = XCTAttachment(screenshot: app.screenshot())
+        // Accessibility may extend the tappable area of a short tile, which
+        // makes accessibility-frame intersections unsuitable for visual gaps.
+        // Read the painted gaps between the synthetic colored tile centers.
+        let columns = Set(buttons.map { Int($0.midX.rounded()) }).sorted()
+        let screenshot = app.screenshot()
+        let scrolledHeader = XCTAttachment(screenshot: screenshot)
         scrolledHeader.name = "Native scroll edge and updated gallery date"
         scrolledHeader.lifetime = .keepAlways
         add(scrolledHeader)
+        assertGalleryPaintedGaps(screenshot.image, in: app.frame, columns: columns,
+                                 top: visibleDate.frame.maxY + 20, bottom: grid.frame.maxY - 42)
+    }
+
+    private func assertGalleryPaintedGaps(_ image: UIImage, in app: CGRect, columns: [Int], top: CGFloat, bottom: CGFloat) {
+        guard let cgImage = image.cgImage else { return XCTFail("Gallery screenshot has no pixel data") }
+        let width = cgImage.width, height = cgImage.height
+        let scaleX = CGFloat(width) / app.width, scaleY = CGFloat(height) / app.height
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let painted = rgba.withUnsafeMutableBytes { storage -> Bool in
+            guard let ctx = CGContext(data: storage.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard painted else { return XCTFail("Couldn't read gallery screenshot") }
+        var gaps = 0
+        for column in columns {
+            let x = Int((CGFloat(column) - app.minX) * scaleX)
+            guard x >= 0, x < width else { continue }
+            var previousTile = false
+            var gapStart: Int?
+            for y in max(0, Int((top - app.minY) * scaleY))..<min(height, Int((bottom - app.minY) * scaleY)) {
+                let i = (y * width + x) * 4
+                let r = Int(rgba[i]), g = Int(rgba[i + 1]), b = Int(rgba[i + 2])
+                let isTile = max(r, g, b) - min(r, g, b) > 22
+                if isTile {
+                    if let start = gapStart {
+                        let size = CGFloat(y - start) / scaleY
+                        // The fitted raster can add padding inside the tile,
+                        // but it must not draw into the planned gap.
+                        XCTAssertGreaterThanOrEqual(size, 3, "Raster does not intrude into the tile gap")
+                        if abs(size - 4) <= 1.2 { gaps += 1 }
+                    }
+                    gapStart = nil
+                } else if previousTile { gapStart = y }
+                previousTile = isTile
+            }
+        }
+        XCTAssertGreaterThanOrEqual(gaps, 3, "Check rendered gaps across the recycled grid")
     }
 
     @MainActor func testGalleryShapeSwitchKeepsOneScreenWideScroller() {

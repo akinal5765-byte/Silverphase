@@ -45,6 +45,7 @@ struct MobileLibrary: View {
     @State private var gridViewport = LibraryMasonryViewport()
     @State private var masonryCache = LibraryMasonryCache()
     @State private var legacyPhotoDates: [UUID: (date: Date?, day: Int?)] = [:]
+    @State private var pendingLegacyDates: [UUID: (date: Date?, day: Int?)] = [:]
     @State private var settings: MobilePagePresentation?
     @State private var about: MobilePagePresentation?
     @State private var editor: LibraryEditorRequest?
@@ -418,6 +419,15 @@ struct MobileLibrary: View {
             reader.cancel()
         }
         guard !Task.isCancelled else { return }
+        if gridIsMoving {
+            pendingLegacyDates.merge(dates, uniquingKeysWith: { _, new in new })
+        } else {
+            applyLegacyDates(dates)
+        }
+    }
+
+    private func applyLegacyDates(_ dates: [UUID: (date: Date?, day: Int?)]) {
+        guard !dates.isEmpty else { return }
         legacyPhotoDates.merge(dates, uniquingKeysWith: { _, new in new })
         legacyDatesRevision &+= 1
     }
@@ -510,7 +520,14 @@ struct MobileLibrary: View {
     }
 
     private func setGridMoving(_ moving: Bool) {
-        if gridIsMoving != moving { gridIsMoving = moving }
+        guard gridIsMoving != moving else { return }
+        gridIsMoving = moving
+        thumbnails.setScrolling(moving)
+        if !moving && !pendingLegacyDates.isEmpty {
+            let dates = pendingLegacyDates
+            pendingLegacyDates = [:]
+            applyLegacyDates(dates)
+        }
     }
 
     private func nativeGridView(_ snapshot: LibraryGridCache.Snapshot, contentBounds: CGRect) -> some View {
@@ -546,8 +563,7 @@ struct MobileLibrary: View {
                 .overlay {
                     GeometryReader { tile in
                         let request = thumbnailRequest(photo, size: size, square: square)
-                        LibraryThumbnailRaster(entry: thumbnails.entry(for: request), fillsFrame: square)
-                            .frame(width: tile.size.width, height: tile.size.height)
+                        LibraryThumbnailRaster(entry: thumbnails.entry(for: request), size: tile.size, square: square)
                             .background(MobileStyle.canvas)
                             .clipShape(.rect(cornerRadius: square ? 0 : LibraryMasonryPlan.radius))
                             .overlay(alignment: .topTrailing) {
@@ -582,6 +598,7 @@ struct MobileLibrary: View {
                             .frame(width: tile.size.width, height: tile.size.height)
                     }
                 }
+                .clipped()
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1149,15 +1166,25 @@ struct LibraryThumbnailRequest: Hashable, Sendable {
 
 private struct LibraryThumbnailRaster: View {
     var entry: LibraryThumbnailEntry
-    var fillsFrame: Bool
+    let size: CGSize
+    let square: Bool
 
     var body: some View {
-        if let image = entry.image {
-            Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: fillsFrame ? .fill : .fit)
-        } else {
-            // No spinner or placeholder icon on the fast scroll path.
-            Color.clear
-        }
+        Color.clear.frame(width: size.width, height: size.height)
+            .overlay {
+                if let image = entry.image {
+                    let bitmapAspect = CGFloat(image.width) / CGFloat(max(1, image.height))
+                    let tileAspect = size.width / max(1, size.height)
+                    // Keep the same framing across resolution tiers. Fill
+                    // only small rounding differences in original-ratio mode;
+                    // a materially different raster still preserves its edges.
+                    let nearlySame = abs(bitmapAspect / max(0.001, tileAspect) - 1) <= 0.025
+                    Image(decorative: image, scale: 1).resizable()
+                        .aspectRatio(contentMode: square || nearlySame ? .fill : .fit)
+                }
+            }
+            .clipped()
+            .transaction { $0.animation = nil; $0.disablesAnimations = true }
     }
 }
 
@@ -1198,6 +1225,40 @@ private actor LibraryThumbnailDecoder {
     private let decoders = [LibraryThumbnailDecoder(), LibraryThumbnailDecoder()]
     private var pending: [LibraryThumbnailRequest: Task<Void, Never>] = [:]
     private var nextLane = 0
+    private var scrolling = false
+    private struct Refinement {
+        let request: LibraryThumbnailRequest
+        let entry: LibraryThumbnailEntry
+        let raster: CGImage
+    }
+    private var deferred: [Refinement] = []
+
+    func setScrolling(_ active: Bool) {
+        guard scrolling != active else { return }
+        scrolling = active
+        if !active {
+            let ready = deferred
+            deferred.removeAll(keepingCapacity: true)
+            for item in ready { publish(item) }
+        }
+    }
+
+    private func accept(_ item: Refinement) {
+        // A first usable image may appear immediately. Do not replace an
+        // existing preview with another framing while the finger is moving.
+        guard scrolling, item.entry.image != nil else { publish(item); return }
+        if deferred.count == 8 { deferred.removeFirst().entry.hasResult = false }
+        deferred.append(item)
+    }
+
+    private func publish(_ item: Refinement) {
+        let cost = item.raster.bytesPerRow * item.raster.height
+        item.entry.image = item.raster
+        if latest.object(forKey: item.request.original as NSURL) == item.request.cacheKey {
+            previous.setObject(item.raster, forKey: item.request.original as NSURL, cost: cost)
+        }
+        decoded.setObject(item.entry, forKey: item.request.cacheKey, cost: cost)
+    }
 
     init() {
         decoded.totalCostLimit = 64 * 1024 * 1024
@@ -1206,6 +1267,29 @@ private actor LibraryThumbnailDecoder {
         latest.countLimit = 1024
         previous.totalCostLimit = 16 * 1024 * 1024
     }
+
+    #if DEBUG
+    static func scrollingHandoffCheck() -> Bool {
+        func raster(_ width: Int, _ height: Int) -> CGImage? {
+            CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                      space: CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+        }
+        guard let preview = raster(8, 12), let refined = raster(32, 44) else { return false }
+        let original = URL.temporaryDirectory.appendingPathComponent("handoff-source")
+        let request = LibraryThumbnailRequest(original: original, preview: original, version: 1)
+        let cache = LibraryThumbnailCache()
+        let entry = cache.entry(for: request)
+
+        cache.setScrolling(true)
+        cache.accept(Refinement(request: request, entry: entry, raster: preview))
+        guard entry.image === preview else { return false }
+        cache.accept(Refinement(request: request, entry: entry, raster: refined))
+        guard entry.image === preview else { return false }
+        cache.setScrolling(false)
+        return entry.image === refined
+    }
+    #endif
 
     func transitionImage(for original: URL) -> CGImage? { previous.object(forKey: original as NSURL) }
 
@@ -1242,17 +1326,7 @@ private actor LibraryThumbnailDecoder {
             let raster = await lane.decode(request)
             guard let self else { return }
             defer { pending[request] = nil }
-            if let raster {
-                let cost = raster.bytesPerRow * raster.height
-                entry.image = raster
-                // A slower, superseded request can complete after another
-                // version. Only the currently requested version supplies the
-                // retained image for a future edit.
-                if latest.object(forKey: request.original as NSURL) == request.cacheKey {
-                    previous.setObject(raster, forKey: request.original as NSURL, cost: cost)
-                }
-                decoded.setObject(entry, forKey: request.cacheKey, cost: cost)
-            }
+            if let raster { accept(Refinement(request: request, entry: entry, raster: raster)) }
             entry.hasResult = true
         }
         pending[request] = task
@@ -1558,8 +1632,10 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
                 selected: parent.selected.contains(photo.id), rating: photo.rating, flag: photo.flag, size: frame.size, square: parent.square)
             guard key != cell.key else { return }
             cell.key = key
-            cell.contentConfiguration = UIHostingConfiguration { parent.tileContent(photo, frame.size) }
-                .margins(.all, 0)
+            let tileContent = parent.tileContent(photo, frame.size)
+            UIView.performWithoutAnimation {
+                cell.contentConfiguration = UIHostingConfiguration { tileContent }.margins(.all, 0)
+            }
         }
 
         private func selectionFrames() -> [UUID: CGRect] {
