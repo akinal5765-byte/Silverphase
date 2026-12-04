@@ -324,6 +324,11 @@ struct MobilePhotoDetail: View {
             let beforeEngine = originalDetailRenderer
             Task { await detailEngine.clear(); await fitEngine.close(); await beforeEngine.close() }
         }
+        .onChange(of: showsControls) { _, visible in
+            // The strip is removed entirely when chrome is hidden. Its
+            // deceleration callback may never run; do not keep fit paused.
+            if !visible { stripScrubbing = false }
+        }
         .onChange(of: photoID) { _, _ in showingFilm = false }
         .background {
             ProcessBarGeometryProbe(windowSizeChanged: { windowSize = $0 },
@@ -980,7 +985,9 @@ struct MobilePhotoDetail: View {
             guard let photo = document.libraryPhoto(withID: id) else { return nil }
             return DetailFilmstrip.Item(id: id, name: photo.name, previewURL: document.libraryPreviewURL(photo),
                                         sourceURL: document.url(for: photo), version: document.libraryPreviewVersions[id, default: 0])
-        }, selection: photoID, reduceMotion: reduceMotion, onScrubbing: { stripScrubbing = $0 }) { id, image in
+        }, selection: photoID, reduceMotion: reduceMotion, onScrubbing: { active in
+            stripScrubbing = active && showsControls
+        }) { id, image in
             guard photoID != id else { return }
             if let adjacent = neighbors.values.first(where: { $0.id == id })?.image {
                 preview = adjacent; previewID = id; stripProxyID = nil
