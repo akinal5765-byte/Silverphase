@@ -31,6 +31,39 @@ struct ScanOutputSection: View {
                             range: FilmParams.scannerSharpeningRange, zero: 1, snap: 0.1,
                             format: { String(format: "%.1f×", $0) },
                             disabled: !session.params.scannerSharpeningActive || session.digitalIntermediateActive)
+#if SILVERPHASE_FILM_DAMAGE_LAB
+                ToggleRow(label: T("Dust & Fibres", "灰尘与毛发", "灰塵與毛髮"),
+                          isOn: damage(\.dust), enabled: session.canApplyFilmDamage, reason: damageUnavailable)
+                ToggleRow(label: T("Scratches", "划痕", "刮痕"),
+                          isOn: damage(\.scratches), enabled: session.canApplyFilmDamage, reason: damageUnavailable)
+                if session.params.filmDamage.dust && session.params.filmFrame == "135" {
+                    Picker(T("135 density trial", "135 密度对照", "135 密度對照"),
+                           selection: Binding(
+                            get: { session.params.filmDamage.effectiveDensityTrial },
+                            set: { damage(\.densityTrial).wrappedValue = $0 == 0 ? nil : $0 })) {
+                        Text(T("Reference", "原版", "原版")).tag(0)
+                        Text(T("Sparse (20%)", "稀疏（20%）", "稀疏（20%）")).tag(1)
+                        Text(T("Moderate (40%)", "中等（40%）", "中等（40%）")).tag(2)
+                    }.disabled(!session.canApplyFilmDamage)
+                      .help(T("Candidate count only; visible dust varies by scene and output size.",
+                              "只调整候选点数，可见数量随照片和输出尺寸变化。",
+                              "只調整候選點數，可見數量隨照片與輸出尺寸變化。"))
+                }
+                if session.params.filmDamage.scratches {
+                    Picker(T("Film advance", "过片方向", "過片方向"), selection: damage(\.direction)) {
+                        Text(T("Automatic", "自动", "自動")).tag(0)
+                        Text(T("Horizontal", "横向", "橫向")).tag(1)
+                        Text(T("Vertical", "纵向", "縱向")).tag(2)
+                    }.disabled(!session.canApplyFilmDamage)
+                      .help(T("The direction is relative to the upright original, before editing. 135 uses the original frame’s long axis in Automatic.",
+                              "方向以裁切和旋转前的原图为准。135 自动沿原图的长边。", "方向以裁切和旋轉前的原圖為準。135 自動沿原圖的長邊。"))
+                }
+                if session.params.filmDamage.dust || session.params.filmDamage.scratches {
+                    Button(T("Regenerate", "重新生成", "重新產生")) {
+                        damage(\.seed).wrappedValue = UInt32.random(in: 1...UInt32.max)
+                    }.buttonStyle(.borderless).disabled(!session.canApplyFilmDamage)
+                }
+#endif
                 ToggleRow(label: L(.filmGlare),
                           isOn: param(\.glareActive),
                           enabled: !session.params.scanFilm && !session.digitalIntermediateActive,
@@ -65,8 +98,26 @@ struct ScanOutputSection: View {
         p.scannerSharpeningActive = FilmParams.default.scannerSharpeningActive
         p.scannerSharpeningStrength = 1
         p.extendedDynamicRange = false
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        p.filmDamage = .init()
+#endif
         session.params = p
     }
+
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    private var damageUnavailable: String {
+        if !session.renderer.filmDamageResourcesAvailable {
+            return T("Film damage resources are missing or invalid.", "缺少有效的胶片瑕疵素材。", "缺少有效的膠片瑕疵素材。")
+        }
+        return T("Requires a positive image without a film edge in this build.",
+          "此开发版仅支持未加片边的正像。", "此開發版僅支援未加片邊的正像。")
+    }
+
+    private func damage<Value>(_ keyPath: WritableKeyPath<FilmDamageSettings, Value>) -> Binding<Value> {
+        Binding(get: { session.params.filmDamage[keyPath: keyPath] },
+                set: { var p = session.params; p.filmDamage[keyPath: keyPath] = $0; session.params = p })
+    }
+#endif
 
     private func param(_ keyPath: WritableKeyPath<FilmParams, Bool>) -> Binding<Bool> {
         Binding(get: { session.params[keyPath: keyPath] },

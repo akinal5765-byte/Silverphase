@@ -464,6 +464,9 @@ struct FilmParams: Codable, Equatable, Sendable {
         case extendedDynamicRange
         case contrastMask, sceneLatitude, effects, printEffects, digitalIntermediate
         case scannerSharpeningActive, scannerSharpeningStrength
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        case filmDamage
+#endif
     }
 
     // --- stock (shoot for film, print for paper) ---
@@ -560,6 +563,9 @@ struct FilmParams: Codable, Equatable, Sendable {
     var mFilterShift: Double = 0                     // -50…50 Kodak CC, magenta ↔ green
     var preflashExposure: Double = 0                 // 0…1, enlarger preflash
     var glareActive: Bool = true
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    var filmDamage = FilmDamageSettings()
+#endif
     /// Scanner USM: keep the original full-resolution radius (0.7 px).
     /// A relative strength of 1 maps to the historical amount of 0.7.
     /// The switch preserves the stored strength while sending zero to bypass.
@@ -740,6 +746,9 @@ struct FilmParams: Codable, Equatable, Sendable {
         // Older saved edits without a toggle were rendered with sharpening on.
         scannerSharpeningActive = try c.decodeIfPresent(Bool.self, forKey: .scannerSharpeningActive) ?? true
         scannerSharpeningStrength = try c.decodeIfPresent(Double.self, forKey: .scannerSharpeningStrength) ?? 1
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        filmDamage = try c.decodeIfPresent(FilmDamageSettings.self, forKey: .filmDamage) ?? .init()
+#endif
         scanFilm = try c.decode(Bool.self, forKey: .scanFilm)
         // An older sidecar without this key keeps the rendering it had when
         // it was saved; the new default applies only to new/reset photos.

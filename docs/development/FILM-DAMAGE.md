@@ -1,5 +1,7 @@
 # Film damage experiment
 
+> [Current Mac lab and calibration guide](FILM-DAMAGE-CALIBRATION.md). The procedural stages below are a historical research log.
+
 This branch adds the portable marks generator and CPU reference, not a shipping control. The CPU evaluator is a test oracle, not a production fallback.
 
 ## Product behavior

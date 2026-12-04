@@ -1,0 +1,289 @@
+#if SILVERPHASE_FILM_DAMAGE_LAB
+import Foundation
+import Metal
+
+struct FilmDamageSettings: Equatable, Codable, Sendable {
+    var dust = false
+    var scratches = false
+    var seed: UInt32 = 125
+    var direction = 0
+    // Optional on disk so pre-trial recipes decode without changing their look.
+    var densityTrial: Int? = nil
+    var effectiveDensityTrial: Int { min(2, max(0, densityTrial ?? 0)) }
+}
+
+struct DamageAtlasCatalog: Decodable {
+    struct Stamp: Decodable {
+        let id: String
+        let category: String
+        let pixels: [Int]
+        let visible: Int
+        let core: Double
+        let opticalCorePixels: Double?
+        let coverageP90: Double?
+    }
+    let width: Int
+    let height: Int
+    let stamps: [Stamp]
+
+    func valid() -> Bool {
+        (1...8192).contains(width) && (1...8192).contains(height) && stamps.count == 374
+        && Set(stamps.map(\.id)).count == stamps.count
+        && Set(stamps.map(\.category)) == ["dust","hair-fiber","scratch"]
+        && stamps.allSatisfy { s in
+            let p=s.pixels
+            guard p.count == 4, p[0] >= 0, p[1] >= 0, p[2] > 0, p[3] > 0,
+                  p[2] <= width, p[3] <= height else { return false }
+            return p[0] <= width-p[2] && p[1] <= height-p[3] && s.visible > 0
+        }
+    }
+}
+
+// Experimental positive-scan tuning in physical millimetres. A darker or
+// larger particle is not a new stock property. Keep the accepted conservative
+// 135 sampling as the shared baseline; optically detectable polygons in heavily
+// damaged scans include halos and do not set a default particle density.
+enum FilmDamageSize {
+    static func dustMM(gaussian: Float, bright: Bool) -> Float {
+        let sample = min(0.12, max(0.009, 0.028 * exp(0.62 * gaussian)))
+        let knee: Float = 0.035
+        guard sample > knee else { return sample }
+        let span: Float = (bright ? 0.065 : 0.085) - knee
+        return knee + span * (1 - exp(-(sample - knee) / span))
+    }
+
+    static func fiberMM(unit: Float, rare: Bool) -> Float {
+        0.055 + ((rare ? 0.30 : 0.20) - 0.055) * unit
+    }
+
+    static func scratchLengthMM(unit: Float) -> Float {
+        // Long tracks are uncommon. A track can clip the frame; it does not
+        // get shortened/reseeded when the editor crop or output size changes.
+        unit < 0.90 ? 0.32 + 1.28 * (unit / 0.90)
+                    : 1.60 + 2.50 * ((unit - 0.90) / 0.10)
+    }
+
+    static func scratchCoreMM(unit: Float) -> Float {
+        0.0055 + 0.0085 * unit
+    }
+}
+
+struct FilmDamagePlan: Equatable {
+    let settings: FilmDamageSettings
+    let format: String
+    let longMM: Double
+    var uprightAspect: Double? = nil // original orientation, before editor crop/rotation
+    var restrained135 = true // debug comparison can temporarily leave highlights unchanged
+    var scanned135: ScanPolarity? = nil
+    var observedSuper8Fibers = false
+    enum ScanPolarity: Equatable { case colorNegative, colorReversal }
+
+    // Thresholded FILM-R compact marks, equal-frame quartile aggregation.
+    // The values constrain this test, not population frequencies of all marks.
+    static func scanAnchors(_ polarity: ScanPolarity, bright: Bool) -> SIMD3<Float> {
+        switch (polarity,bright) {
+        case (.colorNegative,true): .init(0.185,0.406,0.735)
+        case (.colorNegative,false): .init(0.4695,0.561,0.6485)
+        case (.colorReversal,true): .init(0.077,0.144,0.370)
+        case (.colorReversal,false): .init(0.442,0.567,0.666)
+        }
+    }
+    static func scanCore(_ quantile: Float, _ t: SIMD3<Float>) -> Float {
+        if quantile < 0.25 { return t.x*(0.50+2*quantile) }
+        if quantile < 0.50 { return t.x+(t.y-t.x)*(quantile-0.25)*4 }
+        if quantile < 0.75 { return t.y+(t.z-t.y)*(quantile-0.50)*4 }
+        return t.z+(min(0.90,t.z+0.18)-t.z)*(quantile-0.75)*4
+    }
+
+    static func foldClusterCoordinate(_ value: Float) -> Float {
+        // The bounded jitter spans less than the inset interval width.
+        // Fold only the out-of-bounds portion, consuming no new random values.
+        let lower: Float = 0.009, upper: Float = 0.991
+        if value < lower { return lower + (lower - value) }
+        if value > upper { return upper - (value - upper) }
+        return value
+    }
+
+    struct Mark {
+        var shape: SIMD4<Float>  // center and local half-extents, all in mm
+        var optics: SIMD4<Float> // target, opacity, edge response, angle
+        var atlas: SIMD4<Float> = .zero // normalized top/left and extent
+        var scan: SIMD4<Float> = .zero // extra scan footprint radius in mm (x), spare lanes
+    }
+    struct Spec {
+        var gate = SIMD2<Float>(1, 1)
+        var enabled: UInt32 = 0
+        var pad: UInt32 = 0
+    }
+    struct Grid {
+        let spec: Spec
+        let marks: [Mark]
+        let cells: [SIMD2<UInt32>]
+    }
+    private struct Random {
+        var n: UInt32
+        mutating func unit() -> Float {
+            n &+= 0x9e3779b9
+            var x = n
+            x = (x ^ (x >> 16)) &* 0x85ebca6b
+            x = (x ^ (x >> 13)) &* 0xc2b2ae35
+            return Float((x ^ (x >> 16)) >> 8) / 16_777_216
+        }
+        mutating func gaussian() -> Float {
+            sqrt(-2 * log(max(1e-6,unit()))) * cos(2 * .pi * unit())
+        }
+        mutating func shuffle(_ array: inout [Int]) {
+            guard array.count > 1 else { return }
+            for i in stride(from:array.count-1,through:1,by:-1) {
+                array.swapAt(i,min(i,Int(unit()*Float(i+1))))
+            }
+        }
+    }
+
+    func grid(aspect: Double, atlas: DamageAtlasCatalog) -> Grid {
+        let a = max(0.1,min(10,uprightAspect ?? aspect))
+        let mm = max(0.2,min(200,longMM))
+        let w = Float(mm * min(1,a)), h = Float(mm / max(1,a)), short=min(w,h)
+        var marks:[Mark]=[]
+        let key = format.utf8.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 }
+        var dust=Random(n:settings.seed ^ key ^ 0x3982ABC2)
+        var fibers=Random(n:settings.seed ^ key ^ 0xE3073112)
+        var scratch=Random(n:settings.seed ^ key ^ 0x058714EC)
+        let s8=format=="Super 8"
+        let small=s8 || short < 10
+        let density=s8 ? 125 : short < 10 ? 215 : short < 27 ? 420 : short < 49 ? 520 : 570
+        let candidateLimit: Int = format=="135"
+            ? [density, density/5, density*2/5][settings.effectiveDensityTrial] : density
+        // Rank independently of the physical mark RNG. Sparse is a subset of
+        // Moderate; both preserve every surviving mark and the non-dust layers.
+        var densityRandom = Random(n:settings.seed ^ key ^ 0x3DE7B469)
+        var orderForDensity=Array(0..<density)
+        if candidateLimit != density { densityRandom.shuffle(&orderForDensity) }
+        let visibleCandidates = Set(orderForDensity.prefix(candidateLimit))
+        let fiberCount=s8 ? 4 : short < 10 ? 5 : short < 27 ? 6 : 7
+        var scanResponse = Random(n:settings.seed ^ key ^ 0x2B66E588)
+        var fiberResponse = Random(n:settings.seed ^ key ^ 0x798DE157)
+        let wAtlas=Float(atlas.width),hAtlas=Float(atlas.height)
+        func place(_ stamp:DamageAtlasCatalog.Stamp,_ u:Float,_ v:Float,_ extent:Float,
+                   _ angle:Float,_ alpha:Float,_ target:Float,_ rim:Float,_ coreMM:Float?=nil, scanRadiusMM: Float=0) {
+            let r=stamp.pixels
+            let scale=extent/Float(stamp.visible)
+            // Every scratch mask is packed along x. Its y scale comes from
+            // measured mask line core, not the along-track span or its padding.
+            let crossScale = coreMM.map { $0 / max(1, Float(stamp.core)) } ?? scale
+            marks.append(.init(shape:.init(u*w,v*h,Float(r[2])*scale*0.5,Float(r[3])*crossScale*0.5),
+                  optics:.init(target,alpha,rim,angle),
+                  atlas:.init(Float(r[0])/wAtlas,Float(r[1])/hAtlas,Float(r[2])/wAtlas,Float(r[3])/hAtlas),scan:.init(scanRadiusMM,0,0,0)))
+        }
+        if settings.dust {
+            let specks=atlas.stamps.filter{$0.category=="dust"}
+            var order=Array(specks.indices);dust.shuffle(&order)
+            let groups=(0..<6).map { _ in SIMD2<Float>(dust.unit(),dust.unit()) }
+            for i in 0..<density {
+                if i>0 && i%order.count==0 { dust.shuffle(&order) }
+                var u=dust.unit(),v=dust.unit()
+                if dust.unit()<0.68 {
+                    let c=groups[min(groups.count-1,Int(dust.unit()*Float(groups.count)))]
+                    u=Self.foldClusterCoordinate(c.x+0.11*dust.gaussian())
+                    v=Self.foldClusterCoordinate(c.y+0.16*dust.gaussian())
+                }
+                let sizePick=dust.gaussian()
+                let bright=dust.unit()<0.74
+                let dim=FilmDamageSize.dustMM(gaussian:sizePick,bright:bright)
+                var opacity=0.24+0.76*dust.unit()*(0.7+0.3*dust.unit())
+                if small && bright && dim/w>0.006 { opacity*=0.8 }
+                if format=="135" && restrained135 && bright && dim>0.035 {
+                    // Spare small flecks and dark dust. Largest bright specks
+                    // taper gently to at most 20% lower opacity.
+                    opacity *= 1 - 0.20 * min(1, (dim - 0.035) / 0.026)
+                }
+                let stamp=specks[order[i%order.count]]
+                var target: Float=bright ? 0.96 : 0
+                if format=="135", let observed=scanned135, let coverage=stamp.coverageP90 {
+                    // New polarity/contrast draws are isolated. Existing positions,
+                    // physical sizes, shapes and angle RNG never change.
+                    let raised=scanResponse.unit() < (observed == .colorNegative ? 0.8829 : 0.0717)
+                    let core=Self.scanCore(scanResponse.unit(),Self.scanAnchors(observed,bright:raised))
+                    opacity=min(0.95,core/max(0.12,Float(coverage))*min(1,opacity/0.48))
+                    target=raised ? 0.96 : 0
+                }
+                let angle=dust.unit()*2 * .pi
+                let rim: Float=dust.unit()<0.22 ? (dust.unit()<0.5 ? 1 : -1) : 0
+                if visibleCandidates.contains(i) {
+                    place(stamp,u,v,dim,angle,opacity,target,rim)
+                }
+            }
+            let hair=atlas.stamps.filter{$0.category=="hair-fiber"}
+            var fiberOrder=Array(hair.indices);fibers.shuffle(&fiberOrder)
+            for i in 0..<fiberCount {
+                let u=fibers.unit(),v=fibers.unit(),rare=fibers.unit()<0.09
+                let len=FilmDamageSize.fiberMM(unit:fibers.unit(),rare:rare)
+                let rim:Float = fibers.unit()<0.22 ? 1 : 0
+                let angle=fibers.unit()*2 * .pi
+                let strength=0.24+0.55*fibers.unit()
+                let bright=fibers.unit()<0.65
+                let taper: Float = format=="135" && restrained135 && bright
+                    ? 1 - 0.14 * min(1, max(0, (len - 0.11) / 0.11)) : 1
+                let stamp=hair[fiberOrder[i]]
+                var radius: Float=0
+                if s8 && observedSuper8Fibers, let corePixels=stamp.opticalCorePixels {
+                    let widths: [Float]=[0.01410,0.01794,0.01935,0.02378,0.03157]
+                    let measured=widths[min(widths.count-1,Int(fiberResponse.unit()*Float(widths.count)))]
+                    let current=len*Float(corePixels)/Float(stamp.visible)
+                    let sigma=min(0.0045,0.36*sqrt(max(0,measured*measured-current*current))/2.355)
+                    radius=sigma*sqrt(2)
+                }
+                place(stamp,u,v,len,angle,bright ? 0.75*strength*taper : strength,bright ? 0.96 : 0,rim,
+                      scanRadiusMM:radius)
+            }
+        }
+        if settings.scratches {
+            let pool=atlas.stamps.filter{$0.category=="scratch"}
+            let q=scratch.unit(),count=q<0.17 ? 0 : q<0.58 ? 1 : q<0.91 ? 2 : 3
+            // 135 full-frame still transport follows the long axis of the upright
+            // original: turn the camera for a portrait and the axis turns too.
+            // Geometry mapping handles subsequent crop/rotation, never reseed here.
+            let autoVertical = format=="135" ? a < 0.999 : FilmFrame.named(format).isCine
+            let vertical=settings.direction==2 || (settings.direction==0 && autoVertical)
+            let angle:Float=vertical ? .pi/2 : 0
+            var used=Set<String>()
+            for _ in 0..<count {
+                let u=0.035+0.93*scratch.unit(),v=0.095+0.81*scratch.unit()
+                let len=FilmDamageSize.scratchLengthMM(unit:scratch.unit())
+                let core=FilmDamageSize.scratchCoreMM(unit:scratch.unit())
+                let bright=scratch.unit()>=0.65
+                let targetRatio: Float = len/core
+                var ranked: [(stamp: DamageAtlasCatalog.Stamp, error: Float)] = []
+                for candidate in pool where !used.contains(candidate.id) {
+                    let ratio: Float = Float(candidate.visible)/max(1.0,Float(candidate.core))
+                    let residual = abs(log(ratio / targetRatio))
+                    ranked.append((candidate,residual))
+                }
+                ranked.sort { l,r in
+                    if l.error == r.error { return l.stamp.id < r.stamp.id }
+                    return l.error < r.error
+                }
+                let j=min(5,Int(scratch.unit()*6)), z=ranked[j].0
+                used.insert(z.id)
+                let alpha=(0.56+0.38*scratch.unit())*(bright ? (s8 ? 0.50 : small ? 0.58 : 0.67) : 0.85)
+                place(z,u,v,len,angle,alpha,bright ? 0.96 : 0,
+                      scratch.unit()<0.12 ? 1 : 0,core)
+            }
+        }
+        var tiled=[[Mark]](repeating:[],count:256)
+        for m in marks {
+            let c=abs(cos(m.optics.w)), s=abs(sin(m.optics.w))
+            let rx=c*m.shape.z+s*m.shape.w+0.003+m.scan.x
+            let ry=s*m.shape.z+c*m.shape.w+0.003+m.scan.x
+            func e(_ c:Float,_ side:Float,_ reach:Float)->ClosedRange<Int> {
+                let q=Float(16)/side
+                return max(0,min(15,Int(floor((c-reach)*q))-1))...max(0,min(15,Int(floor((c+reach)*q))+1))
+            }
+            for j in e(m.shape.y,h,ry) { for i in e(m.shape.x,w,rx) { tiled[j*16+i].append(m) } }
+        }
+        var flat:[Mark]=[];var cells:[SIMD2<UInt32>]=[]
+        for b in tiled { cells.append(.init(UInt32(flat.count),UInt32(b.count)));flat.append(contentsOf:b) }
+        return .init(spec:.init(gate:.init(w,h),enabled:flat.isEmpty ? 0 : 1),marks:flat,cells:cells)
+    }
+}
+#endif

@@ -26,7 +26,9 @@ struct SpektrafilmApp: App {
                 .id(Theme.appearanceKey)
                 .environment(\.snapshotMode, snapshot != nil)
                 .frame(minWidth: Theme.Metric.minWindow.width, minHeight: Theme.Metric.minWindow.height)
+#if !SILVERPHASE_FILM_DAMAGE_LAB
                 .task { await checkForLaunchUpdate() }
+#endif
                 .alert(L(.setUpdates), isPresented: $showLaunchUpdate, presenting: launchUpdate) { release in
                     Button(L(.setUpdateDownload)) { NSWorkspace.shared.open(release.downloadURL) }
                     Button(L(.setUpdateLater), role: .cancel) {}
@@ -541,6 +543,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // A capture is of the *print*. The app itself opens onto the
             // decode and waits for a person to ask for the develop, and a
             // snapshot has nobody at the keyboard — so it asks here.
+#if SILVERPHASE_FILM_DAMAGE_LAB
+            if CommandLine.arguments.contains("--film-damage-proof-folder") {
+                var p = session.params
+                p.grainActive = false
+                session.params = p
+                let args = CommandLine.arguments
+                func value(_ flag: String) -> String? {
+                    guard let i = args.firstIndex(of: flag), args.indices.contains(i+1) else { return nil }
+                    return args[i+1]
+                }
+                if let stock = value("--film-damage-proof-stock") {
+                    session.selectFilmStock(stock)
+                }
+                if let format = value("--film-damage-proof-format") {
+                    session.setFilmSide(.long)
+                    session.setFilmFrame(FilmFrame.named(format))
+                    if let mm = value("--film-damage-proof-custom-mm").flatMap(Double.init) {
+                        session.setSideLengthMM(mm)
+                    }
+                }
+            }
+#endif
             session.requestPrint()
         }
         session.rightCollapsed = req.foldRight
@@ -557,6 +581,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let sel = session.selection, !session.busy,
                     session.frameStates[sel] == .processed { break }
         }
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        if let flag = CommandLine.arguments.firstIndex(of: "--film-damage-proof-folder"),
+           CommandLine.arguments.indices.contains(flag+1), let id = session.serviceSessionIDForExport {
+            let folder = URL(filePath: CommandLine.arguments[flag+1],directoryHint:.isDirectory)
+            do {
+                try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+                let base = try await session.client.render(.export, RenderRequest(sessionID:id,tier:"full"))
+                let args = CommandLine.arguments
+                func value(_ flag: String) -> String? {
+                    guard let i = args.firstIndex(of: flag), args.indices.contains(i+1) else { return nil }
+                    return args[i+1]
+                }
+                let target = value("--film-damage-proof-size").flatMap(Int.init) ?? 1200
+                guard target > 0, session.canApplyFilmDamage else { throw CocoaError(.fileReadCorruptFile) }
+                let seed = value("--film-damage-proof-seed").flatMap(UInt32.init) ?? 125
+                let densityTrial = value("--film-damage-proof-density").flatMap(Int.init)
+                if args.contains("--film-damage-proof-square") {
+                    let q = min(1, session.sourceImageSize.height / session.sourceImageSize.width)
+                    let r = min(1, session.sourceImageSize.width / session.sourceImageSize.height)
+                    var g = session.geometry
+                    g.crop = .init(x:(1-q)/2,y:(1-r)/2,width:q,height:r)
+                    if args.contains("--film-damage-proof-turn") { g.quarterTurns = 1 }
+                    session.geometry = g.fitted(in:session.sourceImageSize)
+                }
+                for item in [("off", false, false), ("dust", true, false), ("scratches", false, true), ("both", true, true), ("replay", true, true)] {
+                    var p=session.params
+                    p.filmDamage = .init(dust:item.1,scratches:item.2,seed:seed,densityTrial:densityTrial)
+                    session.params=p
+                    let recipe=ExportRecipe(format:.png,outputSize:.longEdge(target))
+                    let out=try await Exporter.filePixels(session:session,recipe:recipe,sessionID:id,fixedTestInput:base)
+                    try await Exporter.writeFinishedTexture(out.texture,scratch:out.scratch,space:out.target,
+                               to:folder.appendingPathComponent(item.0+".png"),format:.png)
+                }
+                print("FILM_DAMAGE_PROOF_OK")
+            } catch { print("FILM_DAMAGE_PROOF_ERROR",error.localizedDescription) }
+        }
+#endif
         try? await Task.sleep(for: .milliseconds(400))
         if let m = req.mask {
             session.addMask(m.kind)
