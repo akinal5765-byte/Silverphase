@@ -195,6 +195,15 @@ import UniformTypeIdentifiers
             guard visible.count < 150, visible.map(\.id) == expected.map(\.id),
                   visible.contains(where: { $0.index == index }),
                   medium.firstVisibleIndex(at: y) != nil else { return false }
+            var window = LibraryMasonryViewport()
+            window.width = width; window.top = y; window.height = 650
+            let mounted = Set(medium.tiles(in: window.mountRange).map(\.id))
+            let warmed = medium.prioritizedTiles(near: window)
+            let horizon = y + window.height + LibraryMasonryViewport.scrollStep
+            let onscreen = Set(medium.tiles(in: y...horizon).map(\.id))
+            guard mounted.isSubset(of: Set(warmed.map(\.id))),
+                  Set(warmed.prefix(onscreen.count).map(\.id)) == onscreen,
+                  warmed.count < 150 else { return false }
         }
         return true
     }
