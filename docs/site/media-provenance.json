@@ -85,54 +85,47 @@
       "published_commit": "e6011ca47db2c851fba7a20f5cf6f3586d422388",
       "sha256": "b0c3fe3ec714628a3d4c1f953e3525a81390c032a9b4172f69fad556288f1d4f"
     },
-    "docs/site/gallery/film-damage-black-clean.webp": {
-      "kind": "web-diagnostic",
-      "case": "Self-authored neutral near-black fixture — damage disabled.",
-      "evidence": "docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan",
-      "render_commit": "8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d",
-      "sha256": "dc16966fa9d4a6953ba61553d3647c3ed0e422018875776a285b7335b5f8a5dc"
-    },
     "docs/site/gallery/film-damage-black-compare.webp": {
       "kind": "web-diagnostic",
-      "case": "Self-authored near-black fixture — aligned disabled/enabled renders arranged left/right.",
+      "case": "Near-black synthetic fixture — two native crops, dust and fibers left and scratch right.",
       "evidence": "docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan",
       "render_commit": "8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d",
-      "sha256": "61ed5dab4cdf0e7357c98698fd543b2022ca5871af17e5913df8329f1766a9e3"
+      "sha256": "0678b689a77d99702be592f4b4b1d48d490135d24c4f7dfc1586a9425fd127eb"
     },
     "docs/site/gallery/film-damage-black-dust.webp": {
       "kind": "web-diagnostic",
-      "case": "Self-authored neutral near-black fixture — dust and fibers only.",
+      "case": "Near-black synthetic fixture — 720 × 498 native crop, dust and fibers only.",
       "evidence": "docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan",
       "render_commit": "8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d",
-      "sha256": "79a87af4be33412359c22708142d603a2702076bea7e8d964d867ff1b0bcde4c"
+      "sha256": "2c3f0f13b577291a6ee28aa92fc1e228b3e3becbecad951286e9d4c354582dc9"
     },
     "docs/site/gallery/film-damage-black-effect.webp": {
       "kind": "web-diagnostic",
-      "case": "Self-authored neutral near-black fixture — dust, fibers and scratches enabled.",
+      "case": "Near-black synthetic fixture — whole frame, both damage layers on.",
       "evidence": "docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan",
       "render_commit": "8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d",
-      "sha256": "b57efc946bba852559e108e28ad6a0bff743a1d104185d39d5b649ca0ee5dc11"
+      "sha256": "dd92543dec0d78f464026372d3a787fa474754048f8a2ae4824d719a84f92fa2"
     },
     "docs/site/gallery/film-damage-black-scratch.webp": {
       "kind": "web-diagnostic",
-      "case": "Self-authored neutral near-black fixture — scratches only.",
+      "case": "Near-black synthetic fixture — 720 × 498 native crop, scratches only.",
       "evidence": "docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan",
       "render_commit": "8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d",
-      "sha256": "3b702ce16718fd4cc19e0c436813943e4520f19c9440f089b213eb6d59c83d78"
+      "sha256": "113a055a06c989b2d9768606d31cd325c4d00319fcd3c3a393aeef84686996ba"
     },
     "docs/site/gallery/film-damage-photo-clean.webp": {
       "kind": "web-photo",
-      "case": "Pink lotus — same Super 8 render, damage disabled.",
-      "evidence": "docs/showcase/README.md#film-damage-preview; source: docs/site/plates/raw.webp (approved Pink lotus display decode)",
+      "case": "Red eaves under clear blue sky — matched Super 8 render, damage disabled.",
+      "evidence": "docs/showcase/README.md#film-damage-preview; source: docs/site/gallery/02-raw.webp (approved Red eaves display decode)",
       "render_commit": "8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d",
-      "sha256": "18819eda00ab38e2f56a43bb2c7cb15842122769c3f10c9ae441c45adc390998"
+      "sha256": "dea255b03c313cb04aef556c6ad9b77cca1f819d4dcaeca6a7b09c6429628975"
     },
     "docs/site/gallery/film-damage-photo-effect.webp": {
       "kind": "web-photo",
-      "case": "Pink lotus — same Super 8 render, dust, fibers and scratches enabled.",
-      "evidence": "docs/showcase/README.md#film-damage-preview; source: docs/site/plates/raw.webp (approved Pink lotus display decode)",
+      "case": "Red eaves under clear blue sky — matched Super 8 render, dust, fibers and scratches enabled.",
+      "evidence": "docs/showcase/README.md#film-damage-preview; source: docs/site/gallery/02-raw.webp (approved Red eaves display decode)",
       "render_commit": "8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d",
-      "sha256": "e28405a4b275ec3ec377d8e100abfe74166fb41c590b1bef0418c0909972ed05"
+      "sha256": "93bf3f827383ce72d3662bda92942feceaa286b3f0a50d1cca371abf5e7d7f88"
     },
     "docs/site/interface/ios-editor-en-v7.webp": {
       "kind": "web-ui",
