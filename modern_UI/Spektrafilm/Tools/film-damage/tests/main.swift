@@ -25,10 +25,12 @@ let catalogWidth = atlas.width, catalogHeight = atlas.height
 
 func layout(_ frame: FilmFrame, _ seed: UInt32, _ trial: Int?, _ aspect: Double,
             cleanliness: FilmDamageSettings.Cleanliness? = nil,
-            revised: Bool = true, super8Look: FilmDamagePlan.Super8DustLook = .baseline) -> Set<MarkSignature> {
+            revised: Bool = true, super8Look: FilmDamagePlan.Super8DustLook = .baseline,
+            scratchSelection: Bool = false) -> Set<MarkSignature> {
     let v = FilmDamagePlan(settings: .init(dust: true, scratches: true, seed: seed, densityTrial: trial, scanCleanliness: cleanliness),
         format: frame.id, longMM: frame.long, uprightAspect: frame.short / frame.long,
-        scanned135: .colorNegative, observedSuper8Fibers: true, revisedDustCalibration: revised, super8DustLook: super8Look)
+        scanned135: .colorNegative, observedSuper8Fibers: true, revisedDustCalibration: revised, super8DustLook: super8Look,
+        selectModulatedBrightTracks: scratchSelection)
     return Set(v.grid(aspect: aspect, atlas: atlas).marks.map(MarkSignature.init))
 }
 
@@ -182,3 +184,38 @@ for id in FilmFrame.all.map(\.id) {
 }
 precondition(hasRoundCore ? (swapped > 0 && swapped == gradients) : swapped == 0)
 print("PASS: 640 format/seed cases; Super 8 only, \(swapped)/3200 contours and \(gradients) optional focal gradients; all counts, physical scale, positions, alpha, scratches and fibres preserved.")
+
+let hasTrackProfiles = atlas.stamps.contains { $0.emphaticBrightTrack }
+var sourceChanges = 0
+for f in FilmFrame.all {
+    for seed in UInt32(112)..<UInt32(240) {
+        let prior = layout(f, seed, nil, 1.5, cleanliness: .standard, super8Look: .shapeAndOptics)
+        let revised = layout(f, seed, nil, 1.5, cleanliness: .standard, super8Look: .shapeAndOptics, scratchSelection: true)
+        if f.id != "Super 8" { precondition(prior == revised); continue }
+        precondition(prior.count == revised.count)
+        precondition(prior.filter {$0.category != "scratch"} == revised.filter {$0.category != "scratch"})
+        let old = Dictionary(uniqueKeysWithValues: prior.filter{$0.category == "scratch"}.map {($0.center,$0)})
+        let new = revised.filter{$0.category == "scratch"}
+        precondition(Set(new.map{$0.stamp.id}).count == new.count)
+        for b in new {
+            let a = old[b.center]!
+            precondition(a.optics == b.optics && a.scan == b.scan)
+            if a == b { continue }
+            precondition(a.optics.x > 0 && a.stamp.emphaticBrightTrack && !b.stamp.emphaticBrightTrack)
+            precondition((b.stamp.trackCoreMedian ?? 1) <= 0.50)
+            func size(_ m: MarkSignature) -> SIMD2<Float> {
+                return 2 * SIMD2(m.shape.z * Float(m.stamp.visible) / Float(m.stamp.pixels[2]),
+                                m.shape.w * Float(m.stamp.core) / Float(m.stamp.pixels[3]))
+            }
+            let delta=size(a)-size(b)
+            precondition(abs(delta.x) < 0.00001 && abs(delta.y) < 0.00001)
+            sourceChanges += 1
+        }
+        if seed == 143 && hasTrackProfiles {
+            precondition(old.values.contains{$0.stamp.id == "scratch-532"})
+            precondition(!new.contains{$0.stamp.id == "scratch-532"})
+        }
+    }
+}
+precondition(hasTrackProfiles ? sourceChanges > 0 : sourceChanges == 0)
+print("PASS: 1280 seeded format comparisons; \(sourceChanges) bright Super 8 source substitutions only; physical dimensions, angle, opacity and other marks unchanged.")

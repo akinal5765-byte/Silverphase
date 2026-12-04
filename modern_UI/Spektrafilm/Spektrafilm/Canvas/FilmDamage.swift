@@ -43,6 +43,12 @@ struct DamageAtlasCatalog: Decodable {
         let opticalCorePixels: Double?
         let coverageP90: Double?
         let roundCore: Double?
+        let trackCoreMedian: Double?
+        let trackCoreP90: Double?
+        var emphaticBrightTrack: Bool {
+            guard let mid = trackCoreMedian, let high = trackCoreP90, high > 0 else { return false }
+            return mid >= 0.68 || (mid >= 0.52 && high >= 0.60 && mid/high >= 0.81)
+        }
     }
     let width: Int
     let height: Int
@@ -100,6 +106,7 @@ struct FilmDamagePlan: Equatable {
     var observedSuper8Fibers = false
     var revisedDustCalibration = true
     var super8DustLook: Super8DustLook = .baseline
+    var selectModulatedBrightTracks = false
     enum Super8DustLook: String { case baseline, shape, shapeAndOptics }
 
     enum ScanPolarity: Equatable { case colorNegative, colorReversal }
@@ -334,27 +341,57 @@ struct FilmDamagePlan: Equatable {
             let vertical=settings.direction==2 || (settings.direction==0 && autoVertical)
             let angle:Float=vertical ? .pi/2 : 0
             var used=Set<String>()
+            var chosen: [(stamp:DamageAtlasCatalog.Stamp,u:Float,v:Float,length:Float,core:Float,
+                          bright:Bool,alpha:Float,rim:Float)] = []
+            func ratioError(_ stamp: DamageAtlasCatalog.Stamp, _ target: Float) -> Float {
+                abs(log((Float(stamp.visible)/max(1,Float(stamp.core))) / target))
+            }
             for _ in 0..<count {
                 let u=0.035+0.93*scratch.unit(),v=0.095+0.81*scratch.unit()
                 let len=FilmDamageSize.scratchLengthMM(unit:scratch.unit())
                 let core=FilmDamageSize.scratchCoreMM(unit:scratch.unit())
                 let bright=scratch.unit()>=0.65
-                let targetRatio: Float = len/core
+                let target = len/core
                 var ranked: [(stamp: DamageAtlasCatalog.Stamp, error: Float)] = []
                 for candidate in pool where !used.contains(candidate.id) {
-                    let ratio: Float = Float(candidate.visible)/max(1.0,Float(candidate.core))
-                    let residual = abs(log(ratio / targetRatio))
-                    ranked.append((candidate,residual))
+                    ranked.append((candidate,ratioError(candidate,target)))
                 }
                 ranked.sort { l,r in
                     if l.error == r.error { return l.stamp.id < r.stamp.id }
                     return l.error < r.error
                 }
-                let j=min(5,Int(scratch.unit()*6)), z=ranked[j].0
+                let j=min(5,Int(scratch.unit()*6)), z=ranked[j].stamp
                 used.insert(z.id)
                 let alpha=(0.56+0.38*scratch.unit())*(bright ? (s8 ? 0.50 : small ? 0.58 : 0.67) : 0.85)
-                place(z,u,v,len,angle,alpha,bright ? 0.96 : 0,
-                      scratch.unit()<0.12 ? 1 : 0,core)
+                let rim:Float=scratch.unit()<0.12 ? 1 : 0
+                chosen.append((z,u,v,len,core,bright,alpha,rim))
+            }
+            for mark in chosen {
+                var stamp=mark.stamp
+                if selectModulatedBrightTracks && s8 && mark.bright && stamp.emphaticBrightTrack {
+                    // Keep geometry and optical response from the original draw.
+                    // Match another real mask from the same procedural atlas;
+                    // it must have a less uniformly bright core along the track.
+                    // Reserving original selections keeps every other mark stable.
+                    let target = mark.length/mark.core
+                    let maxError = max(0.26, min(0.42, ratioError(stamp,target)+0.12))
+                    let candidates = pool.compactMap { candidate -> (DamageAtlasCatalog.Stamp, Double)? in
+                        guard !used.contains(candidate.id), let mid=candidate.trackCoreMedian,
+                              let high=candidate.trackCoreP90, high > 0, mid >= 0.24 && mid <= 0.50,
+                              high <= 0.75, mid/high <= 0.84 else { return nil }
+                        let error=ratioError(candidate,target)
+                        guard error<=maxError else { return nil }
+                        let score=Double(error) + 0.6*abs(mid-0.41) + 0.20*abs(mid/high-0.68)
+                        return (candidate,score)
+                    }
+                    if let ranked=candidates.min(by: {
+                        $0.1 == $1.1 ? $0.0.id < $1.0.id : $0.1 < $1.1
+                    }) {
+                        stamp=ranked.0
+                        used.insert(stamp.id)
+                    }
+                }
+                place(stamp,mark.u,mark.v,mark.length,angle,mark.alpha,mark.bright ? 0.96 : 0,mark.rim,mark.core)
             }
         }
         var tiled=[[Mark]](repeating:[],count:256)

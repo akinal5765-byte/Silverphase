@@ -137,7 +137,8 @@ final class Session: CanvasHost {
                      scanned135: canUse135 ? (filmIsPositive ? .colorReversal : .colorNegative) : nil,
                      observedSuper8Fibers: matchesScan && params.filmFrame == "Super 8",
                      revisedDustCalibration: !args.contains("--film-damage-proof-previous-dust"),
-                     super8DustLook: dustLook ?? .shapeAndOptics)
+                     super8DustLook: dustLook ?? .shapeAndOptics,
+                     selectModulatedBrightTracks: !args.contains("--film-damage-proof-original-scratch-masks"))
     }
 #endif
     var halfFramePair: HalfFramePair?

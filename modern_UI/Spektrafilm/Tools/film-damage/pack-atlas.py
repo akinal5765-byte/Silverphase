@@ -21,6 +21,19 @@ def mask_round_core(a: np.ndarray) -> float:
     return float(np.sqrt(max(0.0, lo) / max(1e-9, hi)) * min(1, fill / .76))
 
 
+def track_response(a: np.ndarray) -> dict:
+    """Robust core peaks along a horizontal track, excluding the ends."""
+    ridge = a.max(axis=0)
+    active = np.flatnonzero(ridge >= max(.10, .18 * ridge.max()))
+    if len(active) < 3:
+        return {}
+    ridge = ridge[active[0]:active[-1]+1]
+    trim = len(ridge) // 12
+    inner = ridge[trim:len(ridge)-trim]
+    mid, high = np.percentile(inner, [50, 90])
+    return dict(trackCoreMedian=float(mid), trackCoreP90=float(high))
+
+
 def pack(source: Path, out: Path) -> None:
     source_root = "Silverphase-Film-Damage-Library-v0.6/"
     accepted = {"dust": 168, "hair-fiber": 125, "scratch": 81}
@@ -71,6 +84,8 @@ def pack(source: Path, out: Path) -> None:
             d = distance_transform_edt(a > peak * .5)
             ridges = d[(d == maximum_filter(d, 3)) & (d > 0)]
             entry["opticalCorePixels"] = float(2 * np.median(ridges))
+        if entry["category"] == "scratch":
+            entry.update(track_response(a))
         catalog.append(entry)
     out.mkdir(parents=True, exist_ok=True)
     (out / "atlas.u8").write_bytes(atlas.tobytes())

@@ -282,3 +282,42 @@ effect. It does not establish the look with normal grain or HDR enabled.
 
 All results are from Mac only. No rendering parameters were changed by
 this review; it defers iOS and real large RAW work.
+
+### Super 8 bright scratch source audit (v0.6.10 lab)
+
+Tracing the prior dark-scene failure through the real seeded planner found
+one bright mark at normalized center (0.73648, 0.27393), with a 0.724 mm
+length, 0.00639 mm core and alpha 0.456. Both film stocks selected
+`scratch-532`. Its trimmed median/90th-percentile ridge strengths are
+0.569/0.643; the center holds close to peak across much of the line. The old
+selector ranked only the physical length-to-core ratio, not the mask's
+along-track transmittance. Direction remains a physical property of film
+transport; making the track bend is not the proposed fix.
+
+For causal testing three existing masks were resampled into only that atlas
+slot with its position, dimensions, seed and alpha fixed, while all other
+pixels in the texture remained identical. In the Ektachrome 670 px preview,
+`scratch-343`, `scratch-241` and `scratch-221` yielded peak differences
+94.2, 89.0 and 120.7/255 (original 107.0/255). At an absolute luma difference
+of 42/255, the longest component was 23, 21 and 38 px respectively, versus
+62 px with the original. A swap can help, but ratios and any single peak
+are not sufficient to select materials.
+
+The new selector leaves atlas pixels unchanged. It measures along-track
+core variation on all 81 existing masks and substitutes only high, steady
+bright Super 8 sources with a compatible, more modulated mask when one is
+available. Original slot reservations and random draws are preserved. Other
+gauges, dark scratches, placement, length, core, polarity, opacity, dust
+and fibres are unchanged. Older atlases lacking the measurements fall back
+to their old selection. The synthetic atlas is still local to the lab.
+
+With the final compiled selection, seed 143 uses `scratch-241`. The
+Ektachrome fit peak fell from 107.0 to 90.0/255 and the longest segment at
+42/255 fell from 62 to 21 px; Portra went from 61 to 21 px. All five
+targeted native Super 8 comparisons (four seeds, two stocks) shortened
+that bright segment, but one holdout's peak increased from 105.4 to
+109.8/255. It is a repeatable improvement to the continuous painted-line
+appearance, not a guarantee that every bright spot is weaker. The dark
+Super 8 control, 16 mm, 135 and 6×7 were pixel-identical; off/dust-only and
+seed replay checks also passed in all native pairs. This remains an
+appearance test without grain; no iOS or large-RAW work was run.
