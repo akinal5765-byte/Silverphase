@@ -1318,14 +1318,6 @@ struct MobileAbout: View {
     // New versions belong at the top. Keep earlier release notes as history.
     private var releaseHistory: [ReleaseEntry] {
         [
-            ReleaseEntry(version: "1.4.6", notes: [
-                T("Browse the library with square thumbnails or each photo’s original aspect ratio.",
-                  "图库可在正方形和原始比例缩略图之间切换。",
-                  "圖庫可在正方形與原始比例縮圖之間切換。"),
-                T("Fixed a black edge that could appear in ultra-wide photos on iPhone Duo.",
-                  "修复 iPhone Duo 超广角照片可能出现黑边的问题。",
-                  "修正 iPhone Duo 超廣角照片可能出現黑邊的問題。"),
-            ]),
             ReleaseEntry(version: "1.4.5", notes: [
                 T("The app is now available in eight languages.",
                   "应用现已支持八种语言。",

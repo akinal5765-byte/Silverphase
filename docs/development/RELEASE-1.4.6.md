@@ -1,29 +1,19 @@
-# Silverphase 1.4.6 · 版本准备 / Version preparation
+# Silverphase 1.4.6 · macOS 版本准备 / macOS version preparation
 
 **简体中文** · [English](#english)
 
-这是一份开发记录，不是发布说明。macOS 和 iOS/iPadOS 的目标版本均为 **1.4.6**；公开下载页、商店版本和既往发行记录不作同义替换。
+此 PR 将 macOS 的源码版本推进到 **1.4.6（构建 9）**。桌面工程生成器是版本来源，生成工程与实际测试包版本一致。已发布版本、下载链接及发行记录不变。
 
-| 平台 | 源码目标 | 核对点 |
-| --- | --- | --- |
-| macOS | 1.4.6，构建 9 | 桌面工程生成器是版本来源；生成工程及打包后 plist 应一致。 |
-| iOS / iPadOS | 1.4.6，构建 14 | 主 App plist 是版本来源；生成工程为两个相机扩展同步版本。App Store 应用与扩展标识不变。 |
+胶片瑕疵只在明确启用实验功能并加入本地素材的 Mac 测试包中提供。普通构建不随版本推进开放控件或打包实验素材。[实验说明](FILM-DAMAGE.zh-CN.md) · [全片幅观感与导出验收](FILM-DAMAGE-CALIBRATION.zh-CN.md)。
 
-胶片瑕疵仍是实验用途。移植沿用 macOS 的独立分组：灰尘与毛发对应扫描洁净度，划痕对应过片方向，重生成只改本次编辑的随机种子。正常构建不得因为版本号推进而自动包含实验资源或开放实验功能；[实验草稿](https://github.com/akinal5765-byte/Silverphase/pull/71)与正式分发是两件事。
-
-移植后分别验证小屏和宽屏布局、预览及最终尺寸导出、裁切／旋转、保存后重开、iPhone / iPad 的可用边界，以及非实验构建的无效果路径。不把编译或模拟器结果写成已通过真机验证。本记录未授权合并、发版或提交 App Store。
+此 PR 不改 iOS。iOS/iPadOS 同样计划使用 1.4.6，实验移植和版本设置会进入独立 PR，再验证窄屏和宽屏界面、预览／导出、方向与裁切、重开旧配方以及普通构建的行为。
 
 ## English
 
-[简体中文](#silverphase-146--版本准备--version-preparation) · **English**
+[简体中文](#silverphase-146--macos-版本准备--macos-version-preparation) · **English**
 
-This is a development record, not release notes. The target version for macOS, iOS, and iPadOS is **1.4.6**. The source version is not a statement about what is available on the website or in the App Store.
+This PR updates the macOS source to **1.4.6 (build 9)**. The desktop project generator is authoritative. The generated project and the local test bundle use the same version. Published versions, download links, and release records are unchanged.
 
-| Platform | Source target | Check |
-| --- | --- | --- |
-| macOS | 1.4.6, build 9 | The desktop project generator is authoritative; the generated project and the packaged plist must agree. |
-| iOS / iPadOS | 1.4.6, build 14 | The app plist is authoritative; the generated project sets the same version for both camera extensions. The App Store app and extension identities are unchanged. |
+Film damage is present only in Mac test builds that explicitly opt into the lab and supply local materials. The version bump does not enable the feature or package lab materials in ordinary builds. See the [lab guide](FILM-DAMAGE.md) and [whole-frame and export checks](FILM-DAMAGE-CALIBRATION.md).
 
-Film damage remains experimental. The port follows the macOS grouping: scan cleanliness belongs under dust and fibers, transport direction under scratches, and regenerate updates the seed for the current edit. A version bump must not enable the lab or include experimental resources in ordinary builds. The [experimental draft](https://github.com/akinal5765-byte/Silverphase/pull/71) is separate from distribution.
-
-After the port, check compact and wide layouts, preview and final-size export, crop and rotation, saved edits on reopening, iPhone and iPad limitations, and the unchanged output path in an ordinary build. A successful build or simulator test is not physical-device verification. Nothing here authorizes a merge, release, or App Store submission.
+This PR does not change iOS. iOS and iPadOS are also targeting 1.4.6, but the lab port and version settings belong in their own PR. Its checks include compact and wide layouts, preview and export, orientation and cropping, reopening older recipes, and ordinary builds.
