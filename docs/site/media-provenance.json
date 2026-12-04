@@ -1,5 +1,5 @@
 {
-  "scope": "Previously published website photo and interface derivatives only. Generated covers have a separate artwork manifest. No source RAWs, redistribution grant, or third-party rights clearance is implied.",
+  "scope": "Website photo and interface derivatives and isolated rendering diagnostics. Generated covers have a separate artwork manifest. No source RAWs, redistribution grant, or third-party rights clearance is implied.",
   "assets": {
     "docs/site/gallery/01-raw.webp": {
       "kind": "web-photo",
@@ -84,6 +84,55 @@
       "evidence": "docs/site/study-en.html#case-06; docs/showcase/README.md",
       "published_commit": "e6011ca47db2c851fba7a20f5cf6f3586d422388",
       "sha256": "b0c3fe3ec714628a3d4c1f953e3525a81390c032a9b4172f69fad556288f1d4f"
+    },
+    "docs/site/gallery/film-damage-black-compare.webp": {
+      "kind": "web-diagnostic",
+      "case": "135 Portra 400 near-black fixture — two direct 1200 × 800 crops, dust and fibers left, scratch right.",
+      "evidence": "docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan",
+      "render_commit": "8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d",
+      "sha256": "0a4deab0779ca49b33294e2c604784a693036f81958854f40262fbe371ed47da"
+    },
+    "docs/site/gallery/film-damage-black-dust.webp": {
+      "kind": "web-diagnostic",
+      "case": "135 Portra 400 near-black fixture — dust and fibers only, 1200 × 800 native crop.",
+      "evidence": "docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan",
+      "render_commit": "8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d",
+      "sha256": "cb64f2d7b2c0cac9c5e3a4949f8726aafae7a42cc4eb1db95bda83cfe83b7e92"
+    },
+    "docs/site/gallery/film-damage-black-effect.webp": {
+      "kind": "web-diagnostic",
+      "case": "135 Portra 400 near-black fixture — 6000 × 4000 full frame, both damage layers on.",
+      "evidence": "docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan",
+      "render_commit": "8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d",
+      "sha256": "fc8740b0b67af87e5ef993c8bfcf96861ffde26aecf19e0a1671bfb02f3ce526"
+    },
+    "docs/site/gallery/film-damage-black-scratch.webp": {
+      "kind": "web-diagnostic",
+      "case": "135 Portra 400 near-black fixture — 1200 × 800 native crop with a longer horizontal scratch.",
+      "evidence": "docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan",
+      "render_commit": "8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d",
+      "sha256": "d1d3d3f1f1cf7b557cd128dbe0f233f4578c1524877dc90eac67ed099a17ce71"
+    },
+    "docs/site/gallery/film-damage-photo-clean.webp": {
+      "kind": "web-photo",
+      "case": "Red eaves under clear blue sky — matched Super 8 render, damage disabled.",
+      "evidence": "docs/showcase/README.md#film-damage-preview; source: docs/site/gallery/02-raw.webp (approved Red eaves display decode)",
+      "render_commit": "8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d",
+      "sha256": "dea255b03c313cb04aef556c6ad9b77cca1f819d4dcaeca6a7b09c6429628975"
+    },
+    "docs/site/gallery/film-damage-photo-compare.webp": {
+      "kind": "web-photo",
+      "case": "Red eaves under clear blue sky — static, matched Super 8 comparison with damage off on the left and on on the right.",
+      "evidence": "docs/showcase/README.md#film-damage-preview; source: docs/site/gallery/02-raw.webp (approved Red eaves display decode)",
+      "render_commit": "8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d",
+      "sha256": "5ef8b280162bb0bcd368c8cd53a9c90b9b1b3e6bc67029ff86125d8e0f545913"
+    },
+    "docs/site/gallery/film-damage-photo-effect.webp": {
+      "kind": "web-photo",
+      "case": "Red eaves under clear blue sky — matched Super 8 render, dust, fibers and scratches enabled.",
+      "evidence": "docs/showcase/README.md#film-damage-preview; source: docs/site/gallery/02-raw.webp (approved Red eaves display decode)",
+      "render_commit": "8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d",
+      "sha256": "93bf3f827383ce72d3662bda92942feceaa286b3f0a50d1cca371abf5e7d7f88"
     },
     "docs/site/interface/ios-editor-en-v7.webp": {
       "kind": "web-ui",

@@ -70,3 +70,19 @@
   .stock-frame .frame-labels span {font-size:.74rem;padding:.18rem .35rem}
 }
 .narrative-home .hero .overprint-plate > .overprint-ghost {margin-inline:auto}
+
+/* The diagnostic plate is subordinate to the photograph; the wipe stays put. */
+.damage-frame {aspect-ratio:1440 / 997}
+.damage-detail {
+  margin-top:clamp(2rem,5vw,4rem);
+  padding-top:clamp(1.3rem,3vw,2rem);
+  border-top:1px solid var(--stage-border);
+}
+.damage-detail > p {max-width:40rem}
+.damage-detail .compare-pair img {outline:1px solid var(--stage-border)}
+.damage-detail .compare-pair figcaption {color:var(--story-soft)}
+.damage-links {
+  display:flex;flex-wrap:wrap;gap:.3rem 1.2rem;
+  margin:0;padding:0;list-style:none;
+}
+.damage-links a {display:inline-flex;min-height:var(--control-height);align-items:center}

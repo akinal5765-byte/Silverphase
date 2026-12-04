@@ -15,6 +15,7 @@ Silverphase is an independent derivative of Hanze Qiu’s SpektraLab and Andrea 
 | Upgrade, support, and privacy | [macOS migration](MACOS-IDENTITY-UPGRADE.md) · [Support](SUPPORT.md#english) · [Privacy](PRIVACY.md#english) |
 | Lightroom Classic external editing | [Illustrated guide](LIGHTROOM-CLASSIC.en.md) |
 | Real-photo interface captures and examples | [iPhone/iPad captures](../screenshots/ios/2026-11-27/README.md) · [Film and paper showcase](showcase/README.md) |
+| Film dust and scratches (macOS preview) | [Whole-frame comparisons, recipes, and provenance](showcase/README.md#film-damage-preview) · [Development draft](https://github.com/akinal5765-byte/Silverphase/pull/71) |
 | Mobile workflows, build, and device limitations | [iOS guide](../ios/README.md) · [Mobile design](../ios/DESIGN.en.md) · [Control audit](../ios/CONTROL-AUDIT.en.md) |
 
 ## Engineering and verification

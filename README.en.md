@@ -58,6 +58,26 @@ Layerlight and its icon retain their separate rights and are outside Silverphase
 
 CineStill 800T printed on Kodak Vision 2383, rendered at **7008 × 4672 px**. The sign and pavement details are direct 1:1 crops, with no enlargement or extra sharpening. Grain and halation are part of the simulation.
 
+### Film dust and scratches · Experimental on macOS
+
+Film damage is an experimental effect, separate from film grain. It is [in development for macOS](https://github.com/akinal5765-byte/Silverphase/pull/71) and is not included in current downloads.
+
+**Same photograph, damage off and on.** Dust, fibers, and scratches are disabled on the left and enabled on the right. The stock, crop, and grain are identical. Look for the faint marks in the blue sky.
+
+[![Red eaves under blue sky, with damage off on the left and enabled on the right](docs/site/gallery/film-damage-photo-compare.webp)](docs/site/gallery/film-damage-photo-compare.webp)
+
+[Drag the comparison on the website](https://akinal5765-byte.github.io/Silverphase/site/en.html#film-damage)
+
+**135 details on black.** Dust and fibers on the left, a scratch on the right. Two different 1,200 × 800 crops from a 6,000 × 4,000 test render show the details at 5× the scale of the full frame when displayed at the same width. This is a render, not a film scan.
+
+[![Native 135 crops: dust and fibers at left and a longer horizontal scratch at right](docs/site/gallery/film-damage-black-compare.webp)](docs/site/gallery/film-damage-black-compare.webp)
+
+[View the full 135 test frame](docs/site/gallery/film-damage-black-effect.webp) · [Image and recipe notes](docs/showcase/README.md#film-damage-preview)
+
+**A closer look at individual marks.** Six examples each of dust and debris, hair and fibers, and transport scratches from the current Mac test build's mask library. Enlarged to show their shapes and texture, not their scale or brightness in a finished photograph.
+
+[![Eighteen film damage mask examples, grouped into dust and debris, hair and fibers, and transport scratches](docs/showcase/05-film-damage-material-study.webp)](docs/showcase/05-film-damage-material-study.webp)
+
 <details>
 <summary>See three film studies, a 135 film edge and stock-library artwork</summary>
 
@@ -71,7 +91,7 @@ CineStill 800T printed on Kodak Vision 2383, rendered at **7008 × 4672 px**. Th
 
 </details>
 
-Each showcase card is **2560 × 1600 (16:10)**; click to see it at full size. These are simulated prints, not scans of physical prints. The original RAW files are not distributed. [Recipes, photo sources and artwork rights](docs/showcase/README.md) · [Archived desktop UI captures](screenshots/current/README.md) · [Archived iPhone layouts](screenshots/ios/2026-11-02/README.md)
+Showcase cards 01–04 are each **2560 × 1600 (16:10)**; click to see it at full size. These are simulated prints, not scans of physical prints. The original RAW files are not distributed. [Recipes, photo sources and artwork rights](docs/showcase/README.md) · [Archived desktop UI captures](screenshots/current/README.md) · [Archived iPhone layouts](screenshots/ios/2026-11-02/README.md)
 
 ## Film cover gallery
 
