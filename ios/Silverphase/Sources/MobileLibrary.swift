@@ -271,6 +271,7 @@ struct MobileLibrary: View {
         guard !document.isInteractionLocked else { return }
         searchFocused = false
         detailID = photo.id
+        thumbnails.setScrolling(false)
         capturedGridTiles = currentGridTransitionFrames()
         // Keep a single, screen-sized image of the live grid in memory for
         // photo-only pull-down. Never write these photos to disk or a log.
@@ -295,17 +296,15 @@ struct MobileLibrary: View {
     }
 
     private func returnToDetailPhoto() {
-        // If the destination tile is already visible, keep the real grid
-        // exactly where the pull-down snapshot ended instead of jumping to top.
-        let size = detailGridBackdrop?.size ?? phoneWindowSize
-        let screen = CGRect(origin: .zero, size: size)
-        if let target = currentGridTransitionFrames()[detailID], screen.contains(target) {
-            // No scrolling necessary.
-        } else {
-            if let index = gridSnapshot.indexes[detailID] { nativeGrid.reveal(index) }
-        }
+        let id = detailID
         detailGridBackdrop = nil
         capturedGridTiles = [:]
+        // The cover (or its drag-down snapshot) must be gone before scrolling.
+        // Keep the old visible grid on the first frame of the dismissal.
+        Task { @MainActor in
+            guard detail == nil, detailID == id, let index = gridSnapshot.indexes[id] else { return }
+            nativeGrid.revealIfOutsideViewport(index, animated: !reducePhotoTransitionMotion)
+        }
     }
 
     private func closeDetail() { detail = nil }
@@ -334,7 +333,7 @@ struct MobileLibrary: View {
                           gridTarget: fromCamera ? nil : capturedGridTiles[detailID],
                           entryTarget: fromCamera ? nil : capturedGridTiles[request.id], entryPhotoID: request.id,
                           entryImage: fromCamera ? nil : request.entryImage, entryRadius: request.entryRadius,
-                          backLabel: fromCamera ? T("Back to Camera", "返回相机", "返回相機")
+                          thumbnails: thumbnails, backLabel: fromCamera ? T("Back to Camera", "返回相机", "返回相機")
                                                : T("Back to Library", "返回图库", "返回圖庫"),
                           onPullDismiss: dismissDetail,
                           onEdit: { detailEditor = LibraryEditorRequest(firstID: $0.id, ids: nil) },
@@ -561,9 +560,14 @@ struct MobileLibrary: View {
         } label: {
             Color.clear.frame(width: size.width, height: size.height)
                 .overlay {
-                    GeometryReader { tile in
-                        let request = thumbnailRequest(photo, size: size, square: square)
-                        LibraryThumbnailRaster(entry: thumbnails.entry(for: request), size: tile.size, square: square)
+                    let request = thumbnailRequest(photo, size: size, square: square)
+                    let entry = thumbnails.entry(for: request)
+                    LibraryThumbnailRaster(entry: entry, size: size, square: square)
+                            .task(id: request) {
+                                // A mounted cell owns its load; speculative
+                                // viewport warming may be cancelled at any time.
+                                await thumbnails.loadVisible(request, entry: entry)
+                            }
                             .background(MobileStyle.canvas)
                             .clipShape(.rect(cornerRadius: square ? 0 : LibraryMasonryPlan.radius))
                             .overlay(alignment: .topTrailing) {
@@ -595,8 +599,7 @@ struct MobileLibrary: View {
                                 .padding(EditorDesign.unit)
                                 .accessibilityHidden(true)
                             }
-                            .frame(width: tile.size.width, height: tile.size.height)
-                    }
+                            .frame(width: size.width, height: size.height)
                 }
                 .clipped()
                 .contentShape(Rectangle())
@@ -1159,9 +1162,13 @@ struct LibraryThumbnailRequest: Hashable, Sendable {
 
 @MainActor @Observable final class LibraryThumbnailEntry {
     var image: CGImage?
+    var framingAspect: CGFloat?
     @ObservationIgnored var hasResult = false
 
-    init(fallback: CGImage?) { self.image = fallback }
+    init(fallback: CGImage?, framingAspect: CGFloat? = nil) {
+        self.image = fallback
+        self.framingAspect = framingAspect
+    }
 }
 
 private struct LibraryThumbnailRaster: View {
@@ -1173,14 +1180,16 @@ private struct LibraryThumbnailRaster: View {
         Color.clear.frame(width: size.width, height: size.height)
             .overlay {
                 if let image = entry.image {
-                    let bitmapAspect = CGFloat(image.width) / CGFloat(max(1, image.height))
+                    let aspect = entry.framingAspect ?? (CGFloat(image.width) / CGFloat(max(1, image.height)))
                     let tileAspect = size.width / max(1, size.height)
-                    // Keep the same framing across resolution tiers. Fill
-                    // only small rounding differences in original-ratio mode;
-                    // a materially different raster still preserves its edges.
-                    let nearlySame = abs(bitmapAspect / max(0.001, tileAspect) - 1) <= 0.025
-                    Image(decorative: image, scale: 1).resizable()
-                        .aspectRatio(contentMode: square || nearlySame ? .fill : .fit)
+                    let full = square || abs(aspect / max(0.001, tileAspect) - 1) <= 0.025
+                    // Choose the rectangle once for this rendition identity.
+                    // Different decoded tiers change pixels, not its position.
+                    let width = full ? size.width : min(size.width, size.height * aspect)
+                    let height = full ? size.height : width / max(0.001, aspect)
+                    Image(decorative: image, scale: 1).resizable().scaledToFill()
+                        .frame(width: width, height: height).clipped()
+
                 }
             }
             .clipped()
@@ -1221,6 +1230,18 @@ private actor LibraryThumbnailDecoder {
 @MainActor final class LibraryThumbnailCache {
     private let decoded = NSCache<NSString, LibraryThumbnailEntry>()
     private let previous = NSCache<NSURL, CGImage>()
+    private let framingAspects = NSCache<NSURL, NSNumber>()
+    private let lastPreviewBySource = NSCache<NSURL, NSURL>()
+    private final class EntryReference {
+        weak var value: LibraryThumbnailEntry?
+        init(_ value: LibraryThumbnailEntry) { self.value = value }
+    }
+    private final class PreparedRequest {
+        let value: LibraryThumbnailRequest
+        init(_ value: LibraryThumbnailRequest) { self.value = value }
+    }
+    private var liveEntries: [NSString: EntryReference] = [:]
+    private let prepared = NSCache<NSURL, PreparedRequest>()
     private let qualityAttempts = NSCache<NSString, NSNumber>()
     private let decoders = [LibraryThumbnailDecoder(), LibraryThumbnailDecoder()]
     private var pending: [LibraryThumbnailRequest: Task<Void, Never>] = [:]
@@ -1253,9 +1274,20 @@ private actor LibraryThumbnailDecoder {
 
     private func publish(_ item: Refinement) {
         let cost = item.raster.bytesPerRow * item.raster.height
+        let preview = item.request.preview as NSURL
+        let aspect = item.entry.framingAspect
+            ?? framingAspects.object(forKey: preview).map { CGFloat(truncating: $0) }
+            ?? (CGFloat(item.raster.width) / CGFloat(max(1, item.raster.height)))
+        item.entry.framingAspect = aspect
+        framingAspects.setObject(NSNumber(value: Double(aspect)), forKey: preview)
         item.entry.image = item.raster
         if latest.object(forKey: item.request.original as NSURL) == item.request.cacheKey {
-            previous.setObject(item.raster, forKey: item.request.original as NSURL, cost: cost)
+            previous.setObject(item.raster, forKey: preview, cost: cost)
+            lastPreviewBySource.setObject(preview, forKey: item.request.original as NSURL)
+        }
+        let prior = prepared.object(forKey: preview)?.value
+        if prior == nil || prior?.version != item.request.version || (prior?.pixelEdge ?? 0) <= item.request.pixelEdge {
+            prepared.setObject(PreparedRequest(item.request), forKey: preview)
         }
         decoded.setObject(item.entry, forKey: item.request.cacheKey, cost: cost)
     }
@@ -1265,6 +1297,9 @@ private actor LibraryThumbnailDecoder {
         decoded.countLimit = 1024
         qualityAttempts.countLimit = 1024
         latest.countLimit = 1024
+        lastPreviewBySource.countLimit = 1024
+        framingAspects.countLimit = 2048
+        prepared.countLimit = 1024
         previous.totalCostLimit = 16 * 1024 * 1024
     }
 
@@ -1286,12 +1321,25 @@ private actor LibraryThumbnailDecoder {
         guard entry.image === preview else { return false }
         cache.accept(Refinement(request: request, entry: entry, raster: refined))
         guard entry.image === preview else { return false }
+        cache.decoded.removeAllObjects()
+        guard cache.entry(for: request) === entry else { return false }
         cache.setScrolling(false)
-        return entry.image === refined
+        return entry.image === refined && entry.framingAspect == CGFloat(preview.width) / CGFloat(preview.height)
     }
     #endif
 
-    func transitionImage(for original: URL) -> CGImage? { previous.object(forKey: original as NSURL) }
+    func transitionImage(for original: URL) -> CGImage? {
+        lastPreviewBySource.object(forKey: original as NSURL).flatMap { previous.object(forKey: $0) }
+    }
+
+    func preparedRequest(matching request: LibraryThumbnailRequest) -> LibraryThumbnailRequest? {
+        guard let candidate = prepared.object(forKey: request.preview as NSURL)?.value,
+              candidate.original == request.original, candidate.version == request.version,
+              candidate.pixelEdge >= request.pixelEdge,
+              decoded.object(forKey: candidate.cacheKey)?.image != nil ||
+                liveEntries[candidate.cacheKey]?.value?.image != nil else { return nil }
+        return candidate
+    }
 
     func beginQualityUpgrade(_ request: LibraryThumbnailRequest) -> Bool {
         let key = request.cacheKey
@@ -1306,10 +1354,28 @@ private actor LibraryThumbnailDecoder {
 
     func entry(for request: LibraryThumbnailRequest) -> LibraryThumbnailEntry {
         let key = request.cacheKey
-        if let entry = decoded.object(forKey: key) { return entry }
-        let entry = LibraryThumbnailEntry(fallback: previous.object(forKey: request.original as NSURL))
-        decoded.setObject(entry, forKey: key)
+        if let entry = decoded.object(forKey: key) ?? liveEntries[key]?.value { return entry }
+        let preview = request.preview as NSURL
+        let fallback = previous.object(forKey: preview)
+        let framing = framingAspects.object(forKey: preview).map { CGFloat(truncating: $0) }
+        let entry = LibraryThumbnailEntry(fallback: fallback, framingAspect: framing)
+        // Cache eviction must not disconnect a visible SwiftUI tile from the
+        // async decoder's completion. Keep one identity while it's observed.
+        if liveEntries.count >= 2048 { liveEntries = liveEntries.filter { $0.value.value != nil } }
+        liveEntries[key] = EntryReference(entry)
+        decoded.setObject(entry, forKey: key, cost: fallback.map { $0.bytesPerRow * $0.height } ?? 0)
         return entry
+    }
+
+    func loadVisible(_ request: LibraryThumbnailRequest, entry: LibraryThumbnailEntry) async {
+        for attempt in 0..<3 {
+            guard !Task.isCancelled, !entry.hasResult else { return }
+            if attempt > 0 {
+                do { try await Task.sleep(for: .milliseconds(150 * attempt)) } catch { return }
+            }
+            await load(request)
+            if entry.image != nil { return }
+        }
     }
 
     func load(_ request: LibraryThumbnailRequest) async {
@@ -1326,8 +1392,10 @@ private actor LibraryThumbnailDecoder {
             let raster = await lane.decode(request)
             guard let self else { return }
             defer { pending[request] = nil }
-            if let raster { accept(Refinement(request: request, entry: entry, raster: raster)) }
-            entry.hasResult = true
+            if let raster {
+                entry.hasResult = true
+                accept(Refinement(request: request, entry: entry, raster: raster))
+            }
         }
         pending[request] = task
         latest.setObject(request.cacheKey, forKey: request.original as NSURL)
@@ -1391,13 +1459,36 @@ enum LibraryEntryTilePolicy {
         })
     }
 
+    func revealIfOutsideViewport(_ index: Int, animated: Bool) {
+        guard let view, let plan = layout?.plan, plan.tiles.indices.contains(index) else { return }
+        let frame = plan.tiles[index].frame
+        let insets = view.adjustedContentInset
+        let viewportTop = view.contentOffset.y + insets.top
+        let viewportHeight = max(0, view.bounds.height - insets.top - insets.bottom)
+        let viewportBottom = viewportTop + viewportHeight
+        let overlap = min(viewportBottom, frame.maxY) - max(viewportTop, frame.minY)
+        guard overlap < 8 else { return }
+        let y: CGFloat
+        if frame.minY < viewportTop || frame.height >= viewportHeight {
+            y = frame.minY - insets.top
+        } else {
+            y = frame.maxY - view.bounds.height + insets.bottom
+        }
+        scroll(to: y, in: view, animated: animated)
+    }
+
     func reveal(_ index: Int) {
         guard let view, let plan = layout?.plan, plan.tiles.indices.contains(index) else { return }
+        scroll(to: plan.tiles[index].frame.minY - view.adjustedContentInset.top, in: view, animated: false)
+    }
+
+    private func scroll(to offsetY: CGFloat, in view: UICollectionView, animated: Bool) {
         let inset = view.adjustedContentInset
         let top = -inset.top
         let bottom = max(top, view.contentSize.height + inset.bottom - view.bounds.height)
-        let y = min(bottom, max(top, plan.tiles[index].frame.minY - inset.top))
-        view.setContentOffset(CGPoint(x: view.contentOffset.x, y: y), animated: false)
+        let y = min(bottom, max(top, offsetY))
+        guard abs(view.contentOffset.y - y) > 0.5 else { return }
+        view.setContentOffset(CGPoint(x: view.contentOffset.x, y: y), animated: animated)
     }
 }
 
@@ -1778,6 +1869,14 @@ private struct LibraryHeaderTitle: View {
     private var headerBottom: CGFloat?
     private var bottomControls: CGFloat = 0
     private weak var scrollObserver: UIViewController?
+    private struct SafeGeometry: Equatable {
+        let top: CGFloat
+        let bottom: CGFloat
+        let left: CGFloat
+        let right: CGFloat
+    }
+    private var lastGeometry: SafeGeometry?
+    private var safeGeometryTask: Task<Void, Never>?
 
     init(collection: UICollectionView) {
         self.collection = collection
@@ -1813,26 +1912,46 @@ private struct LibraryHeaderTitle: View {
         let top = pixelInset((headerBottom ?? contentBounds.minY) - origin.y)
         let left = pixelInset(contentBounds.minX - origin.x)
         let right = pixelInset(origin.x + view.bounds.width - contentBounds.maxX)
-        (collection.collectionViewLayout as? NativeLibraryLayout)?.updateHorizontalMargins(left: left, right: right)
-        let systemBottom = view.window?.safeAreaInsets.bottom ?? view.safeAreaInsets.bottom
-        let bottom = max(0, systemBottom) + bottomControls
-        if collection.contentInset.top != top || collection.contentInset.bottom != bottom {
+        let bottom = pixelInset((view.window?.safeAreaInsets.bottom ?? view.safeAreaInsets.bottom) + bottomControls)
+        let geometry = SafeGeometry(top: top, bottom: bottom, left: left, right: right)
+        let host = navigationController?.topViewController ?? parent
+        guard geometry != lastGeometry || (host !== self && scrollObserver !== host) else { return }
+        lastGeometry = geometry
+        safeGeometryTask?.cancel()
+        // Insets, scroll indicators, navigation observation and content
+        // offsets all invalidate UIKit margins. Never update them from the
+        // layout callback that reads those margins.
+        safeGeometryTask = Task { [weak self, weak host] in
+            guard let self, !Task.isCancelled else { return }
+            applySafeGeometry(geometry, host: host)
+        }
+    }
+
+    private func applySafeGeometry(_ geometry: SafeGeometry, host: UIViewController?) {
+        (collection.collectionViewLayout as? NativeLibraryLayout)?
+            .updateHorizontalMargins(left: geometry.left, right: geometry.right)
+        let insets = UIEdgeInsets(top: geometry.top, left: 0, bottom: geometry.bottom, right: 0)
+        if collection.contentInset != insets {
             let atTop = collection.contentOffset.y <= -collection.adjustedContentInset.top + 1
-            collection.contentInset = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
-            collection.verticalScrollIndicatorInsets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
-            if atTop {
-                collection.setContentOffset(CGPoint(x: 0, y: -collection.adjustedContentInset.top), animated: false)
+            collection.contentInset = insets
+            collection.verticalScrollIndicatorInsets = insets
+            let target = -collection.adjustedContentInset.top
+            if atTop, !collection.isTracking, !collection.isDragging, !collection.isDecelerating,
+               abs(collection.contentOffset.y - target) > 0.5 {
+                collection.setContentOffset(CGPoint(x: collection.contentOffset.x, y: target), animated: false)
             }
         }
-        let host = navigationController?.topViewController ?? parent
         if let host, host !== self, scrollObserver !== host {
-            detachScrollEdge()
+            if let previous = scrollObserver, previous.contentScrollView(for: .top) === collection {
+                previous.setContentScrollView(nil, for: .top)
+            }
             host.setContentScrollView(collection, for: .top)
             scrollObserver = host
         }
     }
 
     func detachScrollEdge() {
+        safeGeometryTask?.cancel()
         if let host = scrollObserver, host.contentScrollView(for: .top) === collection {
             host.setContentScrollView(nil, for: .top)
         }

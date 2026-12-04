@@ -1854,6 +1854,50 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(gaps, 3, "Check rendered gaps across the recycled grid")
     }
 
+    @MainActor func testLibraryLongPressThenReturnToOffscreenDetailPhoto() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "-mobile.library.squareThumbnails", "NO", "-mobile.library.newestFirst", "NO",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let grid = app.collectionViews["library.native-grid"]
+        let first = app.buttons["library.photo.Frame 000"]
+        XCTAssertTrue(first.waitForExistence(timeout: 20))
+        let startingPhotos = Set(grid.buttons.allElementsBoundByIndex.filter(\.isHittable).map(\.label))
+        XCTAssertGreaterThan(startingPhotos.count, 1)
+
+        first.press(forDuration: 0.85)
+        let info = app.buttons["Photo Info"]
+        XCTAssertTrue(info.waitForExistence(timeout: 5), "Long press still opens the grid actions")
+        info.tap()
+        let done = app.buttons["photo-info.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 6))
+        done.tap()
+        first.tap()
+        let photo = app.images["photo-detail.image"]
+        let strip = app.descendants(matching: .any).matching(identifier: "photo-detail.filmstrip").firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 8))
+        XCTAssertTrue(strip.waitForExistence(timeout: 5))
+        XCTAssertEqual(photo.label, "Frame 000")
+        for _ in 0..<4 {
+            if !startingPhotos.contains(photo.label) { break }
+            strip.swipeLeft(velocity: .fast)
+        }
+        let target = photo.label
+        XCTAssertTrue(target.hasPrefix("Frame "))
+        XCTAssertFalse(startingPhotos.contains(target), "The destination was outside the starting viewport")
+        app.buttons["photo-detail.back"].tap()
+        XCTAssertTrue(photo.waitForNonExistence(timeout: 8))
+        let tile = app.buttons["library.photo." + target]
+        let destination = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: tile)
+        XCTAssertEqual(XCTWaiter.wait(for: [destination], timeout: 6), .completed)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Grid after returning to an offscreen photo"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     @MainActor func testGalleryShapeSwitchKeepsOneScreenWideScroller() {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",

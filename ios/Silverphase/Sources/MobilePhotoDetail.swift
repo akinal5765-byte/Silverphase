@@ -15,6 +15,7 @@ struct MobilePhotoDetail: View {
     let entryPhotoID: UUID
     let entryImage: CGImage?
     let entryRadius: CGFloat
+    var thumbnails: LibraryThumbnailCache? = nil
     let backLabel: String
     let onPullDismiss: () -> Void
     let onEdit: (MobilePhoto) -> Void
@@ -23,6 +24,7 @@ struct MobilePhotoDetail: View {
     let onCopy: (MobilePhoto) -> Void
     let onDelete: (MobilePhoto) -> Void
 
+    @State private var fallbackStripThumbnails = LibraryThumbnailCache()
     @State private var renderer = MobileEngine()
     @State private var galleryDetailRenderer = MobileDetailRenderer()
     @State private var originalDetailRenderer = MobileEngine()
@@ -974,7 +976,7 @@ struct MobilePhotoDetail: View {
         let revision = DetailFilmstrip.ContentRevision(records: document.libraryPhotosRevision,
             previews: document.libraryPreviewRevision, cropRemapsEffects: preferences.cropRemapsEffects,
             diBlueCompensation: preferences.diBlueCompensation, rawDecodeSharpening: preferences.rawDecodeSharpening)
-        return DetailFilmstrip(photoIDs: photoIDs, contentRevision: revision, item: { id in
+        return DetailFilmstrip(photoIDs: photoIDs, contentRevision: revision, thumbnails: thumbnails ?? fallbackStripThumbnails, item: { id in
             guard let photo = document.libraryPhoto(withID: id) else { return nil }
             return DetailFilmstrip.Item(id: id, name: photo.name, previewURL: document.libraryPreviewURL(photo),
                                         sourceURL: document.url(for: photo), version: document.libraryPreviewVersions[id, default: 0])
@@ -1350,6 +1352,7 @@ private struct DetailZoomCanvas: UIViewRepresentable {
     let entryTarget: CGRect?
     let entryImage: CGImage?
     let entryRadius: CGFloat
+    var thumbnails: LibraryThumbnailCache? = nil
     let backCommand: Int
     let onEntryStarted: () -> Void
     let onPage: (Int) -> Void
