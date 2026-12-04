@@ -232,3 +232,13 @@ two on a source large enough to reach an actual 2,560×3,840 export. The
 first requested 3,840 test on the smaller input had clamped to 2,247 px and
 was not counted as a 4K pass. The second source passed exact no-effect,
 scratch-only, deterministic replay and a non-empty candidate difference.
+
+Mac high-pixel smoke checks: 7,811×7,811 (61,011,721 pixels) and
+10,000×10,000 (100,000,000 pixels) both ran the five native PNG outputs
+from artificially upscaled public NASA input. Dimensions were exact,
+combined outputs differed from bypass, and repeat combined PNGs were
+byte-identical at each size. Minimum reported free memory was 29% and
+22% respectively on this 16 GB Mac. This validates those two allocations
+and deterministic effect rendering in one lab condition; it does not
+validate raw decoding, typical latency, sustained batch thermals, iOS,
+HDR export, or additional image detail at that source resolution.
