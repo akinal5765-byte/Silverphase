@@ -4,22 +4,29 @@
 
 ## Current scope
 
-**v0.6.14 is a macOS lab candidate**, built only when the Swift and Metal lab flags
-are both enabled. It passed fit-size whole-photo review across 19 tested physical
-apertures spanning all ten gate settings, including representative Custom sizes.
-It is not part of a public release. The review does not establish typical scan
+**v0.6.15 is the macOS lab inspector follow-up to v0.6.14**, built only when the
+Swift and Metal lab flags are both enabled. It uses the v0.6.14 renderer, which
+passed fit-size whole-photo review across 19 tested physical apertures spanning
+all ten gate settings, including representative Custom sizes. It is not a public
+release. The review does not establish typical scan
 density, iOS behaviour, HDR export parity, or native export for 61/100 MP originals.
 
-Under **Scan Rendering**, **Dust & Fibres** and **Scratches** are separate and
-default off. **Regenerate** changes the edit's seed. **Scan Cleanliness (Lab)**
-offers **Clean**, **Standard** and **More Traces** for every gate, including
-Custom. With a given seed, these retain 20%, 40% and 100% of that gate's dust
-candidates and about 40%, 70% and 100% of its fibre candidates (rounded down).
-Switching tiers keeps the surviving marks' positions, shapes, physical sizes and
-optical response. It does not affect scratches, scan sharpness or resolution.
-New recipes use Standard; prior recipes with no tier keep their previous result
-until a tier is chosen. Standard is not a measured industry baseline, and
-candidate counts are not counts of visible marks.
+In **Scan / Output**, **Film Damage** is a separate **Experimental** block.
+**Dust & Fibres** and **Scratches** are independent and default off. The dust
+row reveals **Scan Cleanliness**: **Clean**, **Standard** and **More Traces**
+apply across all gates, including Custom. With a given seed, these tiers retain
+20%, 40% and 100% of that gate's dust candidates and about 40%, 70% and 100% of
+its fibre candidates (rounded down). Switching tiers keeps surviving positions,
+shapes, physical sizes and optical response. New recipes use Standard; prior
+recipes with no tier keep their previous result until a tier is chosen. Standard
+is not a measured industry baseline, and candidate counts are not counts of
+visible marks.
+
+Turning on Scratches reveals **Film Advance**. Turning either effect
+off hides its settings without clearing them. **Regenerate** changes the edit's
+seed when at least one effect can render. The two blocks reset their own controls:
+the experimental block does not change scan sharpening, paper glare or highlight
+expansion, and resetting Scan Rendering leaves Film Damage alone.
 
 The lab uses a sparse local atlas for canvas and final-size native export. It
 preserves the upright, uncropped film coordinates through crops and transforms.

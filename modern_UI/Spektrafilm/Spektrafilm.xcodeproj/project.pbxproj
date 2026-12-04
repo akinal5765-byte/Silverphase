@@ -463,6 +463,31 @@
 			path = "SpektrafilmTests";
 			sourceTree = "<group>";
 		};
+		8B85CD705CC02260DDDBF362 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "main.swift"; sourceTree = "<group>"; };
+		DB97D4460897396AC2DE304E /* tests */ = {
+			isa = PBXGroup;
+			children = (
+				8B85CD705CC02260DDDBF362 /* main.swift */
+			);
+			path = "tests";
+			sourceTree = "<group>";
+		};
+		689BBB11B710E1007028E901 /* build-lab.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "build-lab.sh"; sourceTree = "<group>"; };
+		2AB886F56E5068944223EA44 /* native-proof.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "native-proof.sh"; sourceTree = "<group>"; };
+		B3D0CD4027EDDF89B4E3A27C /* pack-atlas.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = "pack-atlas.py"; sourceTree = "<group>"; };
+		36D6E6B2C82AFB4D6BB3BB32 /* self-test.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "self-test.sh"; sourceTree = "<group>"; };
+		C097C170603032C26A0FB12C /* film-damage */ = {
+			isa = PBXGroup;
+			children = (
+				DB97D4460897396AC2DE304E /* tests */,
+				689BBB11B710E1007028E901 /* build-lab.sh */,
+				2AB886F56E5068944223EA44 /* native-proof.sh */,
+				B3D0CD4027EDDF89B4E3A27C /* pack-atlas.py */,
+				36D6E6B2C82AFB4D6BB3BB32 /* self-test.sh */
+			);
+			path = "film-damage";
+			sourceTree = "<group>";
+		};
 		3B5B23434C9E6560483E822B /* bundle-licenses.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "bundle-licenses.sh"; sourceTree = "<group>"; };
 		769986EEE867DFEAEA6221C8 /* capture-live.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "capture-live.sh"; sourceTree = "<group>"; };
 		58B2C0307BBC444C754E5565 /* check-bundle-resources.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "check-bundle-resources.sh"; sourceTree = "<group>"; };
@@ -482,6 +507,7 @@
 		B023CA8F0F68491740229B47 /* Tools */ = {
 			isa = PBXGroup;
 			children = (
+				C097C170603032C26A0FB12C /* film-damage */,
 				3B5B23434C9E6560483E822B /* bundle-licenses.sh */,
 				769986EEE867DFEAEA6221C8 /* capture-live.sh */,
 				58B2C0307BBC444C754E5565 /* check-bundle-resources.sh */,

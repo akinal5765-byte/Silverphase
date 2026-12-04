@@ -94,14 +94,16 @@ struct SectionHeader: View {
     /// Kept for the callers that still pass a name (the export page's own
     /// sections, and every settings/harness caller).
     init(title: String?, systemImage: String? = nil, expanded: Binding<Bool>,
-         action: SectionAction? = nil, menu: (() -> AnyView)? = nil) {
+         action: SectionAction? = nil, menu: (() -> AnyView)? = nil, status: String? = nil) {
         self.title = title
+        self.status = status
         self.systemImage = systemImage
         self._expanded = expanded
         self.action = action
         self.menu = menu
     }
     var systemImage: String? = nil
+    let status: String?
     @Binding var expanded: Bool
     var action: SectionAction? = nil
     var menu: (() -> AnyView)? = nil
@@ -121,10 +123,23 @@ struct SectionHeader: View {
     private var modernHeader: some View {
         HStack(spacing: Theme.Metric.space8) {
             if let title {
-                Text(title)
-                    .font(Theme.Font.modernSectionTitle)
-                    .foregroundStyle(Theme.text)
-                    .lineLimit(1)
+                if let status {
+                    HStack(spacing: Theme.Metric.space8) {
+                        heading(title)
+                        Text(status)
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(Theme.Ink.secondary)
+                            .padding(.horizontal, Theme.Metric.space8)
+                            .padding(.vertical, Theme.Metric.space2)
+                            .background(Theme.controlFill, in: Capsule())
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                } else {
+                    heading(title)
+                }
             }
             Spacer(minLength: Theme.Metric.space4)
             if let menu {
@@ -159,6 +174,12 @@ struct SectionHeader: View {
         .frame(height: 40)
     }
 
+    private func heading(_ title: String) -> some View {
+        Text(title)
+            .font(Theme.Font.modernSectionTitle)
+            .foregroundStyle(Theme.text)
+            .lineLimit(1)
+    }
 }
 
 struct Triangle: Shape {
@@ -268,13 +289,14 @@ struct PanelSection<Content: View>: View {
 /// `blockTitle`; every following block gets the same header rhythm and rule.
 struct InspectorSubblock<Content: View>: View {
     let title: String
+    var status: String? = nil
     var menu: (() -> AnyView)? = nil
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         VStack(spacing: 0) {
             Hairline()
-            SectionHeader(title: title, expanded: .constant(true), menu: menu)
+            SectionHeader(title: title, expanded: .constant(true), menu: menu, status: status)
             content()
                 .padding(.top, Theme.Metric.modernHeaderToContent)
         }
