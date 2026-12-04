@@ -129,11 +129,15 @@ final class Session: CanvasHost {
         let knownStock = catalog.stock(params.filmStock) != nil
         let canUse135 = matchesScan && params.filmFrame == "135" && params.filmColourActive
             && knownStock && !filmIsMonochrome
+        let args = CommandLine.arguments
+        let dustLook = args.firstIndex(of: "--film-damage-proof-super8-look")
+            .flatMap { args.indices.contains($0+1) ? FilmDamagePlan.Super8DustLook(rawValue: args[$0+1]) : nil }
         return .init(settings: damage, format: params.filmFrame, longMM: long, uprightAspect: uprightAspect,
                      restrained135: !CommandLine.arguments.contains("--film-damage-proof-keep-135-highlights"),
                      scanned135: canUse135 ? (filmIsPositive ? .colorReversal : .colorNegative) : nil,
                      observedSuper8Fibers: matchesScan && params.filmFrame == "Super 8",
-                     revisedDustCalibration: !CommandLine.arguments.contains("--film-damage-proof-previous-dust"))
+                     revisedDustCalibration: !args.contains("--film-damage-proof-previous-dust"),
+                     super8DustLook: dustLook ?? .shapeAndOptics)
     }
 #endif
     var halfFramePair: HalfFramePair?

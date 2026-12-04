@@ -521,9 +521,15 @@ static inline float maskSample(texture2d<float> atlas,const DamageMark m,float2 
 }
 static inline float filmScanMask(texture2d<float> atlas, const DamageMark m, float2 p) {
     const float core=maskSample(atlas,m,p);
-    const float r=m.scan.x;
+    float r=m.scan.x;
     if(r<=0) return core;
-    // Only the small-gauge fibres with evidence get an extra optical footprint.
+    // An optional local focus gradient for a small subset of Super 8 dust.
+    // It keeps the softer side within the original footprint bound and
+    // preserves the sharper core on the other side, without a screen-pixel scale.
+    if(m.scan.y != 0) {
+        const float side=clamp(.5f + .52f*(p.x+.31f*p.y)/m.shape.z,0.0f,1.0f);
+        r *= 1.0f - abs(m.scan.y)*.79f*(m.scan.y>0 ? side : 1.0f-side);
+    }
     // Keep a direct core; scan radius is in source-mm, not display pixels.
     const float2 dx=float2(r,0), dy=float2(0,r);
     return .30f*core + .175f*(maskSample(atlas,m,p-dx)+maskSample(atlas,m,p+dx)+

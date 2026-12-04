@@ -25,10 +25,10 @@ let catalogWidth = atlas.width, catalogHeight = atlas.height
 
 func layout(_ frame: FilmFrame, _ seed: UInt32, _ trial: Int?, _ aspect: Double,
             cleanliness: FilmDamageSettings.Cleanliness? = nil,
-            revised: Bool = true) -> Set<MarkSignature> {
+            revised: Bool = true, super8Look: FilmDamagePlan.Super8DustLook = .baseline) -> Set<MarkSignature> {
     let v = FilmDamagePlan(settings: .init(dust: true, scratches: true, seed: seed, densityTrial: trial, scanCleanliness: cleanliness),
         format: frame.id, longMM: frame.long, uprightAspect: frame.short / frame.long,
-        scanned135: .colorNegative, observedSuper8Fibers: true, revisedDustCalibration: revised)
+        scanned135: .colorNegative, observedSuper8Fibers: true, revisedDustCalibration: revised, super8DustLook: super8Look)
     return Set(v.grid(aspect: aspect, atlas: atlas).marks.map(MarkSignature.init))
 }
 
@@ -145,3 +145,40 @@ let oldLocal = oldOccupancy.reduce(0,+), revisedLocal = revisedOccupancy.reduce(
 precondition(revisedNN > oldNN && revisedLocal < oldLocal)
 precondition(hasRoundCore ? roundSoftened > 0 : roundSoftened == 0)
 print("PASS: 64 seeds; 135 normalized nearest median \(oldNN) -> \(revisedNN), summed per-frame P95 local neighbors \(oldLocal) -> \(revisedLocal); Super 8 softened \(roundSoftened)/3200 dust candidates (large bright round cores only).")
+
+var swapped = 0, gradients = 0
+for id in FilmFrame.all.map(\.id) {
+    let frame = FilmFrame.named(id)
+    for seed in UInt32(163)..<UInt32(227) {
+        let old = layout(frame, seed, nil, 1.5, cleanliness: .standard)
+        let shape = layout(frame, seed, nil, 1.5, cleanliness: .standard, super8Look: .shape)
+        let optical = layout(frame, seed, nil, 1.5, cleanliness: .standard, super8Look: .shapeAndOptics)
+        if id != "Super 8" { precondition(old == shape && shape == optical); continue }
+        let nonDust = old.filter {$0.category != "dust"}
+        precondition(nonDust == shape.filter {$0.category != "dust"})
+        precondition(nonDust == optical.filter {$0.category != "dust"})
+        precondition(old.count == shape.count && shape.count == optical.count)
+        for (before, contour, focus) in zip(
+                old.filter {$0.category == "dust"}.sorted(by: {$0.shape.x < $1.shape.x}),
+                zip(shape.filter {$0.category == "dust"}.sorted(by: {$0.shape.x < $1.shape.x}),
+                    optical.filter {$0.category == "dust"}.sorted(by: {$0.shape.x < $1.shape.x})))
+                .map({($0.0,$0.1.0,$0.1.1)}) {
+            precondition(before.center == contour.center && contour.center == focus.center)
+            precondition(before.optics == contour.optics && contour.optics == focus.optics)
+            precondition(contour.atlas == focus.atlas)
+            precondition(contour.shape == focus.shape && contour.scan.y == 0)
+            func physical(_ m: MarkSignature) -> Float {
+                2*m.shape.z*Float(m.stamp.visible)/Float(m.stamp.pixels[2])
+            }
+            precondition(abs(physical(before) - physical(contour)) < 0.0000001)
+            if before.atlas != contour.atlas {
+                precondition(before.optics.x > 0 && (before.stamp.roundCore ?? 0) >= 0.49)
+                precondition((contour.stamp.roundCore ?? 0) <= 0.43)
+                swapped += 1
+            }
+            if focus.scan.y != 0 { precondition(before.atlas != contour.atlas); gradients += 1 }
+        }
+    }
+}
+precondition(hasRoundCore ? (swapped > 0 && swapped == gradients) : swapped == 0)
+print("PASS: 640 format/seed cases; Super 8 only, \(swapped)/3200 contours and \(gradients) optional focal gradients; all counts, physical scale, positions, alpha, scratches and fibres preserved.")

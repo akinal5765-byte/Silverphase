@@ -175,3 +175,60 @@ None of these frames has a matched clean capture or a verified per-mark
 label; this supports a shape hypothesis, not a count, polarity rule,
 or a format-wide blur change. Keep the candidate density fixed and
 focus any further Super 8 work on the remaining bright-core shapes.
+
+### Longer multi-gauge acceptance run (v0.6.9 candidate)
+
+**Do not mix observation, calibration and regression checks.**
+
+- 135: retain the v0.6.8 distribution. The three-seed real-scan recheck did
+  not support spreading the strongest dots any further. FILM-R is still a
+  damaged-film cohort, not a clean-scan baseline.
+- Super 8: compare baseline, compact irregular-mask substitution, and
+  substitution with an asymmetric local focus footprint. All three use the
+  same atlas mask collection, placement, sizes, alpha and tiers. The third
+  is the trial default. It modifies only a tail of large bright round marks,
+  does not change dark marks or apply a gauge-wide blur, and does not alter
+  the source masks. The local focal gradient narrows one side's sample
+  footprint while preserving each mark’s declared footprint bound and a direct core.
+- 16 mm: inspect the [Niagara negative sample](https://niagaracustomlab.com/wp-content/uploads/2021/04/16OCNHD.png)
+  and nine time-separated frames from a [Gamma Ray archive transfer](https://archive.org/details/GemsOfSongDeannaDurbinD.D.TeoliJr.A.C.).
+  These are more than one scan workflow but the nine frames are one archive
+  title, not nine independent rolls. The [ARRISCAN 16 mm restoration case](https://www.arrirental.com/resource/blob/32344/498edf1a617227830ebba3a7cc0dc989/2012-4-arri-news-english-data.pdf#page=17)
+  also documents scratching and treatment separately. Keep 16 mm independent
+  of the Super 8 experiment; these are not matched clean-scan density labels.
+- 120: inspect the [Canadian Film Lab full-frame 645, 6×6 and 6×7 scans](https://canadianfilmlab.com/2024/12/12/new-full-frame-scans-for-medium-format-film/)
+  and the separate [Oscans 6×6 ICE control](https://www.oscans.com/samples.html).
+  Film borders were excluded from the comparison. The Canadian examples
+  provide real frame geometry and appearance, not a known cleaning history
+  or a matching pre-cleaning capture. The ICE example has contamination on
+  the glass mount. Keep the three 120 shapes and their own physical scaling,
+  but do not tune their density or add Super 8 softening from these references.
+- Other supported gates/custom have deterministic layout/geometry coverage
+  only, not independently scan-calibrated density.
+
+Eight native Super 8 seeds ran across all three looks. Twelve affected
+bright features were measured at the same coordinates. Median core
+compactness was 0.838 / 0.654 / 0.688, median span 12.0 / 12.5 / 12.5 px,
+and the low-to-high-threshold area ratios were 1.455 / 1.500 / 1.640.
+Total pixels lifting luma by more than 40/255 across all eight scenes/seeds
+were 15,924 / 15,808 / 15,829. The combined profile is not a uniform
+brightening or weakening. Three exploratory suspected bright flecks in one
+real Kodachrome frame, after subtracting the local image background, had
+55%-core compactness 0.665 / 0.522 / 0.272 and spans 12 / 18 / 10 px.
+They are not labeled dust, not a sample population, and the locally
+estimated peak is not directly comparable to the mode's paired native
+difference. Shape-only looked more clipped in some dark patches; the
+combined variant better preserved transitions without increasing the total
+bright-pixel burden. Keep it for user review, not as proven real-scan parity.
+
+The 640 mode/format/seed fixtures isolate 83 substitutions in 3,200 tested
+Super 8 Standard candidates. Across native output, 135, 16 mm, 645, 6×6 and
+6×7 controls matched pixel for pixel across the lab modes; so did Super 8
+effect-off and scratches-only files. No source photos, debug UI controls,
+or third-party scans have been added to release bundles.
+
+Native batch: 38 proof runs across the standard lab raster sizes and another
+two on a source large enough to reach an actual 2,560×3,840 export. The
+first requested 3,840 test on the smaller input had clamped to 2,247 px and
+was not counted as a 4K pass. The second source passed exact no-effect,
+scratch-only, deterministic replay and a non-empty candidate difference.

@@ -99,6 +99,9 @@ struct FilmDamagePlan: Equatable {
     var scanned135: ScanPolarity? = nil
     var observedSuper8Fibers = false
     var revisedDustCalibration = true
+    var super8DustLook: Super8DustLook = .baseline
+    enum Super8DustLook: String { case baseline, shape, shapeAndOptics }
+
     enum ScanPolarity: Equatable { case colorNegative, colorReversal }
 
     // Thresholded FILM-R compact marks, equal-frame quartile aggregation.
@@ -131,7 +134,7 @@ struct FilmDamagePlan: Equatable {
         var shape: SIMD4<Float>  // center and local half-extents, all in mm
         var optics: SIMD4<Float> // target, opacity, edge response, angle
         var atlas: SIMD4<Float> = .zero // normalized top/left and extent
-        var scan: SIMD4<Float> = .zero // extra scan footprint radius in mm (x), spare lanes
+        var scan: SIMD4<Float> = .zero // footprint radius in mm (x), signed focal slope (y)
     }
     struct Spec {
         var gate = SIMD2<Float>(1, 1)
@@ -194,7 +197,7 @@ struct FilmDamagePlan: Equatable {
         var fiberResponse = Random(n:settings.seed ^ key ^ 0x798DE157)
         let wAtlas=Float(atlas.width),hAtlas=Float(atlas.height)
         func place(_ stamp:DamageAtlasCatalog.Stamp,_ u:Float,_ v:Float,_ extent:Float,
-                   _ angle:Float,_ alpha:Float,_ target:Float,_ rim:Float,_ coreMM:Float?=nil, scanRadiusMM: Float=0) {
+                   _ angle:Float,_ alpha:Float,_ target:Float,_ rim:Float,_ coreMM:Float?=nil, scanRadiusMM: Float=0, focalSlope: Float=0) {
             let r=stamp.pixels
             let scale=extent/Float(stamp.visible)
             // Every scratch mask is packed along x. Its y scale comes from
@@ -202,11 +205,17 @@ struct FilmDamagePlan: Equatable {
             let crossScale = coreMM.map { $0 / max(1, Float(stamp.core)) } ?? scale
             marks.append(.init(shape:.init(u*w,v*h,Float(r[2])*scale*0.5,Float(r[3])*crossScale*0.5),
                   optics:.init(target,alpha,rim,angle),
-                  atlas:.init(Float(r[0])/wAtlas,Float(r[1])/hAtlas,Float(r[2])/wAtlas,Float(r[3])/hAtlas),scan:.init(scanRadiusMM,0,0,0)))
+                  atlas:.init(Float(r[0])/wAtlas,Float(r[1])/hAtlas,Float(r[2])/wAtlas,Float(r[3])/hAtlas),scan:.init(scanRadiusMM,focalSlope,0,0)))
         }
         if settings.dust {
             let specks=atlas.stamps.filter{$0.category=="dust"}
             var order=Array(specks.indices);dust.shuffle(&order)
+            // A small pool of compact but non-circular contours from the same
+            // local atlas. Sort order is fixed; selection never consumes dust RNG.
+            let irregular = s8 && super8DustLook != .baseline ? specks.filter {
+                let round = $0.roundCore ?? 0
+                return round >= 0.17 && round <= 0.43 && $0.pixels[2] > 5 && $0.pixels[3] > 5
+            } : []
             let groups=(0..<6).map { _ in SIMD2<Float>(dust.unit(),dust.unit()) }
             for i in 0..<density {
                 if i>0 && i%order.count==0 { dust.shuffle(&order) }
@@ -253,6 +262,8 @@ struct FilmDamagePlan: Equatable {
                 let rim: Float=dust.unit()<0.22 ? (dust.unit()<0.5 ? 1 : -1) : 0
                 var fittedExtent = dim
                 var dustRadius: Float = 0
+                var chosenStamp = stamp
+                var focalSlope: Float = 0
                 if s8 && revisedDustCalibration && bright, let roundCore = stamp.roundCore {
                     // Only the large, bright and round core tail. Preserve
                     // wispy/irregular debris, dark particles and hard cores
@@ -263,9 +274,28 @@ struct FilmDamagePlan: Equatable {
                     opacity *= 1 - 0.46 * weight
                     fittedExtent *= 1 - 0.12 * weight
                     dustRadius = 0.0028 * weight
+                    if super8DustLook != .baseline, roundCore >= 0.49, dim >= 0.032,
+                       let coverage = stamp.coverageP90, !irregular.isEmpty {
+                        // Match the response of the core before substituting
+                        // its perimeter. Keep size, center, orientation, alpha
+                        // and RNG trajectory independent from this shape choice.
+                        let candidates = irregular.sorted { l, r in
+                            let dl=abs((l.coverageP90 ?? 0) - coverage)
+                            let dr=abs((r.coverageP90 ?? 0) - coverage)
+                            return dl == dr ? l.id < r.id : dl < dr
+                        }
+                        var morphology = Random(n:settings.seed ^ key ^ (UInt32(i) &* 0x9E3779B9) ^ 0xAEC2F4CC)
+                        let pool = min(6,candidates.count)
+                        chosenStamp = candidates[min(pool-1,Int(morphology.unit()*Float(pool)))]
+                        if super8DustLook == .shapeAndOptics {
+                            let sign: Float = morphology.unit() < 0.5 ? -1 : 1
+                            focalSlope = sign * (0.48 + 0.40 * morphology.unit())
+                            dustRadius = max(dustRadius,0.0027 + 0.0015 * weight)
+                        }
+                    }
                 }
                 if visibleCandidates.contains(i) {
-                    place(stamp,u,v,fittedExtent,angle,opacity,target,rim,scanRadiusMM:dustRadius)
+                    place(chosenStamp,u,v,fittedExtent,angle,opacity,target,rim,scanRadiusMM:dustRadius,focalSlope:focalSlope)
                 }
             }
             let hair=atlas.stamps.filter{$0.category=="hair-fiber"}
