@@ -505,18 +505,36 @@ final class PhotoImportTests: XCTestCase {
             let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: photo)
             return XCTWaiter.wait(for: [expectation], timeout: 5) == .completed
         }
+        let edit = app.buttons["photo-detail.edit"]
+        let strip = app.descendants(matching: .any).matching(identifier: "photo-detail.filmstrip").firstMatch
         XCTAssertTrue(waitForZoom("100%"))
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
         photo.doubleTap()
         XCTAssertTrue(waitForZoom("250%"))
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(strip.waitForNonExistence(timeout: 5))
+        for id in ["photo-detail.back", "photo-detail.info", "photo-detail.film", "photo-detail.export"] {
+            XCTAssertTrue(app.buttons[id].waitForNonExistence(timeout: 5), "Zoom must hide \(id) in every toolbar lane")
+        }
         photo.swipeLeft()
         XCTAssertEqual(photo.label, "来源")
+        XCTAssertFalse(edit.exists)
+        photo.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        photo.swipeUp()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+        photo.swipeDown()
+        XCTAssertFalse(edit.exists)
         photo.doubleTap()
         XCTAssertTrue(waitForZoom("100%"))
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
         photo.pinch(withScale: 1.6, velocity: 1)
         let zoomed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@ AND value != nil", "100%"), object: photo)
         XCTAssertEqual(XCTWaiter.wait(for: [zoomed], timeout: 5), .completed)
-        photo.doubleTap()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+        photo.pinch(withScale: 0.45, velocity: -1)
         XCTAssertTrue(waitForZoom("100%"))
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
         photo.swipeLeft()
         let next = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "目标 A"), object: photo)
         XCTAssertEqual(XCTWaiter.wait(for: [next], timeout: 5), .completed)
@@ -634,11 +652,15 @@ final class PhotoImportTests: XCTestCase {
                               "Fit should reach a window edge without cropping the photograph")
             }
             #endif
+            if zoom == 100 { XCTAssertTrue(edit.waitForExistence(timeout: 5)) }
+            else { XCTAssertTrue(edit.waitForNonExistence(timeout: 5)) }
             canvas.tap()
-            XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+            if zoom == 100 { XCTAssertTrue(edit.waitForNonExistence(timeout: 5)) }
+            else { XCTAssertTrue(edit.waitForExistence(timeout: 5)) }
             XCTAssertEqual(canvas.value as? String, before)
             canvas.tap()
-            XCTAssertTrue(edit.waitForExistence(timeout: 5))
+            if zoom == 100 { XCTAssertTrue(edit.waitForExistence(timeout: 5)) }
+            else { XCTAssertTrue(edit.waitForNonExistence(timeout: 5)) }
             XCTAssertEqual(canvas.value as? String, before)
         }
     }
@@ -1723,6 +1745,313 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertEqual(source.value as? String, "未选择")
         XCTAssertFalse(app.buttons["library.export-selected"].exists)
         app.terminate()
+    }
+
+    @MainActor func testOriginalRatioGalleryScrollAndEntry() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "-mobile.library.squareThumbnails", "NO", "-mobile.library.newestFirst", "NO"]
+        app.launch()
+        defer { app.terminate() }
+        let grid = app.descendants(matching: .any).matching(identifier: "library.native-grid").firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 20))
+        let first = app.buttons["library.photo.Frame 000"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertTrue(first.isHittable)
+        let scrollOptions = XCTMeasureOptions()
+        scrollOptions.iterationCount = 3
+        measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: scrollOptions) {
+            grid.swipeUp(velocity: .fast)
+            grid.swipeDown(velocity: .fast)
+        }
+        grid.swipeUp(velocity: .fast)
+        grid.swipeUp(velocity: .fast)
+        XCTAssertFalse(first.isHittable, "A fast swipe must move the native gallery past its first tile")
+        let visible = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.photo.Frame ")).allElementsBoundByIndex
+        guard let tile = visible.first(where: { $0.isHittable }) else { return XCTFail("No reusable photo cell is hittable") }
+        tile.tap()
+        XCTAssertTrue(app.buttons["photo-detail.info"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor func testOriginalRatioGalleryEdgesAndLiveDate() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "-mobile.library.squareThumbnails", "NO", "-mobile.library.newestFirst", "NO",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let grid = app.descendants(matching: .any).matching(identifier: "library.native-grid").firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 20))
+        let heading = app.staticTexts["library.brand"]
+        let visibleDate = app.staticTexts["library.visible-date"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        XCTAssertEqual(heading.label, "Silverphase")
+        XCTAssertTrue(visibleDate.waitForExistence(timeout: 5))
+        let initialDate = visibleDate.label
+        XCTAssertFalse(initialDate.isEmpty)
+        XCTAssertEqual(grid.frame.minY, app.frame.minY, accuracy: 2, "Grid extends behind the system top edge")
+        XCTAssertEqual(grid.frame.maxY, app.frame.maxY, accuracy: 2, "Grid extends behind the bottom safe area")
+        XCTAssertNotEqual(initialDate, "Date unknown")
+        let first = app.buttons["library.photo.Frame 000"]
+        XCTAssertTrue(first.isHittable)
+        XCTAssertGreaterThanOrEqual(first.frame.minY, visibleDate.frame.maxY,
+                                    "At rest the first row is not underneath the heading")
+        grid.swipeUp(velocity: .fast)
+        grid.swipeUp(velocity: .fast)
+        XCTAssertNotEqual(visibleDate.label, initialDate)
+        XCTAssertTrue(heading.exists)
+        let buttons = grid.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.photo.Frame "))
+            .allElementsBoundByIndex.filter(\.isHittable).map(\.frame)
+        // Accessibility may extend the tappable area of a short tile, which
+        // makes accessibility-frame intersections unsuitable for visual gaps.
+        // Read the painted gaps between the synthetic colored tile centers.
+        let columns = Set(buttons.map { Int($0.midX.rounded()) }).sorted()
+        let screenshot = app.screenshot()
+        let scrolledHeader = XCTAttachment(screenshot: screenshot)
+        scrolledHeader.name = "Native scroll edge and updated gallery date"
+        scrolledHeader.lifetime = .keepAlways
+        add(scrolledHeader)
+        assertGalleryPaintedGaps(screenshot.image, in: app.frame, columns: columns,
+                                 top: visibleDate.frame.maxY + 20, bottom: grid.frame.maxY - 42)
+    }
+
+    private func assertGalleryPaintedGaps(_ image: UIImage, in app: CGRect, columns: [Int], top: CGFloat,
+                                         bottom: CGFloat, exact: Bool = false, badgeTiles: [CGRect] = []) {
+        guard let cgImage = image.cgImage else { return XCTFail("Gallery screenshot has no pixel data") }
+        let width = cgImage.width, height = cgImage.height
+        let scaleX = CGFloat(width) / app.width, scaleY = CGFloat(height) / app.height
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let painted = rgba.withUnsafeMutableBytes { storage -> Bool in
+            guard let ctx = CGContext(data: storage.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard painted else { return XCTFail("Couldn't read gallery screenshot") }
+        if !badgeTiles.isEmpty {
+            func luminance(_ x: CGFloat, _ y: CGFloat) -> Double {
+                let px = Int((x - app.minX) * scaleX)
+                let py = Int((y - app.minY) * scaleY)
+                guard (0..<width).contains(px), (0..<height).contains(py) else { return 0 }
+                let i = (py * width + px) * 4
+                return (Double(rgba[i]) + Double(rgba[i + 1]) + Double(rgba[i + 2])) / 3
+            }
+            for tile in badgeTiles {
+                let baseline = luminance(tile.minX + 42, tile.maxY - 11)
+                // Probe the middle of the pill's leading edge (before its text),
+                // and its bottom edge in the padding below the glyphs.
+                XCTAssertGreaterThan(luminance(tile.minX + 2, tile.maxY - 11), baseline * 0.8)
+                XCTAssertLessThan(luminance(tile.minX + 7, tile.maxY - 11), baseline * 0.65)
+                XCTAssertGreaterThan(luminance(tile.minX + 15, tile.maxY - 2), baseline * 0.8)
+                XCTAssertLessThan(luminance(tile.minX + 15, tile.maxY - 5.5), baseline * 0.65)
+            }
+        }
+        var gaps = 0
+        for column in columns {
+            let x = Int((CGFloat(column) - app.minX) * scaleX)
+            guard x >= 0, x < width else { continue }
+            var previousTile = false
+            var gapStart: Int?
+            for y in max(0, Int((top - app.minY) * scaleY))..<min(height, Int((bottom - app.minY) * scaleY)) {
+                let i = (y * width + x) * 4
+                let r = Int(rgba[i]), g = Int(rgba[i + 1]), b = Int(rgba[i + 2])
+                let isTile = max(r, g, b) - min(r, g, b) > 22
+                if isTile {
+                    if let start = gapStart {
+                        let size = CGFloat(y - start) / scaleY
+                        // The fitted raster can add padding inside the tile,
+                        // but it must not draw into the planned gap.
+                        XCTAssertGreaterThanOrEqual(size, 3, "Raster does not intrude into the tile gap")
+                        if exact { XCTAssertEqual(size, 4, accuracy: 1.2, "The raster fills the native tile without padding") }
+                        if abs(size - 4) <= 1.2 { gaps += 1 }
+                    }
+                    gapStart = nil
+                } else if previousTile { gapStart = y }
+                previousTile = isTile
+            }
+        }
+        XCTAssertGreaterThanOrEqual(gaps, 3, "Check rendered gaps across the recycled grid")
+    }
+
+    @MainActor func testVisibleGalleryPreviewRefreshesAfterRAWPreferenceChange() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "--gallery-rendering-pref-fixture", "-mobile.library.squareThumbnails", "NO",
+                               "-mobile.library.newestFirst", "NO", "-mobile.language", "english",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let tile = app.buttons["library.photo.Frame 000"]
+        let menu = app.buttons["library.menu"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 20))
+        XCTAssertTrue(tile.isHittable)
+        let originalFrame = tile.frame
+
+        func centerRed() -> UInt8? {
+            guard let cg = app.screenshot().image.cgImage else { return nil }
+            let x = (originalFrame.midX - app.frame.minX) * CGFloat(cg.width) / app.frame.width
+            let y = (originalFrame.midY - app.frame.minY) * CGFloat(cg.height) / app.frame.height
+            guard let pixel = cg.cropping(to: CGRect(x: x.rounded(.down), y: y.rounded(.down), width: 1, height: 1)) else { return nil }
+            var rgb = [UInt8](repeating: 0, count: 4)
+            return rgb.withUnsafeMutableBytes { bytes in
+                guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                              bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+                context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                return bytes[0]
+            }
+        }
+        func waitForRed(_ valid: @escaping (UInt8) -> Bool) {
+            let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                centerRed().map(valid) ?? false
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
+        }
+        waitForRed { (5..<95).contains($0) }
+        menu.tap()
+        app.buttons["Settings"].tap()
+        let sharp = app.switches["settings.rendering.rawDecodeSharpening"]
+        for _ in 0..<4 {
+            if sharp.isHittable && sharp.frame.midY < app.frame.maxY - 90 { break }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(sharp.isHittable)
+        XCTAssertEqual(sharp.value as? String, "0")
+        // SwiftUI exposes the whole row as a switch, but the label does not toggle it.
+        sharp.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: sharp)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
+        app.buttons["settings.close"].tap()
+        XCTAssertTrue(tile.isHittable)
+        XCTAssertEqual(tile.frame, originalFrame, "No scrolling or relayout to rebind a visible cell")
+        waitForRed { $0 > 115 }
+    }
+
+    @MainActor func testGalleryRasterEdgesAreStableWithDifferentPreviewAspect() {
+        for square in ["NO", "YES"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                                   "--gallery-raster-mismatch", "--gallery-raw-badge-fixture", "-mobile.library.squareThumbnails", square,
+                                   "-mobile.library.newestFirst", "NO", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+            app.launch()
+            defer { app.terminate() }
+            let grid = app.collectionViews["library.native-grid"]
+            let date = app.staticTexts["library.visible-date"]
+            XCTAssertTrue(grid.waitForExistence(timeout: 20))
+            XCTAssertTrue(date.waitForExistence(timeout: 6))
+            let initialDate = date.label
+            grid.swipeUp(velocity: .fast)
+            grid.swipeUp(velocity: .fast)
+            XCTAssertNotEqual(date.label, initialDate)
+            let photos = grid.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.photo.Frame "))
+                .allElementsBoundByIndex.filter(\.isHittable)
+            let columns = Set(photos.map { Int($0.frame.midX.rounded()) }).sorted()
+            let screenshot = app.screenshot()
+            let attachment = XCTAttachment(screenshot: screenshot)
+            attachment.name = "Raster fills visible gallery tiles (square " + square + ")"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            let badgeTiles = photos.map(\.frame).filter {
+                $0.minY > date.frame.maxY + 25 && $0.maxY < grid.frame.maxY - 48 &&
+                    $0.width > 50 && $0.height > 54 && $0.maxX < app.frame.maxX - 45
+            }
+            XCTAssertGreaterThanOrEqual(badgeTiles.count, 3, "Check a mix of visible recycled RAW tiles")
+            assertGalleryPaintedGaps(screenshot.image, in: app.frame, columns: columns,
+                                     top: date.frame.maxY + 25, bottom: grid.frame.maxY - 48, exact: true,
+                                     badgeTiles: badgeTiles)
+        }
+    }
+
+    @MainActor func testLibraryLongPressThenReturnToOffscreenDetailPhoto() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "-mobile.library.squareThumbnails", "NO", "-mobile.library.newestFirst", "NO",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let grid = app.collectionViews["library.native-grid"]
+        let first = app.buttons["library.photo.Frame 000"]
+        XCTAssertTrue(first.waitForExistence(timeout: 20))
+        let startingPhotos = Set(grid.buttons.allElementsBoundByIndex.filter(\.isHittable).map(\.label))
+        XCTAssertGreaterThan(startingPhotos.count, 1)
+
+        first.press(forDuration: 0.85)
+        let info = app.buttons["Photo Info"]
+        XCTAssertTrue(info.waitForExistence(timeout: 5), "Long press still opens the grid actions")
+        info.tap()
+        let done = app.buttons["photo-info.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 6))
+        done.tap()
+        first.tap()
+        let photo = app.images["photo-detail.image"]
+        let strip = app.descendants(matching: .any).matching(identifier: "photo-detail.filmstrip").firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 8))
+        XCTAssertTrue(strip.waitForExistence(timeout: 5))
+        XCTAssertEqual(photo.label, "Frame 000")
+        for _ in 0..<4 {
+            if !startingPhotos.contains(photo.label) { break }
+            strip.swipeLeft(velocity: .fast)
+        }
+        let target = photo.label
+        XCTAssertTrue(target.hasPrefix("Frame "))
+        XCTAssertFalse(startingPhotos.contains(target), "The destination was outside the starting viewport")
+        app.buttons["photo-detail.back"].tap()
+        XCTAssertTrue(photo.waitForNonExistence(timeout: 8))
+        let tile = app.buttons["library.photo." + target]
+        let destination = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: tile)
+        XCTAssertEqual(XCTWaiter.wait(for: [destination], timeout: 6), .completed)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Grid after returning to an offscreen photo"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    @MainActor func testGalleryShapeSwitchKeepsOneScreenWideScroller() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "-mobile.library.newestFirst", "NO",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let grid = app.collectionViews["library.native-grid"]
+        let menu = app.buttons["library.menu"]
+        let day = app.staticTexts["library.visible-date"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 20))
+        func selectShape(_ mode: String, _ label: String) {
+            menu.tap()
+            app.buttons["Photo shape"].tap()
+            app.buttons[label].tap()
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "value == %@", mode), object: grid)], timeout: 8), .completed)
+        }
+        if grid.value as? String != "square" { selectShape("square", "Square") }
+        let first = app.buttons["library.photo.Frame 000"]
+        XCTAssertTrue(first.isHittable)
+        XCTAssertEqual(first.frame.width, first.frame.height, accuracy: 0.6)
+        let initialFrame = grid.frame
+        XCTAssertEqual(initialFrame.maxX, app.frame.maxX, accuracy: 2,
+                       "The native indicator is at the window edge, outside the side rail")
+        let modes: [(mode: String, label: String)] = [("original", "Original ratio"), ("square", "Square"),
+                                                    ("original", "Original ratio"), ("square", "Square")]
+        for (mode, label) in modes {
+            grid.swipeUp(velocity: .fast)
+            selectShape(mode, label)
+            XCTAssertTrue(grid.isHittable)
+            let frame = grid.frame
+            XCTAssertEqual(frame.minX, initialFrame.minX, accuracy: 0.5)
+            XCTAssertEqual(frame.maxX, initialFrame.maxX, accuracy: 0.5)
+            XCTAssertEqual(frame.minY, initialFrame.minY, accuracy: 0.5)
+            XCTAssertEqual(frame.maxY, initialFrame.maxY, accuracy: 0.5)
+            XCTAssertTrue(day.exists)
+            let before = day.label
+            grid.swipeUp(velocity: .fast)
+            XCTAssertNotEqual(day.label, before, "Scrolling responds after a shape change")
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "Shared gallery layout - " + mode
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
     }
 
     @MainActor func testLibrarySwipeSelection() throws {

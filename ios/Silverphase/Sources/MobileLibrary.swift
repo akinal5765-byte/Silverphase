@@ -1,12 +1,14 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import UIKit
+import ImageIO
 
 struct MobileLibrary: View {
     @Bindable var document: MobileDocument
     @Environment(\.accessibilityReduceMotion) private var reducePhotoTransitionMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.displayScale) private var displayScale
     @FocusState private var searchFocused: Bool
     @AppStorage("mobile.library.squareThumbnails") private var squareThumbnails = true
     @AppStorage("mobile.library.thumbnailSize") private var thumbnailSize = LibraryThumbnailSize.medium
@@ -19,7 +21,9 @@ struct MobileLibrary: View {
     @State private var detail: LibraryPhotoDetailRequest?
     @State private var detailID = UUID()
     @State private var detailGridBackdrop: UIImage?
-    @State private var detailGridTiles: [UUID: CGRect] = [:]
+    @State private var thumbnails = LibraryThumbnailCache()
+    @State private var gridIsMoving = false
+    @State private var gridQualityRenderer: MobileEngine?
     @State private var capturedGridTiles: [UUID: CGRect] = [:]
     @State private var detailEditor: LibraryEditorRequest?
     @State private var detailCopy: MobileSettingsCopyRequest?
@@ -35,14 +39,19 @@ struct MobileLibrary: View {
     @State private var showingCamera = false
     @State private var cameraDetail: LibraryPhotoDetailRequest?
     @State private var visiblePhotoID: UUID?
+    @State private var nativeGrid = NativeLibraryGridStore()
+    @State private var liveHeading = LibraryLiveHeading()
+    @State private var nativeHeaderBottom: CGFloat = 0
+    @State private var gridViewport = LibraryMasonryViewport()
+    @State private var masonryCache = LibraryMasonryCache()
     @State private var legacyPhotoDates: [UUID: (date: Date?, day: Int?)] = [:]
+    @State private var pendingLegacyDates: [UUID: (date: Date?, day: Int?)] = [:]
     @State private var settings: MobilePagePresentation?
     @State private var about: MobilePagePresentation?
     @State private var editor: LibraryEditorRequest?
     @State private var exportRequest: LibraryExportRequest?
     @State private var copyRequest: MobileSettingsCopyRequest?
     @State private var deleting: Set<UUID> = []
-    @State private var cellFrames: [UUID: CGRect] = [:]
     @State private var gridCache = LibraryGridCache()
     @State private var legacyDatesRevision: UInt64 = 0
 
@@ -62,10 +71,6 @@ struct MobileLibrary: View {
         guard !ids.isEmpty else { return [] }
         return document.photos.filter { ids.contains($0.id) }
     }
-    private var headerPhoto: MobilePhoto? {
-        let snapshot = gridSnapshot
-        return visiblePhotoID.flatMap { snapshot.indexes[$0] }.map { snapshot.photos[$0] } ?? snapshot.photos.first
-    }
     private var legacyPhotoIDs: [UUID] { gridSnapshot.legacyDateIDs }
     private var canHandleCameraShortcut: Bool {
         MobileCameraLaunch.shared.pending && scenePhase == .active && !document.isInteractionLocked &&
@@ -82,50 +87,28 @@ struct MobileLibrary: View {
 
     private var libraryGrid: some View {
         let snapshot = gridSnapshot
-        let photos = snapshot.photos
+        let hasGrid = document.libraryReadError == nil && !snapshot.photos.isEmpty
         return NavigationStack {
-            ScrollView {
-                if let issue = document.libraryReadError {
-                    ContentUnavailableView(T("The library cannot be read right now", "图库暂时无法读取", "圖庫暫時無法讀取"), systemImage: "externaldrive.badge.exclamationmark", description: Text(issue + T("\nOriginals and records are safe. Restart and try again.",
-                                                          "\n原文件与记录已保留，请稍后重启重试。",
-                                                          "\n原檔案與記錄已保留，請稍後重新啟動再試。")))
-                        .padding(.top, 80)
-                } else if document.photos.isEmpty {
-                    ContentUnavailableView {
-                        Label(T("Library", "图库", "圖庫"), systemImage: "photo.on.rectangle.angled")
-                    } description: {
-                        Text(T("Imported photos and edits are saved on this device — come back to them any time.", "导入照片与编辑会自动保存在此设备，随时回来继续。", "導入照片與編輯會自動儲存在此設備，隨時回來繼續。"))
-                    } actions: {
-                        Button(T("Import from Photos", "从照片导入", "從照片導入"), systemImage: "plus") { pickingPhotos = true }
-                    }.padding(.top, 80)
-                } else if photos.isEmpty {
-                    if search.isEmpty {
-                        ContentUnavailableView(T("No photos match these filters", "没有符合筛选条件的照片", "沒有符合篩選條件的照片"), systemImage: "line.3.horizontal.decrease.circle")
-                    } else {
-                        ContentUnavailableView.search(text: search)
+            Group {
+                if hasGrid {
+                    GeometryReader { content in
+                        nativeGridView(snapshot, contentBounds: content.frame(in: .global))
+                            .ignoresSafeArea(.container)
                     }
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbnailSize.minimumWidth(regular: horizontalSizeClass == .regular)),
-                                                     spacing: EditorDesign.unit, alignment: .top)], spacing: EditorDesign.unit) {
-                        ForEach(photos) { photo in photoCell(photo) }
-                    }
-                        .scrollTargetLayout()
-                        .padding(.horizontal, EditorDesign.unit)
-                        .coordinateSpace(name: "library.grid")
-                        .onPreferenceChange(LibraryCellFrames.self) { cellFrames = $0 }
-                        .onPreferenceChange(DetailGridTileFrames.self) { detailGridTiles = $0 }
-                        .background {
-                            LibrarySelectionGesture(enabled: document.isSelectingPhotos && !document.isInteractionLocked,
-                                ids: snapshot.ids, frames: cellFrames, selection: document.selectedPhotoIDs,
-                                commit: { document.selectAllPhotos(Array($0)) })
-                        }
+                    emptyLibrary
                 }
             }
-            .scrollPosition(id: $visiblePhotoID, anchor: .top)
+            .modifier(LibraryHeaderBar {
+                libraryTopBar(hasPhotos: hasGrid)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { bottom in
+                        if hasGrid && nativeHeaderBottom != bottom { nativeHeaderBottom = bottom }
+                    }
+            })
+            .task(id: qualityWindow(snapshot)) { await improveIdleThumbnails(snapshot) }
             .background(MobileStyle.canvas.ignoresSafeArea())
             .navigationTitle(document.isSelectingPhotos ? T("\(selected.count) selected", "已选 \(selected.count) 张", "已選 \(selected.count) 張") : "")
             .navigationBarTitleDisplayMode(.inline)
-            .modifier(LibraryHeaderBar { libraryTopBar })
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if usesProminentCamera && !document.isSelectingPhotos && !searchFocused {
                     cameraButton(prominent: true).padding(.vertical, EditorDesign.gutter)
@@ -155,6 +138,30 @@ struct MobileLibrary: View {
             }
         }
         .onChange(of: snapshot.ids) { _, ids in document.restrictPhotoSelection(to: ids) }
+    }
+
+    private var emptyLibrary: some View {
+        ScrollView {
+                if let issue = document.libraryReadError {
+                    ContentUnavailableView(T("The library cannot be read right now", "图库暂时无法读取", "圖庫暫時無法讀取"), systemImage: "externaldrive.badge.exclamationmark", description: Text(issue + T("\nOriginals and records are safe. Restart and try again.",
+                                                          "\n原文件与记录已保留，请稍后重启重试。",
+                                                          "\n原檔案與記錄已保留，請稍後重新啟動再試。")))
+                        .padding(.top, 80)
+                } else if document.photos.isEmpty {
+                    ContentUnavailableView {
+                        Label(T("Library", "图库", "圖庫"), systemImage: "photo.on.rectangle.angled")
+                    } description: {
+                        Text(T("Imported photos and edits are saved on this device — come back to them any time.", "导入照片与编辑会自动保存在此设备，随时回来继续。", "導入照片與編輯會自動儲存在此設備，隨時回來繼續。"))
+                    } actions: {
+                        Button(T("Import from Photos", "从照片导入", "從照片導入"), systemImage: "plus") { pickingPhotos = true }
+                    }.padding(.top, 80)
+                } else if search.isEmpty {
+                    ContentUnavailableView(T("No photos match these filters", "没有符合筛选条件的照片", "沒有符合篩選條件的照片"), systemImage: "line.3.horizontal.decrease.circle")
+                } else {
+                    ContentUnavailableView.search(text: search)
+                }
+            }
+            .modifier(LibraryBottomEdgeTreatment())
     }
 
     var body: some View {
@@ -264,7 +271,8 @@ struct MobileLibrary: View {
         guard !document.isInteractionLocked else { return }
         searchFocused = false
         detailID = photo.id
-        capturedGridTiles = detailGridTiles
+        thumbnails.setScrolling(false)
+        capturedGridTiles = currentGridTransitionFrames()
         // Keep a single, screen-sized image of the live grid in memory for
         // photo-only pull-down. Never write these photos to disk or a log.
         if !reducePhotoTransitionMotion,
@@ -281,22 +289,22 @@ struct MobileLibrary: View {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            detail = LibraryPhotoDetailRequest(id: photo.id, ids: ids.contains(photo.id) ? ids : [photo.id])
+            detail = LibraryPhotoDetailRequest(id: photo.id, ids: ids.contains(photo.id) ? ids : [photo.id],
+                entryImage: thumbnails.transitionImage(for: document.url(for: photo)),
+                entryRadius: squareThumbnails ? 0 : LibraryMasonryPlan.radius)
         }
     }
 
     private func returnToDetailPhoto() {
-        // If the destination tile is already visible, keep the real grid
-        // exactly where the pull-down snapshot ended instead of jumping to top.
-        let size = detailGridBackdrop?.size ?? phoneWindowSize
-        let screen = CGRect(origin: .zero, size: size)
-        if let target = detailGridTiles[detailID], screen.contains(target) {
-            // No scrolling necessary.
-        } else {
-            visiblePhotoID = detailID
-        }
+        let id = detailID
         detailGridBackdrop = nil
         capturedGridTiles = [:]
+        // The cover (or its drag-down snapshot) must be gone before scrolling.
+        // Keep the old visible grid on the first frame of the dismissal.
+        Task { @MainActor in
+            guard detail == nil, detailID == id, let index = gridSnapshot.indexes[id] else { return }
+            nativeGrid.revealIfOutsideViewport(index, animated: !reducePhotoTransitionMotion)
+        }
     }
 
     private func closeDetail() { detail = nil }
@@ -324,7 +332,8 @@ struct MobileLibrary: View {
                           gridBackdrop: fromCamera ? nil : detailGridBackdrop,
                           gridTarget: fromCamera ? nil : capturedGridTiles[detailID],
                           entryTarget: fromCamera ? nil : capturedGridTiles[request.id], entryPhotoID: request.id,
-                          backLabel: fromCamera ? T("Back to Camera", "返回相机", "返回相機")
+                          entryImage: fromCamera ? nil : request.entryImage, entryRadius: request.entryRadius,
+                          thumbnails: thumbnails, backLabel: fromCamera ? T("Back to Camera", "返回相机", "返回相機")
                                                : T("Back to Library", "返回图库", "返回圖庫"),
                           onPullDismiss: dismissDetail,
                           onEdit: { detailEditor = LibraryEditorRequest(firstID: $0.id, ids: nil) },
@@ -374,38 +383,18 @@ struct MobileLibrary: View {
                             thumbnailURL: cameraThumbnail(for: photo))
     }
 
-    @ViewBuilder private var libraryTopBar: some View {
+    @ViewBuilder private func libraryTopBar(hasPhotos: Bool) -> some View {
         if !document.isSelectingPhotos {
             VStack(alignment: .leading, spacing: EditorDesign.unit) {
-                libraryHeader
+                LibraryHeaderTitle(hasPhoto: hasPhotos, live: liveHeading)
                 if showingSearch { searchBar }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private var libraryHeader: some View {
-        let photo = headerPhoto
-        let day = photo.flatMap { legacyPhotoDates[$0.id]?.day ?? $0.libraryDay }
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(T("Library", "图库", "圖庫"))
-                .font(.title2.bold())
-                .accessibilityAddTraits(.isHeader)
-            if photo != nil {
-                Text(libraryDateText(day))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .modifier(AdjustmentNumberTransition(value: day.map(Double.init), fractionDigits: 0))
-                    .accessibilityIdentifier("library.visible-date")
-            }
-        }
-        .padding(.horizontal, EditorDesign.contentInset)
-        .padding(.vertical, EditorDesign.unit)
-    }
-
-    private func libraryDateText(_ day: Int?) -> String {
-        guard let day else { return T("Date unknown", "日期未知", "日期未知") }
-        return T("\(day / 10000)-\(day / 100 % 100)-\(day % 100)", "\(day / 10000)年\(day / 100 % 100)月\(day % 100)日", "\(day / 10000)年\(day / 100 % 100)月\(day % 100)日")
+    private func libraryDay(_ photo: MobilePhoto) -> Int? {
+        legacyPhotoDates[photo.id]?.day ?? photo.libraryDay ?? photo.libraryDate.map(MobileImageMetadata.day(containing:))
     }
 
     private func loadLegacyPhotoDates() async {
@@ -429,6 +418,15 @@ struct MobileLibrary: View {
             reader.cancel()
         }
         guard !Task.isCancelled else { return }
+        if gridIsMoving {
+            pendingLegacyDates.merge(dates, uniquingKeysWith: { _, new in new })
+        } else {
+            applyLegacyDates(dates)
+        }
+    }
+
+    private func applyLegacyDates(_ dates: [UUID: (date: Date?, day: Int?)]) {
+        guard !dates.isEmpty else { return }
         legacyPhotoDates.merge(dates, uniquingKeysWith: { _, new in new })
         legacyDatesRevision &+= 1
     }
@@ -465,74 +463,138 @@ struct MobileLibrary: View {
         document.endParameterInteraction()
         copyRequest = MobileSettingsCopyRequest(source: photo, items: document.copyItems)
     }
+    private struct QualityWindow: Equatable {
+        let gridKey: LibraryGridCache.Key
+        let anchor: UUID?
+        let modeSquare: Bool
+        let tier: LibraryThumbnailSize
+        let width: CGFloat
+        let scale: CGFloat
+    }
+
+    private func qualityWindow(_ snapshot: LibraryGridCache.Snapshot) -> QualityWindow? {
+        guard !gridIsMoving, scenePhase == .active, !document.isInteractionLocked,
+              !document.isSelectingPhotos, !document.editorVisible, detail == nil,
+              !showingCamera, !pickingPhotos, !importing, gridViewport.width > 0,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled else { return nil }
+        return QualityWindow(gridKey: snapshot.key, anchor: visiblePhotoID,
+            modeSquare: squareThumbnails, tier: thumbnailSize, width: gridViewport.width, scale: displayScale)
+    }
+
+    private func improveIdleThumbnails(_ snapshot: LibraryGridCache.Snapshot) async {
+        guard let request = qualityWindow(snapshot) else { return }
+        // A rapid flick should only decode the existing files. Start a single
+        // preview renderer after the grid has had time to stop.
+        do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+        guard qualityWindow(gridSnapshot) == request, !Task.isCancelled else { return }
+        guard let plan = nativeGrid.layout?.plan else { return }
+        let range = gridViewport.top...(gridViewport.top + gridViewport.height + LibraryMasonryViewport.scrollStep)
+        let choices = plan.tiles(in: range).prefix(14).compactMap { tile -> (MobilePhoto, CGSize)? in
+            guard snapshot.photos.indices.contains(tile.index), snapshot.photos[tile.index].id == tile.id else { return nil }
+            return (snapshot.photos[tile.index], tile.frame.size)
+        }
+        for (photo, size) in choices {
+            guard !Task.isCancelled, qualityWindow(gridSnapshot) == request else { return }
+            let thumb = thumbnailRequest(photo, size: size, square: request.modeSquare)
+            guard thumb.pixelEdge >= 448, thumbnails.beginQualityUpgrade(thumb) else { continue }
+            let renderer = gridQualityRenderer ?? MobileEngine()
+            gridQualityRenderer = renderer
+            await document.sharpenCachedLibraryThumbnail(photo, to: thumb.pixelEdge, using: renderer)
+            if Task.isCancelled { thumbnails.retryQualityUpgrade(thumb); return }
+        }
+    }
+
+    private func currentGridTransitionFrames() -> [UUID: CGRect] {
+        nativeGrid.visibleFrames()
+    }
+
+    private func thumbnailRequest(_ photo: MobilePhoto, size: CGSize, square: Bool) -> LibraryThumbnailRequest {
+        let sourceAspect = LibraryThumbnailSizePolicy.normalized(photo.sourceAspect)
+        let source = CGSize(width: sourceAspect * 1000, height: 1000)
+        let output = photo.geometry.outputSize(for: source)
+        let aspect = LibraryThumbnailSizePolicy.normalized(output.width / max(1, output.height))
+        return LibraryThumbnailRequest(original: document.url(for: photo), preview: document.libraryPreviewURL(photo),
+            version: document.libraryPreviewVersions[photo.id, default: 0],
+            pixelEdge: LibraryThumbnailSizePolicy.pixelEdge(size: size, scale: displayScale, squareAspect: square ? aspect : nil))
+    }
+
+    private func setGridMoving(_ moving: Bool) {
+        guard gridIsMoving != moving else { return }
+        gridIsMoving = moving
+        thumbnails.setScrolling(moving)
+        if !moving && !pendingLegacyDates.isEmpty {
+            let dates = pendingLegacyDates
+            pendingLegacyDates = [:]
+            applyLegacyDates(dates)
+        }
+    }
+
+    private func nativeGridView(_ snapshot: LibraryGridCache.Snapshot, contentBounds: CGRect) -> some View {
+        NativeLibraryGrid(snapshot: snapshot, square: squareThumbnails, contentBounds: contentBounds,
+            minimumWidth: thumbnailSize.minimumWidth(regular: horizontalSizeClass == .regular),
+            store: nativeGrid, thumbnails: thumbnails, previewRevision: document.libraryPreviewRevision,
+            previewRendering: document.libraryPreviewRendering,
+            selectionEnabled: document.isSelectingPhotos && !document.isInteractionLocked,
+            selected: document.selectedPhotoIDs, displayScale: displayScale,
+            headerBottom: document.isSelectingPhotos ? nil : nativeHeaderBottom,
+            bottomControls: usesProminentCamera && !document.isSelectingPhotos && !searchFocused
+                ? 64 + 2 * EditorDesign.gutter : (document.isSelectingPhotos && !document.selectedPhotoIDs.isEmpty && !verticalToolbar ? 50 : 0),
+            onVisibleDay: { photo in
+                let day = libraryDay(photo)
+                if liveHeading.day != day { liveHeading.day = day }
+            },
+            plan: { width, minimum in masonryCache.plan(snapshot: snapshot, width: width, minimumWidth: minimum, square: squareThumbnails) },
+            request: { photo, size in thumbnailRequest(photo, size: size, square: squareThumbnails) },
+            tileContent: { photo in AnyView(photoCell(photo)) },
+            onMoving: { setGridMoving($0) },
+            onRest: { viewport, id in
+                if gridViewport != viewport { gridViewport = viewport }
+                if visiblePhotoID != id { visiblePhotoID = id }
+            },
+            commitSelection: { document.selectAllPhotos(Array($0)) })
+    }
+
     private func photoCell(_ photo: MobilePhoto) -> some View {
-        let preview = document.libraryPreviewURL(photo)
-        let hasPreview = FileManager.default.fileExists(atPath: preview.path)
-        let sourceAspect = photo.sourceAspect.isFinite && photo.sourceAspect > 0 ? photo.sourceAspect : 1
-        let size = CGSize(width: sourceAspect * 1000, height: 1000)
-        let displayedSize = hasPreview ? photo.geometry.outputSize(for: size) : size
-        let aspect = squareThumbnails ? 1 : displayedSize.width / max(1, displayedSize.height)
-        return Button {
+        Button {
             if document.isSelectingPhotos { document.togglePhotoSelection(photo.id) }
             else { showDetail(photo) }
         } label: {
-            Color.clear.aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    GeometryReader { tile in
-                        let side = tile.size.width
-                        FilmstripThumbnail(url: hasPreview ? preview : document.url(for: photo), fillsFrame: squareThumbnails,
-                                           version: document.libraryPreviewVersions[photo.id, default: 0])
-                            .frame(width: side * min(1, aspect), height: side / max(1, aspect))
-                            .background(MobileStyle.canvas)
-                            .clipShape(.rect(cornerRadius: squareThumbnails ? 0 : EditorDesign.artworkRadius))
-                            .overlay(alignment: .topTrailing) {
-                                if document.isSelectingPhotos {
-                                    let isSelected = document.selectedPhotoIDs.contains(photo.id)
-                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                        .font(.title3).foregroundStyle(isSelected ? MobileStyle.accent : .white)
-                                        .background(.black.opacity(0.65), in: Circle()).padding(6)
-                                }
-                            }
-                            .overlay(alignment: .bottomLeading) {
-                                HStack(spacing: EditorDesign.unit) {
-                                    if isRAW(photo) { Text("RAW") }
-                                    if photo.rating > 0 {
-                                        Label("\(photo.rating)", systemImage: "star.fill").foregroundStyle(MobileStyle.accent)
-                                    }
-                                    if photo.flag != "none" {
-                                        Image(systemName: photo.flag == "pick" ? "flag.fill" : "flag.slash")
-                                    }
-                                }
-                                .font(EditorDesign.badge)
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 5).padding(.vertical, 3)
-                                .background {
-                                    if isRAW(photo) || photo.rating > 0 || photo.flag != "none" {
-                                        RoundedRectangle(cornerRadius: 4).fill(.black.opacity(0.7))
-                                    }
-                                }
-                                .padding(EditorDesign.unit)
-                                .accessibilityHidden(true)
-                            }
-                            .frame(width: tile.size.width, height: tile.size.height)
-                            .background {
-                                GeometryReader { proxy in
-                                    Color.clear.preference(key: DetailGridTileFrames.self,
-                                                           value: [photo.id: proxy.frame(in: .global)])
-                                }
-                            }
+            // The hosting view fills the live cell, including during UIKit reuse
+            // and size transitions. Anchor both overlays to these same bounds.
+            Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .topTrailing) {
+                    if document.isSelectingPhotos {
+                        let isSelected = document.selectedPhotoIDs.contains(photo.id)
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.title3).foregroundStyle(isSelected ? MobileStyle.accent : .white)
+                            .background(.black.opacity(0.65), in: Circle()).padding(6)
                     }
                 }
+                .overlay(alignment: .bottomLeading) {
+                    HStack(spacing: EditorDesign.unit) {
+                        if isRAW(photo) { Text("RAW") }
+                        if photo.rating > 0 {
+                            Label("\(photo.rating)", systemImage: "star.fill").foregroundStyle(MobileStyle.accent)
+                        }
+                        if photo.flag != "none" {
+                            Image(systemName: photo.flag == "pick" ? "flag.fill" : "flag.slash")
+                        }
+                    }
+                    .font(EditorDesign.badge)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5).padding(.vertical, 3)
+                    .background {
+                        if isRAW(photo) || photo.rating > 0 || photo.flag != "none" {
+                            RoundedRectangle(cornerRadius: 4).fill(.black.opacity(0.7))
+                        }
+                    }
+                    .padding(EditorDesign.unit)
+                    .accessibilityHidden(true)
+                }
+                .clipped()
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background {
-            if document.isSelectingPhotos {
-                GeometryReader { proxy in
-                    Color.clear.preference(key: LibraryCellFrames.self, value: [photo.id: proxy.frame(in: .named("library.grid"))])
-                }
-            }
-        }
         .accessibilityLabel(photo.name)
         .accessibilityValue(document.selectedPhotoIDs.contains(photo.id) ? T("Selected", "已选择", "已選擇") : T("Not selected", "未选择", "未選擇"))
         .accessibilityIdentifier("library.photo." + photo.name)
@@ -728,16 +790,13 @@ struct MobileLibrary: View {
         }
     }
 }
-private struct DetailGridTileFrames: PreferenceKey {
-    static let defaultValue: [UUID: CGRect] = [:]
-    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
-    }
-}
+
 
 private struct LibraryPhotoDetailRequest: Identifiable {
     let id: UUID
     let ids: [UUID]
+    var entryImage: CGImage? = nil
+    var entryRadius: CGFloat = 0
 }
 private enum LibraryThumbnailSize: String, CaseIterable {
     case small = "小", medium = "中", large = "大"
@@ -882,6 +941,7 @@ private struct LibraryFormatBadge: View {
     }
 
     struct Snapshot {
+        let key: Key
         let photos: [MobilePhoto]
         let formats: [String]
         let legacyDateIDs: [UUID]
@@ -921,9 +981,989 @@ private struct LibraryFormatBadge: View {
         }
         let ids = photos.map(\.id)
         let indexes = ids.enumerated().reduce(into: [UUID: Int]()) { $0[$1.element] = $1.offset }
-        let value = Snapshot(photos: photos, formats: formatList, legacyDateIDs: legacyDateIDs,
+        let value = Snapshot(key: key, photos: photos, formats: formatList, legacyDateIDs: legacyDateIDs,
                              newestPhoto: newest, ids: ids, indexes: indexes)
         last = (key, value)
         return value
+    }
+}
+
+struct LibraryMasonryViewport: Equatable {
+    static let scrollStep: CGFloat = 128
+    var width: CGFloat = 0
+    var top: CGFloat = 0
+    var height: CGFloat = 0
+
+    init() {}
+
+    init(_ geometry: ScrollGeometry) {
+        width = geometry.containerSize.width
+        // Quantize scrolling updates; the overscan keeps cells mounted well
+        // before they enter the screen, including during fast momentum scrolling.
+        top = (max(0, geometry.visibleRect.minY) / Self.scrollStep).rounded(.down) * Self.scrollStep
+        height = geometry.visibleRect.height
+    }
+
+    var mountRange: ClosedRange<CGFloat> {
+        let margin = max(140, height * 0.35)
+        return max(0, top - margin)...(top + height + margin + Self.scrollStep)
+    }
+
+    var prefetchRange: ClosedRange<CGFloat> {
+        let margin = max(480, height * 1.5)
+        return max(0, top - margin)...(top + height + margin + Self.scrollStep)
+    }
+}
+
+/// Value-only layout: place each photo on the shortest column (left wins ties),
+/// in the already-filtered capture order. Reserve every frame up front, but
+/// instantiate only nearby views, so decoding cannot shift the layout.
+struct LibraryMasonryPlan {
+    static let inset: CGFloat = 6
+    static let gap: CGFloat = 4
+    static let radius: CGFloat = 4
+
+    struct Tile: Identifiable {
+        let id: UUID
+        let index: Int
+        let frame: CGRect
+    }
+
+    let width: CGFloat
+    let height: CGFloat
+    let columnCount: Int
+    let tiles: [Tile]
+    private let columns: [[Tile]]
+
+    init(width: CGFloat, minimumWidth: CGFloat, photos: [(id: UUID, aspect: CGFloat)], square: Bool = false) {
+        self.width = max(0, width)
+        let inset = square ? Self.gap : Self.inset
+        let available = max(1, width - 2 * inset)
+        let count = max(1, Int((available + Self.gap) / (minimumWidth + Self.gap)))
+        columnCount = count
+        let tileWidth = (available - CGFloat(count - 1) * Self.gap) / CGFloat(count)
+        var bottom = Array(repeating: CGFloat.zero, count: count)
+        var columns = Array(repeating: [Tile](), count: count)
+        var ordered: [Tile] = []
+        ordered.reserveCapacity(photos.count)
+        for (index, photo) in photos.enumerated() {
+            var column = square ? index % count : 0
+            if !square {
+                for candidate in bottom.indices where bottom[candidate] < bottom[column] { column = candidate }
+            }
+            let aspect = !square && (0.000001...1_000_000).contains(photo.aspect) ? photo.aspect : 1
+            let frame = CGRect(x: inset + CGFloat(column) * (tileWidth + Self.gap),
+                               y: bottom[column], width: tileWidth, height: tileWidth / aspect)
+            let tile = Tile(id: photo.id, index: index, frame: frame)
+            ordered.append(tile)
+            columns[column].append(tile)
+            bottom[column] = frame.maxY + Self.gap
+        }
+        self.columns = columns
+        tiles = ordered
+        height = max(0, (bottom.max() ?? 0) - Self.gap)
+    }
+
+    func tiles(in range: ClosedRange<CGFloat>) -> [Tile] {
+        var result: [Tile] = []
+        for column in columns {
+            let start = Self.firstIndex(count: column.count) { column[$0].frame.maxY >= range.lowerBound }
+            let end = Self.firstIndex(count: column.count) { column[$0].frame.minY > range.upperBound }
+            if start < end { result.append(contentsOf: column[start..<end]) }
+        }
+        // Preserve capture order for accessibility and deterministic identity.
+        return result.sorted { $0.index < $1.index }
+    }
+
+    func prioritizedTiles(near viewport: LibraryMasonryViewport) -> [Tile] {
+        let top = viewport.top
+        let bottom = top + viewport.height + LibraryMasonryViewport.scrollStep
+        func distance(_ tile: Tile) -> CGFloat {
+            max(0, top - tile.frame.maxY, tile.frame.minY - bottom)
+        }
+        return tiles(in: viewport.prefetchRange).sorted {
+            let a = distance($0), b = distance($1)
+            return a == b ? $0.index < $1.index : a < b
+        }
+    }
+
+    func firstVisibleIndex(at y: CGFloat) -> Int? {
+        guard !tiles.isEmpty else { return nil }
+        if let hit = tiles(in: y...y).max(by: {
+            if $0.frame.minY == $1.frame.minY { return $0.index > $1.index }
+            return $0.frame.minY < $1.frame.minY
+        }) {
+            return hit.index
+        }
+        let anchor = Self.firstIndex(count: tiles.count) { tiles[$0].frame.minY >= y }
+        if anchor < tiles.count { return anchor }
+        return tiles.indices.last
+    }
+
+    private static func firstIndex(count: Int, where predicate: (Int) -> Bool) -> Int {
+        var low = 0
+        var high = count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if predicate(mid) { high = mid } else { low = mid + 1 }
+        }
+        return low
+    }
+}
+
+@MainActor private final class LibraryMasonryCache {
+    private struct Cached {
+        let key: LibraryGridCache.Key
+        let width: CGFloat
+        let minimumWidth: CGFloat
+        let plan: LibraryMasonryPlan
+    }
+    private var recent: [Bool: Cached] = [:]
+
+    func plan(snapshot: LibraryGridCache.Snapshot, width: CGFloat, minimumWidth: CGFloat, square: Bool) -> LibraryMasonryPlan {
+        guard width > LibraryMasonryPlan.inset * 2 else {
+            return LibraryMasonryPlan(width: width, minimumWidth: minimumWidth, photos: [])
+        }
+        if let last = recent[square], last.key == snapshot.key,
+           last.width == width, last.minimumWidth == minimumWidth {
+            return last.plan
+        }
+        let photos = snapshot.photos.map { photo in
+            let source = photo.sourceAspect.isFinite && photo.sourceAspect > 0 ? photo.sourceAspect : 1
+            let size = photo.geometry.outputSize(for: CGSize(width: source * 1000, height: 1000))
+            return (id: photo.id, aspect: size.width / max(1, size.height))
+        }
+        let plan = LibraryMasonryPlan(width: width, minimumWidth: minimumWidth, photos: photos, square: square)
+        recent[square] = Cached(key: snapshot.key, width: width, minimumWidth: minimumWidth, plan: plan)
+        return plan
+    }
+}
+
+
+
+struct LibraryThumbnailRequest: Hashable, Sendable {
+    let original: URL
+    let preview: URL
+    let version: Int
+    var pixelEdge: Int = 224
+
+    var cacheKey: NSString { "\(original.absoluteString)\n\(preview.absoluteString)\n\(version)\n\(pixelEdge)" as NSString }
+}
+
+@MainActor @Observable final class LibraryThumbnailEntry {
+    var image: CGImage?
+    @ObservationIgnored var hasResult = false
+
+    init(fallback: CGImage?) { self.image = fallback }
+}
+
+private actor LibraryThumbnailDecoder {
+    func decode(_ request: LibraryThumbnailRequest) -> CGImage? {
+        autoreleasepool {
+            Self.decode(request.preview, edge: request.pixelEdge, embeddedFirst: false)
+                ?? Self.decode(request.original, edge: request.pixelEdge, embeddedFirst: true)
+        }
+    }
+
+    private static func decode(_ url: URL, edge: Int, embeddedFirst: Bool) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL,
+                [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        var options: [CFString: Any] = [
+            kCGImageSourceThumbnailMaxPixelSize: edge,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        let embedded = embeddedFirst ? CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) : nil
+        if let embedded, max(embedded.width, embedded.height) >= edge * 9 / 10 { return embedded }
+        options[kCGImageSourceCreateThumbnailFromImageAlways] = true
+        // Keep an embedded RAW preview even if it is smaller than the display
+        // tier; only files without a preview take the slower fallback.
+        if embeddedFirst, let embedded, let type = CGImageSourceGetType(source),
+           UTType(type as String)?.conforms(to: .rawImage) == true { return embedded }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) ?? embedded
+    }
+}
+
+/// The grid reads decoded pixels synchronously, but file probing and ImageIO
+/// work stay off the main actor. An edit keeps the same photo's last good
+/// bitmap until its new preview is ready; no other photo can supply a fallback.
+@MainActor final class LibraryThumbnailCache {
+    private let decoded = NSCache<NSString, LibraryThumbnailEntry>()
+    private let previous = NSCache<NSURL, CGImage>()
+    private let lastPreviewBySource = NSCache<NSURL, NSURL>()
+    private final class EntryReference {
+        weak var value: LibraryThumbnailEntry?
+        init(_ value: LibraryThumbnailEntry) { self.value = value }
+    }
+    private final class PreparedRequest {
+        let value: LibraryThumbnailRequest
+        init(_ value: LibraryThumbnailRequest) { self.value = value }
+    }
+    private var liveEntries: [NSString: EntryReference] = [:]
+    private let prepared = NSCache<NSURL, PreparedRequest>()
+    private let qualityAttempts = NSCache<NSString, NSNumber>()
+    private let decoders = [LibraryThumbnailDecoder(), LibraryThumbnailDecoder()]
+    private var pending: [LibraryThumbnailRequest: Task<Void, Never>] = [:]
+    private var nextLane = 0
+    private var scrolling = false
+    private struct Refinement {
+        let request: LibraryThumbnailRequest
+        let entry: LibraryThumbnailEntry
+        let raster: CGImage
+    }
+    private var deferred: [Refinement] = []
+
+    func setScrolling(_ active: Bool) {
+        guard scrolling != active else { return }
+        scrolling = active
+        if !active {
+            let ready = deferred
+            deferred.removeAll(keepingCapacity: true)
+            for item in ready { publish(item) }
+        }
+    }
+
+    private func accept(_ item: Refinement) {
+        // A first usable image may appear immediately. Do not replace an
+        // existing preview with another framing while the finger is moving.
+        guard scrolling, item.entry.image != nil else { publish(item); return }
+        if deferred.count == 8 { deferred.removeFirst().entry.hasResult = false }
+        deferred.append(item)
+    }
+
+    private func publish(_ item: Refinement) {
+        let cost = item.raster.bytesPerRow * item.raster.height
+        let preview = item.request.preview as NSURL
+        item.entry.image = item.raster
+        if latest.object(forKey: item.request.original as NSURL) == item.request.cacheKey {
+            previous.setObject(item.raster, forKey: preview, cost: cost)
+            lastPreviewBySource.setObject(preview, forKey: item.request.original as NSURL)
+        }
+        let prior = prepared.object(forKey: preview)?.value
+        if prior == nil || prior?.version != item.request.version || (prior?.pixelEdge ?? 0) <= item.request.pixelEdge {
+            prepared.setObject(PreparedRequest(item.request), forKey: preview)
+        }
+        decoded.setObject(item.entry, forKey: item.request.cacheKey, cost: cost)
+    }
+
+    init() {
+        decoded.totalCostLimit = 64 * 1024 * 1024
+        decoded.countLimit = 1024
+        qualityAttempts.countLimit = 1024
+        latest.countLimit = 1024
+        lastPreviewBySource.countLimit = 1024
+        prepared.countLimit = 1024
+        previous.totalCostLimit = 16 * 1024 * 1024
+    }
+
+    #if DEBUG
+    static func scrollingHandoffCheck() -> Bool {
+        func raster(_ width: Int, _ height: Int) -> CGImage? {
+            CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                      space: CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+        }
+        guard let preview = raster(8, 12), let refined = raster(32, 44) else { return false }
+        let original = URL.temporaryDirectory.appendingPathComponent("handoff-source")
+        let request = LibraryThumbnailRequest(original: original, preview: original, version: 1)
+        let cache = LibraryThumbnailCache()
+        let entry = cache.entry(for: request)
+
+        cache.setScrolling(true)
+        cache.accept(Refinement(request: request, entry: entry, raster: preview))
+        guard entry.image === preview else { return false }
+        cache.accept(Refinement(request: request, entry: entry, raster: refined))
+        guard entry.image === preview else { return false }
+        cache.decoded.removeAllObjects()
+        guard cache.entry(for: request) === entry else { return false }
+        cache.setScrolling(false)
+        return entry.image === refined
+    }
+    #endif
+
+    func transitionImage(for original: URL) -> CGImage? {
+        lastPreviewBySource.object(forKey: original as NSURL).flatMap { previous.object(forKey: $0) }
+    }
+
+    func preparedRequest(matching request: LibraryThumbnailRequest) -> LibraryThumbnailRequest? {
+        guard let candidate = prepared.object(forKey: request.preview as NSURL)?.value,
+              candidate.original == request.original, candidate.version == request.version,
+              candidate.pixelEdge >= request.pixelEdge,
+              decoded.object(forKey: candidate.cacheKey)?.image != nil ||
+                liveEntries[candidate.cacheKey]?.value?.image != nil else { return nil }
+        return candidate
+    }
+
+    func beginQualityUpgrade(_ request: LibraryThumbnailRequest) -> Bool {
+        let key = request.cacheKey
+        guard qualityAttempts.object(forKey: key) == nil else { return false }
+        qualityAttempts.setObject(true, forKey: key)
+        return true
+    }
+
+    func retryQualityUpgrade(_ request: LibraryThumbnailRequest) {
+        qualityAttempts.removeObject(forKey: request.cacheKey)
+    }
+
+    func entry(for request: LibraryThumbnailRequest) -> LibraryThumbnailEntry {
+        let key = request.cacheKey
+        if let entry = decoded.object(forKey: key) ?? liveEntries[key]?.value { return entry }
+        let preview = request.preview as NSURL
+        let fallback = previous.object(forKey: preview)
+        let entry = LibraryThumbnailEntry(fallback: fallback)
+        // Cache eviction must not disconnect a visible SwiftUI tile from the
+        // async decoder's completion. Keep one identity while it's observed.
+        if liveEntries.count >= 2048 { liveEntries = liveEntries.filter { $0.value.value != nil } }
+        liveEntries[key] = EntryReference(entry)
+        decoded.setObject(entry, forKey: key, cost: fallback.map { $0.bytesPerRow * $0.height } ?? 0)
+        return entry
+    }
+
+    func loadVisible(_ request: LibraryThumbnailRequest, entry: LibraryThumbnailEntry) async {
+        for attempt in 0..<3 {
+            guard !Task.isCancelled, !entry.hasResult else { return }
+            if attempt > 0 {
+                do { try await Task.sleep(for: .milliseconds(150 * attempt)) } catch { return }
+            }
+            await load(request)
+            if entry.image != nil { return }
+        }
+    }
+
+    func load(_ request: LibraryThumbnailRequest) async {
+        guard !Task.isCancelled else { return }
+        let entry = entry(for: request)
+        guard !entry.hasResult else { return }
+        if let task = pending[request] {
+            await task.value
+            return
+        }
+        let lane = decoders[nextLane]
+        nextLane = (nextLane + 1) % decoders.count
+        let task = Task(priority: .userInitiated) { [weak self] in
+            let raster = await lane.decode(request)
+            guard let self else { return }
+            defer { pending[request] = nil }
+            if let raster {
+                entry.hasResult = true
+                accept(Refinement(request: request, entry: entry, raster: raster))
+            }
+        }
+        pending[request] = task
+        latest.setObject(request.cacheKey, forKey: request.original as NSURL)
+        await task.value
+    }
+
+    private let latest = NSCache<NSURL, NSString>()
+
+    func prepare(_ requests: [LibraryThumbnailRequest]) async {
+        await withTaskGroup(of: Void.self) { group in
+            var remaining = requests.makeIterator()
+            for _ in decoders.indices {
+                guard let next = remaining.next() else { break }
+                group.addTask { await self.load(next) }
+            }
+            for await _ in group {
+                guard !Task.isCancelled, let next = remaining.next() else {
+                    group.cancelAll()
+                    break
+                }
+                group.addTask { await self.load(next) }
+            }
+        }
+    }
+}
+
+enum LibraryThumbnailSizePolicy {
+    static let maximumEdge = 768
+
+    static func normalized(_ aspect: CGFloat) -> CGFloat {
+        aspect.isFinite && aspect >= 0.000001 && aspect <= 1_000_000 ? aspect : 1
+    }
+
+    static func pixelEdge(size: CGSize, scale: CGFloat, squareAspect: CGFloat?) -> Int {
+        let points = max(size.width, size.height)
+        let aspect = normalized(squareAspect ?? 1)
+        let crop = squareAspect == nil ? 1 : max(aspect, 1 / aspect)
+        let wanted = points * max(1, scale) * crop
+        guard wanted.isFinite, wanted > 0 else { return 224 }
+        return [224, 320, 448, 576, maximumEdge].first { CGFloat($0) >= wanted } ?? maximumEdge
+    }
+}
+
+enum LibraryEntryTilePolicy {
+    static func canAnimate(_ tile: CGRect, within bounds: CGRect) -> Bool {
+        let visible = tile.intersection(bounds)
+        return !visible.isNull && visible.width >= 8 && visible.height >= 8
+    }
+}
+
+/// Access to live UIKit coordinates without publishing a SwiftUI update per frame.
+@MainActor private final class NativeLibraryGridStore {
+    weak var view: UICollectionView?
+    var layout: NativeLibraryLayout? { view?.collectionViewLayout as? NativeLibraryLayout }
+
+    func visibleFrames() -> [UUID: CGRect] {
+        guard let view, let window = view.window, let plan = layout?.plan else { return [:] }
+        return Dictionary(uniqueKeysWithValues: view.indexPathsForVisibleItems.compactMap { indexPath in
+            guard plan.tiles.indices.contains(indexPath.item), let cell = view.cellForItem(at: indexPath) else { return nil }
+            return (plan.tiles[indexPath.item].id, cell.convert(cell.bounds, to: window))
+        })
+    }
+
+    func revealIfOutsideViewport(_ index: Int, animated: Bool) {
+        guard let view, let plan = layout?.plan, plan.tiles.indices.contains(index) else { return }
+        let frame = plan.tiles[index].frame
+        let insets = view.adjustedContentInset
+        let viewportTop = view.contentOffset.y + insets.top
+        let viewportHeight = max(0, view.bounds.height - insets.top - insets.bottom)
+        let viewportBottom = viewportTop + viewportHeight
+        let overlap = min(viewportBottom, frame.maxY) - max(viewportTop, frame.minY)
+        guard overlap < 8 else { return }
+        let y: CGFloat
+        if frame.minY < viewportTop || frame.height >= viewportHeight {
+            y = frame.minY - insets.top
+        } else {
+            y = frame.maxY - view.bounds.height + insets.bottom
+        }
+        scroll(to: y, in: view, animated: animated)
+    }
+
+    func reveal(_ index: Int) {
+        guard let view, let plan = layout?.plan, plan.tiles.indices.contains(index) else { return }
+        scroll(to: plan.tiles[index].frame.minY - view.adjustedContentInset.top, in: view, animated: false)
+    }
+
+    private func scroll(to offsetY: CGFloat, in view: UICollectionView, animated: Bool) {
+        let inset = view.adjustedContentInset
+        let top = -inset.top
+        let bottom = max(top, view.contentSize.height + inset.bottom - view.bounds.height)
+        let y = min(bottom, max(top, offsetY))
+        guard abs(view.contentOffset.y - y) > 0.5 else { return }
+        view.setContentOffset(CGPoint(x: view.contentOffset.x, y: y), animated: animated)
+    }
+}
+
+@MainActor private final class NativeLibraryLayout: UICollectionViewLayout {
+    var builder: ((CGFloat) -> LibraryMasonryPlan)?
+    private(set) var plan: LibraryMasonryPlan?
+    private var horizontalMargins = UIEdgeInsets.zero
+
+    func updateHorizontalMargins(left: CGFloat, right: CGFloat) {
+        guard left != horizontalMargins.left || right != horizontalMargins.right else { return }
+        horizontalMargins.left = left
+        horizontalMargins.right = right
+        invalidateLayout()
+    }
+
+    override func prepare() {
+        super.prepare()
+        guard let bounds = collectionView?.bounds else { return }
+        let width = max(0, bounds.width - horizontalMargins.left - horizontalMargins.right)
+        guard width > 0 else { return }
+        if plan?.width != width { plan = builder?(width) }
+    }
+
+    func update(_ builder: @escaping (CGFloat) -> LibraryMasonryPlan) {
+        self.builder = builder
+        plan = nil
+        invalidateLayout()
+    }
+
+    override var collectionViewContentSize: CGSize {
+        CGSize(width: collectionView?.bounds.width ?? 0, height: plan?.height ?? 0)
+    }
+
+    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+        // Content offset changes the viewport, not the waterfall layout.
+        collectionView?.bounds.width != newBounds.width
+    }
+
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        guard let plan, !rect.isEmpty else { return [] }
+        return plan.tiles(in: rect.minY...rect.maxY).map(attributes)
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        guard let plan, plan.tiles.indices.contains(indexPath.item) else { return nil }
+        return attributes(plan.tiles[indexPath.item])
+    }
+
+    private func attributes(_ tile: LibraryMasonryPlan.Tile) -> UICollectionViewLayoutAttributes {
+        let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: tile.index, section: 0))
+        attributes.frame = tile.frame.offsetBy(dx: horizontalMargins.left, dy: 0)
+        return attributes
+    }
+}
+
+/// UIKit owns vertical momentum, viewport and cell reuse. SwiftUI is used only
+/// inside a visible cell and for the existing surrounding toolbar.
+private struct NativeLibraryGrid: UIViewControllerRepresentable {
+    let snapshot: LibraryGridCache.Snapshot
+    let square: Bool
+    let contentBounds: CGRect
+    let minimumWidth: CGFloat
+    let store: NativeLibraryGridStore
+    let thumbnails: LibraryThumbnailCache
+    let previewRevision: UInt64
+    let previewRendering: MobileDocument.LibraryPreviewRendering
+    let selectionEnabled: Bool
+    let selected: Set<UUID>
+    let displayScale: CGFloat
+    let headerBottom: CGFloat?
+    let bottomControls: CGFloat
+    let onVisibleDay: (MobilePhoto) -> Void
+    let plan: (CGFloat, CGFloat) -> LibraryMasonryPlan
+    let request: (MobilePhoto, CGSize) -> LibraryThumbnailRequest
+    let tileContent: (MobilePhoto) -> AnyView
+    let onMoving: (Bool) -> Void
+    let onRest: (LibraryMasonryViewport, UUID?) -> Void
+    let commitSelection: (Set<UUID>) -> Void
+
+    static let reuseID = "library-native-thumbnail"
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> NativeLibraryGridController {
+        let layout = NativeLibraryLayout()
+        let view = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        view.backgroundColor = .clear
+        view.alwaysBounceVertical = true
+        view.allowsSelection = false
+        view.selfSizingInvalidation = .disabled
+        view.accessibilityIdentifier = "library.native-grid"
+        view.automaticallyAdjustsScrollIndicatorInsets = false
+        view.register(TileCell.self, forCellWithReuseIdentifier: Self.reuseID)
+        let coordinator = context.coordinator
+        coordinator.view = view
+        view.dataSource = coordinator
+        view.delegate = coordinator
+        view.addSubview(coordinator.selectionProbe)
+        store.view = view
+        return NativeLibraryGridController(collection: view)
+    }
+
+    func updateUIViewController(_ controller: NativeLibraryGridController, context: Context) {
+        controller.collection.accessibilityValue = square ? "square" : "original"
+        controller.updateInsets(contentBounds: contentBounds, headerBottom: headerBottom, bottomControls: bottomControls)
+        context.coordinator.update(self)
+    }
+
+    static func dismantleUIViewController(_ controller: NativeLibraryGridController, coordinator: Coordinator) {
+        coordinator.stop()
+        controller.detachScrollEdge()
+        if coordinator.parent.store.view === controller.collection {
+            coordinator.parent.store.view = nil
+        }
+    }
+
+    private struct CellKey: Equatable {
+        let request: LibraryThumbnailRequest
+        let selectionEnabled: Bool
+        let selected: Bool
+        let rating: Int
+        let flag: String
+        let size: CGSize
+        let square: Bool
+    }
+    private final class TileCell: UICollectionViewCell {
+        fileprivate var key: CellKey?
+        private let rasterView = UIImageView()
+        private var rasterEntry: LibraryThumbnailEntry?
+        private var loadingRaster: Task<Void, Never>?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            clipsToBounds = true
+            contentView.clipsToBounds = true
+            rasterView.contentMode = .scaleAspectFill
+            rasterView.clipsToBounds = true
+            rasterView.layer.cornerCurve = .continuous
+            rasterView.isUserInteractionEnabled = false
+            rasterView.accessibilityElementsHidden = true
+            backgroundView = rasterView
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            // The actual UICollectionView frame is the only owner of image
+            // edges. SwiftUI owns controls, never raster position or scale.
+            rasterView.frame = bounds
+        }
+
+        func bindRaster(_ request: LibraryThumbnailRequest, cache: LibraryThumbnailCache, cornerRadius: CGFloat) {
+            rasterView.layer.cornerRadius = cornerRadius
+            let entry = cache.entry(for: request)
+            guard rasterEntry !== entry else { return }
+            loadingRaster?.cancel()
+            rasterEntry = entry
+            observeRaster(entry)
+            loadingRaster = Task(priority: .userInitiated) {
+                await cache.loadVisible(request, entry: entry)
+            }
+        }
+
+        private func observeRaster(_ entry: LibraryThumbnailEntry) {
+            let raster = withObservationTracking { entry.image } onChange: { [weak self, weak entry] in
+                Task { @MainActor in
+                    guard let self, let entry, self.rasterEntry === entry else { return }
+                    self.observeRaster(entry)
+                }
+            }
+            guard rasterView.image?.cgImage !== raster else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            rasterView.image = raster.map { UIImage(cgImage: $0) }
+            CATransaction.commit()
+        }
+
+        override func preferredLayoutAttributesFitting(
+            _ layoutAttributes: UICollectionViewLayoutAttributes
+        ) -> UICollectionViewLayoutAttributes {
+            // The waterfall plan owns the frame, not the hosted raster or badges.
+            layoutAttributes
+        }
+
+        override func prepareForReuse() {
+            super.prepareForReuse()
+            key = nil
+            loadingRaster?.cancel()
+            loadingRaster = nil
+            rasterEntry = nil
+            rasterView.image = nil
+            contentConfiguration = nil
+        }
+    }
+
+    final class Coordinator: NSObject, UICollectionViewDataSource, UICollectionViewDelegate {
+        fileprivate var parent: NativeLibraryGrid
+        weak var view: UICollectionView?
+        let selectionProbe = LibrarySelectionGesture.Probe()
+        private var initialized = false
+        private var warmTask: Task<Void, Never>?
+        private var restTask: Task<Void, Never>?
+        private var headingTask: Task<Void, Never>?
+        private var lastWarmBand: CGFloat?
+        private var lastWarmWidth: CGFloat?
+        private var lastBoundWidth: CGFloat?
+        private var touching = false
+        private var lastDateSample: CFTimeInterval = 0
+        private var lastDateID: UUID?
+
+        init(_ parent: NativeLibraryGrid) { self.parent = parent }
+
+        func stop() {
+            warmTask?.cancel()
+            restTask?.cancel()
+            headingTask?.cancel()
+            selectionProbe.detach()
+        }
+
+        func update(_ next: NativeLibraryGrid) {
+            guard let view, let layout = view.collectionViewLayout as? NativeLibraryLayout else { return }
+            let shapeChanged = initialized && next.square != parent.square
+            let anchor = shapeChanged ? layout.plan.flatMap { $0.firstVisibleIndex(at: viewport(view).top) } : nil
+            let change = !initialized || next.snapshot.key != parent.snapshot.key ||
+                next.minimumWidth != parent.minimumWidth || shapeChanged
+            let orderChanged = !initialized || next.snapshot.ids != parent.snapshot.ids
+            let widthChanged = view.bounds.width != lastBoundWidth || next.contentBounds.width != parent.contentBounds.width
+            lastBoundWidth = view.bounds.width
+            let refresh = change || widthChanged || next.previewRevision != parent.previewRevision || next.selected != parent.selected
+                || next.selectionEnabled != parent.selectionEnabled || next.displayScale != parent.displayScale
+                || next.previewRendering != parent.previewRendering
+            parent = next; initialized = true
+            if change {
+                layout.update { [weak self] width in
+                    guard let self else { return LibraryMasonryPlan(width: width, minimumWidth: 96, photos: []) }
+                    return parent.plan(width, parent.minimumWidth)
+                }
+            }
+            if orderChanged { view.reloadData() }
+            if refresh {
+                view.layoutIfNeeded()
+                if let anchor { parent.store.reveal(anchor) }
+                for path in view.indexPathsForVisibleItems {
+                    configure(view.cellForItem(at: path), at: path)
+                }
+                lastWarmBand = nil
+                lastDateID = nil
+                warmAroundViewport()
+                scheduleRest()
+            }
+            selectionProbe.configuration = LibrarySelectionGesture(enabled: parent.selectionEnabled, ids: parent.snapshot.ids,
+                frames: [:], framesProvider: { [weak self] in self?.selectionFrames() ?? [:] },
+                selection: parent.selected, commit: parent.commitSelection)
+            selectionProbe.attach()
+        }
+
+        func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+            parent.snapshot.photos.count
+        }
+
+        func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: NativeLibraryGrid.reuseID, for: indexPath)
+            configure(cell, at: indexPath)
+            return cell
+        }
+
+        func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+            configure(cell, at: indexPath)
+            warmAroundViewport()
+            if !touching { scheduleRest() }
+        }
+
+        private func configure(_ cell: UICollectionViewCell?, at indexPath: IndexPath) {
+            guard let cell = cell as? TileCell, let plan = parent.store.layout?.plan,
+                  plan.tiles.indices.contains(indexPath.item), parent.snapshot.photos.indices.contains(indexPath.item) else { return }
+            let frame = plan.tiles[indexPath.item].frame
+            let photo = parent.snapshot.photos[indexPath.item]
+            let request = parent.request(photo, frame.size)
+            cell.bindRaster(request, cache: parent.thumbnails, cornerRadius: parent.square ? 0 : LibraryMasonryPlan.radius)
+            let key = CellKey(request: request, selectionEnabled: parent.selectionEnabled,
+                selected: parent.selected.contains(photo.id), rating: photo.rating, flag: photo.flag, size: frame.size, square: parent.square)
+            guard key != cell.key else { return }
+            cell.key = key
+            let tileContent = parent.tileContent(photo)
+            UIView.performWithoutAnimation {
+                cell.contentConfiguration = UIHostingConfiguration { tileContent }.margins(.all, 0)
+            }
+        }
+
+        private func selectionFrames() -> [UUID: CGRect] {
+            guard let view, let plan = parent.store.layout?.plan else { return [:] }
+            return Dictionary(uniqueKeysWithValues: view.indexPathsForVisibleItems.compactMap { path in
+                guard plan.tiles.indices.contains(path.item), let cell = view.cellForItem(at: path) else { return nil }
+                return (plan.tiles[path.item].id, cell.convert(cell.bounds, to: selectionProbe))
+            })
+        }
+
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            touching = true; restTask?.cancel(); parent.onMoving(true)
+        }
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            warmAroundViewport()
+            updateHeading()
+        }
+
+        private func updateHeading(force: Bool = false) {
+            let time = CACurrentMediaTime()
+            // Only the date label observes this; UIKit cells and the parent
+            // SwiftUI gallery never redraw to reflect the date while scrolling.
+            guard force || time - lastDateSample >= 1.0 / 20 else { return }
+            lastDateSample = time
+            guard let view, let plan = parent.store.layout?.plan,
+                  let index = plan.firstVisibleIndex(at: viewport(view).top),
+                  parent.snapshot.photos.indices.contains(index) else { return }
+            let photo = parent.snapshot.photos[index]
+            guard force || lastDateID != photo.id else { return }
+            lastDateID = photo.id
+            headingTask?.cancel()
+            // Programmatic offsets can call this during UIKit layout. Do not
+            // invalidate the SwiftUI header while that layout is on the stack.
+            headingTask = Task { [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                parent.onVisibleDay(photo)
+            }
+        }
+
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            if !decelerate { endScroll() }
+        }
+
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { endScroll() }
+
+        func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { endScroll() }
+
+        private func endScroll() {
+            touching = false; parent.onMoving(false); scheduleRest()
+        }
+
+        private func viewport(_ view: UICollectionView) -> LibraryMasonryViewport {
+            var result = LibraryMasonryViewport()
+            let inset = view.adjustedContentInset
+            result.width = parent.store.layout?.plan?.width ?? 0
+            result.top = max(0, view.contentOffset.y + inset.top)
+            result.height = max(0, view.bounds.height - inset.top - inset.bottom)
+            return result
+        }
+
+        private func warmAroundViewport() {
+            guard let view, let plan = parent.store.layout?.plan, view.bounds.width > 0 else { return }
+            let window = viewport(view)
+            let warmStep = LibraryMasonryViewport.scrollStep * 2
+            let band = (window.top / warmStep).rounded(.down)
+            guard lastWarmBand != band || lastWarmWidth != window.width else { return }
+            lastWarmBand = band; lastWarmWidth = window.width
+            warmTask?.cancel()
+            warmTask = Task(priority: .userInitiated) { [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                // Coalesce scroll callbacks and avoid hashing photos inside
+                // UIScrollViewDelegate while UIKit commits a frame.
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                let requests = plan.prioritizedTiles(near: window).compactMap { tile in
+                    guard parent.snapshot.photos.indices.contains(tile.index),
+                          parent.snapshot.photos[tile.index].id == tile.id else { return nil }
+                    return parent.request(parent.snapshot.photos[tile.index], tile.frame.size)
+                } as [LibraryThumbnailRequest]
+                await parent.thumbnails.prepare(requests)
+            }
+        }
+
+        private func scheduleRest() {
+            guard !touching, let view, view.window != nil else { return }
+            restTask?.cancel()
+            restTask = Task { [weak self, weak view] in
+                guard let self, let view, !Task.isCancelled, !touching,
+                      let plan = parent.store.layout?.plan else { return }
+                let window = viewport(view)
+                let id = plan.firstVisibleIndex(at: window.top).map { plan.tiles[$0].id }
+                updateHeading(force: true)
+                parent.onRest(window, id)
+            }
+        }
+    }
+}
+
+@MainActor @Observable private final class LibraryLiveHeading {
+    var day: Int?
+}
+
+private struct LibraryHeaderTitle: View {
+    let hasPhoto: Bool
+    let live: LibraryLiveHeading
+
+    var body: some View {
+        let day = live.day
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: "Silverphase")
+                .font(.title2.bold())
+                .accessibilityIdentifier("library.brand")
+                .accessibilityAddTraits(.isHeader)
+            if hasPhoto {
+                Text(dateText(day))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .modifier(AdjustmentNumberTransition(value: day.map(Double.init), fractionDigits: 0))
+                    .accessibilityIdentifier("library.visible-date")
+            }
+        }
+        .padding(.horizontal, EditorDesign.contentInset)
+        .padding(.vertical, EditorDesign.unit)
+    }
+
+    private func dateText(_ day: Int?) -> String {
+        guard let day else { return T("Date unknown", "日期未知", "日期未知") }
+        return T("\(day / 10000)-\(day / 100 % 100)-\(day % 100)",
+                 "\(day / 10000)年\(day / 100 % 100)月\(day % 100)日",
+                 "\(day / 10000)年\(day / 100 % 100)月\(day % 100)日")
+    }
+}
+
+/// The collection owns scrolling; the original SwiftUI safeAreaBar owns
+/// the heading and its system scroll-edge treatment in both layout modes.
+@MainActor private final class NativeLibraryGridController: UIViewController {
+    let collection: UICollectionView
+    private var contentBounds = CGRect.zero
+    private var headerBottom: CGFloat?
+    private var bottomControls: CGFloat = 0
+    private weak var scrollObserver: UIViewController?
+    private struct SafeGeometry: Equatable {
+        let top: CGFloat
+        let bottom: CGFloat
+        let left: CGFloat
+        let right: CGFloat
+    }
+    private var lastGeometry: SafeGeometry?
+    private var safeGeometryTask: Task<Void, Never>?
+
+    init(collection: UICollectionView) {
+        self.collection = collection
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func loadView() {
+        view = collection
+        collection.contentInsetAdjustmentBehavior = .never
+        if #available(iOS 26.0, *) {
+            collection.topEdgeEffect.style = .automatic
+            collection.bottomEdgeEffect.isHidden = true
+        }
+    }
+
+    func updateInsets(contentBounds: CGRect, headerBottom: CGFloat?, bottomControls: CGFloat) {
+        guard contentBounds != self.contentBounds || headerBottom != self.headerBottom || bottomControls != self.bottomControls else { return }
+        self.contentBounds = contentBounds
+        self.headerBottom = headerBottom
+        self.bottomControls = bottomControls
+        view.setNeedsLayout()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // Reserve scroll room, not a fixed backdrop. The first row starts
+        // below the real heading but can scroll under it and the status area.
+        let origin = view.convert(view.bounds.origin, to: view.window)
+        let scale = max(1, view.traitCollection.displayScale)
+        func pixelInset(_ x: CGFloat) -> CGFloat { (max(0, x) * scale).rounded() / scale }
+        let top = pixelInset((headerBottom ?? contentBounds.minY) - origin.y)
+        let left = pixelInset(contentBounds.minX - origin.x)
+        let right = pixelInset(origin.x + view.bounds.width - contentBounds.maxX)
+        let bottom = pixelInset((view.window?.safeAreaInsets.bottom ?? view.safeAreaInsets.bottom) + bottomControls)
+        let geometry = SafeGeometry(top: top, bottom: bottom, left: left, right: right)
+        let host = navigationController?.topViewController ?? parent
+        guard geometry != lastGeometry || (host !== self && scrollObserver !== host) else { return }
+        lastGeometry = geometry
+        safeGeometryTask?.cancel()
+        // Insets, scroll indicators, navigation observation and content
+        // offsets all invalidate UIKit margins. Never update them from the
+        // layout callback that reads those margins.
+        safeGeometryTask = Task { [weak self, weak host] in
+            guard let self, !Task.isCancelled else { return }
+            applySafeGeometry(geometry, host: host)
+        }
+    }
+
+    private func applySafeGeometry(_ geometry: SafeGeometry, host: UIViewController?) {
+        (collection.collectionViewLayout as? NativeLibraryLayout)?
+            .updateHorizontalMargins(left: geometry.left, right: geometry.right)
+        let insets = UIEdgeInsets(top: geometry.top, left: 0, bottom: geometry.bottom, right: 0)
+        if collection.contentInset != insets {
+            let atTop = collection.contentOffset.y <= -collection.adjustedContentInset.top + 1
+            collection.contentInset = insets
+            collection.verticalScrollIndicatorInsets = insets
+            let target = -collection.adjustedContentInset.top
+            if atTop, !collection.isTracking, !collection.isDragging, !collection.isDecelerating,
+               abs(collection.contentOffset.y - target) > 0.5 {
+                collection.setContentOffset(CGPoint(x: collection.contentOffset.x, y: target), animated: false)
+            }
+        }
+        if let host, host !== self, scrollObserver !== host {
+            if let previous = scrollObserver, previous.contentScrollView(for: .top) === collection {
+                previous.setContentScrollView(nil, for: .top)
+            }
+            host.setContentScrollView(collection, for: .top)
+            scrollObserver = host
+        }
+    }
+
+    func detachScrollEdge() {
+        safeGeometryTask?.cancel()
+        if let host = scrollObserver, host.contentScrollView(for: .top) === collection {
+            host.setContentScrollView(nil, for: .top)
+        }
+        scrollObserver = nil
+    }
+}
+
+private struct LibraryBottomEdgeTreatment: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) { content.scrollEdgeEffectHidden(true, for: .bottom) }
+        else { content }
     }
 }

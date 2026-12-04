@@ -1,4 +1,3 @@
-import ImageIO
 import SwiftUI
 import UIKit
 
@@ -11,6 +10,9 @@ struct DetailFilmstrip: UIViewRepresentable {
         let previewURL: URL
         let sourceURL: URL
         let version: Int
+        var request: LibraryThumbnailRequest {
+            LibraryThumbnailRequest(original: sourceURL, preview: previewURL, version: version)
+        }
     }
 
     struct ContentRevision: Equatable {
@@ -23,6 +25,7 @@ struct DetailFilmstrip: UIViewRepresentable {
 
     let photoIDs: [UUID]
     let contentRevision: ContentRevision
+    let thumbnails: LibraryThumbnailCache
     let item: (UUID) -> Item?
     let selection: UUID
     let reduceMotion: Bool
@@ -72,7 +75,7 @@ struct DetailFilmstrip: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UICollectionView, context: Context) {
-        context.coordinator.update(photoIDs: photoIDs, contentRevision: contentRevision, item: item,
+        context.coordinator.update(photoIDs: photoIDs, contentRevision: contentRevision, thumbnails: thumbnails, item: item,
                                    selection: selection, reduceMotion: reduceMotion,
                                    onScrubbing: onScrubbing, onSelect: onSelect)
     }
@@ -82,6 +85,10 @@ struct DetailFilmstrip: UIViewRepresentable {
         private var photoIDs: [UUID] = []
         private var item: ((UUID) -> Item?)?
         private var contentRevision: ContentRevision?
+        private var thumbnails: LibraryThumbnailCache?
+        private var warming: Task<Void, Never>?
+        private var warmAnchor: Int?
+        private var warmRadius = 0
         private var itemIndexes: [UUID: Int] = [:]
         private var selected: UUID?
         private var onSelect: ((UUID, CGImage?) -> Void)?
@@ -92,11 +99,14 @@ struct DetailFilmstrip: UIViewRepresentable {
         private var programmatic = false
         private var layoutUpdate = false
 
-        func update(photoIDs newIDs: [UUID], contentRevision: ContentRevision, item: @escaping (UUID) -> Item?,
+        func update(photoIDs newIDs: [UUID], contentRevision: ContentRevision, thumbnails: LibraryThumbnailCache,
+                    item: @escaping (UUID) -> Item?,
                     selection: UUID, reduceMotion: Bool,
                     onScrubbing: @escaping (Bool) -> Void, onSelect: @escaping (UUID, CGImage?) -> Void) {
             guard let view else { return }
-            let contentChanged = self.contentRevision != contentRevision
+            let contentChanged = self.contentRevision != contentRevision || self.thumbnails !== thumbnails
+            self.thumbnails = thumbnails
+            if contentChanged || photoIDs != newIDs { warmAnchor = nil }
             self.contentRevision = contentRevision
             self.onSelect = onSelect
             self.onScrubbing = onScrubbing
@@ -132,6 +142,7 @@ struct DetailFilmstrip: UIViewRepresentable {
                 }
             }
             updateVisibleEffects()
+            warmNearby()
         }
 
         func viewportChanged() {
@@ -147,6 +158,7 @@ struct DetailFilmstrip: UIViewRepresentable {
                 align(selected, animated: false)
             }
             updateVisibleEffects()
+            warmNearby()
         }
 
         private func indexNearest(to center: CGFloat) -> Int? {
@@ -185,7 +197,11 @@ struct DetailFilmstrip: UIViewRepresentable {
             lastBinding = id
             let index = itemIndexes[id].map { IndexPath(item: $0, section: 0) }
             let cell = index.flatMap { view?.cellForItem(at: $0) as? ThumbnailCell }
-            onSelect?(id, cell?.preview)
+            onSelect?(id, cell?.preview ?? (item?(id)).flatMap { item in
+                guard let thumbnails else { return nil }
+                return thumbnails.entry(for: thumbnails.preparedRequest(matching: item.request) ?? item.request).image
+            })
+            warmNearby()
         }
 
         private func choose(_ id: UUID) {
@@ -204,9 +220,32 @@ struct DetailFilmstrip: UIViewRepresentable {
 
         private func configure(_ cell: ThumbnailCell?, at indexPath: IndexPath) {
             guard let cell, photoIDs.indices.contains(indexPath.item), let item = item?(photoIDs[indexPath.item]) else { return }
-            cell.configure(item)
+            guard let thumbnails else { return }
+            cell.configure(item, thumbnails: thumbnails)
             cell.activate = { [weak self] in self?.choose(item.id) }
             applyEffects(to: cell, at: indexPath)
+        }
+
+        private func warmNearby() {
+            guard let view, view.bounds.width > 0, let selected, let center = itemIndexes[selected],
+                  let item, let thumbnails else { return }
+            // First warm the onscreen window, then enough on either side to
+            // stay ahead of normal scrolling. Coalesce center changes during
+            // scrubbing instead of rebuilding the queue for every selection.
+            let pitch = DetailFilmstrip.itemWidth + DetailFilmstrip.spacing
+            let radius = min(32, Int(ceil(view.bounds.width / pitch)) + 4)
+            if let warmAnchor, warmRadius == radius, abs(center - warmAnchor) < max(3, radius / 3) { return }
+            warming?.cancel()
+            warmAnchor = center
+            warmRadius = radius
+            let indexes = [center] + (1...radius).flatMap { [center - $0, center + $0] }
+            let requests = indexes.compactMap { index -> LibraryThumbnailRequest? in
+                guard photoIDs.indices.contains(index), let request = item(photoIDs[index])?.request else { return nil }
+                return thumbnails.preparedRequest(matching: request) == nil ? request : nil
+            }
+            warming = Task(priority: .utility) {
+                await thumbnails.prepare(requests)
+            }
         }
 
         @objc func tapThumbnail(_ tap: UITapGestureRecognizer) {
@@ -329,9 +368,15 @@ struct DetailFilmstrip: UIViewRepresentable {
         }
         private let imageView = UIImageView()
         private var item: Item?
+        private weak var thumbnails: LibraryThumbnailCache?
         private var load: Task<Void, Never>?
         var activate: (() -> Void)?
         var preview: CGImage? { imageView.image?.cgImage }
+
+        private func show(_ image: CGImage?) {
+            guard preview !== image else { return }
+            imageView.image = image.map { UIImage(cgImage: $0) }
+        }
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -371,6 +416,7 @@ struct DetailFilmstrip: UIViewRepresentable {
             load?.cancel()
             load = nil
             item = nil
+            thumbnails = nil
             activate = nil
             imageView.image = nil
             artwork.layer.removeAllAnimations()
@@ -381,18 +427,25 @@ struct DetailFilmstrip: UIViewRepresentable {
             selectionMark.isHidden = true
         }
 
-        func configure(_ item: Item) {
+        func configure(_ item: Item, thumbnails: LibraryThumbnailCache) {
             accessibilityLabel = item.name
             accessibilityIdentifier = "photo-detail.thumb.\(item.id)"
-            guard item != self.item else { return }
+            let prepared = thumbnails.preparedRequest(matching: item.request)
+            let entry = thumbnails.entry(for: prepared ?? item.request)
+            if let image = entry.image { show(image) }
+            guard item != self.item || self.thumbnails !== thumbnails else { return }
             let samePhoto = item.id == self.item?.id
             self.item = item
+            self.thumbnails = thumbnails
             load?.cancel()
-            if !samePhoto { imageView.image = nil }
-            load = Task(priority: .utility) { [weak self] in
-                let image = await DetailFilmstripImageCache.shared.image(for: item)
-                guard let self, !Task.isCancelled, self.item == item, let image else { return }
-                self.imageView.image = UIImage(cgImage: image)
+            if !samePhoto, entry.image == nil { show(nil) }
+            guard prepared == nil, !entry.hasResult else { return }
+            load = Task(priority: .userInitiated) { [weak self, weak thumbnails] in
+                guard let thumbnails else { return }
+                await thumbnails.loadVisible(item.request, entry: entry)
+                guard let self, !Task.isCancelled, self.item == item, self.thumbnails === thumbnails,
+                      let image = thumbnails.entry(for: item.request).image else { return }
+                self.show(image)
             }
         }
 
@@ -424,37 +477,6 @@ struct DetailFilmstrip: UIViewRepresentable {
             guard let activate else { return false }
             activate()
             return true
-        }
-    }
-}
-
-private actor DetailFilmstripImageCache {
-    static let shared = DetailFilmstripImageCache()
-    private let cache = NSCache<NSString, CGImage>()
-
-    init() { cache.totalCostLimit = 8 * 1024 * 1024 }
-
-    func image(for item: DetailFilmstrip.Item) -> CGImage? {
-        guard !Task.isCancelled else { return nil }
-        let key = "\(item.previewURL.absoluteString)#\(item.version)" as NSString
-        if let image = cache.object(forKey: key) { return image }
-        return autoreleasepool {
-            for url in [item.previewURL, item.sourceURL] {
-                guard !Task.isCancelled else { break }
-                guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { continue }
-                var options: [CFString: Any] = [
-                    kCGImageSourceThumbnailMaxPixelSize: 144,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceShouldCacheImmediately: true
-                ]
-                let embedded = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-                options[kCGImageSourceCreateThumbnailFromImageIfAbsent] = true
-                if let image = embedded ?? CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
-                    cache.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
-                    return image
-                }
-            }
-            return nil
         }
     }
 }
