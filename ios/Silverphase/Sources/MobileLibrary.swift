@@ -533,6 +533,7 @@ struct MobileLibrary: View {
         NativeLibraryGrid(snapshot: snapshot, square: squareThumbnails, contentBounds: contentBounds,
             minimumWidth: thumbnailSize.minimumWidth(regular: horizontalSizeClass == .regular),
             store: nativeGrid, thumbnails: thumbnails, previewRevision: document.libraryPreviewRevision,
+            previewRendering: document.libraryPreviewRendering,
             selectionEnabled: document.isSelectingPhotos && !document.isInteractionLocked,
             selected: document.selectedPhotoIDs, displayScale: displayScale,
             headerBottom: document.isSelectingPhotos ? nil : nativeHeaderBottom,
@@ -1505,6 +1506,7 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
     let store: NativeLibraryGridStore
     let thumbnails: LibraryThumbnailCache
     let previewRevision: UInt64
+    let previewRendering: MobileDocument.LibraryPreviewRendering
     let selectionEnabled: Bool
     let selected: Set<UUID>
     let displayScale: CGFloat
@@ -1670,6 +1672,7 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
             lastBoundWidth = view.bounds.width
             let refresh = change || widthChanged || next.previewRevision != parent.previewRevision || next.selected != parent.selected
                 || next.selectionEnabled != parent.selectionEnabled || next.displayScale != parent.displayScale
+                || next.previewRendering != parent.previewRendering
             parent = next; initialized = true
             if change {
                 layout.update { [weak self] width in

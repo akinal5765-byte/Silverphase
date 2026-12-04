@@ -1874,6 +1874,60 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(gaps, 3, "Check rendered gaps across the recycled grid")
     }
 
+    @MainActor func testVisibleGalleryPreviewRefreshesAfterRAWPreferenceChange() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "--gallery-rendering-pref-fixture", "-mobile.library.squareThumbnails", "NO",
+                               "-mobile.library.newestFirst", "NO", "-mobile.language", "english",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let tile = app.buttons["library.photo.Frame 000"]
+        let menu = app.buttons["library.menu"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 20))
+        XCTAssertTrue(tile.isHittable)
+        let originalFrame = tile.frame
+
+        func centerRed() -> UInt8? {
+            guard let cg = app.screenshot().image.cgImage else { return nil }
+            let x = (originalFrame.midX - app.frame.minX) * CGFloat(cg.width) / app.frame.width
+            let y = (originalFrame.midY - app.frame.minY) * CGFloat(cg.height) / app.frame.height
+            guard let pixel = cg.cropping(to: CGRect(x: x.rounded(.down), y: y.rounded(.down), width: 1, height: 1)) else { return nil }
+            var rgb = [UInt8](repeating: 0, count: 4)
+            return rgb.withUnsafeMutableBytes { bytes in
+                guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                              bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+                context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                return bytes[0]
+            }
+        }
+        func waitForRed(_ valid: @escaping (UInt8) -> Bool) {
+            let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                centerRed().map(valid) ?? false
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
+        }
+        waitForRed { (5..<95).contains($0) }
+        menu.tap()
+        app.buttons["Settings"].tap()
+        let sharp = app.switches["settings.rendering.rawDecodeSharpening"]
+        for _ in 0..<4 {
+            if sharp.isHittable && sharp.frame.midY < app.frame.maxY - 90 { break }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(sharp.isHittable)
+        XCTAssertEqual(sharp.value as? String, "0")
+        // SwiftUI exposes the whole row as a switch, but the label does not toggle it.
+        sharp.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: sharp)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
+        app.buttons["settings.close"].tap()
+        XCTAssertTrue(tile.isHittable)
+        XCTAssertEqual(tile.frame, originalFrame, "No scrolling or relayout to rebind a visible cell")
+        waitForRed { $0 > 115 }
+    }
+
     @MainActor func testGalleryRasterEdgesAreStableWithDifferentPreviewAspect() {
         for square in ["NO", "YES"] {
             let app = XCUIApplication()

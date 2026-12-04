@@ -316,10 +316,24 @@ struct MobilePhoto: Codable, Identifiable {
         return libraryPositions[id].map { records[$0] }
     }
 
+    struct LibraryPreviewRendering: Equatable {
+        let cropRemapsEffects: Bool
+        let diBlueCompensation: Bool
+        let rawDecodeSharpening: Bool
+    }
+
+    var libraryPreviewRendering: LibraryPreviewRendering {
+        let values = preferences.values
+        return LibraryPreviewRendering(cropRemapsEffects: values.cropRemapsEffects,
+                                       diBlueCompensation: values.diBlueCompensation,
+                                       rawDecodeSharpening: values.rawDecodeSharpening)
+    }
+
     func libraryPreviewURL(_ photo: MobilePhoto) -> URL {
-        let crop = preferences.values.cropRemapsEffects
-        let blue = preferences.values.diBlueCompensation
-        let sharp = photo.isRAWSource && preferences.values.rawDecodeSharpening
+        let rendering = libraryPreviewRendering
+        let crop = rendering.cropRemapsEffects
+        let blue = rendering.diBlueCompensation
+        let sharp = photo.isRAWSource && rendering.rawDecodeSharpening
         let key = photo.id as NSUUID
         if let cached = libraryPreviewKeys.object(forKey: key), cached.cropRemapsEffects == crop,
            cached.diBlueCompensation == blue, cached.rawDecodeSharpening == sharp,

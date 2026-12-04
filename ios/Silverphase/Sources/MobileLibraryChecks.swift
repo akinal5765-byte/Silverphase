@@ -380,8 +380,12 @@ import UniformTypeIdentifiers
         }
         guard encoded.count == sizes.count else { return }
         let mismatchedThumbnailSize = ProcessInfo.processInfo.arguments.contains("--gallery-raster-mismatch")
+        let testRenderingPreference = ProcessInfo.processInfo.arguments.contains("--gallery-rendering-pref-fixture")
+        if testRenderingPreference {
+            document.preferences.values.rawDecodeSharpening = false
+        }
         let base = Date(timeIntervalSince1970: 1_600_000_000)
-        document.photos = (0..<240).compactMap { index in
+        document.photos = (0..<(testRenderingPreference ? 4 : 240)).compactMap { index in
             let variant = index % sizes.count
             let size = sizes[variant]
             let name = String(format: "Frame %03d", index)
@@ -389,13 +393,25 @@ import UniformTypeIdentifiers
             var photo = MobilePhoto(name: name, filename: "scroll-fixture-\(index).jpg",
                                     libraryDay: MobileImageMetadata.day(containing: date), libraryDate: date)
             // Test the RAW metadata badge with a reproducible, solid-color raster.
-            if ProcessInfo.processInfo.arguments.contains("--gallery-raw-badge-fixture") {
+            if testRenderingPreference || ProcessInfo.processInfo.arguments.contains("--gallery-raw-badge-fixture") {
                 photo.sourceTypeIdentifier = UTType.rawImage.identifier
             }
             photo.sourceAspect = size.width / size.height * (mismatchedThumbnailSize ? 0.82 : 1)
             photo.sourceMegapixels = size.width * size.height / 1_000_000
-            do { try encoded[variant].write(to: document.url(for: photo)) }
-            catch { return nil }
+            do {
+                let source = document.url(for: photo)
+                try encoded[variant].write(to: source)
+                if testRenderingPreference {
+                    // Distinct pixels for each cache key make a wrong or stale binding visible.
+                    for sharpen in [false, true] {
+                        let values = document.preferences.values
+                        let preview = MobileLibraryPreview.url(photo: photo, cropRemapsEffects: values.cropRemapsEffects,
+                            diBlueCompensation: values.diBlueCompensation, rawDecodeSharpening: sharpen)
+                        try FileManager.default.createDirectory(at: preview.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        try encoded[sharpen ? 3 : 0].write(to: preview)
+                    }
+                }
+            } catch { return nil }
             return photo
         }
         document.save()
