@@ -613,7 +613,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 for item in [("off", false, false), ("dust", true, false), ("scratches", false, true), ("both", true, true), ("replay", true, true)] {
                     var p=session.params
-                    p.filmDamage = .init(dust:item.1,scratches:item.2,seed:seed,densityTrial:densityTrial,scanCleanliness:scanCleanliness)
+                    if args.contains("--film-damage-proof-fresh-recipe") {
+                        var fresh = FilmDamageSettings()
+                        fresh.dust = item.1
+                        fresh.scratches = item.2
+                        fresh.seed = seed
+                        p.filmDamage = fresh
+                    } else {
+                        p.filmDamage = .init(dust:item.1,scratches:item.2,seed:seed,densityTrial:densityTrial,scanCleanliness:scanCleanliness)
+                    }
                     session.params=p
                     let recipe=ExportRecipe(format:.png,outputSize:.longEdge(target))
                     let out=try await Exporter.filePixels(session:session,recipe:recipe,sessionID:id,fixedTestInput:base)

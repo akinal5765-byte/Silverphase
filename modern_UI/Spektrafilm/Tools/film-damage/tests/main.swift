@@ -27,9 +27,9 @@ func layout(_ frame: FilmFrame, _ seed: UInt32, _ trial: Int?, _ aspect: Double,
             cleanliness: FilmDamageSettings.Cleanliness? = nil,
             revised: Bool = true, super8Look: FilmDamagePlan.Super8DustLook = .baseline,
             scratchSelection: Bool = false, shoulder: Float = 0, shadowDebrisMix: Float = 0,
-            reversalBrightFraction: Float? = nil) -> Set<MarkSignature> {
+            reversalBrightFraction: Float? = nil, uprightAspect: Double? = nil) -> Set<MarkSignature> {
     let v = FilmDamagePlan(settings: .init(dust: true, scratches: true, seed: seed, densityTrial: trial, scanCleanliness: cleanliness),
-        format: frame.id, longMM: frame.long, uprightAspect: frame.short / frame.long,
+        format: frame.id, longMM: frame.long, uprightAspect: uprightAspect ?? frame.short / frame.long,
         scanned135: .colorNegative, observedSuper8Fibers: true, revisedDustCalibration: revised, super8DustLook: super8Look,
         selectModulatedBrightTracks: scratchSelection, super8BrightTrackShoulder: shoulder,
         super8ShadowDebrisMix: shadowDebrisMix, super8ReversalBrightDustFraction: reversalBrightFraction)
@@ -38,6 +38,7 @@ func layout(_ frame: FilmFrame, _ seed: UInt32, _ trial: Int?, _ aspect: Double,
 
 let legacyJSON = Data(#"{"dust":true,"scratches":true,"seed":125,"direction":0}"#.utf8)
 let legacy = try JSONDecoder().decode(FilmDamageSettings.self, from: legacyJSON)
+precondition(FilmDamageSettings().scanCleanliness == .standard)
 precondition(legacy.scanCleanliness == nil && legacy.effectiveDensityTrial == 0 && legacy.seed == 125 && legacy.dust)
 let edit = FilmDamageSettings(dust: true, scratches: true, seed: 812, densityTrial: 2, scanCleanliness: .clean)
 let decoded = try JSONDecoder().decode(FilmDamageSettings.self, from: JSONEncoder().encode(edit))
@@ -68,7 +69,12 @@ for frame in FilmFrame.all + extraGates {
         let clean = layout(frame, seed, 2, 1, cleanliness: .clean)
         let standard = layout(frame, seed, 1, 2.3, cleanliness: .standard)
         let more = layout(frame, seed, 1, 1.5, cleanliness: .moreTraces)
-        precondition(clean.isStrictSubset(of: standard) && standard.isStrictSubset(of: more) && more == base)
+        precondition(clean.isStrictSubset(of: standard) && standard.isStrictSubset(of: more))
+        if frame.id == "Custom" {
+            precondition(more.isSubset(of: base))
+        } else {
+            precondition(more == base)
+        }
         if frame.id == "135" {
             precondition(clean.filter { $0.category == "hair-fiber" }.count == 2)
             precondition(standard.filter { $0.category == "hair-fiber" }.count == 4)
@@ -76,7 +82,8 @@ for frame in FilmFrame.all + extraGates {
         let scratches = base.filter { $0.category == "scratch" }
         let fibers = base.filter { $0.category == "hair-fiber" }
         for (level, marks) in [(FilmDamageSettings.Cleanliness.clean, clean), (.standard, standard)] {
-            precondition(marks.filter { $0.category == "dust" }.count == level.dustLimit(baseCount))
+            precondition(marks.filter { $0.category == "dust" }.count == level.dustLimit(
+                frame.id == "Custom" ? more.filter { $0.category == "dust" }.count : baseCount))
             precondition(marks.filter { $0.category == "hair-fiber" }.count == level.fiberLimit(fibers.count))
             precondition(marks.filter { $0.category == "scratch" } == scratches)
         }
@@ -307,3 +314,47 @@ for frame in FilmFrame.all + extraGates {
 }
 precondition(reversalChanged > 0)
 print("PASS: \(reversalLayouts) Super 8 reversal layouts retain exact material, shape and position; \(reversalChanged) dust marks switch polarity; all other gates, fibers and tracks unchanged.")
+
+
+// Gate area, not the short-side bucket or landscape orientation, determines
+// how much of the unchanged small-gate dust reservoir Custom can see.
+precondition(FilmDamagePlan.customDustBudget(areaMM2: 4 * (4.0 / 3), reservoir: 215) == 29)
+precondition(FilmDamagePlan.customDustBudget(areaMM2: 16, reservoir: 215) == 86)
+precondition(FilmDamagePlan.customDustBudget(areaMM2: 77, reservoir: 215) == 215)
+precondition(FilmDamagePlan.customDustBudget(areaMM2: 864, reservoir: 520) == 520)
+for (w,h) in [(4.0,4.0), (4.0,4.0/3), (4.0/3,4.0), (24.0,36.0), (200.0,50.0)] {
+    let frame = FilmFrame(id:"Custom", short:min(w,h), long:max(w,h), isCine:false)
+    for seed in [UInt32(172), UInt32(327), UInt32(604)] {
+        let old = layout(frame, seed, nil, w/h, uprightAspect: w/h)
+        let new = layout(frame, seed, nil, w/h, cleanliness: .moreTraces, uprightAspect: w/h)
+        precondition(new.isSubset(of: old))
+        precondition(new.filter { $0.category != "dust" } == old.filter { $0.category != "dust" })
+        let reservoir = old.filter { $0.category == "dust" }.count
+        let expected = FilmDamagePlan.customDustBudget(areaMM2: Float(w*h), reservoir: reservoir)
+        precondition(new.filter { $0.category == "dust" }.count == expected)
+    }
+}
+print("PASS: Custom area budgeting keeps exact retained dust, exact fibres/tracks and rotates independently of the tier; fresh defaults are Standard and missing legacy tier stays nil.")
+
+precondition(FilmDamagePlan.customBrightTrackShoulder(areaMM2: 16, minimum: 0.12) == 0.12)
+precondition(FilmDamagePlan.customBrightTrackShoulder(areaMM2: 20, minimum: 0.12) > 0.12)
+precondition(FilmDamagePlan.customBrightTrackShoulder(areaMM2: 24, minimum: 0.12) == 0)
+var tinyBrightTracks = 0
+let tinyFrame = FilmFrame(id:"Custom", short:4.0/3, long:4, isCine:false)
+for seed in UInt32(170)...UInt32(202) {
+    let a = layout(tinyFrame, seed, nil, 3, cleanliness: .standard, uprightAspect: 3)
+    let b = layout(tinyFrame, seed, nil, 3, cleanliness: .standard, shoulder: 0.12, uprightAspect: 3)
+    let c = layout(tinyFrame, seed, nil, 3, shoulder: 0.12, uprightAspect: 3)
+    let orig = Dictionary(uniqueKeysWithValues:a.map { ($0.center, $0) })
+    precondition(b.count == a.count)
+    for mark in b {
+        let p = orig[mark.center]!
+        if mark == p { continue }
+        precondition(mark.category == "scratch" && p.optics.x > 0 && mark.scan.z == 0.12)
+        precondition(mark.shape == p.shape && mark.optics == p.optics && mark.atlas == p.atlas)
+        tinyBrightTracks += 1
+    }
+    precondition(c.allSatisfy { $0.scan.z == 0 })
+}
+precondition(tinyBrightTracks > 0)
+print("PASS: \(tinyBrightTracks) sub-Super-8 Custom bright tracks share the existing optical roll-off, without changing media, geometry or legacy sidecars.")

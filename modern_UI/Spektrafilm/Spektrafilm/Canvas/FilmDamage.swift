@@ -28,8 +28,9 @@ struct FilmDamageSettings: Equatable, Codable, Sendable {
             }
         }
     }
-    // nil preserves prior lab recipes, including old 135-only trial values.
-    var scanCleanliness: Cleanliness? = nil
+    // Fresh edits use Standard, not the legacy full-density look.
+    // A missing field in an older sidecar still decodes as nil.
+    var scanCleanliness: Cleanliness? = .standard
     var effectiveDensityTrial: Int { min(2, max(0, densityTrial ?? 0)) }
 }
 
@@ -134,6 +135,42 @@ struct FilmDamagePlan: Equatable {
         return t.z+(min(0.90,t.z+0.18)-t.z)*(quantile-0.75)*4
     }
 
+    private static let super8DustReservoir = 125
+    private static let regular16DustReservoir = 215
+    private static var super8AreaMM2: Float {
+        let f = FilmFrame.named("Super 8")
+        return Float(f.short * f.long)
+    }
+
+    static func customDustBudget(areaMM2: Float, reservoir: Int) -> Int {
+        // A very small physical Custom gate samples less of the dust field.
+        // Anchor to the existing Super 8 / regular 16 reservoirs, not display
+        // pixels, so rotating or resizing output cannot create marks.
+        let regular16 = FilmFrame.named("16mm")
+        let super8Area = Self.super8AreaMM2
+        let regular16Area = Float(regular16.short * regular16.long)
+        guard areaMM2 < regular16Area else { return reservoir }
+        let small = Float(super8DustReservoir), medium = Float(regular16DustReservoir)
+        let budget: Float
+        if areaMM2 <= super8Area {
+            budget = small * areaMM2 / super8Area
+        } else {
+            budget = small + (medium-small) * (areaMM2-super8Area) / (regular16Area-super8Area)
+        }
+        return min(reservoir, max(5, Int(budget.rounded())))
+    }
+
+    static func customBrightTrackShoulder(areaMM2: Float, minimum: Float) -> Float {
+        // Only a sub-Super-8 Custom aperture needs the same highlight safeguard
+        // as Super 8. It reached conspicuous solid lines in whole-frame testing.
+        // 16 mm² is the square at the UI's 4 mm minimum long edge. Fade to a
+        // knee beyond an entire display range, then turn the safeguard off.
+        let anchor = Self.super8AreaMM2
+        guard minimum > 0, areaMM2 < anchor else { return 0 }
+        let a = max(0, (areaMM2-16) / (anchor-16))
+        return minimum + (4-minimum) * a*a*a
+    }
+
     static func foldClusterCoordinate(_ value: Float) -> Float {
         // The bounded jitter spans less than the inset interval width.
         // Fold only the out-of-bounds portion, consuming no new random values.
@@ -190,8 +227,12 @@ struct FilmDamagePlan: Equatable {
         var scratch=Random(n:settings.seed ^ key ^ 0x058714EC)
         let s8=format=="Super 8"
         let small=s8 || short < 10
-        let density=s8 ? 125 : short < 10 ? 215 : short < 27 ? 420 : short < 49 ? 520 : 570
-        let candidateLimit = settings.scanCleanliness?.dustLimit(density) ??
+        let density=s8 ? Self.super8DustReservoir : short < 10 ? Self.regular16DustReservoir : short < 27 ? 420 : short < 49 ? 520 : 570
+        // Only an explicit tier opts a legacy Custom recipe into the area
+        // budget. The underlying RNG reservoir is unchanged, so each
+        // retained particle keeps its original shape, position and strength.
+        let dustBudget = format == "Custom" ? Self.customDustBudget(areaMM2: w*h, reservoir: density) : density
+        let candidateLimit = settings.scanCleanliness?.dustLimit(dustBudget) ??
             (format=="135" ? [density, density/5, density*2/5][settings.effectiveDensityTrial] : density)
         let fiberCount=s8 ? 4 : short < 10 ? 5 : short < 27 ? 6 : 7
         let fiberLimit = settings.scanCleanliness?.fiberLimit(fiberCount) ?? fiberCount
@@ -390,6 +431,9 @@ struct FilmDamagePlan: Equatable {
                 let rim:Float=scratch.unit()<0.12 ? 1 : 0
                 chosen.append((z,u,v,len,core,bright,alpha,rim))
             }
+            let brightTrackShoulder = s8 ? super8BrightTrackShoulder :
+                (format == "Custom" && settings.scanCleanliness != nil
+                 ? Self.customBrightTrackShoulder(areaMM2: w*h, minimum: super8BrightTrackShoulder) : 0)
             for mark in chosen {
                 var stamp=mark.stamp
                 if selectModulatedBrightTracks && s8 && mark.bright && stamp.emphaticBrightTrack {
@@ -415,7 +459,7 @@ struct FilmDamagePlan: Equatable {
                         used.insert(stamp.id)
                     }
                 }
-                let shoulder = s8 && mark.bright ? super8BrightTrackShoulder : 0
+                let shoulder = mark.bright ? brightTrackShoulder : 0
                 place(stamp,mark.u,mark.v,mark.length,angle,mark.alpha,mark.bright ? 0.96 : 0,mark.rim,mark.core,
                       brightTrackShoulder: shoulder)
             }
