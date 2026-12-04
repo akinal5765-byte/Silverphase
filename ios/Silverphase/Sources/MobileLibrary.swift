@@ -544,7 +544,7 @@ struct MobileLibrary: View {
             },
             plan: { width, minimum in masonryCache.plan(snapshot: snapshot, width: width, minimumWidth: minimum, square: squareThumbnails) },
             request: { photo, size in thumbnailRequest(photo, size: size, square: squareThumbnails) },
-            tileContent: { photo, size in AnyView(photoCell(photo, size: size)) },
+            tileContent: { photo in AnyView(photoCell(photo)) },
             onMoving: { setGridMoving($0) },
             onRest: { viewport, id in
                 if gridViewport != viewport { gridViewport = viewport }
@@ -553,12 +553,14 @@ struct MobileLibrary: View {
             commitSelection: { document.selectAllPhotos(Array($0)) })
     }
 
-    private func photoCell(_ photo: MobilePhoto, size: CGSize) -> some View {
+    private func photoCell(_ photo: MobilePhoto) -> some View {
         Button {
             if document.isSelectingPhotos { document.togglePhotoSelection(photo.id) }
             else { showDetail(photo) }
         } label: {
-            Color.clear.frame(width: size.width, height: size.height)
+            // The hosting view fills the live cell, including during UIKit reuse
+            // and size transitions. Anchor both overlays to these same bounds.
+            Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .topTrailing) {
                     if document.isSelectingPhotos {
                         let isSelected = document.selectedPhotoIDs.contains(photo.id)
@@ -1511,7 +1513,7 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
     let onVisibleDay: (MobilePhoto) -> Void
     let plan: (CGFloat, CGFloat) -> LibraryMasonryPlan
     let request: (MobilePhoto, CGSize) -> LibraryThumbnailRequest
-    let tileContent: (MobilePhoto, CGSize) -> AnyView
+    let tileContent: (MobilePhoto) -> AnyView
     let onMoving: (Bool) -> Void
     let onRest: (LibraryMasonryViewport, UUID?) -> Void
     let commitSelection: (Set<UUID>) -> Void
@@ -1720,7 +1722,7 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
                 selected: parent.selected.contains(photo.id), rating: photo.rating, flag: photo.flag, size: frame.size, square: parent.square)
             guard key != cell.key else { return }
             cell.key = key
-            let tileContent = parent.tileContent(photo, frame.size)
+            let tileContent = parent.tileContent(photo)
             UIView.performWithoutAnimation {
                 cell.contentConfiguration = UIHostingConfiguration { tileContent }.margins(.all, 0)
             }

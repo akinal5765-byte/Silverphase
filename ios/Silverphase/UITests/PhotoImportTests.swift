@@ -1816,7 +1816,7 @@ final class PhotoImportTests: XCTestCase {
     }
 
     private func assertGalleryPaintedGaps(_ image: UIImage, in app: CGRect, columns: [Int], top: CGFloat,
-                                         bottom: CGFloat, exact: Bool = false) {
+                                         bottom: CGFloat, exact: Bool = false, badgeTiles: [CGRect] = []) {
         guard let cgImage = image.cgImage else { return XCTFail("Gallery screenshot has no pixel data") }
         let width = cgImage.width, height = cgImage.height
         let scaleX = CGFloat(width) / app.width, scaleY = CGFloat(height) / app.height
@@ -1829,6 +1829,24 @@ final class PhotoImportTests: XCTestCase {
             return true
         }
         guard painted else { return XCTFail("Couldn't read gallery screenshot") }
+        if !badgeTiles.isEmpty {
+            func luminance(_ x: CGFloat, _ y: CGFloat) -> Double {
+                let px = Int((x - app.minX) * scaleX)
+                let py = Int((y - app.minY) * scaleY)
+                guard (0..<width).contains(px), (0..<height).contains(py) else { return 0 }
+                let i = (py * width + px) * 4
+                return (Double(rgba[i]) + Double(rgba[i + 1]) + Double(rgba[i + 2])) / 3
+            }
+            for tile in badgeTiles {
+                let baseline = luminance(tile.minX + 42, tile.maxY - 11)
+                // Probe the middle of the pill's leading edge (before its text),
+                // and its bottom edge in the padding below the glyphs.
+                XCTAssertGreaterThan(luminance(tile.minX + 2, tile.maxY - 11), baseline * 0.8)
+                XCTAssertLessThan(luminance(tile.minX + 7, tile.maxY - 11), baseline * 0.65)
+                XCTAssertGreaterThan(luminance(tile.minX + 15, tile.maxY - 2), baseline * 0.8)
+                XCTAssertLessThan(luminance(tile.minX + 15, tile.maxY - 5.5), baseline * 0.65)
+            }
+        }
         var gaps = 0
         for column in columns {
             let x = Int((CGFloat(column) - app.minX) * scaleX)
@@ -1860,7 +1878,7 @@ final class PhotoImportTests: XCTestCase {
         for square in ["NO", "YES"] {
             let app = XCUIApplication()
             app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
-                                   "--gallery-raster-mismatch", "-mobile.library.squareThumbnails", square,
+                                   "--gallery-raster-mismatch", "--gallery-raw-badge-fixture", "-mobile.library.squareThumbnails", square,
                                    "-mobile.library.newestFirst", "NO", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
             app.launch()
             defer { app.terminate() }
@@ -1880,8 +1898,14 @@ final class PhotoImportTests: XCTestCase {
             attachment.name = "Raster fills visible gallery tiles (square " + square + ")"
             attachment.lifetime = .keepAlways
             add(attachment)
+            let badgeTiles = photos.map(\.frame).filter {
+                $0.minY > date.frame.maxY + 25 && $0.maxY < grid.frame.maxY - 48 &&
+                    $0.width > 50 && $0.height > 54 && $0.maxX < app.frame.maxX - 45
+            }
+            XCTAssertGreaterThanOrEqual(badgeTiles.count, 3, "Check a mix of visible recycled RAW tiles")
             assertGalleryPaintedGaps(screenshot.image, in: app.frame, columns: columns,
-                                     top: date.frame.maxY + 25, bottom: grid.frame.maxY - 48, exact: true)
+                                     top: date.frame.maxY + 25, bottom: grid.frame.maxY - 48, exact: true,
+                                     badgeTiles: badgeTiles)
         }
     }
 

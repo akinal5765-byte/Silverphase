@@ -388,6 +388,10 @@ import UniformTypeIdentifiers
             let date = base.addingTimeInterval(Double(index) * 86_400)
             var photo = MobilePhoto(name: name, filename: "scroll-fixture-\(index).jpg",
                                     libraryDay: MobileImageMetadata.day(containing: date), libraryDate: date)
+            // Test the RAW metadata badge with a reproducible, solid-color raster.
+            if ProcessInfo.processInfo.arguments.contains("--gallery-raw-badge-fixture") {
+                photo.sourceTypeIdentifier = UTType.rawImage.identifier
+            }
             photo.sourceAspect = size.width / size.height * (mismatchedThumbnailSize ? 0.82 : 1)
             photo.sourceMegapixels = size.width * size.height / 1_000_000
             do { try encoded[variant].write(to: document.url(for: photo)) }
