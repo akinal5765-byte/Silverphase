@@ -9,7 +9,7 @@ Silverphase 已在 [App Store](https://apps.apple.com/app/id6829987567) 提供�
 <a id="ios-145-build-13"></a>
 ## 1.4.5（13）· 2026-11-30
 
-Xcode 确认已上传至 App Store Connect。签名归档使用公开素材，对应源码 [`dd37a36`](https://github.com/akinal5765-byte/Silverphase/commit/dd37a3682e6fc4e672e929f9db75327f4e29396d)。主 App、控制中心相机入口和锁屏相机扩展均为 1.4.5（13）。已保存简体中文与英文版本说明、审核备注及独立的 TestFlight 测试说明。维护者已确认送审，尚未确认通过审核或公开上架。[版本说明](releases/1.4.5.md) · [GitHub 源码记录](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.4.5)
+Xcode 确认已上传至 App Store Connect。签名归档使用公开素材，对应源码 [`dd37a36`](https://github.com/akinal5765-byte/Silverphase/commit/dd37a3682e6fc4e672e929f9db75327f4e29396d)。主 App、控制中心相机入口和锁屏相机扩展均为 1.4.5（13）。已保存简体中文与英文版本说明、审核备注及独立的 TestFlight 测试说明。Apple 于北京时间 2026-12-01 通过审核。同日核查时，[法国 App Store](https://apps.apple.com/fr/app/silverphase-film-simulator/id6829987567#version-history) 已显示 1.4.5 为当前公开版本；本次未能独立核实中国大陆及美国区的版本。[版本说明](releases/1.4.5.md) · [GitHub 源码记录](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.4.5)
 
 ## 1.4.0（12）· 2026-11-27
 

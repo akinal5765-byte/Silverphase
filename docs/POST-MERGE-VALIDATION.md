@@ -12,8 +12,7 @@ export PYTHON=/path/to/python-with-numpy
 tools/check-post-merge.sh <exact-main-commit> /path/to/new-results-dir
 ```
 
-The script builds the unsigned iOS device target without installing it, checks six
-system resource locales and full Japanese/Korean/German copy coverage, runs the
+The script builds the unsigned iOS device target without installing it, checks the declared iOS system resource locales and the mobile and desktop localization catalogs, runs the
 gallery sizing and Metal recovery regressions, and runs focused macOS tests.
 The 24 MP synthetic TIFF round trip tests Film Colour off + film edge on, including
 dimensions, 16-bit depth, ICC profile and decode. It never reads private photos.

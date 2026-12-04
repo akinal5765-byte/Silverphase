@@ -9,7 +9,7 @@ signing state and validation scope. Release builds may have incomplete features.
 
 The platforms maintain independent versions and build numbers. GitHub Releases lists source milestones and macOS installers. The App Store and TestFlight show the iOS builds available for installation. Historical GitHub iOS packages are unsigned.
 
-The current Mac installer is 1.4.5 (build 8). iOS/iPadOS [1.4.5 (build 13)](../ios/releases/1.4.5.md) was submitted for review on November 30; see the [distribution record](../ios/APP-STORE.md#ios-145-build-13). App Store and TestFlight availability are independent.
+The current Mac installer is 1.4.5 (build 8). iOS/iPadOS [1.4.5 (build 13)](../ios/releases/1.4.5.md) has a dated [distribution record](../ios/APP-STORE.md#ios-145-build-13). Check the App Store or TestFlight above for the version available through each channel.
 
 ## macOS
 

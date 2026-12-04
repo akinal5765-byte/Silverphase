@@ -173,3 +173,9 @@ iOS 工程、真机签名及模拟器命令见 [iOS 构建指南](ios/README.zh-
 - **分阶段验证** · 参考 Negs 拆开管线逐级检查的办法，建立 Silverphase 自己的 Kodak 5219 底片、颗粒和光谱色样参考。[Negs 的验证报告](https://github.com/noahhaasis/negs/blob/479a5674bb9d43af5c08fbd7307b367bec7bf10b/docs/gpu-vs-cpu-quality.md) · [Silverphase 5219 验证](modern_UI/Spektrafilm/VALIDATION.md#5219-底片与光谱色样)
 
 </details>
+
+## 请我喝一杯咖啡
+
+想提需求或反馈？欢迎到 [GitHub Issues](https://github.com/akinal5765-byte/Silverphase/issues)。 · [官网赞赏区](https://akinal5765-byte.github.io/Silverphase/#support)
+
+<a href="docs/site/support/coffee.png"><img src="docs/site/support/coffee.png" width="640" height="400" alt="Silverphase 赞赏二维码：微信支付、支付宝。点开查看原图。"></a>
