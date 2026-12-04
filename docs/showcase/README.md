@@ -43,3 +43,16 @@ The [homepage print replay](https://akinal5765-byte.github.io/Silverphase/site/e
 The live [film cover grid](https://akinal5765-byte.github.io/Silverphase/site/en.html#film-covers) shows reduced versions of the current in-app illustrations. A consistent 16:9 format pairs stock-specific colors with original typography and layout rather than manufacturer packaging. [Prompts and provenance](../../modern_UI/design/film-artwork/README.md).
 
 [Website media provenance](../site/media-provenance.json) records the published photo and interface derivatives. The eight new cover derivatives are tracked by the [stock artwork manifest](../../modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json). These records do not grant new rights.
+
+<a id="film-damage-preview"></a>
+
+## Film dust and scratches · macOS preview
+
+The [interactive comparison](https://akinal5765-byte.github.io/Silverphase/site/en.html#film-damage) uses two matched native Metal renders from the v0.6.14 macOS experiment ([draft PR #71](https://github.com/akinal5765-byte/Silverphase/pull/71)). This is not a released feature or a demonstration of iOS support.
+
+| Example | What is held constant |
+| --- | --- |
+| [Pink lotus](../site/gallery/film-damage-photo-effect.webp) | The approved [website display decode](../site/plates/raw.webp) (not the original RAW), rendered as Super 8 / Ektachrome 100 with Standard scan cleanliness, native grain on, seed 172. [Damage off](../site/gallery/film-damage-photo-clean.webp) changes only the dust, fibers, and scratches. It is the same simulated image, not the original photo. |
+| [Near-black backdrop](../site/gallery/film-damage-black-compare.webp) | A self-authored neutral backdrop rendered with the same film and scan settings, auto metering off and seed 152. The comparison reads left to right, disabled to enabled. [Dust and fibers only](../site/gallery/film-damage-black-dust.webp) · [Scratches only](../site/gallery/film-damage-black-scratch.webp). |
+
+The comparison WebPs are color-managed sRGB with matched geometry. The dark backdrop makes bright marks easier to inspect; it is not a physical film scan or a useful test for the visibility of dark marks. No third-party scan, mask atlas, or source RAW is distributed here. The lotus photograph remains approved for this project showcase only.

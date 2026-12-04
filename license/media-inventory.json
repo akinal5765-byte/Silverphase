@@ -367,6 +367,55 @@
       "rights_scope": "Published Silverphase website demonstration only. No RAW redistribution or general photograph reuse grant."
     },
     {
+      "path": "docs/site/gallery/film-damage-black-clean.webp",
+      "sha256": "dc16966fa9d4a6953ba61553d3647c3ed0e422018875776a285b7335b5f8a5dc",
+      "kind": "web-diagnostic",
+      "evidence": "docs/site/media-provenance.json: Self-authored neutral near-black fixture — damage disabled. docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan; rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
+      "rights_scope": "Self-authored synthetic input and Silverphase-controlled render for project demonstration only; no third-party scan or photo embedded."
+    },
+    {
+      "path": "docs/site/gallery/film-damage-black-compare.webp",
+      "sha256": "61ed5dab4cdf0e7357c98698fd543b2022ca5871af17e5913df8329f1766a9e3",
+      "kind": "web-diagnostic",
+      "evidence": "docs/site/media-provenance.json: Self-authored near-black fixture — aligned disabled/enabled renders arranged left/right. docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan; rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
+      "rights_scope": "Self-authored synthetic input and Silverphase-controlled render for project demonstration only; no third-party scan or photo embedded."
+    },
+    {
+      "path": "docs/site/gallery/film-damage-black-dust.webp",
+      "sha256": "79a87af4be33412359c22708142d603a2702076bea7e8d964d867ff1b0bcde4c",
+      "kind": "web-diagnostic",
+      "evidence": "docs/site/media-provenance.json: Self-authored neutral near-black fixture — dust and fibers only. docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan; rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
+      "rights_scope": "Self-authored synthetic input and Silverphase-controlled render for project demonstration only; no third-party scan or photo embedded."
+    },
+    {
+      "path": "docs/site/gallery/film-damage-black-effect.webp",
+      "sha256": "b57efc946bba852559e108e28ad6a0bff743a1d104185d39d5b649ca0ee5dc11",
+      "kind": "web-diagnostic",
+      "evidence": "docs/site/media-provenance.json: Self-authored neutral near-black fixture — dust, fibers and scratches enabled. docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan; rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
+      "rights_scope": "Self-authored synthetic input and Silverphase-controlled render for project demonstration only; no third-party scan or photo embedded."
+    },
+    {
+      "path": "docs/site/gallery/film-damage-black-scratch.webp",
+      "sha256": "3b702ce16718fd4cc19e0c436813943e4520f19c9440f089b213eb6d59c83d78",
+      "kind": "web-diagnostic",
+      "evidence": "docs/site/media-provenance.json: Self-authored neutral near-black fixture — scratches only. docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan; rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
+      "rights_scope": "Self-authored synthetic input and Silverphase-controlled render for project demonstration only; no third-party scan or photo embedded."
+    },
+    {
+      "path": "docs/site/gallery/film-damage-photo-clean.webp",
+      "sha256": "18819eda00ab38e2f56a43bb2c7cb15842122769c3f10c9ae441c45adc390998",
+      "kind": "web-photo",
+      "evidence": "docs/site/media-provenance.json: Pink lotus — same Super 8 render, damage disabled. docs/showcase/README.md#film-damage-preview; source: docs/site/plates/raw.webp (approved Pink lotus display decode); rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
+      "rights_scope": "Published Silverphase website demonstration only. No RAW redistribution or general photograph reuse grant."
+    },
+    {
+      "path": "docs/site/gallery/film-damage-photo-effect.webp",
+      "sha256": "e28405a4b275ec3ec377d8e100abfe74166fb41c590b1bef0418c0909972ed05",
+      "kind": "web-photo",
+      "evidence": "docs/site/media-provenance.json: Pink lotus — same Super 8 render, dust, fibers and scratches enabled. docs/showcase/README.md#film-damage-preview; source: docs/site/plates/raw.webp (approved Pink lotus display decode); rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
+      "rights_scope": "Published Silverphase website demonstration only. No RAW redistribution or general photograph reuse grant."
+    },
+    {
       "path": "docs/site/interface/ios-editor-en-v7.webp",
       "sha256": "86c5342aebc61dd6444deae34b2a161e1a97ed7d81bb5b0a85d02e28a45b9f74",
       "kind": "web-ui",
@@ -596,6 +645,27 @@
       "kind": "icon-artwork",
       "evidence": "Reduced copy of the tracked screenshots/app-icon.png for the project website.",
       "rights_scope": "Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained."
+    },
+    {
+      "path": "docs/site/support/alipay.png",
+      "sha256": "c4fddc1f5aa2f2db1849f84b7c31eec1c9d5763f0e2bf377710bcc6737b671e0",
+      "kind": "maintainer-support-art",
+      "evidence": "Maintainer-provided support graphics already published on the project website; see the README Support section.",
+      "rights_scope": "Project support display only. The payment identifiers and service marks are not relicensed."
+    },
+    {
+      "path": "docs/site/support/coffee.png",
+      "sha256": "b22cf3d99ef0945550752ee4f8761bd77df0098ced8fbb0964337a268e14e097",
+      "kind": "maintainer-support-art",
+      "evidence": "Maintainer-provided support graphics already published on the project website; see the README Support section.",
+      "rights_scope": "Project support display only. The payment identifiers and service marks are not relicensed."
+    },
+    {
+      "path": "docs/site/support/wechat.png",
+      "sha256": "ada333e9b136e81008616d0268a1a35bb3656b199630a54d1952d55cc754a11a",
+      "kind": "maintainer-support-art",
+      "evidence": "Maintainer-provided support graphics already published on the project website; see the README Support section.",
+      "rights_scope": "Project support display only. The payment identifiers and service marks are not relicensed."
     },
     {
       "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/agfa_agfachrome_100_fotufilm.jpg",

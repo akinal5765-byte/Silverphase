@@ -43,3 +43,16 @@ Mac、iPhone 和 iPad 截图均来自运行中的原生 App，分别取简体中
 网站的[胶片封面网格](https://akinal5765-byte.github.io/Silverphase/#film-covers)展示了当前应用内插画的缩小版。封面统一为 16:9，用胶片各自的配色搭配原创字体编排与版式，而非照搬厂商包装。参见[提示词与来源记录](../../modern_UI/design/film-artwork/README.md)。
 
 [网站媒体来源](../site/media-provenance.json)记录已发布的照片及界面衍生素材，八张新封面衍生图也已列入[胶片封面清单](../../modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json)。这些记录不授予新的权利。
+
+<a id="film-damage-preview"></a>
+
+## 胶片灰尘与划痕 · macOS 实验
+
+[官网左右对照](https://akinal5765-byte.github.io/Silverphase/#film-damage)使用 v0.6.14 实验包的 Mac 原生 Metal 渲染，两张图严格对齐。[开发草稿 PR #71](https://github.com/akinal5765-byte/Silverphase/pull/71)尚未合并；这些是预览，不是已发布功能，也不代表 iOS 已支持。
+
+| 样片 | 对照条件 |
+| --- | --- |
+| [粉色荷花](../site/gallery/film-damage-photo-effect.webp) | 使用已获准展示的[官网解码图](../site/plates/raw.webp)，不使用原始 RAW。模拟 Super 8／Ektachrome 100，「标准」扫描洁净度，开启原生颗粒，种子 172。[关闭瑕疵](../site/gallery/film-damage-photo-clean.webp)只关掉灰尘、纤维和划痕，底图仍是同一张模拟成片，不是原片。 |
+| [中性近黑底](../site/gallery/film-damage-black-compare.webp) | 使用自制测试底图，胶片和扫描设定同上；关闭自动测光，种子 152。左关、右开。[只看灰尘和纤维](../site/gallery/film-damage-black-dust.webp) · [只看划痕](../site/gallery/film-damage-black-scratch.webp)。 |
+
+WebP 按 sRGB 输出，开关前后保持同一构图。黑底便于观察亮痕；它不是实体胶片实扫，也不适合判断暗痕在照片上的可见程度。这里不分发第三方实扫、瑕疵蒙版库或原始 RAW；荷花照片的授权范围仍限于项目展示。

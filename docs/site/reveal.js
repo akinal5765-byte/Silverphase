@@ -26,6 +26,7 @@
     ['.device .capture img',                                     'screen',   0],
     ['.device > div, .device-note, .reading > p',                 'caption',  1],
     ['.platforms > *, .related > div',                           'caption', -1],
+    ['#film-damage .stock-intro > .lead, .damage-detail > :is(h3,p)', 'caption', 1],
     ['#support .story-intro > .lead',                            'caption',  1],
     ['#support .support-method:nth-child(1)',                    'cover',    0],
     ['#support .support-method:nth-child(2)',                    'cover',    1],

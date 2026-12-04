@@ -58,6 +58,15 @@ Layerlight and its icon retain their separate rights and are outside Silverphase
 
 CineStill 800T printed on Kodak Vision 2383, rendered at **7008 × 4672 px**. The sign and pavement details are direct 1:1 crops, with no enlargement or extra sharpening. Grain and halation are part of the simulation.
 
+
+### Film dust and scratches · macOS preview
+
+Dust, fine fibers, and transport scratches are separate from film grain. Their appearance varies with the simulated film format and scan cleanliness. The neutral black backdrop isolates the marks: the same render with film damage disabled on the left and enabled on the right. They are less conspicuous in an actual photograph.
+
+[![Native Super 8 black-backdrop comparison: film damage off on the left; dust, fibers, and scratches on the right](docs/site/gallery/film-damage-black-compare.webp)](docs/site/gallery/film-damage-black-compare.webp)
+
+[Drag to compare the same lotus photograph on the website](https://akinal5765-byte.github.io/Silverphase/site/en.html#film-damage) · [Image and test notes](docs/showcase/README.md#film-damage-preview). This is a [macOS development preview](https://github.com/akinal5765-byte/Silverphase/pull/71), not part of the current download.
+
 <details>
 <summary>See three film studies, a 135 film edge and stock-library artwork</summary>
 

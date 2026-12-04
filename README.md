@@ -58,6 +58,15 @@ Layerlight 的应用与图标保留其独立权利，不适用 Silverphase 的�
 
 CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素**渲染，招牌边缘和路面的局部直接从渲染像素提取，未放大或额外锐化。颗粒与光晕是模拟工艺本身的一部分。
 
+
+### 胶片灰尘与划痕 · macOS 实验预览
+
+灰尘、细纤维和过片划痕是独立于画面颗粒的痕迹，随模拟片幅和扫描洁净度变化。下图用同一张中性黑底去掉场景干扰：左侧关闭胶片瑕疵，右侧开启。真实照片里，这些痕迹会融在景物和颗粒里，不会像黑底上那么醒目。
+
+[![Super 8 黑底实渲染对照：左侧无胶片瑕疵，右侧有灰尘、纤维和划痕](docs/site/gallery/film-damage-black-compare.webp)](docs/site/gallery/film-damage-black-compare.webp)
+
+[去官网拖动对比同一张荷花](https://akinal5765-byte.github.io/Silverphase/#film-damage) · [样片与测试说明](docs/showcase/README.zh-CN.md#film-damage-preview)。这是 [macOS 开发预览](https://github.com/akinal5765-byte/Silverphase/pull/71)，不在当前下载版内。
+
 <details>
 <summary>展开看三款胶片样片、135 片边和材料库封面</summary>
 

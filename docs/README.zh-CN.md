@@ -15,6 +15,7 @@ Silverphase 是 Hanze Qiu 的 SpektraLab 与 Andrea Volpato 的 spektrafilm 的�
 | 升级、使用帮助和隐私 | [macOS 迁移](MACOS-IDENTITY-UPGRADE.md#macos-新版如何保留旧编辑) · [支持](SUPPORT.md) · [隐私政策](PRIVACY.md) |
 | Lightroom Classic 外部编辑 | [图文教程](LIGHTROOM-CLASSIC.md) |
 | 真实照片界面和成片案例 | [iPhone／iPad 截图](../screenshots/ios/2026-11-27/README.md) · [胶片与相纸案例](showcase/README.zh-CN.md) |
+| 胶片灰尘与划痕（macOS 实验） | [整图对照、配方与来源](showcase/README.zh-CN.md#film-damage-preview) · [开发草稿](https://github.com/akinal5765-byte/Silverphase/pull/71) |
 | 移动端使用、构建和设备限制 | [iOS 指南](../ios/README.zh-CN.md) · [设计规范](../ios/DESIGN.md) · [控件与限制](../ios/CONTROL-AUDIT.md) |
 
 ## 开发与验证

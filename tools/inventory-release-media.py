@@ -25,6 +25,7 @@ website_manifest = "docs/site/media-provenance.json"
 website = json.loads((ROOT / website_manifest).read_text())["assets"]
 website_scopes = {
     "web-photo": "Published Silverphase website demonstration only. No RAW redistribution or general photograph reuse grant.",
+    "web-diagnostic": "Self-authored synthetic input and Silverphase-controlled render for project demonstration only; no third-party scan or photo embedded.",
     "web-ui": "Published website screenshot only. No general photograph reuse grant; system UI, fonts and packaging retain their terms.",
 }
 for name, record in website.items():
@@ -48,8 +49,9 @@ for name in names:
         if hashlib.sha256(path.read_bytes()).hexdigest() != record["sha256"]:
             raise SystemExit(f"Website media bytes changed; update reviewed provenance for: {name}")
         kind = record["kind"]
-        evidence = (f"{website_manifest}: {record['case']} {record['evidence']}; "
-                    f"published as {record['published_commit']}.")
+        revision = (f"rendered from {record['render_commit']}" if "render_commit" in record
+                    else f"published as {record['published_commit']}")
+        evidence = f"{website_manifest}: {record['case']} {record['evidence']}; {revision}."
         terms = website_scopes[kind]
     elif name.startswith((cover_root, 'modern_UI/film_covers/')):
         kind, evidence = 'legacy-cover', 'Maintainer AI-origin statement, 2026-10-31; exact historical prompt not recorded.'
@@ -63,6 +65,11 @@ for name in names:
     }:
         kind, evidence = 'approved-product-showcase', 'docs/showcase/README.md; maintainer-approved project fixtures and release of the derived cards.'
         terms = 'Silverphase project demonstration only for photos. No RAW redistribution; third-party packaging is excluded from the project artwork grant.'
+    elif name in {'docs/site/support/alipay.png', 'docs/site/support/wechat.png',
+                  'docs/site/support/coffee.png'}:
+        kind = 'maintainer-support-art'
+        evidence = 'Maintainer-provided support graphics already published on the project website; see the README Support section.'
+        terms = 'Project support display only. The payment identifiers and service marks are not relicensed.'
     elif name == 'docs/site/silverphase-icon.png':
         kind, evidence = 'icon-artwork', 'Reduced copy of the tracked screenshots/app-icon.png for the project website.'
         terms = 'Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained.'
