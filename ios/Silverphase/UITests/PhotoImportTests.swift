@@ -1816,7 +1816,7 @@ final class PhotoImportTests: XCTestCase {
     }
 
     private func assertGalleryPaintedGaps(_ image: UIImage, in app: CGRect, columns: [Int], top: CGFloat,
-                                         bottom: CGFloat, exact: Bool = false, badgeTiles: [CGRect] = []) {
+                                         bottom: CGFloat, exact: Bool = false, expectBadges: Bool = false) {
         guard let cgImage = image.cgImage else { return XCTFail("Gallery screenshot has no pixel data") }
         let width = cgImage.width, height = cgImage.height
         let scaleX = CGFloat(width) / app.width, scaleY = CGFloat(height) / app.height
@@ -1829,23 +1829,54 @@ final class PhotoImportTests: XCTestCase {
             return true
         }
         guard painted else { return XCTFail("Couldn't read gallery screenshot") }
-        if !badgeTiles.isEmpty {
-            func luminance(_ x: CGFloat, _ y: CGFloat) -> Double {
-                let px = Int((x - app.minX) * scaleX)
-                let py = Int((y - app.minY) * scaleY)
-                guard (0..<width).contains(px), (0..<height).contains(py) else { return 0 }
-                let i = (py * width + px) * 4
-                return (Double(rgba[i]) + Double(rgba[i + 1]) + Double(rgba[i + 2])) / 3
+        if expectBadges {
+            // A hosted button's accessibility frame is not its painted
+            // rect (particularly near the lower safe area). Use the solid
+            // raster itself as the coordinate reference for the badge.
+            func channels(_ x: Int, _ y: Int) -> (Int, Int, Int) {
+                guard (0..<width).contains(x), (0..<height).contains(y) else { return (0, 0, 0) }
+                let i = (y * width + x) * 4
+                return (Int(rgba[i]), Int(rgba[i + 1]), Int(rgba[i + 2]))
             }
-            for tile in badgeTiles {
-                let baseline = luminance(tile.minX + 42, tile.maxY - 11)
-                // Probe the middle of the pill's leading edge (before its text),
-                // and its bottom edge in the padding below the glyphs.
-                XCTAssertGreaterThan(luminance(tile.minX + 2, tile.maxY - 11), baseline * 0.8)
-                XCTAssertLessThan(luminance(tile.minX + 7, tile.maxY - 11), baseline * 0.65)
-                XCTAssertGreaterThan(luminance(tile.minX + 15, tile.maxY - 2), baseline * 0.8)
-                XCTAssertLessThan(luminance(tile.minX + 15, tile.maxY - 5.5), baseline * 0.65)
+            func color(_ x: Int, _ y: Int) -> Bool {
+                let (r, g, b) = channels(x, y)
+                return max(r, g, b) - min(r, g, b) > 22
             }
+            var checked = 0
+            let first = max(0, Int((top - app.minY) * scaleY))
+            let last = min(height, Int((bottom - app.minY) * scaleY))
+            for col in columns {
+                let center = Int((CGFloat(col) - app.minX) * scaleX)
+                var runStart: Int?
+                for y in first..<last {
+                    if color(center, y) {
+                        if runStart == nil { runStart = y }
+                        continue
+                    }
+                    guard let start = runStart else { continue }
+                    runStart = nil
+                    guard y - start > Int(48 * scaleY) else { continue }
+                    let mid = (start + y) / 2
+                    var left = center
+                    while left > 0, color(left - 1, mid) { left -= 1 }
+                    guard center - left > Int(24 * scaleX) else { continue }
+                    let testX = left + Int(18 * scaleX)
+                    let (r, g, b) = channels(center, y - Int(11 * scaleY))
+                    func isPill(_ x: Int, _ row: Int) -> Bool {
+                        let (a, b0, c) = channels(x, row)
+                        return Double(a + b0 + c) < Double(r + g + b) * 0.60
+                    }
+                    let painted = (y - Int(14 * scaleY)..<y - Int(2 * scaleY)).last { isPill(testX, $0) }
+                    guard let painted else { XCTFail("No RAW badge at full raster bottom"); continue }
+                    XCTAssertEqual(CGFloat(y - 1 - painted) / scaleY, 4, accuracy: 1.2)
+                    let row = y - Int(12 * scaleY)
+                    let edge = (left + Int(2 * scaleX)..<left + Int(13 * scaleX)).first { isPill($0, row) }
+                    guard let edge else { XCTFail("No RAW badge at full raster left"); continue }
+                    XCTAssertEqual(CGFloat(edge - left) / scaleX, 4, accuracy: 1.4)
+                    checked += 1
+                }
+            }
+            XCTAssertGreaterThanOrEqual(checked, 3, "Measured RAW badges relative to actual raster edges")
         }
         var gaps = 0
         for column in columns {
@@ -1952,20 +1983,15 @@ final class PhotoImportTests: XCTestCase {
             attachment.name = "Raster fills visible gallery tiles (square " + square + ")"
             attachment.lifetime = .keepAlways
             add(attachment)
-            let badgeTiles = photos.map(\.frame).filter {
-                $0.minY > date.frame.maxY + 25 && $0.maxY < grid.frame.maxY - 48 &&
-                    $0.width > 50 && $0.height > 54 && $0.maxX < app.frame.maxX - 45
-            }
-            XCTAssertGreaterThanOrEqual(badgeTiles.count, 3, "Check a mix of visible recycled RAW tiles")
             assertGalleryPaintedGaps(screenshot.image, in: app.frame, columns: columns,
-                                     top: date.frame.maxY + 25, bottom: grid.frame.maxY - 48, exact: true,
-                                     badgeTiles: badgeTiles)
+                                     top: date.frame.maxY + 25, bottom: grid.frame.maxY - 3, exact: true,
+                                     expectBadges: true)
         }
     }
 
     @MainActor func testLibraryLongPressThenReturnToOffscreenDetailPhoto() {
         let app = XCUIApplication()
-        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture", "--gallery-raw-badge-fixture",
                                "-mobile.library.squareThumbnails", "NO", "-mobile.library.newestFirst", "NO",
                                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
@@ -1979,6 +2005,10 @@ final class PhotoImportTests: XCTestCase {
         first.press(forDuration: 0.85)
         let info = app.buttons["Photo Info"]
         XCTAssertTrue(info.waitForExistence(timeout: 5), "Long press still opens the grid actions")
+        let lifted = XCTAttachment(screenshot: app.screenshot())
+        lifted.name = "Long-press lift with the complete RAW photo card"
+        lifted.lifetime = .keepAlways
+        add(lifted)
         info.tap()
         let done = app.buttons["photo-info.done"]
         XCTAssertTrue(done.waitForExistence(timeout: 6))

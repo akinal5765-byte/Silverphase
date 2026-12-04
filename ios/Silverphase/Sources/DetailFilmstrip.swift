@@ -155,7 +155,11 @@ struct DetailFilmstrip: UIViewRepresentable {
             if view.contentInset != insets { view.contentInset = insets }
             view.layoutIfNeeded()
             if !view.isTracking, !view.isDragging, !view.isDecelerating, let selected {
+                // A resize can interrupt the snap animation before its end
+                // callback. This branch is already outside an active pan.
+                programmatic = false
                 align(selected, animated: false)
+                if isScrubbing { finishScrubbing() }
             }
             updateVisibleEffects()
             warmNearby()
@@ -347,12 +351,21 @@ struct DetailFilmstrip: UIViewRepresentable {
     private final class StripCollectionView: UICollectionView {
         var onViewportChange: (() -> Void)?
         private var viewport = CGSize.zero
+        private var viewportUpdateQueued = false
 
         override func layoutSubviews() {
             super.layoutSubviews()
             guard bounds.size != viewport, bounds.width > 0 else { return }
             viewport = bounds.size
-            onViewportChange?()
+            // The callback adjusts scroll insets and aligns the selection.
+            // Apply the newest size after UIKit has left its layout stack.
+            guard !viewportUpdateQueued else { return }
+            viewportUpdateQueued = true
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.viewportUpdateQueued = false
+                self.onViewportChange?()
+            }
         }
     }
 
@@ -369,6 +382,7 @@ struct DetailFilmstrip: UIViewRepresentable {
         private let imageView = UIImageView()
         private var item: Item?
         private weak var thumbnails: LibraryThumbnailCache?
+        private var displayEntry: LibraryThumbnailEntry?
         private var load: Task<Void, Never>?
         var activate: (() -> Void)?
         var preview: CGImage? { imageView.image?.cgImage }
@@ -417,6 +431,7 @@ struct DetailFilmstrip: UIViewRepresentable {
             load = nil
             item = nil
             thumbnails = nil
+            displayEntry = nil
             activate = nil
             imageView.image = nil
             artwork.layer.removeAllAnimations()
@@ -432,21 +447,31 @@ struct DetailFilmstrip: UIViewRepresentable {
             accessibilityIdentifier = "photo-detail.thumb.\(item.id)"
             let prepared = thumbnails.preparedRequest(matching: item.request)
             let entry = thumbnails.entry(for: prepared ?? item.request)
-            if let image = entry.image { show(image) }
-            guard item != self.item || self.thumbnails !== thumbnails else { return }
+            guard item != self.item || self.thumbnails !== thumbnails || displayEntry !== entry else { return }
             let samePhoto = item.id == self.item?.id
             self.item = item
             self.thumbnails = thumbnails
+            displayEntry = entry
             load?.cancel()
+            load = nil
             if !samePhoto, entry.image == nil { show(nil) }
+            observe(entry)
             guard prepared == nil, !entry.hasResult else { return }
-            load = Task(priority: .userInitiated) { [weak self, weak thumbnails] in
-                guard let thumbnails else { return }
+            load = Task(priority: .userInitiated) {
                 await thumbnails.loadVisible(item.request, entry: entry)
-                guard let self, !Task.isCancelled, self.item == item, self.thumbnails === thumbnails,
-                      let image = thumbnails.entry(for: item.request).image else { return }
-                self.show(image)
             }
+        }
+
+        private func observe(_ entry: LibraryThumbnailEntry) {
+            // Keep listening after the bounded foreground attempts finish:
+            // a later prefetch of this exact entry can still fill this cell.
+            let image = withObservationTracking { entry.image } onChange: { [weak self, weak entry] in
+                Task { @MainActor in
+                    guard let self, let entry, self.displayEntry === entry else { return }
+                    self.observe(entry)
+                }
+            }
+            if let image { show(image) }
         }
 
         func apply(width: CGFloat, offset: CGFloat, selected: Bool, animated: Bool) {
