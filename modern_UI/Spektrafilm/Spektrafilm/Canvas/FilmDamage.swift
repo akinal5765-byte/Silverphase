@@ -111,6 +111,8 @@ struct FilmDamagePlan: Equatable {
     // This is a working-space response, not a hard limit on output codes.
     var super8BrightTrackShoulder: Float = 0
     var super8ShadowDebrisMix: Float = 0
+    // Optional only for a known colour-positive scan. Geometry is sampled first.
+    var super8ReversalBrightDustFraction: Float? = nil
     enum Super8DustLook: String { case baseline, shape, shapeAndOptics }
 
     enum ScanPolarity: Equatable { case colorNegative, colorReversal }
@@ -250,7 +252,8 @@ struct FilmDamagePlan: Equatable {
                     }
                 }
                 let sizePick=dust.gaussian()
-                let bright=dust.unit()<0.74
+                let polarityRank = dust.unit()
+                let bright = polarityRank < 0.74 // canonical sizing/shape, independent of rendering
                 let dim=FilmDamageSize.dustMM(gaussian:sizePick,bright:bright)
                 var opacity=0.24+0.76*dust.unit()*(0.7+0.3*dust.unit())
                 if small && bright && dim/w>0.006 { opacity*=0.8 }
@@ -310,7 +313,18 @@ struct FilmDamagePlan: Equatable {
                     // material on deep shadows. Keep fine dust, dark marks and
                     // fibers independent; the rest of the roll is unchanged.
                     let sizeWeight = min(1, max(0, (dim - 0.012) / 0.026))
-                    let mix = s8 && bright ? super8ShadowDebrisMix * sizeWeight : 0
+                    var renderedBright = bright
+                    if s8, let fraction = super8ReversalBrightDustFraction, bright,
+                       polarityRank >= fraction {
+                        // A direct-positive scan can resolve dust as attenuation.
+                        // Keep this a mixed population; neither all-dark nor all-bright.
+                        // Converted footprints stay the same, and attenuation is
+                        // independent of the pre-existing strongest dark debris.
+                        renderedBright = false
+                        target = 0
+                        opacity *= 0.76
+                    }
+                    let mix = s8 && renderedBright ? super8ShadowDebrisMix * sizeWeight : 0
                     place(chosenStamp,u,v,fittedExtent,angle,opacity,target,rim,
                           scanRadiusMM:dustRadius,focalSlope:focalSlope,shadowDebrisMix:mix)
                 }

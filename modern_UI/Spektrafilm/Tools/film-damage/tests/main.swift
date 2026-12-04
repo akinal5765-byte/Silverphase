@@ -26,12 +26,13 @@ let catalogWidth = atlas.width, catalogHeight = atlas.height
 func layout(_ frame: FilmFrame, _ seed: UInt32, _ trial: Int?, _ aspect: Double,
             cleanliness: FilmDamageSettings.Cleanliness? = nil,
             revised: Bool = true, super8Look: FilmDamagePlan.Super8DustLook = .baseline,
-            scratchSelection: Bool = false, shoulder: Float = 0, shadowDebrisMix: Float = 0) -> Set<MarkSignature> {
+            scratchSelection: Bool = false, shoulder: Float = 0, shadowDebrisMix: Float = 0,
+            reversalBrightFraction: Float? = nil) -> Set<MarkSignature> {
     let v = FilmDamagePlan(settings: .init(dust: true, scratches: true, seed: seed, densityTrial: trial, scanCleanliness: cleanliness),
         format: frame.id, longMM: frame.long, uprightAspect: frame.short / frame.long,
         scanned135: .colorNegative, observedSuper8Fibers: true, revisedDustCalibration: revised, super8DustLook: super8Look,
         selectModulatedBrightTracks: scratchSelection, super8BrightTrackShoulder: shoulder,
-        super8ShadowDebrisMix: shadowDebrisMix)
+        super8ShadowDebrisMix: shadowDebrisMix, super8ReversalBrightDustFraction: reversalBrightFraction)
     return Set(v.grid(aspect: aspect, atlas: atlas).marks.map(MarkSignature.init))
 }
 
@@ -266,3 +267,43 @@ for f in FilmFrame.all {
 }
 precondition(debrisWithResponse > 0)
 print("PASS: 1920 format/tier/seed comparisons; only selected bright Super 8 debris has the scene response.")
+
+// In a positive scan, changing the mix of light absorption and scatter must
+// not restamp or reseed the film. Check all supported physical gate IDs.
+var reversalChanged = 0
+var reversalLayouts = 0
+for frame in FilmFrame.all + extraGates {
+    for seed in UInt32(106)..<UInt32(138) {
+        for c in FilmDamageSettings.Cleanliness.allCases {
+            let before = layout(frame, seed, nil, 1.4, cleanliness: c,
+                                super8Look: .shapeAndOptics, shoulder: 0.12, shadowDebrisMix: 0.68)
+            let after = layout(frame, seed, nil, 1.4, cleanliness: c,
+                               super8Look: .shapeAndOptics, shoulder: 0.12, shadowDebrisMix: 0.68,
+                               reversalBrightFraction: 0.34)
+            if frame.id != "Super 8" {
+                precondition(before == after)
+                continue
+            }
+            let dustBefore = before.filter { $0.category == "dust" }
+            let dustAfter = after.filter { $0.category == "dust" }
+            precondition(before.subtracting(dustBefore) == after.subtracting(dustAfter))
+            let corresponding = Dictionary(uniqueKeysWithValues: dustAfter.map { ($0.center, $0) })
+            precondition(dustBefore.count == dustAfter.count)
+            for orig in dustBefore {
+                let new = corresponding[orig.center]!
+                precondition(orig.shape == new.shape && orig.atlas == new.atlas)
+                precondition(orig.scan.x == new.scan.x && orig.scan.y == new.scan.y &&
+                             orig.scan.z == new.scan.z && orig.optics.z == new.optics.z &&
+                             orig.optics.w == new.optics.w)
+                if orig != new {
+                    reversalChanged += 1
+                    precondition(orig.optics.x > 0 && new.optics.x == 0)
+                    precondition(new.optics.y == orig.optics.y * 0.76 && new.scan.w == 0)
+                }
+            }
+            reversalLayouts += 1
+        }
+    }
+}
+precondition(reversalChanged > 0)
+print("PASS: \(reversalLayouts) Super 8 reversal layouts retain exact material, shape and position; \(reversalChanged) dust marks switch polarity; all other gates, fibers and tracks unchanged.")
