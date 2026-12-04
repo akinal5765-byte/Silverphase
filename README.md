@@ -74,6 +74,10 @@ CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素*
 
 [查看整张 135 黑底测试图](docs/site/gallery/film-damage-black-effect.webp) · [样片、配方与来源](docs/showcase/README.zh-CN.md#film-damage-preview)
 
+**素材单例。** 从当前 Mac 测试包的素材库挑出灰尘、毛发与纤维、过片划痕各 6 个。下图把它们分别放大，方便看轮廓与虚实；不表示它们在成片里的大小或明暗。
+
+[![胶片瑕疵素材单例：灰尘与碎屑、毛发与纤维、过片划痕各六例](docs/showcase/05-film-damage-material-study.webp)](docs/showcase/05-film-damage-material-study.webp)
+
 <details>
 <summary>展开看三款胶片样片、135 片边和材料库封面</summary>
 

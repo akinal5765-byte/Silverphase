@@ -59,6 +59,10 @@ for name in names:
     elif ('Silverphase' in name and '.icon/' in name) or name.startswith(('design/app-icon/previews/', 'screenshots/app-icon.')):
         kind, evidence = 'icon-artwork', 'design/app-icon/README.md and local vector generators; Git history retains authorship.'
         terms = 'Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained.'
+    elif name == 'docs/showcase/05-film-damage-material-study.webp':
+        kind = 'experimental-mask-study'
+        evidence = 'docs/showcase/README.md#05--traces-on-film; selected mask previews from the current macOS lab atlas.'
+        terms = 'Flattened project demonstration; no reusable atlas or source materials distributed.'
     elif name in {
         'docs/showcase/01-paper-study.png', 'docs/showcase/02-film-studies.png',
         'docs/showcase/03-800t-night.png', 'docs/showcase/04-film-edge-covers.png',

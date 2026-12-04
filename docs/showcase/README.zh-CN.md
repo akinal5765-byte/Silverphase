@@ -56,3 +56,7 @@ Mac、iPhone 和 iPad 截图均来自运行中的原生 App，分别取简体中
 | [135 近黑底局部](../site/gallery/film-damage-black-compare.webp) | 自制中性 RGB (32, 32, 32) 测试底图，Kodak Portra 400，36 × 24 mm，「标准」，颗粒开启、关闭自动测光，种子 176。右侧是挑选的一条较长横向划痕，并非每张都会生成这么长的痕迹。[6000 × 4000 整张测试图（WebP 预览）](../site/gallery/film-damage-black-effect.webp)。两张分别取自不同位置，均为 1200 × 800 原生局部，不插值；同宽显示相当于整图的 5 倍。[只看灰尘和纤维](../site/gallery/film-damage-black-dust.webp) · [只看划痕](../site/gallery/film-damage-black-scratch.webp)。 |
 
 WebP 按 sRGB 输出，开关前后保持同一构图。黑底便于观察亮痕；它不是实体胶片实扫，也不适合判断暗痕在照片上的可见程度。这里不分发第三方实扫、瑕疵蒙版库或原始 RAW；屋檐照片的授权范围仍限于项目展示。
+
+### 05 · 胶片瑕疵素材单例
+
+[素材展示卡](05-film-damage-material-study.webp)沿用 2560 × 1600 的尺寸。从当前 Mac 实验包内的 374 个蒙版中，分别选出灰尘与碎屑、毛发与纤维、过片划痕各 6 个。图上编号对应库内条目；每个蒙版单独放大在黑底上，不共用物理比例，也不模拟成片影调。这里只展示一张合成预览，不是实扫或成片，也不分发素材库。

@@ -74,6 +74,10 @@ Film damage is an experimental effect, separate from film grain. It is [in devel
 
 [View the full 135 test frame](docs/site/gallery/film-damage-black-effect.webp) · [Image and recipe notes](docs/showcase/README.md#film-damage-preview)
 
+**A closer look at individual marks.** Six examples each of dust and debris, hair and fibers, and transport scratches from the current Mac test build's mask library. Enlarged to show their shapes and texture, not their scale or brightness in a finished photograph.
+
+[![Eighteen film damage mask examples, grouped into dust and debris, hair and fibers, and transport scratches](docs/showcase/05-film-damage-material-study.webp)](docs/showcase/05-film-damage-material-study.webp)
+
 <details>
 <summary>See three film studies, a 135 film edge and stock-library artwork</summary>
 
