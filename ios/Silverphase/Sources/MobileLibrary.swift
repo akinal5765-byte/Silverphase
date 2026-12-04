@@ -546,6 +546,7 @@ struct MobileLibrary: View {
             plan: { width, minimum in masonryCache.plan(snapshot: snapshot, width: width, minimumWidth: minimum, square: squareThumbnails) },
             request: { photo, size in thumbnailRequest(photo, size: size, square: squareThumbnails) },
             tileContent: { photo in AnyView(photoCell(photo)) },
+            tileMenu: { photo in galleryTileMenu(photo) },
             onMoving: { setGridMoving($0) },
             onRest: { viewport, id in
                 if gridViewport != viewport { gridViewport = viewport }
@@ -559,8 +560,7 @@ struct MobileLibrary: View {
             if document.isSelectingPhotos { document.togglePhotoSelection(photo.id) }
             else { showDetail(photo) }
         } label: {
-            // The hosting view fills the live cell, including during UIKit reuse
-            // and size transitions. Anchor both overlays to these same bounds.
+            // The hosted view owns taps and selection only; the native card owns artwork.
             Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .topTrailing) {
                     if document.isSelectingPhotos {
@@ -570,27 +570,6 @@ struct MobileLibrary: View {
                             .background(.black.opacity(0.65), in: Circle()).padding(6)
                     }
                 }
-                .overlay(alignment: .bottomLeading) {
-                    HStack(spacing: EditorDesign.unit) {
-                        if isRAW(photo) { Text("RAW") }
-                        if photo.rating > 0 {
-                            Label("\(photo.rating)", systemImage: "star.fill").foregroundStyle(MobileStyle.accent)
-                        }
-                        if photo.flag != "none" {
-                            Image(systemName: photo.flag == "pick" ? "flag.fill" : "flag.slash")
-                        }
-                    }
-                    .font(EditorDesign.badge)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 5).padding(.vertical, 3)
-                    .background {
-                        if isRAW(photo) || photo.rating > 0 || photo.flag != "none" {
-                            RoundedRectangle(cornerRadius: 4).fill(.black.opacity(0.7))
-                        }
-                    }
-                    .padding(EditorDesign.unit)
-                    .accessibilityHidden(true)
-                }
                 .clipped()
                 .contentShape(Rectangle())
         }
@@ -598,17 +577,34 @@ struct MobileLibrary: View {
         .accessibilityLabel(photo.name)
         .accessibilityValue(document.selectedPhotoIDs.contains(photo.id) ? T("Selected", "已选择", "已選擇") : T("Not selected", "未选择", "未選擇"))
         .accessibilityIdentifier("library.photo." + photo.name)
-        .contextMenu {
-            Button(T("Photo Info", "照片信息", "照片資訊"), systemImage: "info.circle") { photoInfo = photo }
-            Button(T("Edit", "编辑", "編輯"), systemImage: "slider.horizontal.3") { open([photo]) }
-            Button(T("Select multiple", "选择多张", "選擇多張"), systemImage: "checkmark.circle") { document.beginPhotoSelection(photo.id) }
-            Button(T("Copy edits", "复制编辑项", "複製編輯項"), systemImage: "doc.on.doc") { requestCopy(photo) }
-            Button(T("Paste edits", "粘贴编辑项", "貼上編輯項"), systemImage: "doc.on.clipboard") { document.pasteSettings(to: [photo.id]) }.disabled(document.settingsClipboard == nil)
-            Button(T("Export", "导出", "匯出"), systemImage: "square.and.arrow.up") { exportRequest = LibraryExportRequest(ids: [photo.id]) }
-            ratingMenu(ids: [photo.id])
-            Button(T("Remove from Library", "从图库删除", "從圖庫刪除"), systemImage: "trash", role: .destructive) { deleting = [photo.id] }
-        }
     }
+
+    private func galleryTileMenu(_ photo: MobilePhoto) -> UIMenu {
+        func action(_ title: String, _ icon: String? = nil, attributes: UIMenuElement.Attributes = [],
+                    _ handler: @escaping () -> Void) -> UIAction {
+            UIAction(title: title, image: icon.flatMap { UIImage(systemName: $0) }, attributes: attributes) { _ in handler() }
+        }
+        let rating = UIMenu(title: T("Rating", "评分", "評分"), image: UIImage(systemName: "star"), children: (0...5).map { score in
+            action(score == 0 ? T("Clear rating", "清除评分", "清除評分") : T("\(score) stars", "\(score) 星", "\(score) 星")) {
+                document.markPhotos([photo.id], rating: score)
+            }
+        })
+        return UIMenu(children: [
+            action(T("Photo Info", "照片信息", "照片資訊"), "info.circle") { photoInfo = photo },
+            action(T("Edit", "编辑", "編輯"), "slider.horizontal.3") { open([photo]) },
+            action(T("Select multiple", "选择多张", "選擇多張"), "checkmark.circle") { document.beginPhotoSelection(photo.id) },
+            action(T("Copy edits", "复制编辑项", "複製編輯項"), "doc.on.doc") { requestCopy(photo) },
+            action(T("Paste edits", "粘贴编辑项", "貼上編輯項"), "doc.on.clipboard",
+                   attributes: document.settingsClipboard == nil ? [.disabled] : []) { document.pasteSettings(to: [photo.id]) },
+            action(T("Export", "导出", "匯出"), "square.and.arrow.up") { exportRequest = LibraryExportRequest(ids: [photo.id]) },
+            rating,
+            action(T("Pick", "保留", "保留"), "flag.fill") { document.markPhotos([photo.id], flag: "pick") },
+            action(T("Reject", "淘汰", "淘汰"), "flag.slash") { document.markPhotos([photo.id], flag: "reject") },
+            action(T("Clear flag", "清除旗标", "清除旗標")) { document.markPhotos([photo.id], flag: "none") },
+            action(T("Remove from Library", "从图库删除", "從圖庫刪除"), "trash", attributes: [.destructive]) { deleting = [photo.id] }
+        ])
+    }
+
     private var usesProminentCamera: Bool {
         UIDevice.current.userInterfaceIdiom == .phone && phoneHingeClosed != true &&
             phoneWindowSize.height >= phoneWindowSize.width
@@ -1516,6 +1512,7 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
     let plan: (CGFloat, CGFloat) -> LibraryMasonryPlan
     let request: (MobilePhoto, CGSize) -> LibraryThumbnailRequest
     let tileContent: (MobilePhoto) -> AnyView
+    let tileMenu: (MobilePhoto) -> UIMenu
     let onMoving: (Bool) -> Void
     let onRest: (LibraryMasonryViewport, UUID?) -> Void
     let commitSelection: (Set<UUID>) -> Void
@@ -1561,14 +1558,21 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
         let request: LibraryThumbnailRequest
         let selectionEnabled: Bool
         let selected: Bool
+        let raw: Bool
         let rating: Int
         let flag: String
         let size: CGSize
         let square: Bool
     }
-    private final class TileCell: UICollectionViewCell {
+    private final class TileCell: UICollectionViewCell, UIContextMenuInteractionDelegate {
         fileprivate var key: CellKey?
+        fileprivate var menuProvider: (() -> UIMenu?)?
         private let rasterView = UIImageView()
+        private let badges = UIStackView()
+        private let rawBadge = UILabel()
+        private let ratingBadge = UIStackView()
+        private let ratingLabel = UILabel()
+        private let flagBadge = UIImageView()
         private var rasterEntry: LibraryThumbnailEntry?
         private var loadingRaster: Task<Void, Never>?
 
@@ -1582,6 +1586,8 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
             rasterView.isUserInteractionEnabled = false
             rasterView.accessibilityElementsHidden = true
             backgroundView = rasterView
+            configureBadges()
+            addInteraction(UIContextMenuInteraction(delegate: self))
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -1591,6 +1597,81 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
             // The actual UICollectionView frame is the only owner of image
             // edges. SwiftUI owns controls, never raster position or scale.
             rasterView.frame = bounds
+        }
+
+        private func configureBadges() {
+            let spacing = EditorDesign.unit
+            let font = UIFont.systemFont(ofSize: 10, weight: .semibold)
+            let symbol = UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+            let accent = UIColor(MobileStyle.accent)
+            rawBadge.text = "RAW"
+            rawBadge.font = font
+            rawBadge.textColor = .white
+            ratingLabel.font = font
+            ratingLabel.textColor = accent
+            let star = UIImageView(image: UIImage(systemName: "star.fill", withConfiguration: symbol))
+            star.tintColor = accent
+            ratingBadge.spacing = spacing
+            ratingBadge.alignment = .center
+            ratingBadge.addArrangedSubview(star)
+            ratingBadge.addArrangedSubview(ratingLabel)
+            flagBadge.preferredSymbolConfiguration = symbol
+            flagBadge.tintColor = .white
+            badges.spacing = spacing
+            badges.alignment = .center
+            badges.isLayoutMarginsRelativeArrangement = true
+            badges.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 3, leading: 5, bottom: 3, trailing: 5)
+            badges.insetsLayoutMarginsFromSafeArea = false
+            badges.backgroundColor = UIColor.black.withAlphaComponent(0.7)
+            badges.layer.cornerRadius = 4
+            badges.accessibilityElementsHidden = true
+            for badge in [rawBadge, ratingBadge, flagBadge] as [UIView] {
+                badges.addArrangedSubview(badge)
+            }
+            badges.translatesAutoresizingMaskIntoConstraints = false
+            rasterView.addSubview(badges)
+            // The badge moves with the image as one tile. In particular, do
+            // not let the hosting view's window safe area pin it during scroll.
+            NSLayoutConstraint.activate([
+                badges.leftAnchor.constraint(equalTo: rasterView.leftAnchor, constant: spacing),
+                badges.bottomAnchor.constraint(equalTo: rasterView.bottomAnchor, constant: -spacing)
+            ])
+            badges.isHidden = true
+        }
+
+        func bindBadges(raw: Bool, rating: Int, flag: String) {
+            rawBadge.isHidden = !raw
+            ratingBadge.isHidden = rating <= 0
+            ratingLabel.text = rating > 0 ? String(rating) : nil
+            flagBadge.isHidden = flag == "none"
+            flagBadge.image = flag == "none" ? nil : UIImage(systemName: flag == "pick" ? "flag.fill" : "flag.slash")
+            badges.isHidden = !raw && rating <= 0 && flag == "none"
+        }
+
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                    configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+            guard let key, let menu = menuProvider?() else { return nil }
+            return UIContextMenuConfiguration(identifier: key.request.original.absoluteString as NSString,
+                                              previewProvider: nil) { _ in menu }
+        }
+
+        private func cardPreview(for configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+            guard let key, let id = configuration.identifier as? String,
+                  id == key.request.original.absoluteString, rasterView.window != nil else { return nil }
+            let parameters = UIPreviewParameters()
+            parameters.backgroundColor = .clear
+            parameters.visiblePath = UIBezierPath(roundedRect: rasterView.bounds, cornerRadius: rasterView.layer.cornerRadius)
+            return UITargetedPreview(view: rasterView, parameters: parameters)
+        }
+
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                    previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+            cardPreview(for: configuration)
+        }
+
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                    previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+            cardPreview(for: configuration)
         }
 
         func bindRaster(_ request: LibraryThumbnailRequest, cache: LibraryThumbnailCache, cornerRadius: CGFloat) {
@@ -1629,10 +1710,12 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
         override func prepareForReuse() {
             super.prepareForReuse()
             key = nil
+            menuProvider = nil
             loadingRaster?.cancel()
             loadingRaster = nil
             rasterEntry = nil
             rasterView.image = nil
+            badges.isHidden = true
             contentConfiguration = nil
         }
     }
@@ -1721,10 +1804,18 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
             let photo = parent.snapshot.photos[indexPath.item]
             let request = parent.request(photo, frame.size)
             cell.bindRaster(request, cache: parent.thumbnails, cornerRadius: parent.square ? 0 : LibraryMasonryPlan.radius)
+            let id = photo.id
+            cell.menuProvider = { [weak self] in
+                guard let self, self.parent.snapshot.photos.indices.contains(indexPath.item) else { return nil }
+                let current = self.parent.snapshot.photos[indexPath.item]
+                return current.id == id ? self.parent.tileMenu(current) : nil
+            }
             let key = CellKey(request: request, selectionEnabled: parent.selectionEnabled,
-                selected: parent.selected.contains(photo.id), rating: photo.rating, flag: photo.flag, size: frame.size, square: parent.square)
+                selected: parent.selected.contains(photo.id), raw: photo.isRAWSource,
+                rating: photo.rating, flag: photo.flag, size: frame.size, square: parent.square)
             guard key != cell.key else { return }
             cell.key = key
+            cell.bindBadges(raw: key.raw, rating: key.rating, flag: key.flag)
             let tileContent = parent.tileContent(photo)
             UIView.performWithoutAnimation {
                 cell.contentConfiguration = UIHostingConfiguration { tileContent }.margins(.all, 0)
