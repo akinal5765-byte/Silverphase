@@ -864,5 +864,7 @@
   "SilverphaseApp|The app is now available in eight languages.": "앱이 이제 8개 언어를 지원합니다.",
   "SilverphaseApp|Choose exactly which edit settings to copy to another photo.": "다른 사진으로 복사할 편집 설정을 항목별로 선택할 수 있습니다.",
   "SilverphaseApp|On standard iPhones, swipe to switch films and papers, or tap to browse the full selection.": "일반 iPhone에서는 좌우로 쓸어넘겨 필름과 인화지를 바꾸거나 탭하여 전체 목록을 볼 수 있습니다.",
-  "SilverphaseApp|Turn off film colour while keeping grain, halation and film borders.": "필름 색감을 끄고도 입자, 할레이션, 필름 테두리를 유지할 수 있습니다."
+  "SilverphaseApp|Turn off film colour while keeping grain, halation and film borders.": "필름 색감을 끄고도 입자, 할레이션, 필름 테두리를 유지할 수 있습니다.",
+  "SilverphaseApp|Browse the library with square thumbnails or each photo’s original aspect ratio.": "보관함에서 정사각형 또는 원본 사진의 가로세로 비율로 썸네일을 볼 수 있습니다.",
+  "SilverphaseApp|Fixed a black edge that could appear in ultra-wide photos on iPhone Duo.": "iPhone Duo의 초광각 사진에 검은 테두리가 나타날 수 있던 문제를 수정했습니다."
 }
