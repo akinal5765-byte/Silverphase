@@ -145,3 +145,33 @@ Super 8 pixels lifted more than 40 levels fell from 2,409/2,473/2,154 to
 2,365/2,391/2,142. These are paired-image changes, not calibration of a
 commercial clean-scan default. The four-row visual board uses the
 same crop on each image pair; it does not redistribute third-party scans.
+
+### v0.6.8 direct recheck against original scans
+
+The v0.6.7-look and v0.6.8 native pairs were both resampled to 1,920 px long
+edge before running the same compact-residual protocol as the 15 FILM-R
+full-frame originals and restorations. At 18/255 the three v0.6.8 Standard
+renders registered 24, 33 and 27 compact residuals (previous: 23, 33, 30).
+Their normalized nearest-neighbor ratios were 0.677, 0.841 and 0.799;
+all fall inside the observed real-scan range 0.192–0.926 (median 0.720).
+At 24/255, however, seed 126 reached 1.155, above the real-scan max 1.098;
+the real-scan median was 0.752. Sparse residual maps are sensitive to the
+threshold and to background visibility. This supports retaining the
+revision to avoid conspicuous crowding, **not** further global spreading.
+The simulated P90 spot diameters were 3.64–4.04 px at 18/255, versus a median
+of per-frame P90s of 4.51 px for real scans. These damaged-film samples are
+a benchmark, not a commercial clean-scan default.
+
+Super 8 local review used four frames from [Kinograph's original scan
+thread](https://forums.kinograph.cc/t/scan-examples-of-super-8-material/1970):
+the first post's Kodachrome aircraft and puppies, and Agfachrome water;
+plus the 1977 Kodachrome CERN shot in post #4. We compared the active gates
+normalized to 2,048 px. The new version subdues the most isolated bright
+spots. The clearest suspected bright debris in the puppies frame is less
+regular in silhouette and its edge breaks up more asymmetrically than the
+strongest remaining simulated white dot. Dark strands and the small dark
+loop were inspected separately, not used as targets for bright dust.
+None of these frames has a matched clean capture or a verified per-mark
+label; this supports a shape hypothesis, not a count, polarity rule,
+or a format-wide blur change. Keep the candidate density fixed and
+focus any further Super 8 work on the remaining bright-core shapes.
