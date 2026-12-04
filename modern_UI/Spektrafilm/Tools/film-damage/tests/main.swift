@@ -26,11 +26,12 @@ let catalogWidth = atlas.width, catalogHeight = atlas.height
 func layout(_ frame: FilmFrame, _ seed: UInt32, _ trial: Int?, _ aspect: Double,
             cleanliness: FilmDamageSettings.Cleanliness? = nil,
             revised: Bool = true, super8Look: FilmDamagePlan.Super8DustLook = .baseline,
-            scratchSelection: Bool = false, shoulder: Float = 0) -> Set<MarkSignature> {
+            scratchSelection: Bool = false, shoulder: Float = 0, shadowDebrisMix: Float = 0) -> Set<MarkSignature> {
     let v = FilmDamagePlan(settings: .init(dust: true, scratches: true, seed: seed, densityTrial: trial, scanCleanliness: cleanliness),
         format: frame.id, longMM: frame.long, uprightAspect: frame.short / frame.long,
         scanned135: .colorNegative, observedSuper8Fibers: true, revisedDustCalibration: revised, super8DustLook: super8Look,
-        selectModulatedBrightTracks: scratchSelection, super8BrightTrackShoulder: shoulder)
+        selectModulatedBrightTracks: scratchSelection, super8BrightTrackShoulder: shoulder,
+        super8ShadowDebrisMix: shadowDebrisMix)
     return Set(v.grid(aspect: aspect, atlas: atlas).marks.map(MarkSignature.init))
 }
 
@@ -241,3 +242,27 @@ for f in FilmFrame.all {
 }
 precondition(shouldered > 0)
 print("PASS: 640 gauge/seed comparisons; only \(shouldered) bright Super 8 scratch marks receive a shoulder; geometry and other marks match.")
+
+var debrisWithResponse = 0
+for f in FilmFrame.all {
+    for seed in UInt32(112)..<UInt32(176) {
+        for tier in FilmDamageSettings.Cleanliness.allCases {
+            let a = layout(f, seed, nil, 1.5, cleanliness: tier, shadowDebrisMix: 0)
+            let b = layout(f, seed, nil, 1.5, cleanliness: tier, shadowDebrisMix: 0.68)
+            if f.id != "Super 8" { precondition(a == b); continue }
+            precondition(a.count == b.count)
+            let previous = Dictionary(uniqueKeysWithValues: a.map { ($0.center, $0) })
+            for m in b {
+                let p = previous[m.center]!
+                precondition(m.shape == p.shape && m.optics == p.optics && m.atlas == p.atlas)
+                precondition(m.scan.x == p.scan.x && m.scan.y == p.scan.y && m.scan.z == p.scan.z)
+                if m.scan.w > 0 {
+                    precondition(m.category == "dust" && m.optics.x > 0 && m.scan.w <= 0.68)
+                    debrisWithResponse += 1
+                } else { precondition(m == p) }
+            }
+        }
+    }
+}
+precondition(debrisWithResponse > 0)
+print("PASS: 1920 format/tier/seed comparisons; only selected bright Super 8 debris has the scene response.")

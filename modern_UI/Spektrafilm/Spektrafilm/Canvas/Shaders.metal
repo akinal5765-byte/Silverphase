@@ -565,6 +565,11 @@ static inline float3 filmDamageRGB(float3 color,float2 uv,float2 sx,float2 sy,
         if(!entered){c=damageLinear(color);entered=true;}
         const float3 scene=c;
         float brightScatter = 1.0f;
+        if (m.scan.w > 0) {
+            const float luma = dot(scene,float3(.288f,.712f,0.0f));
+            const float encoded = damageEncoded(float3(luma)).x;
+            brightScatter *= 1.0f - m.scan.w * (1.0f - smoothstep(.11f,.46f,encoded));
+        }
         if(m.scan.z > 0) {
             // Preserve low-contrast parts of the mask and smoothly compress
             // only strong positive scatter. Compute the shoulder in encoded

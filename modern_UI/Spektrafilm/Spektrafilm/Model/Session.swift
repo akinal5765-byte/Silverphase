@@ -135,6 +135,9 @@ final class Session: CanvasHost {
         let s8Shoulder = args.firstIndex(of: "--film-damage-proof-s8-bright-shoulder")
             .flatMap { args.indices.contains($0+1) ? Float(args[$0+1]) : nil }
             .flatMap { $0.isFinite ? max(0,min(0.45,$0)) : nil }
+        let shadowDebris = args.firstIndex(of: "--film-damage-proof-s8-shadow-debris")
+            .flatMap { args.indices.contains($0+1) ? Float(args[$0+1]) : nil }
+            .flatMap { $0.isFinite ? max(0,min(0.85,$0)) : nil }
         return .init(settings: damage, format: params.filmFrame, longMM: long, uprightAspect: uprightAspect,
                      restrained135: !CommandLine.arguments.contains("--film-damage-proof-keep-135-highlights"),
                      scanned135: canUse135 ? (filmIsPositive ? .colorReversal : .colorNegative) : nil,
@@ -142,7 +145,8 @@ final class Session: CanvasHost {
                      revisedDustCalibration: !args.contains("--film-damage-proof-previous-dust"),
                      super8DustLook: dustLook ?? .shapeAndOptics,
                      selectModulatedBrightTracks: !args.contains("--film-damage-proof-original-scratch-masks"),
-                     super8BrightTrackShoulder: s8Shoulder ?? 0.12)
+                     super8BrightTrackShoulder: s8Shoulder ?? 0.12,
+                     super8ShadowDebrisMix: shadowDebris ?? 0.68)
     }
 #endif
     var halfFramePair: HalfFramePair?
