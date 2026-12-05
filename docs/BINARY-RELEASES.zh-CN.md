@@ -8,7 +8,7 @@ iPhone 与 iPad 用户可从 [App Store](https://apps.apple.com/app/id6829987567
 
 各平台的版本号和构建号独立维护。GitHub Releases 记录源码里程碑和 macOS 安装包；App Store 与 TestFlight 分别显示其渠道中可安装的 iOS 版本。GitHub 上历史 iOS 安装包均未签名。
 
-目前的 macOS 安装包是 1.4.5（构建 8）。iOS／iPadOS [1.4.5（构建 13）](../ios/releases/1.4.5.md) 的发布状态见[分发记录](../ios/APP-STORE.zh-CN.md#ios-145-build-13)。各渠道当前可安装的版本以本页上方的 App Store 或 TestFlight 页面为准。
+目前的 macOS 安装包是 1.4.6（构建 9）。iOS／iPadOS [1.4.5（构建 13）](../ios/releases/1.4.5.md) 的发布状态见[分发记录](../ios/APP-STORE.zh-CN.md#ios-145-build-13)。各渠道当前可安装的版本以本页上方的 App Store 或 TestFlight 页面为准。
 
 ## macOS
 
@@ -19,7 +19,7 @@ iPhone 与 iPad 用户可从 [App Store](https://apps.apple.com/app/id6829987567
 - 仓库打包脚本生成的公开构建使用 ad-hoc 签名，供 Apple 芯片 Mac 执行；**没有 Developer ID 签名，也未经 Apple 公证**。这不代表 Apple 已批准软件。
 - 如果系统阻止打开软件，请到「系统设置 → 隐私与安全性」查看提示。核对来源和校验和后，再选择「仍要打开」。无需全局关闭 Gatekeeper。参见 Apple 的[打开 App 指南](https://support.apple.com/102445)；本机安全策略可能限制这些操作。
 
-从 [GitHub Release](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.5) 下载 **macOS 1.4.5（构建 8）**。另见[版本说明](../modern_UI/Spektrafilm/releases/1.4.5.md)与[上一版 1.4.0 安装包](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.0)。
+从 [GitHub Release](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) 下载 **macOS 1.4.6（构建 9）**。[上一版 1.4.5 安装包](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.5)仍可下载。
 
 1.4.0 使用 Silverphase 自己的应用标识符，桌面版数据与 SpektraLab 分开存放。1.3.1 或更早版本的编辑与偏好不会自动迁移。替换旧 App 前，请按 [macOS 升级指南](MACOS-IDENTITY-UPGRADE.md)备份，并按需复制编辑记录和导出配方。已发布的 1.3.1 安装包不变。
 
