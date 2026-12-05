@@ -97,9 +97,15 @@ struct MobileTetherCaptureView: View {
                 } header: {
                     Text(T("Wi-Fi card browser · Experimental", "Wi-Fi 选图 · 实验功能", "Wi-Fi 選圖 · 實驗功能"))
                 } footer: {
+                    if MobileSonyCameraLink.enabled {
+                        Text(T("Add or reconnect your Sony camera here. Select originals once the card opens.",
+                               "在这里添加或重连索尼相机，读卡后就可以选择原片。",
+                               "在這裡加入或重新連線 Sony 相機，讀取記憶卡後即可選擇原檔。"))
+                    } else {
                     Text(T("Join the camera’s Wi-Fi in Settings. On compatible cameras, select originals from the card without a vendor app.",
                            "先在系统设置里连上相机 Wi-Fi。兼容相机可直接从卡中选原片，无需厂商 App。",
                            "先在系統設定中連上相機 Wi-Fi。相容相機可直接從記憶卡選取原檔，不需廠商 App。"))
+                    }
                 }
                 Section {
                     Button(T("Choose from Photos", "从照片选择", "從照片選擇"), systemImage: "photo") { choosingPhotos = true }

@@ -210,3 +210,16 @@ GPL-3.0, specifically SonyWifiBootstrap, IosAccessoryPickerItems,
 SonyPtpInitializer, and SonyContentCatalog. The Swift implementation uses
 Apple frameworks and Silverphase's transport, not Alpha GPS's application or
 closed-source ImageBridge code. [Apple Hotspot Configuration](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.networking.hotspotconfiguration).
+
+Duo first pass: the two reported stops were iOS network/route verification
+and a later ATT error during hotspot startup. Neither confirms card access.
+The lab now reads the camera's advertised Wi-Fi state before asking it to
+start, reuses ready/starting hotspots, and waits for a stopping hotspot. iOS
+authorization, matching association, a unique IPv4 route, and the card
+session are separate. The lab removes only the hotspot configuration applied
+by this process. It does not change camera power or existing pairings.
+
+For the next physical check, copy only `Documents/SonyCameraConnection.log`
+from the Camera Lab app data container with `devicectl device copy from`.
+The bounded trace contains stages, counts, and error domain/code only.
+It contains no camera or network identifiers, file names, or image data.

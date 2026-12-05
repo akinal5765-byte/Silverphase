@@ -11,6 +11,7 @@ import UIKit
 final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralDelegate {
     enum Failure: LocalizedError {
         case unavailable, accessory, bluetooth, timeout, services, credentials, wifi, busy
+        case join(Int), notAssociated, noGateway, startRejected(Int), cameraStatus(Int)
         var errorDescription: String? {
             switch self {
             case .unavailable: "Sony automatic connection is not available in this build."
@@ -21,6 +22,16 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
             case .credentials: "The camera did not provide valid Wi-Fi credentials."
             case .wifi: "Could not verify the camera Wi-Fi network and its gateway."
             case .busy: "Wait for the previous camera connection to close."
+            case let .join(code): TDetached("iOS could not join the camera Wi-Fi (code \(code)).",
+                                    "iOS 无法加入相机 Wi-Fi（代码 \(code)）。", "iOS 無法加入相機 Wi-Fi（代碼 \(code)）。")
+            case .notAssociated: TDetached("The phone is not confirmed on the camera’s Wi-Fi.",
+                                   "未确认手机已加入相机 Wi-Fi。", "未確認手機已加入相機 Wi-Fi。")
+            case .noGateway: TDetached("Camera Wi-Fi joined, but iOS did not report its address.",
+                               "已加入相机 Wi-Fi，但未找到相机地址。", "已加入相機 Wi-Fi，但找不到相機位址。")
+            case let .startRejected(code): TDetached("The camera refused to start Wi-Fi (Bluetooth code \(code)).",
+                                              "相机拒绝启动 Wi-Fi（蓝牙代码 \(code)）。", "相機拒絕啟動 Wi-Fi（藍牙代碼 \(code)）。")
+            case let .cameraStatus(code): TDetached("The camera reported a Wi-Fi error (code \(code)).",
+                                             "相机报告 Wi-Fi 错误（代码 \(code)）。", "相機回報 Wi-Fi 錯誤（代碼 \(code)）。")
             }
         }
     }
@@ -77,7 +88,8 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
             if !succeeded { cleanup() }
         }
         self.onLoss = onLoss
-        progress("等待相机授权")
+        MobileSonyCameraTrace.record(reuse ? "reconnect requested" : "pair requested")
+        progress(T("Waiting for camera permission", "等待相机授权", "等待相機授權"))
         try await wait(seconds: 6) { activated }
         let camera: UUID
         if reuse, let saved = UserDefaults.standard.string(forKey: "SonyLabAccessory"),
@@ -89,48 +101,100 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
         selected = camera
         guard isAuthorized(camera) else { throw Failure.accessory }
         UserDefaults.standard.set(camera.uuidString, forKey: "SonyLabAccessory")
-        progress("连接相机蓝牙")
+        MobileSonyCameraTrace.record("accessory authorized")
+        progress(T("Connecting over Bluetooth", "连接相机蓝牙", "連接相機藍牙"))
         let central = manager ?? CBCentralManager(delegate: self, queue: .main,
                                                    options: [CBCentralManagerOptionShowPowerAlertKey: false])
         manager = central
         try await wait(seconds: 12) { central.state == .poweredOn }
         guard let peripheral = central.retrievePeripherals(withIdentifiers: [camera]).first else { throw Failure.bluetooth }
+        try await wait(seconds: 8) { peripheral.state != .disconnecting }
         peer = peripheral
         peripheral.delegate = self
         if peripheral.state != .connected { central.connect(peripheral) }
         try await wait(seconds: 20) { peripheral.state == .connected }
+        MobileSonyCameraTrace.record("bluetooth connected")
         peripheral.discoverServices([Self.service])
         try await wait(seconds: 10) { !characteristics.isEmpty }
         let start = Self.characteristic("CC08"), name = Self.characteristic("CC06"), pass = Self.characteristic("CC07")
         guard characteristics[start] != nil, characteristics[name] != nil, characteristics[pass] != nil else {
             throw Failure.services
         }
-        progress("启动相机 Wi-Fi")
-        _ = try await exchange(start, write: Data([1]))
+        let status = Self.characteristic("CC09")
+        progress(T("Preparing camera Wi-Fi", "准备相机 Wi-Fi", "準備相機 Wi-Fi"))
+        var state = try await wifiState(status)
+        let stopDeadline = ContinuousClock.now.advanced(by: .seconds(12))
+        while state?.state == .stopping {
+            guard ContinuousClock.now < stopDeadline else { throw Failure.timeout }
+            try await Task.sleep(for: .milliseconds(500))
+            state = try await wifiState(status)
+        }
+        if state?.state != .ready, state?.state != .starting {
+            do {
+                _ = try await exchange(start, write: Data([1]))
+                MobileSonyCameraTrace.record("camera accepted wifi start")
+            } catch {
+                let original = error
+                try check()
+                state = try await wifiState(status)
+                if state?.state != .ready, state?.state != .starting {
+                    MobileSonyCameraTrace.record("camera wifi start rejected", error: original)
+                    throw Failure.startRejected((original as NSError).code)
+                }
+                MobileSonyCameraTrace.record("camera wifi already active after start rejection", error: original)
+            }
+        } else {
+            MobileSonyCameraTrace.record("reusing active camera wifi")
+        }
         let until = ContinuousClock.now.advanced(by: .seconds(25))
         var pair: (String, String)?
+        var credentialError: (any Error)?
         while ContinuousClock.now < until {
             try check()
-            let ssid = try await exchange(name)
-            let password = try await exchange(pass)
-            if let n = Self.credential(ssid, range: 1...32), let p = Self.credential(password, range: 8...63) {
-                pair = (n, p)
-                break
+            let current = try await wifiState(status)
+            if let current, current.state == .off, (2...5).contains(current.reason) {
+                throw Failure.cameraStatus(Int(current.reason))
+            }
+            if current?.state == .stopping || current?.state == .starting {
+                try await Task.sleep(for: .milliseconds(500))
+                continue
+            }
+            do {
+                let ssid = try await exchange(name)
+                let password = try await exchange(pass)
+                if let n = Self.credential(ssid, range: 1...32), let p = Self.credential(password, range: 8...63) {
+                    pair = (n, p)
+                    break
+                }
+            } catch {
+                try check()
+                credentialError = error
             }
             try await Task.sleep(for: .milliseconds(500))
         }
-        guard let (ssid, password) = pair else { throw Failure.credentials }
-        progress("等待 iOS 加入相机 Wi-Fi")
+        guard let (ssid, password) = pair else {
+            MobileSonyCameraTrace.record("camera wifi credentials unavailable", error: credentialError)
+            throw Failure.credentials
+        }
+        MobileSonyCameraTrace.record("camera wifi credentials read")
+        progress(T("Waiting for iOS to join camera Wi-Fi", "等待 iOS 加入相机 Wi-Fi", "等待 iOS 加入相機 Wi-Fi"))
         let config = NEHotspotConfiguration(ssid: ssid, passphrase: password, isWEP: false)
-        config.joinOnce = true
+        // Match the proven Alpha GPS association behavior. Remove only our own
+        // configuration on teardown; the UI remains foreground-only.
+        config.joinOnce = false
         network = ssid
         do {
             try await NEHotspotConfigurationManager.shared.apply(config)
             ownsNetworkConfiguration = true
+            MobileSonyCameraTrace.record("ios accepted wifi configuration")
         } catch {
             let e = error as NSError
             guard e.domain == NEHotspotConfigurationErrorDomain,
-                  e.code == NEHotspotConfigurationError.alreadyAssociated.rawValue else { throw Failure.wifi }
+                  e.code == NEHotspotConfigurationError.alreadyAssociated.rawValue else {
+                MobileSonyCameraTrace.record("ios wifi configuration rejected", error: error)
+                throw Failure.join(e.code)
+            }
+            MobileSonyCameraTrace.record("ios reports already associated")
         }
         try check()
         let pathMonitor = NWPathMonitor(requiredInterfaceType: .wifi)
@@ -141,21 +205,34 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
                 let value = "\(address)"
                 return (try? MobileTetherWiFiSession.privateIPv4(value)) != nil ? value : nil
             } : []
-            let host = candidate.count == 1 ? candidate.first : nil
+            let distinct = Set(candidate)
+            let host = distinct.count == 1 ? distinct.first : nil
             Task { @MainActor [weak self] in
                 guard let self, self.monitor === pathMonitor else { return }
+                if self.gateway != host || self.activeWiFiSession == nil {
+                    MobileSonyCameraTrace.record("wifi route candidates=\(distinct.count)")
+                }
                 self.gateway = host
-                if host == nil, self.activeWiFiSession != nil { self.lost() }
             }
         }
         pathMonitor.start(queue: DispatchQueue(label: "Silverphase.Sony.CameraWiFi"))
-        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(25))
+        var everAssociated = false
+        var lastMatch: Bool?
         while ContinuousClock.now < deadline {
             try check()
-            if let host = gateway, await NEHotspotNetwork.fetchCurrent()?.ssid == ssid {
+            let joined = await NEHotspotNetwork.fetchCurrent()
+            let matches = joined?.ssid == ssid
+            if lastMatch != matches {
+                MobileSonyCameraTrace.record(matches ? "expected wifi confirmed" : (joined == nil ? "ios did not expose wifi association" : "wifi does not match camera"))
+                lastMatch = matches
+            }
+            everAssociated = everAssociated || matches
+            if let host = gateway, matches {
                 try check()
                 guard gateway == host else { continue }
-                progress("打开索尼读卡会话")
+                MobileSonyCameraTrace.record("camera network and route ready")
+                progress(T("Opening camera card session", "打开索尼读卡会话", "開啟 Sony 讀卡連線"))
                 let session = try await MobileTetherWiFiSession.connectSony(host: host, clientID: Self.clientID)
                 do {
                     try check()
@@ -166,6 +243,7 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
                     throw error
                 }
                 activeWiFiSession = session
+                MobileSonyCameraTrace.record("camera card session opened")
                 wifiWatch = Task { @MainActor [weak self] in
                     var misses = 0
                     while !Task.isCancelled {
@@ -173,7 +251,7 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
                         guard let self, !Task.isCancelled, self.activeWiFiSession === session else { return }
                         let current = await NEHotspotNetwork.fetchCurrent()?.ssid
                         guard !Task.isCancelled, self.activeWiFiSession === session else { return }
-                        misses = current == ssid && self.gateway == host ? 0 : misses + 1
+                        misses = (current == nil || current == ssid) && self.gateway == host ? 0 : misses + 1
                         if misses >= 2 { self.lost(); return }
                     }
                 }
@@ -182,7 +260,18 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
             }
             try await Task.sleep(for: .milliseconds(350))
         }
-        throw Failure.wifi
+        MobileSonyCameraTrace.record(everAssociated ? "association passed; route missing" : "association could not be confirmed")
+        throw everAssociated ? Failure.noGateway : Failure.notAssociated
+    }
+
+    private func wifiState(_ id: CBUUID) async throws -> (state: MobileSonyWiFiState, reason: UInt8)? {
+        guard let item = characteristics[id], item.properties.contains(.read) else { return nil }
+        do { return MobileSonyWiFiState.parse(try await exchange(id)) }
+        catch {
+            try check()
+            MobileSonyCameraTrace.record("camera wifi status unavailable", error: error)
+            return nil
+        }
     }
 
     func disconnect() {
@@ -220,8 +309,9 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
         }
         network = nil
         ownsNetworkConfiguration = false
-        if let peer { manager?.cancelPeripheralConnection(peer) }
+        let prior = peer
         peer = nil
+        if let prior { manager?.cancelPeripheralConnection(prior) }
         characteristics = [:]
         selected = nil
         onLoss = nil
@@ -338,7 +428,7 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: (any Error)?) {
         if peer === peripheral, error == nil, let service = peripheral.services?.first(where: { $0.uuid == Self.service }) {
             peripheral.discoverCharacteristics([Self.characteristic("CC06"), Self.characteristic("CC07"),
-                                                Self.characteristic("CC08")], for: service)
+                                                Self.characteristic("CC08"), Self.characteristic("CC09")], for: service)
         }
     }
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: (any Error)?) {

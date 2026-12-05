@@ -27,6 +27,7 @@ actor MobileTetherWiFiSession {
     }
     func disconnect() {}
 }
+@MainActor enum MobileSonyCameraTrace { static func record(_ stage: String, error: (any Error)? = nil) {} }
 @main struct Flow {
     @MainActor static func spinUntil(_ condition: () -> Bool) async {
         for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(2)) }

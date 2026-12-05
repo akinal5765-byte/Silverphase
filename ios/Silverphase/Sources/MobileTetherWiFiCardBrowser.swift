@@ -61,9 +61,28 @@ struct MobileTetherWiFiCardBrowser: View {
                                    "先在 iOS 設定中加入相機的 Wi-Fi，再輸入相機 IP。出現提示時允許「區域網路」權限。這項功能只讀取照片，不修改相機或記憶卡。"))
                             }
                         }
+                        if MobileSonyCameraLink.enabled {
+                            Section {
+                                Label(T("Photos will appear here after the card is read.",
+                                        "读卡成功后，就可以在这里选照片。", "讀取記憶卡後，就可以在這裡選相片。"),
+                                      systemImage: "photo.on.rectangle")
+                                    .foregroundStyle(.secondary)
+                            } header: {
+                                Text(T("Select Photos", "选照片", "選擇相片"))
+                            }
+                        }
                         if let error = card.error { Text(error).foregroundStyle(.red) }
                     }
                 } else {
+                    if MobileSonyCameraLink.enabled {
+                        HStack {
+                            Label(T("Select Photos", "选照片", "選擇相片"), systemImage: "photo.on.rectangle")
+                                .font(.headline)
+                            Spacer()
+                            Text(T("Slot 1", "卡槽 1", "插槽 1")).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal).padding(.vertical, 10)
+                    }
                     if let error = card.error {
                         Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal).padding(.top, 8)
                     }
@@ -230,6 +249,7 @@ private final class MobileTetherWiFiCardState {
                 guard self.isCurrent(id) else { return }
                 self.connecting = false
                 self.worker = nil
+                MobileSonyCameraTrace.record("connection stage failed", error: error)
                 self.error = [self.connectionStage, error.localizedDescription].compactMap { $0 }.joined(separator: "\n")
                 self.connectionStage = nil
             }
@@ -340,11 +360,18 @@ private final class MobileTetherWiFiCardState {
                         guard self.isCurrent(id) else { return }
                         self.hasMore = !page.isEmpty
                         self.photos += page.filter { self.known.insert($0.id).inserted }
+                        if MobileSonyCameraLink.enabled {
+                            MobileSonyCameraTrace.record("card page read; images=\(page.count)")
+                        }
                     } catch {
                         guard self.isCurrent(id) else { return }
-                        self.error = T("The camera card couldn't be read. Retry or reconnect.",
-                                       "无法读取相机卡。请重试或重新连接。",
-                                       "無法讀取相機記憶卡。請重試或重新連線。")
+                        if MobileSonyCameraLink.enabled {
+                            MobileSonyCameraTrace.record("card read failed", error: error)
+                            self.disconnect() // This transport has already closed; a page retry cannot succeed.
+                        }
+                        self.error = T("Couldn't read the camera card. Reconnect to try again.",
+                                       "无法读取相机卡。请重新连接。",
+                                       "無法讀取相機記憶卡。請重新連線。") + "\n" + error.localizedDescription
                     }
                     self.loadingPage = false
                 } else if let photo = self.visible.first(where: {
@@ -373,6 +400,7 @@ private final class MobileTetherWiFiCardState {
             let succeeded = await importPhoto(photo, name: lastComponent, save: batch.save, session: session, id: id)
             guard isCurrent(id) else { return }
             batchProgress?.finished += 1
+            if MobileSonyCameraLink.enabled { MobileSonyCameraTrace.record(succeeded ? "selected original imported" : "selected original import failed") }
             if succeeded {
                 batchProgress?.succeeded += 1
                 selected.remove(photo.id)
