@@ -2406,6 +2406,9 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertEqual(state(scan, preferEarlier: true), "未选择")
         XCTAssertEqual(state(group, preferEarlier: true), "未选择")
         XCTAssertFalse(dust.exists)
+        // Bring the whole subgroup row above the lower edge for the evidence image.
+        scrollRows(up: true)
+        reveal(disclosure)
         keepScreenshot("Scan expanded with Film Damage as a collapsed subgroup")
 
         disclosure.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: 0.5)).tap()
