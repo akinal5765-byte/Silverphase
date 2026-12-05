@@ -622,6 +622,31 @@ enum MobileLockedCameraChecks {
             }
             checks.append("folded Duo focus and EV share the shutter glyph direction in portrait and both landscape hosts")
 
+            for device in [0.0, 90, -90, 180] {
+                for scene in [0.0, 90, -90] {
+                    let chrome = MobileCameraViewfinderGeometry.outerControlRotation(scene: 0, device: device)
+                    let finder = MobileCameraFocusOrientation.rotation(chrome: chrome, pinnedChromeMount: scene)
+                    for tilt in [-6.0, 0, 6] {
+                        // Core Motion emits a wrapped roll, including the ±180° crossing.
+                        let roll = (device + tilt).remainder(dividingBy: 360)
+                        let level = MobileCameraLevelPresentation.folded(roll: roll, deviceQuarterTurn: device,
+                                                                         finderRotation: finder)
+                        try require(level.baseRotation == finder && level.needleRotation == -tilt
+                                    && level.aligned == (tilt == 0),
+                                    "The folded level must align and indicate the same signed tilt as the finder pose")
+                    }
+                }
+            }
+            for turn in [0.0, 90] {
+                let before = MobileCameraLevelPresentation.folded(roll: 52, deviceQuarterTurn: turn, finderRotation: -turn)
+                try require(before.baseRotation + before.needleRotation == -52,
+                            "A folded finder quarter-turn must not also turn the gravity-based needle")
+            }
+            let legacyLevel = MobileCameraLevelPresentation.legacy(roll: -92, toolRotation: -90)
+            try require(legacyLevel.baseRotation == 90 && legacyLevel.needleRotation == 2,
+                        "Non-folded composition guides retain their previous rotation")
+            checks.append("folded Duo level follows the finder; signed tilt is stable across window/quarter-turn changes")
+
             let legacy = try JSONDecoder().decode(MobileCameraRecipe.self,
                 from: Data(#"{"metering":"center_weighted","diffusion":"off"}"#.utf8))
             try require(legacy.filmID == nil, "Legacy captures must not invent a film")

@@ -186,8 +186,8 @@ struct MobileCameraView: View {
     @State private var controlRotation = 0.0
     private var finderToolRotation: Double {
 #if SILVERPHASE_APP
-        // The folded change is visual only; keep the existing guides and
-        // level indicator behavior rather than coupling them to glyph motion.
+        // Keep legacy finder-tool mounting for overlays unrelated to
+        // the folded reticle and level.
         if usesFullOuterAperture && !rearSelfieOnHostDisplay { return 0 }
 #endif
         return controlRotation
@@ -1627,6 +1627,16 @@ struct MobileCameraView: View {
         switchCamera(to: lens, portrait: enabled, changesInput: true)
     }
 
+    private func levelPresentation(for roll: Double) -> MobileCameraLevelPresentation {
+#if SILVERPHASE_APP
+        if pinsFoldedControls {
+            return .folded(roll: roll, deviceQuarterTurn: deviceQuarterTurn,
+                           finderRotation: focusRotation)
+        }
+#endif
+        return .legacy(roll: roll, toolRotation: finderToolRotation)
+    }
+
     private var compositionGuides: some View {
         ZStack {
             if showsGoldenGrid {
@@ -1646,18 +1656,16 @@ struct MobileCameraView: View {
                 }
             }
             if showsLevel, let levelRoll {
-                let levelAngle = -levelRoll.remainder(dividingBy: 90)
-                let vertical = abs(finderToolRotation.remainder(dividingBy: 180)) > 45
-                let aligned = abs(levelAngle) < 1.5
+                let pose = levelPresentation(for: levelRoll)
                 HStack(spacing: 4) {
                     Capsule().fill(.white.opacity(0.60)).frame(width: 18, height: 2)
-                    Capsule().fill(aligned ? MobileStyle.accent : .white)
+                    Capsule().fill(pose.aligned ? MobileStyle.accent : .white)
                         .frame(width: 38, height: 2)
-                        .rotationEffect(.degrees(aligned ? 0 : levelAngle))
+                        .rotationEffect(.degrees(pose.aligned ? 0 : pose.needleRotation))
                     Capsule().fill(.white.opacity(0.60)).frame(width: 18, height: 2)
                 }
-                .rotationEffect(.degrees(vertical ? 90 : 0))
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: vertical)
+                .rotationEffect(.degrees(pose.baseRotation))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: pose.baseRotation)
                 .shadow(color: .black.opacity(0.7), radius: 1)
             }
         }

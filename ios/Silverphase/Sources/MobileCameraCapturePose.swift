@@ -99,6 +99,27 @@ enum MobileCameraFocusOrientation {
     }
 }
 
+/// The folded outer viewfinder's level uses the same window-space pose
+/// as its focus tools. Its moving needle represents tilt in that pose,
+/// so crossing the quarter-turn hysteresis threshold does not add a turn.
+struct MobileCameraLevelPresentation {
+    let baseRotation: Double
+    let needleRotation: Double
+
+    var aligned: Bool { abs(needleRotation) < 1.5 }
+
+    static func folded(roll: Double, deviceQuarterTurn: Double, finderRotation: Double) -> Self {
+        Self(baseRotation: finderRotation,
+             needleRotation: -(roll - deviceQuarterTurn).remainder(dividingBy: 360))
+    }
+
+    static func legacy(roll: Double, toolRotation: Double) -> Self {
+        let vertical = abs(toolRotation.remainder(dividingBy: 180)) > 45
+        return Self(baseRotation: vertical ? 90 : 0,
+                    needleRotation: -roll.remainder(dividingBy: 90))
+    }
+}
+
 /// The still photo ratio is fitted inside the canvas, independent of where
 /// controls are overlaid. Rotating the connection switches its axes.
 enum MobileCameraViewfinderGeometry {
