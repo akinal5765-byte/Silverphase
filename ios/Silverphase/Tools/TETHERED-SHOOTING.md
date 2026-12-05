@@ -245,8 +245,29 @@ It contains no camera or network identifiers, file names, or image data.
 
 The Camera Library shares the local library's native UICollectionView,
 raster cells, selection gesture, photo shape and thumbnail size controls.
-Original-ratio tiles use the oriented camera thumbnail without downloading
-the original. An original-ratio tile enters the grid only once its ratio is
+The small, oriented browsing rendition is not necessarily the photo's
+aspect ratio. For a 160×120 (or rotated 120×160) DCF carrier, use the optional
+image dimensions already present in the Sony v4 file record. Remove only centered
+black padding consistent with those dimensions **and** confirmed on both
+opposing edges of the decoded JPEG. Every predicted margin row is checked.
+The outer cores must be neutral black; only the innermost two rows allow
+limited JPEG chroma bleed at black luminance, followed by image content on
+both sides. Missing metadata, inconsistent geometry
+or ambiguous dark scenes preserve the complete thumbnail. This affects the
+display raster only, makes no additional camera request and never crops an
+imported original. It applies to square and original-ratio tiles and filmstrip seeds.
+
+References: [DCF DC-009, thumbnail layout](https://www.jeita.or.jp/cgi-bin/standard_e/pdf.cgi?jk_n=51&jk_pdf_file=CP#page=32),
+[documented Sony file-record layout and thumbnail types](https://github.com/knallli/alpha2go/blob/v0.3.0/docs/protocol.md#contents-0x923b0x923e).
+The embedded thumbnail of [public α7R V ARW sample 6235](https://raw.pixls.us/getfile.php/6235/nice/Sony%20-%20ILCE-7RM5%20-%2014bit%2014bit%20compressed%20%283%3A2%29.ARW)
+is 160×120 with seven black rows at each end; its 1616×1080 viewing preview has
+no such padding. This is an on-disk reference, not a capture of this camera's
+Wi-Fi response. To check another body without retaining images, launch the lab
+with `--camera-thumbnail-diagnostics`: up to 24 distinct thumbnail records per
+connection log catalogue, decoded and display dimensions plus raw rating/protect
+values, **not** names, IDs, image bytes or pixel samples. No capture by default.
+
+An original-ratio tile enters the grid only once its ratio is
 known (or its thumbnail has failed), so cells don't resize during scrolling. Size and shape are
 saved separately from the local library. Format (RAW, JPEG, HEIF or Other)
 and capture date filters combine, and the detail filmstrip follows the same

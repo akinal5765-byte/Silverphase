@@ -99,9 +99,8 @@ struct MobileLibrary: View {
         return NavigationStack {
             Group {
                 if hasGrid {
-                    GeometryReader { content in
-                        nativeGridView(snapshot, contentBounds: content.frame(in: .global))
-                            .ignoresSafeArea(.container)
+                    LibraryGridSurface { bounds in
+                        nativeGridView(snapshot, contentBounds: bounds)
                     }
                 } else {
                     emptyLibrary
@@ -319,9 +318,7 @@ struct MobileLibrary: View {
         // photo-only pull-down. Never write these photos to disk or a log.
         detailGridBackdrop = LibraryDetailTransition.captureBackdrop(reduceMotion: reducePhotoTransitionMotion)
         let ids = gridSnapshot.ids
-        var transaction = Transaction(animation: nil)
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
+        LibraryDetailTransition.withoutSystemAnimation {
             detail = LibraryPhotoDetailRequest(id: photo.id, ids: ids.contains(photo.id) ? ids : [photo.id],
                 entryImage: thumbnails.transitionImage(for: document.url(for: photo)),
                 entryRadius: squareThumbnails ? 0 : LibraryMasonryPlan.radius)
@@ -343,9 +340,7 @@ struct MobileLibrary: View {
     private func closeDetail() { detail = nil }
 
     private func finishPhotoPull() {
-        var transaction = Transaction(animation: nil)
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { closeDetail() }
+        LibraryDetailTransition.withoutSystemAnimation { closeDetail() }
     }
 
     @ViewBuilder
@@ -900,7 +895,7 @@ private struct LibraryExportRequest: Identifiable { let id = UUID(); let ids: [U
 
 /// Duo's shared rail owns vertical placement; iPad and older phones use the
 /// same browsing and selection controls in their navigation toolbar.
-private struct LibraryHeaderBar<Header: View>: ViewModifier {
+struct LibraryHeaderBar<Header: View>: ViewModifier {
     @ViewBuilder var header: () -> Header
 
     func body(content: Content) -> some View {
@@ -912,6 +907,20 @@ private struct LibraryHeaderBar<Header: View>: ViewModifier {
             content.safeAreaInset(edge: .top, spacing: 0) {
                 header().background(.ultraThinMaterial)
             }
+        }
+    }
+}
+
+/// Give the collection the actual screen edge for its native indicator, but
+/// pass the unobstructed geometry down so only tiles avoid the side controls.
+struct LibraryGridSurface<Grid: View>: View {
+    var underlapsBottom = true
+    @ViewBuilder var grid: (CGRect) -> Grid
+
+    var body: some View {
+        GeometryReader { content in
+            grid(content.frame(in: .global))
+                .ignoresSafeArea(.container, edges: underlapsBottom ? .all : [.top, .horizontal])
         }
     }
 }
@@ -2079,27 +2088,29 @@ struct NativeLibraryGrid: UIViewControllerRepresentable {
     }
 }
 
-@MainActor @Observable private final class LibraryLiveHeading {
+@MainActor @Observable final class LibraryLiveHeading {
     var day: Int?
 }
 
-private struct LibraryHeaderTitle: View {
+struct LibraryHeaderTitle: View {
     let hasPhoto: Bool
     let live: LibraryLiveHeading
+    var title = "Silverphase"
+    var accessibilityPrefix = "library"
 
     var body: some View {
         let day = live.day
         VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: "Silverphase")
+            Text(verbatim: title)
                 .font(.title2.bold())
-                .accessibilityIdentifier("library.brand")
+                .accessibilityIdentifier(accessibilityPrefix + ".brand")
                 .accessibilityAddTraits(.isHeader)
             if hasPhoto {
                 Text(dateText(day))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .modifier(AdjustmentNumberTransition(value: day.map(Double.init), fractionDigits: 0))
-                    .accessibilityIdentifier("library.visible-date")
+                    .accessibilityIdentifier(accessibilityPrefix + ".visible-date")
             }
         }
         .padding(.horizontal, EditorDesign.contentInset)
@@ -2141,6 +2152,7 @@ private struct LibraryHeaderTitle: View {
     override func loadView() {
         view = collection
         collection.contentInsetAdjustmentBehavior = .never
+        collection.automaticallyAdjustsScrollIndicatorInsets = false
         if #available(iOS 26.0, *) {
             collection.topEdgeEffect.style = .automatic
             collection.bottomEdgeEffect.isHidden = true
@@ -2165,7 +2177,12 @@ private struct LibraryHeaderTitle: View {
         let top = pixelInset((headerBottom ?? contentBounds.minY) - origin.y)
         let left = pixelInset(contentBounds.minX - origin.x)
         let right = pixelInset(origin.x + view.bounds.width - contentBounds.maxX)
-        let bottom = pixelInset((view.window?.safeAreaInsets.bottom ?? view.safeAreaInsets.bottom) + bottomControls)
+        // A collection which stops above a bottom action bar is already in
+        // the safe area. Count only the portion it really underlaps.
+        let safeBottomOverlap = view.window.map { window in
+            max(0, origin.y + view.bounds.height - (window.bounds.maxY - window.safeAreaInsets.bottom))
+        } ?? view.safeAreaInsets.bottom
+        let bottom = pixelInset(safeBottomOverlap + bottomControls)
         let geometry = SafeGeometry(top: top, bottom: bottom, left: left, right: right)
         let host = navigationController?.topViewController ?? parent
         guard geometry != lastGeometry || (host !== self && scrollObserver !== host) else { return }
@@ -2212,7 +2229,7 @@ private struct LibraryHeaderTitle: View {
     }
 }
 
-private struct LibraryBottomEdgeTreatment: ViewModifier {
+struct LibraryBottomEdgeTreatment: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26.0, *) { content.scrollEdgeEffectHidden(true, for: .bottom) }
         else { content }

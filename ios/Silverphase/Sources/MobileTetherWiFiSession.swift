@@ -11,6 +11,8 @@ struct MobileTetherWiFiPhoto: Sendable, Identifiable {
     var cameraDay: DateComponents? = nil
     var cameraRatingRaw: UInt32? = nil
     var cameraProtectRaw: UInt32? = nil
+    var pixelWidth: Int = 0
+    var pixelHeight: Int = 0
 
     var filterDate: Date? {
         if let cameraDay, let date = Calendar(identifier: .gregorian).date(from: cameraDay) { return date }
@@ -222,7 +224,8 @@ actor MobileTetherWiFiSession {
             let cameraDay = entry.localCreated > 0 ? cameraCalendar.dateComponents([.year, .month, .day],
                 from: Date(timeIntervalSince1970: Double(entry.localCreated) / 1000)) : nil
             return .init(id: entry.id, name: entry.name, byteCount: entry.size, capturedAt: date,
-                         cameraDay: cameraDay, cameraRatingRaw: entry.ratingRaw, cameraProtectRaw: entry.protectRaw)
+                         cameraDay: cameraDay, cameraRatingRaw: entry.ratingRaw, cameraProtectRaw: entry.protectRaw,
+                         pixelWidth: entry.pixelWidth, pixelHeight: entry.pixelHeight)
         }
     }
 

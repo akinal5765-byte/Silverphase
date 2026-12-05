@@ -73,13 +73,13 @@ final class PhotoImportTests: XCTestCase {
         choose("Photo shape", "Square")
         choose("Thumbnail size", "Small")
         XCTAssertEqual(first.frame.width, first.frame.height, accuracy: 2)
-        assertCameraThumbnailFillsTile(first, in: app)
+        assertCameraThumbnailFillsTile(first, in: app, layout: "square-small")
         let smallWidth = first.frame.width
         choose("Thumbnail size", "Large")
         XCTAssertGreaterThan(first.frame.width, smallWidth + 20)
         choose("Photo shape", "Original ratio")
         XCTAssertEqual(first.frame.width / first.frame.height, 1.5, accuracy: 0.03)
-        assertCameraThumbnailFillsTile(first, in: app)
+        assertCameraThumbnailFillsTile(first, in: app, layout: "original-large")
         choose("Thumbnail size", "Small")
         XCTAssertTrue(app.buttons["Fixture-13.ARW"].exists)
 
@@ -108,14 +108,95 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertFalse(first.exists)
     }
 
-    @MainActor private func assertCameraThumbnailFillsTile(_ tile: XCUIElement, in app: XCUIApplication) {
-        guard let image = UIImage(data: app.screenshot().pngRepresentation)?.cgImage else {
+    @MainActor func testCameraGridReusesTheLibraryChromeAndDetailCanvas() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
+                               "--camera-shared-gallery-fixture", "-mobile.language", "english",
+                               "-mobile.cameraLibrary.squareThumbnails", "YES",
+                               "-mobile.cameraLibrary.thumbnailSize", "大"]
+        app.launch()
+
+        let grid = app.collectionViews["library.native-grid"]
+        let first = grid.buttons["Fixture-1.ARW"]
+        let date = app.staticTexts["tether.wifi.visible-date"]
+        XCTAssertTrue(first.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["tether.wifi.brand"].exists)
+        XCTAssertTrue(date.waitForExistence(timeout: 5))
+        let knownDate = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", "Date unknown"), object: date)
+        XCTAssertEqual(XCTWaiter.wait(for: [knownDate], timeout: 5), .completed)
+        let initialDate = date.label
+        XCTAssertNotEqual(initialDate, "Date unknown")
+        XCTAssertEqual(grid.frame.maxX, app.frame.maxX, accuracy: 2,
+                       "The collection and its indicator reach the screen edge, not the camera sidebar")
+        XCTAssertGreaterThanOrEqual(first.frame.minY + 2, date.frame.maxY,
+                                    "The first row begins below the measured shared header")
+
+        grid.swipeUp(velocity: .fast)
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", initialDate), object: date)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 6), .completed, "Date follows the frontmost visible camera photo")
+
+        let importButton = app.buttons["tether.wifi-card-import"]
+        let last = grid.buttons["Fixture-36.JPG"]
+        for _ in 0..<4 where !last.isHittable { grid.swipeUp(velocity: .fast) }
+        XCTAssertTrue(last.isHittable)
+        XCTAssertTrue(importButton.exists)
+        if importButton.frame.midY > app.frame.height * 0.87 {
+            XCTAssertLessThanOrEqual(last.frame.maxY, importButton.frame.minY + 2,
+                                     "A horizontal import bar cannot cover the final row")
+        }
+        let gridShot = XCTAttachment(screenshot: app.screenshot())
+        gridShot.name = "Camera grid scrolled under shared native header"
+        gridShot.lifetime = .keepAlways
+        add(gridShot)
+
+        for attempt in 0..<2 {
+            last.tap()
+            let photo = app.images["photo-detail.image"]
+            let back = app.buttons["tether.detail-back"]
+            let check = app.buttons["tether.detail-select"]
+            let name = app.staticTexts["tether.detail-filename"]
+            XCTAssertTrue(photo.waitForExistence(timeout: 10))
+            XCTAssertTrue(check.waitForExistence(timeout: 6))
+            XCTAssertTrue(name.exists)
+            XCTAssertEqual(name.label, "Fixture-36.JPG")
+            XCTAssertGreaterThanOrEqual(check.frame.minY, name.frame.maxY)
+            XCTAssertEqual(check.frame.minX, name.frame.minX, accuracy: 2)
+            XCTAssertEqual(photo.label, "Fixture-36.JPG")
+            XCTAssertTrue(app.collectionViews["photo-detail.filmstrip"].exists)
+            let frame = photo.frame
+            XCTAssertEqual(check.value as? String, attempt == 0 ? "Not selected" : "Selected")
+            check.tap()
+            XCTAssertEqual(check.value as? String, attempt == 0 ? "Selected" : "Not selected")
+            XCTAssertEqual(photo.frame, frame, "Updating the import controls cannot resize the shared detail canvas")
+            if attempt == 0 {
+                let detailShot = XCTAttachment(screenshot: app.screenshot())
+                detailShot.name = "Camera detail native filename and selected checkmark"
+                detailShot.lifetime = .keepAlways
+                add(detailShot)
+            }
+            back.tap()
+            XCTAssertTrue(back.waitForNonExistence(timeout: 6))
+            XCTAssertTrue(last.isHittable, "Returning from detail keeps the same camera card in view")
+        }
+    }
+
+    @MainActor private func assertCameraThumbnailFillsTile(_ tile: XCUIElement, in app: XCUIApplication, layout: String) {
+        let appFrame = app.frame
+        let frame = tile.frame.offsetBy(dx: -appFrame.minX, dy: -appFrame.minY)
+        let screenshot = app.screenshot()
+        guard let image = UIImage(data: screenshot.pngRepresentation)?.cgImage else {
             return XCTFail("Camera raster screenshot unavailable")
         }
-        let frame = tile.frame.offsetBy(dx: -app.frame.minX, dy: -app.frame.minY)
-        let sx = CGFloat(image.width) / app.frame.width, sy = CGFloat(image.height) / app.frame.height
-        for x in [frame.minX + 6, frame.maxX - 6] {
-            let point = CGRect(x: floor(x * sx), y: floor((frame.minY + frame.height * 0.19) * sy), width: 1, height: 1)
+        let sx = CGFloat(image.width) / appFrame.width, sy = CGFloat(image.height) / appFrame.height
+        // Test top/bottom as well: a DCF letterbox spans the whole width and
+        // previously passed when only the two horizontal-edge pixels were sampled.
+        let probes = [("left", CGPoint(x: frame.minX + 6, y: frame.minY + frame.height * 0.19)),
+                      ("right", CGPoint(x: frame.maxX - 6, y: frame.minY + frame.height * 0.19)),
+                      ("top", CGPoint(x: frame.midX, y: frame.minY + 2)),
+                      ("bottom", CGPoint(x: frame.midX, y: frame.maxY - 2))]
+        for (edge, probe) in probes {
+            let point = CGRect(x: floor(probe.x * sx), y: floor(probe.y * sy), width: 1, height: 1)
             guard let pixel = image.cropping(to: point) else { return XCTFail("Tile edge outside screenshot") }
             var rgba = [UInt8](repeating: 0, count: 4)
             rgba.withUnsafeMutableBytes { buffer in
@@ -124,7 +205,15 @@ final class PhotoImportTests: XCTestCase {
                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
                 context?.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
             }
-            XCTAssertGreaterThan(Int(rgba[2]) - Int(rgba[0]), 25, "Camera raster must fill both horizontal edges")
+            let blueExcess = Int(rgba[2]) - Int(rgba[0])
+            if blueExcess <= 25 {
+                let attachment = XCTAttachment(screenshot: screenshot)
+                attachment.name = "Camera raster \(layout) \(edge)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+            XCTAssertGreaterThan(blueExcess, 25,
+                "Camera raster \(layout): \(edge) edge, tile \(frame), pixel \(point.origin), RGBA \(rgba)")
         }
     }
 

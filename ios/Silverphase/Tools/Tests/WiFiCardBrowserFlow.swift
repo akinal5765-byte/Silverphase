@@ -1,6 +1,8 @@
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 func T(_ en: String, _ zh: String, _ zhHant: String) -> String { en }
-struct MobileTetherWiFiPhoto: Sendable, Identifiable { let id: UInt64; let name: String; let byteCount: Int; var cameraRatingRaw: UInt32? = nil; var cameraProtectRaw: UInt32? = nil }
+struct MobileTetherWiFiPhoto: Sendable, Identifiable { let id: UInt64; let name: String; let byteCount: Int; var cameraRatingRaw: UInt32? = nil; var cameraProtectRaw: UInt32? = nil; var pixelWidth = 0; var pixelHeight = 0 }
 actor MobileTetherWiFiSession {
     var page = 0
     var closed = false
@@ -143,7 +145,71 @@ actor MobileTetherWiFiSession {
         precondition(lost.outcomes == [false] && disconnected.error?.contains("connection lost") == true)
     }
 
+    static func checkSonyGridRaster() {
+        func carrier(_ w: Int, _ h: Int, paint: CGRect,
+                     color: CGColor = CGColor(red: 0.2, green: 0.7, blue: 0.98, alpha: 1),
+                     simulatedChroma: CGColor? = nil) -> CGImage {
+            let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w*4,
+                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            c.setFillColor(CGColor(gray: 0, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            c.setFillColor(color); c.fill(paint)
+            if let simulatedChroma {
+                // Exact post-decode example independent of platform JPEG
+                // encoder subsampling: two blue-only inner matte rows.
+                c.setFillColor(simulatedChroma)
+                c.fill(CGRect(x: 0, y: 5, width: w, height: 2))
+                c.fill(CGRect(x: 0, y: h-7, width: w, height: 2))
+                return c.makeImage()!
+            }
+            let data = NSMutableData()
+            let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)!
+            CGImageDestinationAddImage(destination, c.makeImage()!, nil)
+            precondition(CGImageDestinationFinalize(destination))
+            return decode(data as Data)
+        }
+        func decode(_ data: Data) -> CGImage {
+            let source = CGImageSourceCreateWithData(data as CFData, nil)!
+            let opts = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceThumbnailMaxPixelSize: 320] as CFDictionary
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, opts)!
+        }
+        let landscapeRect = CGRect(x: 0, y: 7, width: 160, height: 106)
+        let landscape = carrier(160, 120, paint: landscapeRect)
+        let warmPurple = CGColor(red: 0.38, green: 0.33, blue: 0.96, alpha: 1)
+        let saturatedJPEG = carrier(160, 120, paint: landscapeRect, color: warmPurple)
+        let chromaRinging = carrier(160, 120, paint: landscapeRect, color: warmPurple,
+                                    simulatedChroma: CGColor(red: 0, green: 0, blue: 0.24, alpha: 1))
+        let realDarkEdge = carrier(160, 120, paint: landscapeRect, color: warmPurple,
+                                   simulatedChroma: CGColor(red: 0.18, green: 0.18, blue: 0.18, alpha: 1))
+        let portrait = carrier(120, 160, paint: CGRect(x: 7, y: 0, width: 106, height: 160))
+        let sidePadded = carrier(160, 120, paint: CGRect(x: 40, y: 0, width: 80, height: 120))
+        let unpadded = carrier(160, 120, paint: CGRect(x: 0, y: 0, width: 160, height: 120))
+        let asymmetric = carrier(160, 120, paint: CGRect(x: 0, y: 7, width: 160, height: 113))
+        let night = carrier(160, 120, paint: CGRect(x: 20, y: 48, width: 10, height: 10))
+        for (image, sw, sh, w, h) in [
+            (landscape, 9504, 6336, 160, 106), (portrait, 9504, 6336, 106, 160),
+            (saturatedJPEG, 9504, 6336, 160, 106), (chromaRinging, 9504, 6336, 160, 106),
+            (realDarkEdge, 9504, 6336, 160, 120),
+            (sidePadded, 6336, 9504, 80, 120), (unpadded, 9504, 6336, 160, 120),
+            (asymmetric, 9504, 6336, 160, 120), (night, 9504, 6336, 160, 120),
+            (landscape, 0, 0, 160, 120), (landscape, 4000, 3000, 160, 120)] {
+            let shown = MobileSonyGridRaster.normalize(image, width: sw, height: sh)
+            precondition(shown.width == w && shown.height == h,
+                         "Source \(sw)×\(sh), thumb \(image.width)×\(image.height): got \(shown.width)×\(shown.height), expected \(w)×\(h)")
+        }
+        if let file = ProcessInfo.processInfo.environment["SILVERPHASE_PUBLIC_6235_THUMB"] {
+            // Optional local reproduction from raw.pixls.us sample 6235. No external photo is bundled.
+            let real = decode(try! Data(contentsOf: URL(fileURLWithPath: file)))
+            let shown = MobileSonyGridRaster.normalize(real, width: 9504, height: 6336)
+            precondition(shown.width == 160 && shown.height == 106)
+            print("Public ILCE-7RM5 sample 6235: \(real.width)×\(real.height) → \(shown.width)×\(shown.height)")
+        }
+        print("Sony DCF JPEG decode and 11 grid geometry checks passed")
+    }
+
     @MainActor static func main() async {
+        checkSonyGridRaster()
         precondition(MobileTetherPhotoFormat.raw.matches("A.ArW"))
         precondition(MobileTetherPhotoFormat.jpeg.matches("A.JPEG") && MobileTetherPhotoFormat.jpeg.matches("B.JPG"))
         precondition(MobileTetherPhotoFormat.heif.matches("A.HIF") && MobileTetherPhotoFormat.heif.matches("B.HEIC"))

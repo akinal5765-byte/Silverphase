@@ -32,7 +32,7 @@ func sonyCapabilities() -> Data {
     for op in operations { result += data(op) }
     return result
 }
-func sonyList(identity: UInt8 = 1, slot: UInt32 = 1, size: UInt64 = 4, localCreated: UInt64 = 10) -> Data {
+func sonyList(identity: UInt8 = 1, slot: UInt32 = 1, size: UInt64 = 4, localCreated: UInt64 = 10, width: UInt32 = 9504, height: UInt32 = 6336) -> Data {
     var result = Data(repeating: 0, count: 12)
     result += Data(repeating: identity, count: 128)
     result += data(slot)
@@ -46,7 +46,10 @@ func sonyList(identity: UInt8 = 1, slot: UInt32 = 1, size: UInt64 = 4, localCrea
     for (id, n, format): (UInt16, String, UInt32) in [(1, "DCIM/A.ARW", 0xb101), (2, "DCIM/A.HIF", 0xb110)] {
         let path = Data(n.utf8)
         result += data(id) + data(UInt16(0)) + data(UInt32(path.count)) + path
-        result += data(format) + data(size) + Data(repeating: 0, count: 44)
+        result += data(format) + data(size) + Data(repeating: 0, count: 32)
+        result += data(UInt32(id == 1 ? 1 : 0))
+        if id == 1 { result += data(width) + data(height) }
+        result += Data(repeating: 0, count: 8)
     }
     return result
 }
@@ -65,6 +68,13 @@ func sonyHandshake(version: String = "4.0") -> Data {
         for ip in ["8.8.8.8","0.0.0.0","127.0.0.1","224.0.0.1","172.32.0.1","192.169.1.1","host","localhost","10.2.1.1:15740","10.0.0/8"] {
             await fails { _ = try MobileTetherWiFiSession.privateIPv4(ip) }
         }
+        let invalidSize = try MobileSonyCardCatalog.parse(sonyList(width: .max), localTime: false)
+        check(invalidSize.entries[0].pixelWidth == 0 && invalidSize.entries[0].pixelHeight == 0,
+              "Unusable optional size leaves the rest of the catalogue intact")
+        let declared = sonyList()
+        let geometry = data(UInt32(9504)) + data(UInt32(6336))
+        let cut = declared.range(of: geometry)!.lowerBound + 6
+        await fails { _ = try MobileSonyCardCatalog.parse(Data(declared.prefix(cut)), localTime: false) }
         let folder = info("DCIM.JPG",kind:0x3001)
         let leaf = info("测试.ARW",bytes:4)
         let bad = info("../test.ARW")
@@ -120,6 +130,7 @@ func sonyHandshake(version: String = "4.0") -> Data {
         try await sony.fixtureInitializeSony()
         let page = try await sony.nextPage()
         check(page.map(\.name) == ["A.ARW", "A.HIF"] && page[0].id > UInt32.max, "Sony 64-bit catalogue")
+        check(page[0].pixelWidth == 9504 && page[0].pixelHeight == 6336 && page[1].pixelWidth == 0, "Optional still geometry stays aligned with the next file")
         check(page[0].cameraRatingRaw == 4 && page[0].cameraProtectRaw == 1, "Sony candidate rating/protection offsets")
         let dateBucket: UInt64 = 172_800_000
         let byDate = MobileTetherWiFiSession.fixture(sonyHandshake() + transfer(9, sonyList(localCreated: dateBucket + 5000)))

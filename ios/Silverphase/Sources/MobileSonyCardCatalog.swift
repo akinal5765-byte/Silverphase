@@ -13,6 +13,8 @@ enum MobileSonyCardCatalog {
         let localCreated: UInt64
         let ratingRaw: UInt32
         let protectRaw: UInt32
+        let pixelWidth: Int
+        let pixelHeight: Int
     }
     struct Batch: Sendable {
         let identity: Data
@@ -113,7 +115,15 @@ enum MobileSonyCardCatalog {
                 guard let path = String(data: pathBytes, encoding: .utf8) else { throw Failure.malformed }
                 let format = try r.uint(4), size = try r.uint(8)
                 _ = try r.bytes(32)
-                if try r.uint(4) != 0 { _ = try r.bytes(8) }
+                // Sony v4 file record: optional still-image parameters follow the UMID.
+                // Unknown/invalid sizes must not invalidate an otherwise usable card item.
+                var width = 0, height = 0
+                if try r.uint(4) != 0 {
+                    let w = try r.uint(4), h = try r.uint(4)
+                    if (1...200_000).contains(w), (1...200_000).contains(h) {
+                        width = Int(w); height = Int(h)
+                    }
+                }
                 if try r.uint(4) != 0 { _ = try r.bytes(76) }
                 if try r.uint(4) != 0 { _ = try r.bytes(16) }
                 guard !dummy, (1...3).contains(file), (1...(256 * 1024 * 1024)).contains(size),
@@ -128,7 +138,8 @@ enum MobileSonyCardCatalog {
                 let id = (UInt64(1) << 56) | file << 32 | content
                 guard ids.insert(id).inserted else { throw Failure.malformed }
                 results.append(.init(id: id, name: filename, size: Int(size), created: created,
-                                     modified: modified, localCreated: local, ratingRaw: ratingRaw, protectRaw: protectRaw))
+                                     modified: modified, localCreated: local, ratingRaw: ratingRaw, protectRaw: protectRaw,
+                                     pixelWidth: width, pixelHeight: height))
             }
         }
         guard r.offset == data.count else { throw Failure.malformed }

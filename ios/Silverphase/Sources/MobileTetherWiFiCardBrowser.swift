@@ -77,6 +77,8 @@ struct MobileTetherWiFiCardBrowser: View {
     @State private var choosingDate = false
     @Environment(\.displayScale) private var displayScale
     @State private var nativeGrid = NativeLibraryGridStore()
+    @State private var liveHeading = LibraryLiveHeading()
+    @State private var nativeHeaderBottom: CGFloat?
     @State private var unusedLocalCache = LibraryThumbnailCache()
     @State private var phoneWindowSize: CGSize = .zero
     @State private var hingeClosed: Bool?
@@ -91,6 +93,9 @@ struct MobileTetherWiFiCardBrowser: View {
         let frames: [UInt64: CGRect]
         let backdrop: UIImage?
         let seed: CGImage?
+        let entryRadius: CGFloat
+        let initialWindowSize: CGSize
+        let initialHingeClosed: Bool?
     }
     @State private var host = ""
     @State private var card = MobileTetherWiFiCardState()
@@ -177,7 +182,7 @@ struct MobileTetherWiFiCardBrowser: View {
                     .allowsHitTesting(false)
             }
             .navigationTitle(selecting ? T("\(card.selected.count) selected", "已选 \(card.selected.count) 张", "已選 \(card.selected.count) 張") :
-                T("Camera Library", "相机图库", "相機圖庫"))
+                card.connected ? "" : cameraLibraryTitle)
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(card.importing || card.savingCurrentFile)
             .toolbar {
@@ -212,14 +217,18 @@ struct MobileTetherWiFiCardBrowser: View {
         // Same presentation choreography as MobileLibrary: suppress the
         // system's cover animation and let the shared detail canvas do it.
         .fullScreenCover(item: $detail, onDismiss: {
-            if let id = detailReturnID,
-               let index = gridItems(displayed).firstIndex(where: { $0.id == id }) {
+            let id = detailReturnID
+            Task { @MainActor in
+                guard detail == nil, detailReturnID == id, let id,
+                      let index = gridItems(displayed).firstIndex(where: { $0.id == id }) else { return }
                 nativeGrid.revealIfOutsideViewport(index, animated: !reduceMotion)
             }
         }) { route in
             MobileTetherPhotoDetail(card: card, initialID: route.id, filter: filter,
                                     canImport: canImport, gridFrames: route.frames,
                                     gridBackdrop: route.backdrop, entryImage: route.seed,
+                                    entryRadius: route.entryRadius, initialWindowSize: route.initialWindowSize,
+                                    initialHingeClosed: route.initialHingeClosed,
                                     onBrowse: { detailReturnID = $0 },
                                     onDismiss: { closeDetail() }) { url, name in
                 await onFile(url, name, film)
@@ -252,6 +261,8 @@ struct MobileTetherWiFiCardBrowser: View {
         libraryUsesSystemSideToolbar(window: phoneWindowSize, hingeClosed: hingeClosed)
     }
 
+    private var cameraLibraryTitle: String { T("Camera Library", "相机图库", "相機圖庫") }
+
     private var selectVisibleButton: some View {
         let all = !selectableDisplayedIDs.isEmpty && selectableDisplayedIDs.isSubset(of: card.selected)
         return LibrarySelectionScopeButton(allSelected: all,
@@ -269,8 +280,7 @@ struct MobileTetherWiFiCardBrowser: View {
         let waitingForShape = items.count < candidates.count
         let geometryWork = waitingForShape
             ? candidates.dropFirst(items.count).prefix(24).map(\.id) : []
-        return VStack(spacing: 0) {
-            browserStatus
+        return Group {
             if let day = filter.day, card.dateLoading {
                 ProgressView(T("Reading photos for \(day.formatted(date: .abbreviated, time: .omitted))…",
                                "正在读取 \(day.formatted(date: .abbreviated, time: .omitted)) 的照片…",
@@ -300,18 +310,31 @@ struct MobileTetherWiFiCardBrowser: View {
                         T("No Supported Photos", "没有可导入的照片", "沒有可匯入的相片"),
                     systemImage: "photo.on.rectangle.angled")
             } else {
-                GeometryReader { proxy in
-                    cameraGrid(items, bounds: proxy.frame(in: .global), waitingForShape: waitingForShape)
+                LibraryGridSurface(underlapsBottom: usesSideToolbar) { bounds in
+                    cameraGrid(items, bounds: bounds, waitingForShape: waitingForShape)
                 }
             }
         }
+        .modifier(LibraryHeaderBar {
+            VStack(alignment: .leading, spacing: EditorDesign.unit) {
+                if !selecting {
+                    LibraryHeaderTitle(hasPhoto: !items.isEmpty, live: liveHeading,
+                                       title: cameraLibraryTitle, accessibilityPrefix: "tether.wifi")
+                }
+                browserStatus
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { bottom in
+                if nativeHeaderBottom != bottom { nativeHeaderBottom = bottom }
+            }
+        })
+        .modifier(LibraryBottomEdgeTreatment())
         .task(id: geometryWork) { card.prepareGridGeometry(geometryWork) }
-        .accessibilityIdentifier("tether.wifi-card-grid")
     }
 
     @ViewBuilder private var browserStatus: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: EditorDesign.unit) {
+            HStack(spacing: EditorDesign.gutter) {
                 if MobileSonyCameraLink.enabled { Text(T("Slot 1", "卡槽 1", "插槽 1")) }
                 if filter.format != .all { Text(formatTitle(filter.format)) }
                 if let day = filter.day { Text(day.formatted(date: .abbreviated, time: .omitted)) }
@@ -324,7 +347,7 @@ struct MobileTetherWiFiCardBrowser: View {
             if let error = card.error { Text(error).foregroundStyle(.red) }
         }
         .font(.footnote).foregroundStyle(.secondary)
-        .padding(.horizontal, 12).padding(.vertical, 6)
+        .padding(.horizontal, EditorDesign.contentInset).padding(.vertical, EditorDesign.unit)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -343,7 +366,11 @@ struct MobileTetherWiFiCardBrowser: View {
             store: nativeGrid, thumbnails: unusedLocalCache, previewRevision: display, previewRendering: nil,
             selectionEnabled: selecting && !card.importing && detail == nil,
             selected: Set(card.selected.map(Self.tileID)), displayScale: displayScale,
-            headerBottom: nil, bottomControls: 0, onVisibleDay: { _ in },
+            headerBottom: nativeHeaderBottom, bottomControls: 0, onVisibleDay: { index in
+                guard items.indices.contains(index) else { return }
+                let day = items[index].filterDate.map(MobileImageMetadata.day(containing:))
+                if liveHeading.day != day { liveHeading.day = day }
+            },
             plan: { width, minimum in
                 LibraryMasonryPlan(width: width, minimumWidth: minimum,
                     photos: items.map { (Self.tileID($0.id), card.thumbnailAspects[$0.id] ?? 1) },
@@ -464,10 +491,9 @@ struct MobileTetherWiFiCardBrowser: View {
                 detailReturnID = photo.id
                 let route = CameraCardDetailRoute(id: photo.id, frames: visibleDetailFrames,
                     backdrop: LibraryDetailTransition.captureBackdrop(reduceMotion: reduceMotion),
-                    seed: card.thumbnails[photo.id])
-                var transaction = Transaction(animation: nil)
-                transaction.disablesAnimations = true
-                withTransaction(transaction) { detail = route }
+                    seed: card.thumbnails[photo.id], entryRadius: squareThumbnails ? 0 : LibraryMasonryPlan.radius,
+                    initialWindowSize: phoneWindowSize, initialHingeClosed: hingeClosed)
+                LibraryDetailTransition.withoutSystemAnimation { detail = route }
             }
         } label: {
             Color.clear
@@ -492,9 +518,7 @@ struct MobileTetherWiFiCardBrowser: View {
 
     private func closeDetail() {
         guard detail != nil else { return }
-        var transaction = Transaction(animation: nil)
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { detail = nil }
+        LibraryDetailTransition.withoutSystemAnimation { detail = nil }
     }
 
     // Reuse the library's range-selection gesture. Sony content IDs are
@@ -615,6 +639,8 @@ final class MobileTetherWiFiCardState {
     @ObservationIgnored private var listedIDs: Set<UInt64> = []
     @ObservationIgnored private var visible: [MobileTetherWiFiPhoto] = []
     @ObservationIgnored private var thumbnailOrder: [UInt64] = []
+    @ObservationIgnored private var diagnosedPhotos = Set<UInt64>()
+    private static let diagnoseThumbnails = ProcessInfo.processInfo.arguments.contains("--camera-thumbnail-diagnostics")
     private var unavailableThumbnails: Set<UInt64> = []
     @ObservationIgnored private var geometryRequests: [MobileTetherWiFiPhoto] = []
     @ObservationIgnored private var wantsPage = false
@@ -625,13 +651,22 @@ final class MobileTetherWiFiCardState {
 
     func installSimulatorFixture() {
         guard !connected else { return }
-        let asset = UIGraphicsImageRenderer(size: CGSize(width: 216, height: 144)).image { context in
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 120), format: format).jpegData(withCompressionQuality: 0.95) { context in
+            UIColor.black.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 160, height: 120))
             UIColor.systemIndigo.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 216, height: 144))
+            context.fill(CGRect(x: 0, y: 7, width: 160, height: 106))
             UIColor.systemOrange.setFill()
-            context.fill(CGRect(x: 28, y: 35, width: 152, height: 74))
-        }.cgImage
-        guard let asset else { return }
+            context.fill(CGRect(x: 24, y: 28, width: 112, height: 64))
+        }
+        guard let small = Self.decodeThumbnail(jpeg) else { return }
+        let asset = MobileSonyGridRaster.normalize(small, width: 9504, height: 6336)
+        if Self.diagnoseThumbnails {
+            print("[CameraGridFixture] decoded=\(small.width)x\(small.height) shown=\(asset.width)x\(asset.height)")
+        }
         photos = (1...36).map { number in
             .init(id: UInt64(number), name: "Fixture-\(number).\(number.isMultiple(of: 3) ? "JPG" : "ARW")", byteCount: 23_456,
                   capturedAt: Date(timeIntervalSince1970: number < 13 ? 1_750_000_000 : 1_749_700_000))
@@ -639,7 +674,7 @@ final class MobileTetherWiFiCardState {
         known = Set(photos.map(\.id))
         listedIDs = known
         thumbnails = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, asset) })
-        thumbnailAspects = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, 1.5) })
+        thumbnailAspects = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, CGFloat(asset.width) / CGFloat(asset.height)) })
         thumbnailRevision += 1
         hasMore = false
         simulatorFixture = true
@@ -738,6 +773,7 @@ final class MobileTetherWiFiCardState {
         error = nil; photos = []; known = []; listedIDs = []; selected = []; imported = []
         selectedDate = nil; wantedDate = nil; dateResult = nil; dateError = nil
         dateLoading = false; extraPhotos = [:]
+        diagnosedPhotos.removeAll()
         thumbnails = [:]; thumbnailAspects = [:]; visible = []; thumbnailOrder = []; unavailableThumbnails = []
         wantedPreview = nil; preview = nil; previewFailed = nil; detailThumbnailRequests = []; geometryRequests = []
         thumbnailRevision &+= 1
@@ -920,8 +956,13 @@ final class MobileTetherWiFiCardState {
                 }) {
                     let data = try? await session.thumbnail(photo)
                     guard self.isCurrent(id) else { return }
-                    let image = data.flatMap { Self.decodeThumbnail($0) }
-                    if let image {
+                    if let data, let raw = Self.decodeThumbnail(data) {
+                        let image = MobileSonyGridRaster.normalize(raw, width: photo.pixelWidth, height: photo.pixelHeight)
+                        if Self.diagnoseThumbnails, self.diagnosedPhotos.count < 24,
+                           self.diagnosedPhotos.insert(photo.id).inserted {
+                            // Only numeric dimensions and raw camera status. Never IDs, filenames or pixels.
+                            MobileSonyCameraTrace.record("grid geometry: source=\(photo.pixelWidth)x\(photo.pixelHeight) thumb=\(raw.width)x\(raw.height) shown=\(image.width)x\(image.height) rating=\(photo.cameraRatingRaw.map(String.init) ?? "-") protect=\(photo.cameraProtectRaw.map(String.init) ?? "-")")
+                        }
                         self.thumbnails[photo.id] = image
                         if self.thumbnailAspects[photo.id] == nil {
                             let ratio = CGFloat(image.width) / CGFloat(image.height)
@@ -1027,6 +1068,87 @@ final class MobileTetherWiFiCardState {
         let octets = Array(address.rawValue)
         return octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1]))
             || (octets[0] == 192 && octets[1] == 168) || (octets[0] == 169 && octets[1] == 254)
+    }
+}
+/// DCF small thumbnails can be a 160×120 carrier around a differently shaped photo.
+/// Normalize only the display raster, and only when independent camera geometry AND
+/// both black margins agree. Never infer the picture crop from darkness alone.
+nonisolated enum MobileSonyGridRaster {
+    static func normalize(_ image: CGImage, width: Int, height: Int) -> CGImage {
+        let w = image.width, h = image.height
+        guard (w == 160 && h == 120) || (w == 120 && h == 160),
+              width > 0, height > 0 else { return image }
+        let aspect = Double(width) / Double(height)
+        let carrier = Double(w) / Double(h)
+        guard aspect.isFinite, (0.08...16).contains(aspect) else { return image }
+        // A catalogue can report the sensor's unrotated dimensions. ImageIO has
+        // already honored any EXIF orientation. Consider both orientations, but
+        // only one may match the measured *opposing* margins.
+        let aspects = [aspect, 1/aspect]
+        // A real 4:3 photo stays untouched (even an intentional letterboxed composition).
+        guard !aspects.contains(where: { abs($0 / carrier - 1) < 0.02 }) else { return image }
+        var pixels = [UInt8](repeating: 0, count: w*h*4)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                        bytesPerRow: w*4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return image }
+        func matches(horizontal: Bool, depth: Int) -> Bool {
+            let n = horizontal ? h : w, span = horizontal ? w : h
+            guard depth >= 2, n - 2*depth >= 8 else { return false }
+            func darkCount(_ line: Int, allowChroma: Bool) -> Int {
+                var count = 0
+                for t in 0..<span {
+                    let i = 4 * (horizontal ? line*w + t : t*w + line)
+                    let r = Int(pixels[i]), g = Int(pixels[i+1]), b = Int(pixels[i+2])
+                    let peak = max(r, max(g, b))
+                    if allowChroma {
+                        // Luma stays near black when 4:2:0 JPEG reconstructs
+                        // a colored edge slightly into neutral padding.
+                        if peak <= 80 && 54*r + 183*g + 19*b <= 16*256 { count += 1 }
+                    } else if peak <= 16 {
+                        count += 1
+                    }
+                }
+                return count
+            }
+            // Every row of both predicted borders must be black over nearly
+            // the full span. Require neutral outer cores and tolerate low-luma
+            // decoder chroma only on the last two rows before the actual photo.
+            // Require non-dark image content beyond both junctions as well.
+            let neutralDepth = max(1, depth-2)
+#if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("--camera-thumbnail-diagnostics"),
+               ProcessInfo.processInfo.arguments.contains("--camera-shared-gallery-fixture") {
+                func summary(_ lines: [Int], allowChroma: Bool) -> String {
+                    lines.map { String(darkCount($0, allowChroma: allowChroma)) }.joined(separator: ",")
+                }
+                let leading = Array(0..<depth+2), trailing = leading.map { n-1-$0 }
+                print("[CameraGridFixture] horizontal=\(horizontal) depth=\(depth) span=\(span) neutral=\(summary(leading, allowChroma: false))/\(summary(trailing, allowChroma: false)) dark=\(summary(leading, allowChroma: true))/\(summary(trailing, allowChroma: true))")
+            }
+#endif
+            for i in 0..<depth {
+                let allowChroma = i >= neutralDepth
+                guard darkCount(i, allowChroma: allowChroma)*100 >= span*97,
+                      darkCount(n-1-i, allowChroma: allowChroma)*100 >= span*97 else { return false }
+            }
+            return darkCount(depth+1, allowChroma: true)*100 < span*90
+                && darkCount(n-depth-2, allowChroma: true)*100 < span*90
+        }
+        for target in aspects {
+            let horizontal = target > carrier
+            let remaining = horizontal ? Double(w)/target : Double(h)*target
+            let extent = horizontal ? h : w
+            let depth = Int(((Double(extent)-remaining)/2).rounded())
+            guard matches(horizontal: horizontal, depth: depth) else { continue }
+            let crop = horizontal ? CGRect(x: 0, y: depth, width: w, height: h-2*depth)
+                                  : CGRect(x: depth, y: 0, width: w-2*depth, height: h)
+            return image.cropping(to: crop) ?? image
+        }
+        return image
     }
 }
 #endif
