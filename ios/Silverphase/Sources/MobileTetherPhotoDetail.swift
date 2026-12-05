@@ -151,43 +151,46 @@ struct MobileTetherPhotoDetail: View {
     }
 
     private func filmstrip(_ photos: [MobileTetherWiFiPhoto]) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 2) {
-                    ForEach(photos) { item in
-                        Button { choose(item.id) } label: {
-                            Color.white.opacity(0.12)
-                                .frame(width: 36, height: 54)
-                                .overlay {
-                                    if let image = card.thumbnails[item.id] {
-                                        Image(decorative: image, scale: 1).resizable().scaledToFill()
+        GeometryReader { geometry in
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 2) {
+                        ForEach(photos) { item in
+                            Button { choose(item.id) } label: {
+                                Color.white.opacity(0.12)
+                                    .frame(width: 36, height: 54)
+                                    .overlay {
+                                        if let image = card.thumbnails[item.id] {
+                                            Image(decorative: image, scale: 1).resizable().scaledToFill()
+                                        }
                                     }
-                                }
-                                .clipped()
-                                .clipShape(.rect(cornerRadius: 4))
-                                .overlay {
-                                    if current == item.id { RoundedRectangle(cornerRadius: 4).strokeBorder(.white, lineWidth: 1.5) }
-                                }
-                                .opacity(current == item.id ? 1 : 0.76)
+                                    .clipped()
+                                    .clipShape(.rect(cornerRadius: 4))
+                                    .overlay {
+                                        if current == item.id { RoundedRectangle(cornerRadius: 4).strokeBorder(.white, lineWidth: 1.5) }
+                                    }
+                                    .opacity(current == item.id ? 1 : 0.76)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(card.importing)
+                            .accessibilityLabel(item.name)
+                            .accessibilityAddTraits(current == item.id ? .isSelected : [])
+                            .id(item.id)
+                            .onAppear { card.showThumbnail(item) }
+                            .onDisappear { card.hideThumbnail(item.id) }
                         }
-                        .buttonStyle(.plain)
-                        .disabled(card.importing)
-                        .accessibilityLabel(item.name)
-                        .accessibilityAddTraits(current == item.id ? .isSelected : [])
-                        .id(item.id)
-                        .onAppear { card.showThumbnail(item) }
-                        .onDisappear { card.hideThumbnail(item.id) }
                     }
-                }.padding(.horizontal, 12)
-            }
-            .scrollIndicators(.hidden)
-            .frame(height: 64)
-            .accessibilityIdentifier("tether.detail-filmstrip")
-            .onAppear { proxy.scrollTo(current, anchor: .center) }
-            .onChange(of: current) { _, value in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { proxy.scrollTo(value, anchor: .center) }
+                }
+                .scrollIndicators(.hidden)
+                .contentMargins(.horizontal, max(0, (geometry.size.width - 36) / 2), for: .scrollContent)
+                .accessibilityIdentifier("tether.detail-filmstrip")
+                .onAppear { proxy.scrollTo(current, anchor: .center) }
+                .onChange(of: current) { _, value in
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { proxy.scrollTo(value, anchor: .center) }
+                }
             }
         }
+        .frame(height: 64)
     }
 }
 
