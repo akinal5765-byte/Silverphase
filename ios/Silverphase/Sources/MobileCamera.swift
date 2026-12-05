@@ -13,6 +13,32 @@ struct MobileCameraDevelopment: Sendable {
     let animation: MobileDevelopmentAssets?
 }
 
+/// One centered photographic surface, with the aperture applied *after* the
+/// pixel rotation. Both animated development and the fallback still use it.
+struct MobileCameraPrintSurface<Content: View>: View {
+    let envelope: CGSize
+    let aspect: CGFloat
+    let rotation: Double
+    let sharedAperture: Bool
+    let cover: Bool
+    let squareCorners: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let swapsAxes = abs(rotation.remainder(dividingBy: 180)) == 90
+        let sourceBounds = swapsAxes ? CGSize(width: envelope.height, height: envelope.width) : envelope
+        let print = MobileCameraViewfinderGeometry.aspectSize(in: sourceBounds, aspect: aspect, cover: cover)
+        let visible = sharedAperture ? envelope
+            : CGSize(width: swapsAxes ? print.height : print.width, height: swapsAxes ? print.width : print.height)
+        content()
+            .frame(width: print.width, height: print.height)
+            .clipShape(.rect(cornerRadius: squareCorners ? 0 : 20))
+            .rotationEffect(.degrees(rotation))
+            .frame(width: visible.width, height: visible.height)
+            .clipped()
+    }
+}
+
 private struct CameraPhotoBounds: PreferenceKey {
     enum Role: Hashable { case preview, fullPreview, thumbnail }
     static let defaultValue: [Role: Anchor<CGRect>] = [:]
@@ -160,7 +186,7 @@ struct MobileCameraView: View {
     @State private var controlRotation = 0.0
     private var finderToolRotation: Double {
 #if SILVERPHASE_APP
-        // The folded change is visual only; keep the existing drag axis and
+        // The folded change is visual only; keep the existing guides and
         // level indicator behavior rather than coupling them to glyph motion.
         if usesFullOuterAperture && !rearSelfieOnHostDisplay { return 0 }
 #endif
@@ -178,8 +204,7 @@ struct MobileCameraView: View {
     @State private var latestPreview: CGImage?
     @State private var frozenShot: CGImage?
     @State private var reveal: MobileCameraDevelopment?
-    @State private var shotQuarterTurn = 0.0
-    @State private var outerShotDisplayRotation: CGFloat?
+    @State private var shutterPresentation = MobileCameraShutterPresentation()
     @State private var revealOpacity = 0.0
     @State private var landingPhoto = false
     @State private var photoAtThumbnail = false
@@ -292,9 +317,7 @@ struct MobileCameraView: View {
         )
     }
     private var revealRotation: Double {
-        let sceneRotation = interfaceQuarterTurn - shotQuarterTurn
-        let presentationRotation = rearSelfieOnHostDisplay ? Double(outerShotDisplayRotation ?? 0) : 0
-        return (sceneRotation + presentationRotation).remainder(dividingBy: 360)
+        shutterPresentation.rotation(in: interfaceQuarterTurn)
     }
     private var revealSwapsAxes: Bool { abs(revealRotation.remainder(dividingBy: 180)) == 90 }
 
@@ -1337,7 +1360,7 @@ struct MobileCameraView: View {
                                                 mirrored: lens == .front && mirrorsFrontCamera,
                                                 hardwareShutterEnabled: previewHardwareShutterEnabled, shutter: takePhoto,
                                                 canAdjustExposure: ready && focusPoint != nil && !focusLocked,
-                                                exposureRotation: finderToolRotation,
+                                                exposureRotation: focusRotation,
                                                 rearSelfieChanged: rearSelfieChanged,
                                                 focus: focus, adjustExposure: dragExposure)
                                 .id(previewDevice.uniqueID)
@@ -1401,6 +1424,14 @@ struct MobileCameraView: View {
                             focusIndicator
                         }
                     }
+#if SILVERPHASE_APP
+                    .overlay {
+                        if usesFullOuterAperture, let reveal {
+                            developedPrint(reveal, in: imageSize, sharedAperture: true, cover: true,
+                                           squareCorners: true, fullPreviewAnchor: true)
+                        }
+                    }
+#endif
 #if !SILVERPHASE_APP
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                         Logger(subsystem: "com.silverphase.editor", category: "LockedCamera")
@@ -1452,50 +1483,49 @@ struct MobileCameraView: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(developing ? "camera.developing" : "camera.saving")
                 }
-                if let reveal {
-                    let ratio = CGFloat(reveal.image.width) / CGFloat(reveal.image.height)
-                    // Filled modes share the finder bounds with the print,
-                    // without stretching the source when its aspect differs.
-                    let sharedAperture = usesFullOuterAperture || tabletop || fillsRightLane
-                    let envelope = sharedAperture ? imageSize : proxy.size
-                    let unrotated = revealSwapsAxes
-                        ? CGSize(width: envelope.height, height: envelope.width) : envelope
-                    let print = MobileCameraViewfinderGeometry.aspectSize(in: unrotated, aspect: ratio, cover: fillsRightLane || (tabletop ? fill : fillsPanel))
-                    let width = print.width, height = print.height
-                    let visible = sharedAperture ? envelope
-                        : CGSize(width: revealSwapsAxes ? height : width, height: revealSwapsAxes ? width : height)
-                    Group {
-                        if landingPhoto {
-                            Color.clear
-                        } else if let animation = reveal.animation {
-                            MobileDevelopmentView(assets: animation, running: true, playbackRate: 2, finished: landReveal)
-                                .padding(-1 / max(1, displayScale))
-                        } else {
-                            Image(decorative: reveal.image, scale: 1).resizable()
-                                .opacity(revealOpacity)
-                                .background(MobileStyle.canvas)
-                                .task {
-                                    withAnimation(.easeOut(duration: 0.18)) { revealOpacity = 1 }
-                                    do { try await Task.sleep(for: .milliseconds(380)) } catch { return }
-                                    landReveal()
-                                }
-                        }
-                    }
-                    .frame(width: width, height: height)
-                    .clipShape(.rect(cornerRadius: fillsPanel || usesFullOuterAperture || fillsRightLane || (tabletop && fill) ? 0 : 20))
-                    .rotationEffect(.degrees(revealRotation))
-                    .frame(width: visible.width, height: visible.height)
-                    .clipped()
-                    .anchorPreference(key: CameraPhotoBounds.self, value: .bounds) {
-                        [(tabletop && fill) || fillsRightLane ? .fullPreview : .preview: $0]
-                    }
-                    .accessibilityLabel(T("Development preview", "显影预览", "顯影預覽"))
+                if !usesFullOuterAperture, let reveal {
+                    let shared = tabletop || fillsRightLane
+                    developedPrint(reveal, in: shared ? imageSize : proxy.size, sharedAperture: shared,
+                                   cover: fillsRightLane || (tabletop ? fill : fillsPanel),
+                                   squareCorners: fillsPanel || fillsRightLane || (tabletop && fill),
+                                   fullPreviewAnchor: (tabletop && fill) || fillsRightLane)
                 }
 #endif
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
+
+#if SILVERPHASE_APP
+    /// Pixels and the landing transition use the anchor produced here. For the
+    /// outer display this is attached to the actual viewfinder, not the panel.
+    private func developedPrint(_ reveal: MobileCameraDevelopment, in envelope: CGSize, sharedAperture: Bool,
+                                cover: Bool, squareCorners: Bool, fullPreviewAnchor: Bool) -> some View {
+        let ratio = CGFloat(reveal.image.width) / CGFloat(reveal.image.height)
+        return MobileCameraPrintSurface(envelope: envelope, aspect: ratio, rotation: revealRotation,
+                                      sharedAperture: sharedAperture, cover: cover, squareCorners: squareCorners) {
+            if landingPhoto {
+                Color.clear
+            } else if let animation = reveal.animation {
+                MobileDevelopmentView(assets: animation, running: true, playbackRate: 2, finished: landReveal)
+                    .padding(-1 / max(1, displayScale))
+            } else {
+                Image(decorative: reveal.image, scale: 1).resizable()
+                    .opacity(revealOpacity)
+                    .background(MobileStyle.canvas)
+                    .task {
+                        withAnimation(.easeOut(duration: 0.18)) { revealOpacity = 1 }
+                        do { try await Task.sleep(for: .milliseconds(380)) } catch { return }
+                        landReveal()
+                    }
+            }
+        }
+        .anchorPreference(key: CameraPhotoBounds.self, value: .bounds) {
+            [fullPreviewAnchor ? .fullPreview : .preview: $0]
+        }
+        .accessibilityLabel(T("Development preview", "显影预览", "顯影預覽"))
+    }
+#endif
 
     private func lensControls(_ configuration: MobileCameraConfiguration) -> some View {
         HStack(spacing: 2) {
@@ -1752,9 +1782,17 @@ struct MobileCameraView: View {
         }
     }
 
+    private var focusRotation: Double {
+#if SILVERPHASE_APP
+        MobileCameraFocusOrientation.rotation(chrome: controlRotation, pinnedChromeMount: pinsFoldedControls ? sceneQuarterTurn : 0)
+#else
+        controlRotation
+#endif
+    }
+
     private var focusIndicator: some View {
-        let orientation = finderToolOrientation
-        let swapsAxes = abs(finderToolRotation.remainder(dividingBy: 180)) == 90
+        let orientation = CameraControlOrientation(rotation: focusRotation, animated: !reduceMotion)
+        let swapsAxes = abs(focusRotation.remainder(dividingBy: 180)) == 90
         return GeometryReader { geometry in
             let size = geometry.size
             Color.clear.keyframeAnimator(initialValue: CGFloat(1), trigger: focusFeedbackID) { content, scale in
@@ -2032,7 +2070,7 @@ struct MobileCameraView: View {
             filmPreviewSelection.reset()
         }
         let selectedFilm = film
-        shotQuarterTurn = followsInterface ? interfaceQuarterTurn
+        let shutterTurn = followsInterface ? interfaceQuarterTurn
             : (shutterPose.map { Double($0.rawValue) } ?? deviceQuarterTurn)
         frozenShot = showsFilmPreview && !lookUnavailable && lookFrame?.previewAngle == previewAngle
             ? lookFrame?.snapshot(for: captureRecipe) : nil
@@ -2056,13 +2094,9 @@ struct MobileCameraView: View {
         let selectedPose = shutterPose
         let captureAngle = followsInterface ? camera.horizonCaptureAngle : nil
 #if SILVERPHASE_APP
-        outerShotDisplayRotation = nil
-        if rearSelfieOnHostDisplay, let captureAngle {
-            let shownAngle = camera.lookGeometry().angle
-            outerShotDisplayRotation = MobileCameraViewfinderGeometry.developmentRotation(
-                capture: captureAngle, preview: shownAngle
-            )
-        }
+        // Freeze the actual finder connection, not the later UI state. This
+        // also covers the ordinary fold-closed camera (not just rear selfies).
+        let outerFinder = usesFullOuterAperture ? camera.lookGeometry() : nil
 #endif
         let selectedFlash = flash
         let selectedLens = lens
@@ -2088,9 +2122,14 @@ struct MobileCameraView: View {
 #endif
             }
             do {
-                let (data, format) = try await camera.capture(lens: selectedLens, flash: selectedFlash, portrait: usesDepth,
+                let shot = try await camera.capture(lens: selectedLens, flash: selectedFlash, portrait: usesDepth,
                                                               mirrored: mirrored, pose: selectedPose,
                                                               displayCaptureAngle: captureAngle, location: selectedLocation)
+                let (data, format) = (shot.data, shot.format)
+#if SILVERPHASE_APP
+                shutterPresentation = MobileCameraShutterPresentation(shutterTurn: shutterTurn,
+                    outerFinderAngle: outerFinder?.angle, captureAngle: shot.angle, mirrored: outerFinder?.mirrored == true)
+#endif
 #if DEBUG && SILVERPHASE_APP
                 if selectedRecipe.metering == .custom, selectedFlash == .off, !usesDepth,
                    format == .proRAW || format == .bayer, let exposureFrame {

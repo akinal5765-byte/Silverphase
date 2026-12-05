@@ -61,6 +61,44 @@ struct MobileDuoLandscapeCameraLayout {
     }
 }
 
+/// Presentation-only mapping. Both angles must come from the connections that
+/// actually displayed/captured this exposure, not from the window's orientation.
+struct MobileCameraShutterPresentation {
+    let shutterTurn: Double
+    let finderOffset: Double
+
+    init(shutterTurn: Double = 0, outerFinderAngle: CGFloat? = nil, captureAngle: CGFloat = 0,
+         mirrored: Bool = false) {
+        self.shutterTurn = shutterTurn
+        // Mirroring after rotation reverses the handedness of a display-space turn.
+        if let outerFinderAngle {
+            let delta = MobileCameraViewfinderGeometry.developmentRotation(capture: captureAngle, preview: outerFinderAngle)
+            finderOffset = mirrored ? -delta : delta
+        } else { finderOffset = 0 }
+    }
+
+    func rotation(in scene: Double) -> Double {
+        (scene - shutterTurn + finderOffset).remainder(dividingBy: 360)
+    }
+}
+
+enum MobileCameraFocusOrientation {
+    // The folded shutter bank is mounted in portrait coordinates, whereas the
+    // finder (and its touch layer) lives in the real window. Convert just once.
+    static func rotation(chrome: Double, pinnedChromeMount: Double) -> Double {
+        chrome + pinnedChromeMount
+    }
+
+    static func verticalDrag(_ delta: CGPoint, rotation: Double) -> CGFloat {
+        let radians = rotation * .pi / 180
+        return -sin(radians) * delta.x + cos(radians) * delta.y
+    }
+
+    static func acceptsDrag(_ velocity: CGPoint, rotation: Double) -> Bool {
+        abs(verticalDrag(velocity, rotation: rotation)) > abs(verticalDrag(velocity, rotation: rotation + 90))
+    }
+}
+
 /// The still photo ratio is fitted inside the canvas, independent of where
 /// controls are overlaid. Rotating the connection switches its axes.
 enum MobileCameraViewfinderGeometry {
