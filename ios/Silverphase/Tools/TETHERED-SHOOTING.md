@@ -224,13 +224,16 @@ from the Camera Lab app data container with `devicectl device copy from`.
 The bounded trace contains stages, counts, and error domain/code only.
 It contains no camera or network identifiers, file names, or image data.
 
-The Wi-Fi card UI uses the current library's square thumbnail density and
-selection treatment. Format filters (RAW, JPEG, HEIF and Other) operate on
-catalogue metadata, with a lazy footer requesting the next page. If an
-incoming page contains no matching item, it continues when the footer is
-visible; an empty result is shown only at the actual end of the card.
-Format changes keep earlier selections; the UI calls out hidden selections
-and offers to clear them before import. The photo transfer remains unchanged.
+The Camera Library's options reuse the local library's photo shape and
+thumbnail size controls, and both grids use the same layout calculations.
+Original-ratio tiles use the oriented camera thumbnail without downloading
+the original; unknown ratios temporarily use a square. Size and shape are
+saved separately from the local library. Format (RAW, JPEG, HEIF or Other)
+and capture date filters combine, and the detail filmstrip follows the same
+results. A date filter excludes records without a capture date. When no
+loaded page matches, loading continues until a match or the end of the card.
+Filters keep earlier selections; the UI reports hidden selections and
+offers to clear them before import. The photo transfer remains unchanged.
 
 The Sony lab's main-library Camera Import command pushes a full-screen Camera
 Library rather than presenting a sheet. Tap a photo to open its own page with
@@ -244,6 +247,7 @@ Camera details now use the same `DetailZoomCanvas`, `DetailFilmstrip` and
 `MobilePhotoInfoPage` as the local gallery. The camera supplies thumbnails and
 read-only catalogue metadata, not library file URLs. Opening and pulling the
 image closed use the same grid transition, with an in-memory backdrop only.
-The top-right checkmark uses the grid's selection; the import toolbar icon
-imports that selection, never an implicit current image. A forward swipe at
+The standalone checkmark below the top-left filename uses the grid's
+selection. The separate import toolbar icon imports that selection, never
+an implicit current image. A forward swipe at
 a filtered page boundary keeps loading catalogue pages until a match or EOF.

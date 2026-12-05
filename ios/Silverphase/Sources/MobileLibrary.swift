@@ -704,15 +704,7 @@ struct MobileLibrary: View {
                             filterOption(T("Newest first", "倒序（最新在前）", "倒序（最新在前）"), selected: newestFirst) { newestFirst = true }
                         }
                         .accessibilityIdentifier("library.sort-order")
-                        Menu(T("Photo shape", "照片比例", "照片比例"), systemImage: "aspectratio") {
-                            filterOption(T("Square", "正方形", "正方形"), selected: squareThumbnails) { squareThumbnails = true }
-                            filterOption(T("Original ratio", "原始比例", "原始比例"), selected: !squareThumbnails) { squareThumbnails = false }
-                        }
-                        Menu(T("Thumbnail size", "缩略图大小", "縮略圖大小"), systemImage: "square.grid.3x3") {
-                            ForEach(LibraryThumbnailSize.allCases, id: \.self) { size in
-                                filterOption(size.title, selected: thumbnailSize == size) { thumbnailSize = size }
-                            }
-                        }
+                        LibraryThumbnailDisplayOptions(square: $squareThumbnails, size: $thumbnailSize)
                     }
                     Section {
                         Button(T("Search file names", "搜索文件名", "搜尋檔案名"), systemImage: "magnifyingglass") {
@@ -841,7 +833,34 @@ private struct LibraryPhotoDetailRequest: Identifiable {
     var entryImage: CGImage? = nil
     var entryRadius: CGFloat = 0
 }
-private enum LibraryThumbnailSize: String, CaseIterable {
+/// Shared between local and camera catalogues; each browser owns its preferences.
+struct LibraryThumbnailDisplayOptions: View {
+    @Binding var square: Bool
+    @Binding var size: LibraryThumbnailSize
+
+    var body: some View {
+        Menu(T("Photo shape", "照片比例", "照片比例"), systemImage: "aspectratio") {
+            choice(T("Square", "正方形", "正方形"), square) { square = true }
+            choice(T("Original ratio", "原始比例", "原始比例"), !square) { square = false }
+        }
+        .accessibilityIdentifier("library.photo-shape")
+        Menu(T("Thumbnail size", "缩略图大小", "縮略圖大小"), systemImage: "square.grid.3x3") {
+            ForEach(LibraryThumbnailSize.allCases, id: \.self) { option in
+                choice(option.title, size == option) { size = option }
+            }
+        }
+        .accessibilityIdentifier("library.thumbnail-size")
+    }
+
+    private func choice(_ title: String, _ selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if selected { Label(title, systemImage: "checkmark") }
+            else { Text(title) }
+        }
+    }
+}
+
+enum LibraryThumbnailSize: String, CaseIterable {
     case small = "小", medium = "中", large = "大"
 
     /// The stored `rawValue` stays as it was — it is what `@AppStorage` already

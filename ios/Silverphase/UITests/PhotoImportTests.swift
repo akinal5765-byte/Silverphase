@@ -14,6 +14,10 @@ final class PhotoImportTests: XCTestCase {
 
         let check = app.buttons["tether.detail-select"]
         XCTAssertTrue(check.waitForExistence(timeout: 12))
+        let filename = app.staticTexts["tether.detail-filename"]
+        XCTAssertEqual(filename.label, "Fixture-1.ARW")
+        XCTAssertGreaterThanOrEqual(check.frame.minY, filename.frame.maxY)
+        XCTAssertEqual(check.frame.minX, filename.frame.minX, accuracy: 2)
         XCTAssertTrue(app.collectionViews["photo-detail.filmstrip"].exists)
         XCTAssertTrue(app.images["photo-detail.image"].exists)
         let importSelection = app.buttons["tether.detail-import-selection"]
@@ -30,6 +34,56 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(app.buttons["tether.wifi-card-import"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["tether.wifi-card-import"].isEnabled)
         XCTAssertEqual(first.value as? String, "Selected")
+    }
+
+    @MainActor func testCameraGridUsesSharedDisplayOptionsAndCombinesFilters() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
+                               "--camera-shared-gallery-fixture", "-mobile.language", "english"]
+        app.launch()
+        let options = app.buttons["tether.wifi-options"]
+        let first = app.buttons["Fixture-1.ARW"]
+        XCTAssertTrue(first.waitForExistence(timeout: 18))
+        func choose(_ menu: String, _ option: String) {
+            options.tap()
+            app.buttons[menu].tap()
+            app.buttons[option].tap()
+        }
+        choose("Photo shape", "Square")
+        choose("Thumbnail size", "Small")
+        XCTAssertEqual(first.frame.width, first.frame.height, accuracy: 2)
+        let smallWidth = first.frame.width
+        choose("Thumbnail size", "Large")
+        XCTAssertGreaterThan(first.frame.width, smallWidth + 20)
+        choose("Photo shape", "Original ratio")
+        XCTAssertEqual(first.frame.width / first.frame.height, 1.5, accuracy: 0.03)
+        choose("Thumbnail size", "Small")
+        XCTAssertTrue(app.buttons["Fixture-13.ARW"].exists)
+
+        choose("Capture Date", "Choose Date…")
+        let apply = app.buttons["tether.wifi-apply-date"]
+        XCTAssertTrue(apply.waitForExistence(timeout: 5))
+        apply.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Fixture-13.ARW"].exists)
+        choose("Format", "JPEG")
+        let jpeg = app.buttons["Fixture-3.JPG"]
+        XCTAssertTrue(jpeg.waitForExistence(timeout: 5))
+        XCTAssertFalse(first.exists)
+        XCTAssertFalse(app.buttons["Fixture-15.JPG"].exists)
+
+        jpeg.tap()
+        XCTAssertTrue(app.buttons["tether.detail-select"].waitForExistence(timeout: 10))
+        let strip = app.collectionViews["photo-detail.filmstrip"]
+        XCTAssertTrue(strip.exists)
+        XCTAssertFalse(strip.buttons["Fixture-15.JPG"].exists)
+
+        app.buttons["tether.detail-back"].tap()
+        XCTAssertTrue(jpeg.waitForExistence(timeout: 6))
+        choose("Capture Date", "All Dates")
+        XCTAssertTrue(app.buttons["Fixture-15.JPG"].waitForExistence(timeout: 5))
+        XCTAssertFalse(first.exists)
     }
 
     @MainActor func testJapaneseKoreanGermanLibraryCameraAndExport() {

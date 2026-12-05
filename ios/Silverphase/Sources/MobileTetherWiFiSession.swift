@@ -7,6 +7,13 @@ struct MobileTetherWiFiPhoto: Sendable, Identifiable {
     let name: String
     let byteCount: Int
     var capturedAt: Date? = nil
+    // Sony gives the camera's local capture date separately from the timestamp.
+    var cameraDay: DateComponents? = nil
+
+    var filterDate: Date? {
+        if let cameraDay, let date = Calendar(identifier: .gregorian).date(from: cameraDay) { return date }
+        return capturedAt
+    }
 }
 
 /// Debug-only PTP/IP transport. Standard sessions remain available to the old
@@ -217,7 +224,12 @@ actor MobileTetherWiFiSession {
                 guard sonyFiles.count < 100_000 else { throw Failure.limit }
                 sonyFiles[entry.id] = entry
                 let date = entry.created > 0 ? Date(timeIntervalSince1970: Double(entry.created) / 1000) : nil
-                sonyPending.append(.init(id: entry.id, name: entry.name, byteCount: entry.size, capturedAt: date))
+                var cameraCalendar = Calendar(identifier: .gregorian)
+                cameraCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
+                let cameraDay = entry.localCreated > 0 ? cameraCalendar.dateComponents([.year, .month, .day],
+                    from: Date(timeIntervalSince1970: Double(entry.localCreated) / 1000)) : nil
+                sonyPending.append(.init(id: entry.id, name: entry.name, byteCount: entry.size,
+                                         capturedAt: date, cameraDay: cameraDay))
             }
         }
         let result = Array(sonyPending.prefix(Self.pageSize))

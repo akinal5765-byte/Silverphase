@@ -9,7 +9,7 @@ struct MobileTetherPhotoDetail: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     let card: MobileTetherWiFiCardState
-    let format: MobileTetherPhotoFormat
+    let filter: MobileTetherCatalogueFilter
     let canImport: Bool
     let gridFrames: [UInt64: CGRect]
     let gridBackdrop: UIImage?
@@ -28,13 +28,13 @@ struct MobileTetherPhotoDetail: View {
     @State private var pendingForward: UInt64?
     @State private var unusedLocalCache = LibraryThumbnailCache()
 
-    init(card: MobileTetherWiFiCardState, initialID: UInt64, format: MobileTetherPhotoFormat,
+    init(card: MobileTetherWiFiCardState, initialID: UInt64, filter: MobileTetherCatalogueFilter,
          canImport: Bool, gridFrames: [UInt64: CGRect], gridBackdrop: UIImage?, entryImage: CGImage?,
          onBrowse: @escaping (UInt64) -> Void, onDismiss: @escaping () -> Void,
          save: @escaping @MainActor (URL, String) async -> Bool) {
         self.card = card
         self.initialID = initialID
-        self.format = format
+        self.filter = filter
         self.canImport = canImport
         self.gridFrames = gridFrames
         self.gridBackdrop = gridBackdrop
@@ -46,7 +46,7 @@ struct MobileTetherPhotoDetail: View {
         self._entryCurtain = State(initialValue: gridBackdrop != nil && entryImage != nil)
     }
 
-    private var photos: [MobileTetherWiFiPhoto] { card.photos.filter { format.matches($0.name) } }
+    private var photos: [MobileTetherWiFiPhoto] { card.photos.filter(filter.includes) }
     private var photo: MobileTetherWiFiPhoto? { photos.first(where: { $0.id == current }) }
     private var showsChrome: Bool { (chrome && !pulling && !entryCurtain) || voiceOver || card.importing }
 
@@ -70,7 +70,15 @@ struct MobileTetherPhotoDetail: View {
                 }
             }
             .background(Color.black.ignoresSafeArea())
-            .navigationTitle(photo?.name ?? "")
+            .overlay(alignment: .topLeading) {
+                if let photo, showsChrome {
+                    selectionHeader(photo)
+                        .padding(.leading, 16)
+                        .padding(.trailing, 56)
+                        .padding(.top, 8)
+                        .transition(.opacity)
+                }
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(showsChrome ? .visible : .hidden, for: .navigationBar)
             .toolbar(showsChrome ? .visible : .hidden, for: .bottomBar)
@@ -116,19 +124,6 @@ struct MobileTetherPhotoDetail: View {
             Button(T("Photo Info", "照片信息", "相片資訊"), systemImage: "info.circle") { info = true }
                 .labelStyle(.iconOnly)
                 .accessibilityIdentifier("tether.detail-info")
-            let checked = card.selected.contains(photo.id)
-            let imported = card.imported.contains(photo.id)
-            Button(T("Select Photo", "勾选照片", "勾選相片"),
-                   systemImage: checked || imported ? "checkmark.circle.fill" : "circle") {
-                card.toggle(photo.id)
-            }
-            .labelStyle(.iconOnly)
-            .tint(checked ? MobileStyle.accent : .primary)
-            .accessibilityValue(imported ? T("Imported", "已导入", "已匯入") :
-                (checked ? T("Selected", "已选择", "已選擇") : T("Not selected", "未选择", "未選擇")))
-            .accessibilityAddTraits(checked ? .isSelected : [])
-            .disabled(card.importing || imported)
-            .accessibilityIdentifier("tether.detail-select")
         }
         ToolbarItemGroup(placement: .bottomBar) {
             if card.importing { ProgressView() }
@@ -143,6 +138,39 @@ struct MobileTetherPhotoDetail: View {
             .tint(MobileStyle.accent)
             .disabled(!canImport || card.importing || card.selected.isEmpty)
             .accessibilityIdentifier("tether.detail-import-selection")
+        }
+    }
+
+    private func selectionHeader(_ photo: MobileTetherWiFiPhoto) -> some View {
+        let checked = card.selected.contains(photo.id)
+        let imported = card.imported.contains(photo.id)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(photo.name)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(.black.opacity(0.68), in: Capsule())
+                .accessibilityIdentifier("tether.detail-filename")
+            Button {
+                card.toggle(photo.id)
+            } label: {
+                Image(systemName: checked || imported ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(checked ? MobileStyle.accent : .white)
+                    .frame(width: 44, height: 44)
+                    .background(.black.opacity(0.68), in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(T("Select Photo", "勾选照片", "勾選相片"))
+            .accessibilityValue(imported ? T("Imported", "已导入", "已匯入") :
+                (checked ? T("Selected", "已选择", "已選擇") : T("Not selected", "未选择", "未選擇")))
+            .accessibilityAddTraits(checked ? .isSelected : [])
+            .disabled(card.importing || imported)
+            .accessibilityIdentifier("tether.detail-select")
         }
     }
 
