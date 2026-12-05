@@ -3,6 +3,36 @@ import XCTest
 final class PhotoImportTests: XCTestCase {
     private typealias LocalizedCase = (String, String, String, String, String, String)
 
+    @MainActor func testCameraDualFormatConfirmsOnceFromDetail() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
+                               "--camera-shared-gallery-fixture", "--camera-paired-format-fixture",
+                               "-mobile.language", "english"]
+        app.launch()
+        let first = app.buttons["Fixture-1.ARW"]
+        XCTAssertTrue(first.waitForExistence(timeout: 25))
+        XCTAssertFalse(app.buttons["Fixture-1.JPG"].exists)
+        first.tap()
+        let select = app.buttons["tether.detail-select"]
+        XCTAssertTrue(select.waitForExistence(timeout: 8))
+        select.tap()
+        let importButton = app.buttons["tether.detail-import-selection"]
+        importButton.tap()
+        let chooser = app.alerts["Choose Import Format"]
+        XCTAssertTrue(chooser.waitForExistence(timeout: 5))
+        XCTAssertTrue(chooser.buttons["RAW Preferred"].exists)
+        XCTAssertTrue(chooser.buttons["Camera JPEG or HEIF Preferred"].exists)
+        XCTAssertTrue(chooser.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "1 JPEG")).firstMatch.exists)
+        chooser.buttons["Cancel"].tap()
+        XCTAssertTrue(importButton.isEnabled)
+        XCTAssertEqual(select.value as? String, "Selected")
+        importButton.tap()
+        XCTAssertTrue(chooser.waitForExistence(timeout: 5))
+        chooser.buttons["Camera JPEG or HEIF Preferred"].tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Fixture-1.JPG")).firstMatch.waitForExistence(timeout: 4))
+    }
+
     @MainActor func testCameraUsesSharedDetailAndKeepsGridSelection() {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
@@ -89,7 +119,7 @@ final class PhotoImportTests: XCTestCase {
         apply.tap()
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Fixture-13.ARW"].exists)
-        choose("Format", "JPEG")
+        choose("Format", "Includes JPEG")
         let jpeg = app.buttons["Fixture-3.JPG"]
         XCTAssertTrue(jpeg.waitForExistence(timeout: 5))
         XCTAssertFalse(first.exists)

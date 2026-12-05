@@ -6,9 +6,12 @@ struct MobileTetherWiFiPhoto: Sendable, Identifiable {
     let id: UInt64
     let name: String
     let byteCount: Int
+    var capturedAt: Date?
+    var cameraDay: DateComponents?
     var cameraRatingRaw: UInt32?
     var cameraProtectRaw: UInt32?
     var pixelWidth = 0, pixelHeight = 0
+    var companion: MobileSonyCardCatalog.Companion?
     var filterDate: Date?
     var importMarks: MobileImportedPhotoMarks { .init(ratingRaw: cameraRatingRaw, protectRaw: cameraProtectRaw) }
 }
@@ -17,18 +20,31 @@ actor MobileTetherWiFiSession {
     var page = 0
     var closed = false
     var sparseMarks = false
+    var pairedFixture = false
     var loseNetwork = false
     var failedOnSecond = false
     static func connect(host: String) async throws -> MobileTetherWiFiSession {
         let session = Self()
         if host == "192.168.1.42" { await session.useDisconnectFixture() }
         if host == "192.168.1.43" { await session.useMarkFixture() }
+        if host == "192.168.1.44" { await session.enablePairFixture() }
         return session
     }
+    private func enablePairFixture() { pairedFixture = true }
     private func useMarkFixture() { sparseMarks = true }
     private func useDisconnectFixture() { loseNetwork = true }
     func nextPage() async throws -> [MobileTetherWiFiPhoto] {
         defer { page += 1 }
+        if pairedFixture {
+            switch page {
+            case 0: return [.init(id: 101, name: "A.ARW", byteCount: 3,
+                companion: .init(id: 201, name: "A.JPG", size: 3, pixelWidth: 1000, pixelHeight: 800))]
+            case 1: return [.init(id: 102, name: "B.ARW", byteCount: 3,
+                companion: .init(id: 202, name: "B.HIF", size: 3, pixelWidth: 1200, pixelHeight: 800)),
+                .init(id: 103, name: "C.ARW", byteCount: 3), .init(id: 104, name: "D.JPG", byteCount: 3)]
+            default: return []
+            }
+        }
         if sparseMarks {
             switch page {
             case 0: return [.init(id: 11, name: "A.ARW", byteCount: 3, cameraRatingRaw: 5, cameraProtectRaw: 1)]
@@ -171,12 +187,12 @@ actor MobileTetherWiFiSession {
         precondition(granted.begun.isEmpty)
         card.toggle(1); card.toggle(3)
         var restored: [String] = []
-        card.importSelection { url, name, marks in
+        card.prepareImport(choose: { _ in preconditionFailure("Single formats do not ask for a choice") }, save: { url, name, marks in
             precondition((try? Data(contentsOf: url)) == Data([1, 2, 3]))
             if name == "A.ARW" { precondition(marks.rating == 5 && marks.isProtected == true) }
             else { precondition(marks.rating == nil && marks.isProtected == nil) }
             restored.append(name); return true
-        }
+        })
         card.enterBackground()
         precondition(card.connected && card.batchProgress?.supportsBackground == true)
         card.loadMore()  // must never run a background catalogue after this batch
@@ -190,13 +206,13 @@ actor MobileTetherWiFiSession {
         let fallback = MobileTetherWiFiCardState(importLease: denied)
         fallback.connect("192.168.1.2"); await spinUntil { fallback.connected && !fallback.photos.isEmpty }
         fallback.toggle(1)
-        fallback.importSelection { _, _, _ in preconditionFailure("No grant: must stop on background transition") }
+        fallback.prepareImport(choose: { _ in preconditionFailure("Single formats do not ask for a choice") }, save: { _, _, _ in preconditionFailure("No grant: must stop on background transition") })
         precondition(fallback.batchProgress?.supportsBackground == false)
         fallback.enterBackground()
         precondition(!fallback.connected && denied.outcomes == [false])
         fallback.enterForeground(); fallback.connect("192.168.1.2"); await spinUntil { !fallback.photos.isEmpty }
         fallback.toggle(1)
-        fallback.importSelection { _, _, _ in true }
+        fallback.prepareImport(choose: { _ in preconditionFailure("Single formats do not ask for a choice") }, save: { _, _, _ in true })
         await spinUntil { !fallback.importing }
         precondition(fallback.imported == [1], "scheduler denial must not break foreground import")
 
@@ -207,12 +223,12 @@ actor MobileTetherWiFiSession {
         var receiver: CheckedContinuation<Void, Never>?
         var handoff: URL?
         var saved: [String] = []
-        inflight.importSelection { url, name, _ in
+        inflight.prepareImport(choose: { _ in preconditionFailure("Single formats do not ask for a choice") }, save: { url, name, _ in
             handoff = url
             await withCheckedContinuation { receiver = $0 }
             precondition(FileManager.default.fileExists(atPath: url.path), "do not remove a file handed to library")
             saved.append(name); return true
-        }
+        })
         await spinUntil { receiver != nil }
         inflight.enterBackground()
         let expire = cancelled.stop
@@ -227,7 +243,7 @@ actor MobileTetherWiFiSession {
         let broken = MobileTetherWiFiCardState(importLease: partial)
         broken.connect("192.168.1.2"); await spinUntil { !broken.photos.isEmpty }
         broken.toggle(2); broken.toggle(3)
-        broken.importSelection { _, _, _ in preconditionFailure("Incomplete original or remainder saved after failure") }
+        broken.prepareImport(choose: { _ in preconditionFailure("Single formats do not ask for a choice") }, save: { _, _, _ in preconditionFailure("Incomplete original or remainder saved after failure") })
         broken.enterBackground(); await spinUntil { !broken.connected }
         precondition(partial.outcomes == [false] && broken.error != nil)
 
@@ -235,7 +251,7 @@ actor MobileTetherWiFiSession {
         let disconnected = MobileTetherWiFiCardState(importLease: lost)
         disconnected.connect("192.168.1.42"); await spinUntil { !disconnected.photos.isEmpty }
         disconnected.toggle(1); disconnected.toggle(3)
-        disconnected.importSelection { _, _, _ in preconditionFailure("Broken connection cannot save") }
+        disconnected.prepareImport(choose: { _ in preconditionFailure("Single formats do not ask for a choice") }, save: { _, _, _ in preconditionFailure("Broken connection cannot save") })
         disconnected.enterBackground(); await spinUntil { !disconnected.connected }
         precondition(lost.outcomes == [false] && disconnected.error?.contains("connection lost") == true)
     }
@@ -260,7 +276,7 @@ actor MobileTetherWiFiSession {
         await spinUntil { !state.hasMore && !state.loadingPage }
         precondition(state.selected == [11, 16])
         var saved = [String]()
-        state.importSelection { _, name, _ in saved.append(name); return true }
+        state.prepareImport(choose: { _ in preconditionFailure("Single formats do not ask for a choice") }, save: { _, name, _ in saved.append(name); return true })
         await spinUntil { !state.importing }
         precondition(saved == ["A.ARW","F.ARW"])
         let today = Calendar.current.startOfDay(for: Date())
@@ -276,6 +292,40 @@ actor MobileTetherWiFiSession {
         precondition(!LibraryPhotoProtectionFilter.locked.matches(nil) && !LibraryPhotoProtectionFilter.unlocked.matches(nil))
         precondition(!LibraryPhotoRatingFilter.unrated.matches(nil) && !LibraryPhotoRatingFilter.atLeast(1).matches(nil))
         state.disconnect()
+    }
+
+    @MainActor static func checkPairedImport() async {
+        let state = MobileTetherWiFiCardState()
+        state.connect("192.168.1.44")
+        await spinUntil { state.photos.count == 1 }
+        state.toggle(101)
+        state.loadMore(matching: .init(format: .heif))
+        await spinUntil { state.photos.count == 4 && !state.loadingPage }
+        let photos = state.photos
+        precondition(photos.compactMap(\.formatBadge) == ["RAW+JPEG", "RAW+HEIF", "RAW", "JPEG"])
+        precondition(photos.filter(MobileTetherCatalogueFilter(format: .jpeg).includes).map(\.id) == [101, 104])
+        precondition(photos.filter(MobileTetherCatalogueFilter(format: .heif).includes).map(\.id) == [102])
+        precondition(photos.filter(MobileTetherCatalogueFilter(format: .paired).includes).map(\.id) == [101, 102])
+        precondition(photos.filter(MobileTetherCatalogueFilter(format: .raw).includes).map(\.id) == [101, 102, 103])
+        state.toggleVisibleSelection([102, 103, 104]) // prior selection outside the filter is kept
+        var choice: MobileCameraImportPlan?
+        state.prepareImport(choose: { choice = $0 }, save: { _, _, _ in preconditionFailure("Need a choice") })
+        guard let choice else { preconditionFailure("Missing pair confirmation") }
+        precondition(!state.importing && choice.requiresChoice)
+        precondition(choice.targets(.raw).map { $0.photo.id } == [101, 102, 103, 104])
+        precondition(choice.targets(.cameraRendered).map { $0.photo.id } == [201, 202, 103, 104])
+        var saved: [String] = []
+        state.importSelection(choice, preference: .cameraRendered) { _, name, _ in
+            saved.append(name)
+            return name != "B.HIF"
+        }
+        await spinUntil { !state.importing }
+        precondition(saved == ["A.JPG", "B.HIF", "C.ARW", "D.JPG"])
+        precondition(state.imported == [101, 103, 104] && state.selected == [102])
+        state.importSelection(choice, preference: .raw) { _, _, _ in preconditionFailure("Stale batch must not import") }
+        precondition(!state.importing)
+        state.disconnect()
+        print("Paired Wi-Fi browser flow passed: mixed formats, filters, choice, single fallback, retry and stale confirmation")
     }
 
     @MainActor static func main() async {
@@ -300,11 +350,11 @@ actor MobileTetherWiFiSession {
         state.toggle(3)
         state.clearSelectionOutside([2, 3])
         precondition(state.selected == [2, 3])
-        state.importSelection { url, name, marks in
+        state.prepareImport(choose: { _ in preconditionFailure("Single formats do not ask for a choice") }, save: { url, name, marks in
             precondition((try? Data(contentsOf: url)) == Data([1, 2, 3]))
             imports.append(name); staged.append(url)
             return true
-        }
+        })
         await spinUntil { !state.importing }
         precondition(imports == ["C.ARW"] && state.selected == [2])
         precondition(state.batchProgress?.finished == 2 && state.batchProgress?.succeeded == 1)
@@ -312,11 +362,11 @@ actor MobileTetherWiFiSession {
         state.dismissBatchProgress(firstResult.id)
         precondition(state.batchProgress != nil, "A stale progress token cannot clear the result")
         precondition(!FileManager.default.fileExists(atPath: staged[0].path))
-        state.importSelection { url, name, marks in
+        state.prepareImport(choose: { _ in preconditionFailure("Single formats do not ask for a choice") }, save: { url, name, marks in
             precondition(name == "B.ARW" && marks.rating == 0 && marks.isProtected == false)
             imports.append(name); staged.append(url)
             return true
-        }
+        })
         await spinUntil { !state.importing }
         precondition(imports == ["C.ARW", "B.ARW"] && state.selected.isEmpty && state.imported == [2, 3])
         precondition(staged[0].deletingLastPathComponent() != staged[1].deletingLastPathComponent())
@@ -335,13 +385,14 @@ actor MobileTetherWiFiSession {
         state.toggle(5)
         state.selectDate(nil)
         precondition(state.selected == [5] && !state.photos.contains { $0.id == 5 })
-        state.importSelection { _, name, _ in imports.append(name); return true }
+        state.prepareImport(choose: { _ in preconditionFailure("Single formats do not ask for a choice") }, save: { _, name, _ in imports.append(name); return true })
         await spinUntil { !state.importing }
         precondition(imports.last == "Older.ARW")
         state.loadMore()
         await spinUntil { !state.hasMore && !state.loadingPage && state.pageRevision == 3 }
         state.disconnect()
         precondition(!state.connected && state.photos.isEmpty && state.imported.isEmpty)
+        await checkPairedImport()
         await checkGalleryMarkFilters()
         await checkBackgroundBatch()
         print("Wi-Fi browser flow assertions passed (including background admission, transfer, expiration and fallback)")

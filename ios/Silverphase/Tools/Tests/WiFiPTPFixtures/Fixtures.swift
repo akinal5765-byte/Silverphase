@@ -32,7 +32,7 @@ func sonyCapabilities() -> Data {
     for op in operations { result += data(op) }
     return result
 }
-func sonyList(identity: UInt8 = 1, slot: UInt32 = 1, size: UInt64 = 4, localCreated: UInt64 = 10, width: UInt32 = 9504, height: UInt32 = 6336) -> Data {
+func sonyList(identity: UInt8 = 1, slot: UInt32 = 1, size: UInt64 = 4, localCreated: UInt64 = 10, width: UInt32 = 9504, height: UInt32 = 6336, directName: String = "A.HIF", directKind: UInt32 = 0xb110) -> Data {
     var result = Data(repeating: 0, count: 12)
     result += Data(repeating: identity, count: 128)
     result += data(slot)
@@ -43,7 +43,7 @@ func sonyList(identity: UInt8 = 1, slot: UInt32 = 1, size: UInt64 = 4, localCrea
     result += data(UInt64(10)) + data(UInt64(11)) + data(localCreated)
     result += data(UInt64(0)) + data(UInt32(4)) + data(UInt32(1)) + data(UInt32(0)) + data(UInt32(0))
     result += data(UInt32(2))
-    for (id, n, format): (UInt16, String, UInt32) in [(1, "DCIM/A.ARW", 0xb101), (2, "DCIM/A.HIF", 0xb110)] {
+    for (id, n, format): (UInt16, String, UInt32) in [(1, "DCIM/A.ARW", 0xb101), (2, "DCIM/" + directName, directKind)] {
         let path = Data(n.utf8)
         result += data(id) + data(UInt16(0)) + data(UInt32(path.count)) + path
         result += data(format) + data(size) + Data(repeating: 0, count: 32)
@@ -129,8 +129,8 @@ func sonyHandshake(version: String = "4.0") -> Data {
                          transfer(10, sonyList()) + transfer(11, thumb) + transfer(12, sonyList()) + transfer(13, raw) + result(14))
         try await sony.fixtureInitializeSony()
         let page = try await sony.nextPage()
-        check(page.map(\.name) == ["A.ARW", "A.HIF"] && page[0].id > UInt32.max, "Sony 64-bit catalogue")
-        check(page[0].pixelWidth == 9504 && page[0].pixelHeight == 6336 && page[1].pixelWidth == 0, "Optional still geometry stays aligned with the next file")
+        check(page.map(\.name) == ["A.ARW"] && page[0].id > UInt32.max, "Sony 64-bit catalogue")
+        check(page[0].pixelWidth == 9504 && page[0].pixelHeight == 6336 && page[0].companion?.pixelWidth == 0, "Optional still geometry stays aligned with the next file")
         check(page[0].cameraRatingRaw == 4 && page[0].cameraProtectRaw == 1, "Sony candidate rating/protection offsets")
         let dateBucket: UInt64 = 172_800_000
         let byDate = MobileTetherWiFiSession.fixture(sonyHandshake() + transfer(9, sonyList(localCreated: dateBucket + 5000)))
@@ -138,7 +138,7 @@ func sonyHandshake(version: String = "4.0") -> Data {
         let selectedDay = Calendar(identifier: .gregorian).date(from: DateComponents(year: 1970, month: 1, day: 3))!
         let dated = try await byDate.photos(on: selectedDay) ?? []
         let dateOps = await byDate.fixtureCommands()
-        check(dated.count == 2 && dated[0].cameraDay?.day == 3 && dateOps.last == 0x923c,
+        check(dated.count == 1 && dated[0].cameraDay?.day == 3 && dateOps.last == 0x923c,
               "direct capture-date query switches to camera-local calendar without paging")
         let thumbFromSony = try await sony.thumbnail(page[0])
         check(thumbFromSony == thumb, "Sony thumbnail")
@@ -160,6 +160,22 @@ func sonyHandshake(version: String = "4.0") -> Data {
         let sonyOps = await sony.fixtureCommands()
         check(sonyOps == [0x1001, 0x923a, 0x923a, 0x9210, 0x9201, 0x9201, 0x9216, 0x9202, 0x9201,
                           0x923b, 0x923c, 0x923e, 0x923c, 0x923d, 0x1003], "Sony read-only request sequence")
+        let jpgCatalogue = sonyList(directName: "A.JPG", directKind: 0x3801)
+        let jpgPair = try MobileSonyCardCatalog.parse(jpgCatalogue, localTime: false)
+        check(jpgPair.entries[0].companion?.name == "A.JPG" && jpgPair.entries[1].isCompanion, "Sony same record pairs with JPEG too")
+        let nearMiss = try MobileSonyCardCatalog.parse(sonyList(directName: "A.ARW", directKind: 0xb101), localTime: false)
+        check(nearMiss.entries.allSatisfy { $0.companion == nil && !$0.isCompanion }, "Even identical names and dates never pair two RAW files")
+        let directBytes = Data([0x11, 0x22, 0x33, 0x44])
+        let direct = MobileTetherWiFiSession.fixture(sonyHandshake() + transfer(9, idx) + transfer(10, sonyList())
+                        + transfer(11, sonyList()) + transfer(12, directBytes))
+        try await direct.fixtureInitializeSony()
+        let alternate = try await direct.nextPage()[0].companion!
+        let alternatePhoto = MobileTetherWiFiPhoto(id: alternate.id, name: alternate.name, byteCount: alternate.size)
+        let alternatePath = dir.appendingPathComponent(alternate.name)
+        let alternateMarks = try await direct.download(alternatePhoto, to: alternatePath)
+        let actualDirect = try Data(contentsOf: alternatePath)
+        check(actualDirect == directBytes && alternateMarks.rating == 4 && alternateMarks.isProtected == true,
+              "Companion remains independently downloadable with Sony marks even when collapsed in the catalogue")
         let oldSony = MobileTetherWiFiSession.fixture(sonyHandshake(version: "3.0"))
         await fails { try await oldSony.fixtureInitializeSony() }
         let oldOps = await oldSony.fixtureCommands()

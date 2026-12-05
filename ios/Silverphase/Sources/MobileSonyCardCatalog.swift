@@ -4,6 +4,13 @@ import Foundation
 // Version-four Sony card datasets. Interoperability reference: Alpha GPS
 // SonyContentCatalog.kt, 69155325a2665e560dcf8f9352d7b26c7aa8d797 (GPL-3.0).
 enum MobileSonyCardCatalog {
+    struct Companion: Equatable, Sendable {
+        let id: UInt64
+        let name: String
+        let size: Int
+        let pixelWidth: Int
+        let pixelHeight: Int
+    }
     struct Entry: Equatable, Sendable {
         let id: UInt64
         let name: String
@@ -15,6 +22,9 @@ enum MobileSonyCardCatalog {
         let protectRaw: UInt32
         let pixelWidth: Int
         let pixelHeight: Int
+
+        var companion: Companion? = nil
+        var isCompanion = false
 
         func matchesOriginal(_ other: Self) -> Bool {
             id == other.id && name == other.name && size == other.size
@@ -113,6 +123,7 @@ enum MobileSonyCardCatalog {
             let marks = try r.bounded(4096)
             _ = try r.bytes(marks)
             let fileCount = try r.bounded(64)
+            let recordStart = results.count
             for _ in 0..<fileCount {
                 let file = try r.uint(2)
                 _ = try r.bytes(2)
@@ -146,6 +157,18 @@ enum MobileSonyCardCatalog {
                 results.append(.init(id: id, name: filename, size: Int(size), created: created,
                                      modified: modified, localCreated: local, ratingRaw: ratingRaw, protectRaw: protectRaw,
                                      pixelWidth: width, pixelHeight: height))
+            }
+            // Only pair two verified files from the same Sony capture record.
+            // Never infer relationships by filename, timestamps or nearby IDs.
+            if fileCount == 2, results.count == recordStart + 2 {
+                let pair = recordStart..<(recordStart + 2)
+                if let raw = pair.first(where: { (results[$0].name as NSString).pathExtension.lowercased() == "arw" }),
+                   let direct = pair.first(where: { $0 != raw && (results[$0].name as NSString).pathExtension.lowercased() != "arw" }) {
+                    let alternate = results[direct]
+                    results[raw].companion = .init(id: alternate.id, name: alternate.name, size: alternate.size,
+                        pixelWidth: alternate.pixelWidth, pixelHeight: alternate.pixelHeight)
+                    results[direct].isCompanion = true
+                }
             }
         }
         guard r.offset == data.count else { throw Failure.malformed }

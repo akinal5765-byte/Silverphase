@@ -19,6 +19,7 @@ struct MobileTetherPhotoDetail: View {
     let save: @MainActor (URL, String, MobileImportedPhotoMarks) async -> Bool
     let initialID: UInt64
 
+    @State private var importPlan: MobileCameraImportPlan?
     @State private var current: UInt64
     @State private var chrome = true
     @State private var phoneWindowSize: CGSize = .zero
@@ -95,7 +96,7 @@ struct MobileTetherPhotoDetail: View {
                 }
             }
             .overlay {
-                MobileCameraTransferNotice(card: card, isCovered: info)
+                MobileCameraTransferNotice(card: card, isCovered: info || importPlan != nil)
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(showsChrome ? .visible : .hidden, for: .navigationBar)
@@ -106,6 +107,8 @@ struct MobileTetherPhotoDetail: View {
                 if let photo, showsChrome { actions(photo) }
             }
         }
+        .cameraImportChoice(card: card, plan: $importPlan, save: save)
+        .onChange(of: card.connected) { _, connected in if !connected { importPlan = nil } }
         .sheet(isPresented: $info) {
             if let photo {
                 MobilePhotoInfoPage(photo: nil, originalURL: nil, thumbnailURL: nil,
@@ -149,7 +152,7 @@ struct MobileTetherPhotoDetail: View {
         }
         LibraryTransferToolbarItem(id: "camera.detail.native-import", vertical: usesSideToolbar) {
             MobileCameraImportButton(card: card, canImport: canImport, identifier: "tether.detail-import-selection") {
-                card.importSelection(save)
+                card.prepareImport(choose: { importPlan = $0 }, save: save)
             }
         }
     }
