@@ -9,7 +9,7 @@ signing state and validation scope. Release builds may have incomplete features.
 
 The platforms maintain independent versions and build numbers. GitHub Releases lists source milestones and macOS installers. The App Store and TestFlight show the iOS builds available for installation. Historical GitHub iOS packages are unsigned.
 
-The current Mac installer is 1.4.5 (build 8). iOS/iPadOS [1.4.5 (build 13)](../ios/releases/1.4.5.md) has a dated [distribution record](../ios/APP-STORE.md#ios-145-build-13). Check the App Store or TestFlight above for the version available through each channel.
+The current Mac installer is 1.4.6 (build 9). iOS/iPadOS [1.4.5 (build 13)](../ios/releases/1.4.5.md) has a dated [distribution record](../ios/APP-STORE.md#ios-145-build-13). Check the App Store or TestFlight above for the version available through each channel.
 
 ## macOS
 
@@ -25,7 +25,7 @@ update checker also recognizes older unprefixed tags that carry a macOS DMG.
   Gatekeeper disablement is needed. Apple's [opening-app guidance](https://support.apple.com/102445)
   describes the system controls; local security policies may restrict them.
 
-Download **macOS 1.4.5 (build 8)** from its [GitHub Release](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.5). See the [version notes](../modern_UI/Spektrafilm/releases/1.4.5.md) or the [previous 1.4.0 installer](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.0).
+Download **macOS 1.4.6 (build 9)** from its [GitHub Release](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6). The [1.4.5 installer](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.5) is still available.
 
 The 1.4.0 release uses Silverphase's own bundle identifier and keeps desktop data separate from SpektraLab. Edits and preferences from 1.3.1 or earlier are not automatically adopted. Before replacing the old app, follow [the macOS upgrade guide](MACOS-IDENTITY-UPGRADE.md) to back up and selectively copy your edits and export recipes. The published 1.3.1 package is unchanged.
 

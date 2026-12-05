@@ -27,7 +27,7 @@ One Portra 400 negative, two simulated prints: **Portra Endura** and **Supra End
 
 | Platform | Download | Requirements |
 |---|---|---|
-| macOS | [1.4.5 (build 8)](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.5) · Apple silicon DMG | macOS 15 or later |
+| macOS | [1.4.6 (build 9)](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) · Apple silicon DMG | macOS 15 or later |
 | iPhone and iPad | [App Store](https://apps.apple.com/app/id6829987567) · [TestFlight beta](https://testflight.apple.com/join/uwY3ZYJp) | iOS or iPadOS 18 or later |
 
 On macOS, check for updates in Settings → Software Update. The GitHub DMG uses an ad-hoc signature and has no Apple notarization. [Installation and checksum guide](docs/BINARY-RELEASES.md)
@@ -60,9 +60,9 @@ CineStill 800T printed on Kodak Vision 2383, rendered at **7008 × 4672 px**. Th
 
 ### Film dust and scratches · 1.4.6 experimental preview
 
-Film damage is an experimental effect, separate from film grain. In experimental 1.4.6 builds for Mac, iPhone, and iPad, Scan / Output has separate switches for dust and fibers and for scratches. Both are off by default. The feature is not in current public downloads.
+Film damage is an experimental effect, separate from film grain. In macOS 1.4.6, Scan / Output has separate switches for dust and fibers and for scratches. Both are off by default. For public availability on iPhone and iPad, check the App Store.
 
-The [324 screened masks](assets/film-damage/unified-20261205/manifest.json) combine approved masks from the original library with later batches. The library is planned for offline use in Silverphase 1.4.6 on macOS and iOS.
+The [324 screened masks](assets/film-damage/unified-20261205/manifest.json) combine approved masks from the original library with later batches. The library is included in macOS 1.4.6 and works offline.
 
 **Same photograph, damage off and on.** Dust, fibers, and scratches are disabled on the left and enabled on the right. The stock, crop, and grain are identical. Look for the faint marks in the blue sky.
 
@@ -146,10 +146,11 @@ Import from Photos or Files, or use the in-app camera. The editor has a local li
 
 ## Release notes
 
-1.4.6 is still in development. See [development and distribution notes](docs/development/RELEASE-1.4.6.md) for both platforms. The table contains released versions.
+macOS 1.4.6 is available. iOS and iPadOS are distributed separately. See the [development and distribution notes](docs/development/RELEASE-1.4.6.md).
 
 | Version | Platform | Build | Highlights | Details |
 |---|---|---:|---|---|
+| 1.4.6 | macOS | 9 | Experimental film damage, with separate controls for dust and fibers and for film-transport scratches. | [Release notes](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) |
 | 1.4.5 | macOS | 8 | Eight interface languages, selective copying of edits, and optional film color. | [Notes](modern_UI/Spektrafilm/releases/1.4.5.md) |
 | 1.4.5 | iOS / iPadOS | 13 | Eight interface languages, selective copying of edits, and swipe-to-switch film and paper on standard iPhones. | [Notes](ios/releases/1.4.5.md) · [Store status](ios/APP-STORE.md#ios-145-build-13) |
 | 1.4.0 | macOS | 7 | New film covers, custom film-edge text, and gentler export gamut compression. | [Notes](modern_UI/Spektrafilm/releases/1.4.0.md) · [Upgrade guide](docs/MACOS-IDENTITY-UPGRADE.md) |

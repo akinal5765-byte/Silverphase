@@ -27,7 +27,7 @@ Silverphase 是一间在设备上运行的**开源数字暗房**，适用于 **m
 
 | 平台 | 下载入口 | 系统要求 |
 |---|---|---|
-| macOS | [1.4.5（构建 8）](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.5) · Apple Silicon DMG | macOS 15 或更高 |
+| macOS | [1.4.6（构建 9）](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) · Apple Silicon DMG | macOS 15 或更高 |
 | iPhone／iPad | [App Store](https://apps.apple.com/app/id6829987567) · [TestFlight 测试版](https://testflight.apple.com/join/uwY3ZYJp) | iOS／iPadOS 18 或更高 |
 
 macOS 可在「设置 → 软件更新」检查新版。GitHub DMG 使用 ad-hoc 签名，未经 Apple 公证。[安装与校验指南](docs/BINARY-RELEASES.zh-CN.md)
@@ -60,9 +60,9 @@ CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素*
 
 ### 胶片灰尘与划痕 · 1.4.6 实验预览
 
-胶片瑕疵是独立于画面颗粒的实验效果。macOS、iPhone 和 iPad 的 1.4.6 实验构建在「扫描／输出」中提供这个分组，灰尘与毛发、划痕可分别开启，默认都关闭。当前公开下载版不含此功能。
+胶片瑕疵是独立于画面颗粒的实验效果。macOS 1.4.6 已在「扫描／输出」加入这个实验功能。灰尘与毛发、划痕可分别开启，默认都关闭。iPhone 和 iPad 的公开版以 App Store 为准。
 
-[324 枚复筛素材](assets/film-damage/unified-20261205/manifest.json) 由旧库通过复筛的素材与后续批次合并而成，计划随 1.4.6 的 macOS 和 iOS 应用离线分发。
+[324 枚复筛素材](assets/film-damage/unified-20261205/manifest.json) 由旧库通过复筛的素材与后续批次合并而成，已随 macOS 1.4.6 内置，无需联网下载。
 
 **同一张实拍，瑕疵开关。** 左边关闭灰尘、纤维和划痕，右边开启；胶片、构图与颗粒不变。留意蓝天中的细小痕迹。
 
@@ -146,10 +146,11 @@ CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素*
 
 ## 版本记录
 
-1.4.6 仍在开发中，见[双平台开发与分发说明](docs/development/RELEASE-1.4.6.md)。下表是已发布版本。
+macOS 1.4.6 已发布，iOS／iPadOS 另行分发。见[双平台开发与分发说明](docs/development/RELEASE-1.4.6.md)。
 
 | 版本 | 平台 | 构建 | 主要改动 | 说明 |
 |---|---|---:|---|---|
+| 1.4.6 | macOS | 9 | 实验性胶片瑕疵：可独立添加灰尘与毛发、过片划痕。 | [发布说明](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) |
 | 1.4.5 | macOS | 8 | 八语界面、按项目复制编辑、可关闭胶片色彩。 | [发布说明](modern_UI/Spektrafilm/releases/1.4.5.md) |
 | 1.4.5 | iOS / iPadOS | 13 | 八语界面、按项目复制编辑、常规 iPhone 可横滑切换胶片和相纸。 | [版本说明](ios/releases/1.4.5.md) · [商店状态](ios/APP-STORE.zh-CN.md#ios-145-build-13) |
 | 1.4.0 | macOS | 7 | 新胶片封面、自定义片边文字、更温和的导出色域压缩。 | [发布说明](modern_UI/Spektrafilm/releases/1.4.0.md) · [迁移指南](docs/MACOS-IDENTITY-UPGRADE.md) |
