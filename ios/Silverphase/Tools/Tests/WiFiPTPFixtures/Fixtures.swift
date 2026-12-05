@@ -32,7 +32,7 @@ func sonyCapabilities() -> Data {
     for op in operations { result += data(op) }
     return result
 }
-func sonyList(identity: UInt8 = 1, slot: UInt32 = 1, size: UInt64 = 4) -> Data {
+func sonyList(identity: UInt8 = 1, slot: UInt32 = 1, size: UInt64 = 4, localCreated: UInt64 = 10) -> Data {
     var result = Data(repeating: 0, count: 12)
     result += Data(repeating: identity, count: 128)
     result += data(slot)
@@ -40,8 +40,8 @@ func sonyList(identity: UInt8 = 1, slot: UInt32 = 1, size: UInt64 = 4) -> Data {
     result += data(UInt32(0))
     result += data(UInt32(42))
     result += Data(repeating: 0, count: 20)
-    result += data(UInt64(10)) + data(UInt64(11)) + data(UInt64(10))
-    result += Data(repeating: 0, count: 24) // reserved timestamp, status, dummy, marks
+    result += data(UInt64(10)) + data(UInt64(11)) + data(localCreated)
+    result += data(UInt64(0)) + data(UInt32(4)) + data(UInt32(1)) + data(UInt32(0)) + data(UInt32(0))
     result += data(UInt32(2))
     for (id, n, format): (UInt16, String, UInt32) in [(1, "DCIM/A.ARW", 0xb101), (2, "DCIM/A.HIF", 0xb110)] {
         let path = Data(n.utf8)
@@ -120,6 +120,15 @@ func sonyHandshake(version: String = "4.0") -> Data {
         try await sony.fixtureInitializeSony()
         let page = try await sony.nextPage()
         check(page.map(\.name) == ["A.ARW", "A.HIF"] && page[0].id > UInt32.max, "Sony 64-bit catalogue")
+        check(page[0].cameraRatingRaw == 4 && page[0].cameraProtectRaw == 1, "Sony candidate rating/protection offsets")
+        let dateBucket: UInt64 = 172_800_000
+        let byDate = MobileTetherWiFiSession.fixture(sonyHandshake() + transfer(9, sonyList(localCreated: dateBucket + 5000)))
+        try await byDate.fixtureInitializeSony()
+        let selectedDay = Calendar(identifier: .gregorian).date(from: DateComponents(year: 1970, month: 1, day: 3))!
+        let dated = try await byDate.photos(on: selectedDay) ?? []
+        let dateOps = await byDate.fixtureCommands()
+        check(dated.count == 2 && dated[0].cameraDay?.day == 3 && dateOps.last == 0x923c,
+              "direct capture-date query switches to camera-local calendar without paging")
         let thumbFromSony = try await sony.thumbnail(page[0])
         check(thumbFromSony == thumb, "Sony thumbnail")
         let browsing = MobileTetherWiFiSession.fixture(sonyHandshake() + transfer(9, idx) + transfer(10, sonyList()) + transfer(11, thumb))

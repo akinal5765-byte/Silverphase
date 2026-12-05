@@ -10,6 +10,14 @@ case "$sdk" in
     iphonesimulator) target=arm64-apple-ios18.0-simulator; metal_min=-mios-simulator-version-min=18.0 ;;
     *) echo "Unsupported iOS platform: $sdk" >&2; exit 1 ;;
 esac
+sony_lab=false
+if [[ "${CONFIGURATION:-}" == Debug && "${SILVERPHASE_CAMERA_LAB_FLAGS:-}" == SILVERPHASE_SONY_CAMERA_LAB ]]; then
+    sony_lab=true
+    if [[ " ${SWIFT_ACTIVE_COMPILATION_CONDITIONS:-} " != *" SILVERPHASE_FILM_DAMAGE_LAB "* ]]; then
+        echo "Camera Lab must include public film damage. Set SILVERPHASE_CAMERA_LAB_DAMAGE_FLAGS=SILVERPHASE_FILM_DAMAGE_LAB." >&2
+        exit 1
+    fi
+fi
 out=${DERIVED_FILE_DIR:-$here/build/$sdk}
 mkdir -p "$out/objects" "$out/air" "$out/module-cache"
 export CLANG_MODULE_CACHE_PATH="$out/module-cache"
@@ -75,7 +83,12 @@ stage_public_damage() {
     cp "$screened_damage_atlas/atlas.json" "$screened_damage_atlas/atlas.u8" "$screened_damage_target/"
     cp "$unified_damage_atlas/atlas.json" "$unified_damage_atlas/atlas.u8" "$unified_damage_target/"
 }
-if [[ "${CONFIGURATION:-}" == Debug && "${PRODUCT_BUNDLE_IDENTIFIER:-}" == "$damage_identity" && " ${SWIFT_ACTIVE_COMPILATION_CONDITIONS:-} " == *" SILVERPHASE_FILM_DAMAGE_LAB "* ]]; then
+if [[ "$sony_lab" == true ]]; then
+    stage_public_damage
+    # Import testing uses the public 1.4.6 library, never a local override.
+    rm -f "$damage_target/atlas.json" "$damage_target/atlas.u8"
+    damage_flags=(-DSILVERPHASE_FILM_DAMAGE_LAB=1 -DSILVERPHASE_IOS_FILM_DAMAGE_LAB=1)
+elif [[ "${CONFIGURATION:-}" == Debug && "${PRODUCT_BUNDLE_IDENTIFIER:-}" == "$damage_identity" && " ${SWIFT_ACTIVE_COMPILATION_CONDITIONS:-} " == *" SILVERPHASE_FILM_DAMAGE_LAB "* ]]; then
     atlas="${SILVERPHASE_FILM_DAMAGE_ATLAS_DIR:?Supply the local packed atlas directory for the film damage lab.}"
     if [[ ! -s "$atlas/atlas.json" || ! -s "$atlas/atlas.u8" ]]; then
         echo "Film damage lab requires a packed local atlas.json and atlas.u8." >&2; exit 1

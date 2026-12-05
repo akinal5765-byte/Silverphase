@@ -21,6 +21,8 @@ struct MobileTetherPhotoDetail: View {
 
     @State private var current: UInt64
     @State private var chrome = true
+    @State private var phoneWindowSize: CGSize = .zero
+    @State private var hingeClosed: Bool?
     @State private var pulling = false
     @State private var info = false
     @State private var entryCurtain: Bool
@@ -46,7 +48,7 @@ struct MobileTetherPhotoDetail: View {
         self._entryCurtain = State(initialValue: gridBackdrop != nil && entryImage != nil)
     }
 
-    private var photos: [MobileTetherWiFiPhoto] { card.photos.filter(filter.includes) }
+    private var photos: [MobileTetherWiFiPhoto] { card.catalogue(for: filter.day).filter(filter.includes) }
     private var photo: MobileTetherWiFiPhoto? { photos.first(where: { $0.id == current }) }
     private var showsChrome: Bool { (chrome && !pulling && !entryCurtain) || voiceOver || card.importing }
 
@@ -70,6 +72,11 @@ struct MobileTetherPhotoDetail: View {
                 }
             }
             .background(Color.black.ignoresSafeArea())
+            .background {
+                ProcessBarGeometryProbe(windowSizeChanged: { phoneWindowSize = $0 },
+                                        hingeChanged: { hingeClosed = $0 })
+                    .allowsHitTesting(false)
+            }
             .overlay(alignment: .topLeading) {
                 if let photo, showsChrome {
                     selectionHeader(photo)
@@ -77,6 +84,12 @@ struct MobileTetherPhotoDetail: View {
                         .padding(.trailing, 56)
                         .padding(.top, 8)
                         .transition(.opacity)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if pendingForward != nil, showsChrome {
+                    ProgressView().padding(.leading, 16).padding(.bottom, 66)
+                        .accessibilityLabel(T("Reading Camera Card", "正在读取相机卡", "正在讀取相機記憶卡"))
                 }
             }
             .overlay {
@@ -103,7 +116,8 @@ struct MobileTetherPhotoDetail: View {
             guard let photo else { return }
             onBrowse(current)
             card.requestPreview(photo)
-            if let index = photos.firstIndex(where: { $0.id == current }), index >= photos.count - 4 { card.loadMore() }
+            if card.hasMore(for: filter.day), let index = photos.firstIndex(where: { $0.id == current }),
+               index >= photos.count - 4 { card.loadMore() }
         }
         .onChange(of: card.pageRevision) { _, _ in advancePending() }
         .onChange(of: card.loadingPage) { _, loading in if !loading { advancePending() } }
@@ -128,19 +142,18 @@ struct MobileTetherPhotoDetail: View {
                 .labelStyle(.iconOnly)
                 .accessibilityIdentifier("tether.detail-info")
         }
-        ToolbarItemGroup(placement: .bottomBar) {
-            if pendingForward != nil { ProgressView().accessibilityLabel(T("Reading Camera Card", "正在读取相机卡", "正在讀取相機記憶卡")) }
-            if let error = card.error { Text(error).font(.caption).lineLimit(2) }
-            Spacer()
-            Button(T("Import Selected (\(card.selected.count))", "导入已选（\(card.selected.count)）", "匯入已選（\(card.selected.count)）"),
-                   systemImage: "square.and.arrow.down") {
+        if #available(iOS 26, *), !usesSideToolbar {
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+        }
+        LibraryTransferToolbarItem(id: "camera.detail.native-import", vertical: usesSideToolbar) {
+            MobileCameraImportButton(card: card, canImport: canImport, identifier: "tether.detail-import-selection") {
                 card.importSelection(save)
             }
-            .labelStyle(.iconOnly)
-            .tint(MobileStyle.accent)
-            .disabled(!canImport || card.importing || card.selected.isEmpty)
-            .accessibilityIdentifier("tether.detail-import-selection")
         }
+    }
+
+    private var usesSideToolbar: Bool {
+        libraryUsesSystemSideToolbar(window: phoneWindowSize, hingeClosed: hingeClosed)
     }
 
     private func selectionHeader(_ photo: MobileTetherWiFiPhoto) -> some View {
@@ -196,7 +209,7 @@ struct MobileTetherPhotoDetail: View {
                              onZoomChrome: { id, visible in
                                 if !voiceOver, id == key(current) { setChrome(visible) }
                              }, onUnloadedPage: { step in
-                                if step > 0, card.hasMore, !card.importing {
+                                if step > 0, card.hasMore(for: filter.day), !card.importing {
                                     pendingForward = current
                                     advancePending()
                                 }
@@ -264,7 +277,7 @@ struct MobileTetherPhotoDetail: View {
         guard let anchor = pendingForward, anchor == current,
               let index = photos.firstIndex(where: { $0.id == anchor }) else { return }
         if photos.indices.contains(index + 1) { choose(photos[index + 1].id) }
-        else if card.hasMore { card.loadMore() }
+        else if card.hasMore(for: filter.day) { card.loadMore() }
         else { pendingForward = nil }
     }
 }

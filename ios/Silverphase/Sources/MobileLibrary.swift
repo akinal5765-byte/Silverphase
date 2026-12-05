@@ -644,8 +644,7 @@ struct MobileLibrary: View {
     }
 
     private var verticalToolbar: Bool {
-        if #available(iOS 27.1, *) { UIDevice.current.userInterfaceIdiom == .phone && !usesProminentCamera }
-        else { false }
+        libraryUsesSystemSideToolbar(window: phoneWindowSize, hingeClosed: phoneHingeClosed)
     }
 
     private func cameraButton(prominent: Bool = false) -> some View {
@@ -678,26 +677,20 @@ struct MobileLibrary: View {
             }
         }
         MobileLibraryToolbarItem(vertical: verticalToolbar) {
-            Button {
+            LibrarySelectionModeButton(selecting: document.isSelectingPhotos, canSelect: !filtered.isEmpty) {
                 if document.isSelectingPhotos { document.endPhotoSelection() }
                 else { document.beginPhotoSelection() }
-            } label: {
-                Label(document.isSelectingPhotos ? T("Done", "完成", "完成") : T("Select", "选择", "選擇"),
-                      systemImage: document.isSelectingPhotos ? "checkmark" : "checkmark.circle")
             }
-            .disabled(!document.isSelectingPhotos && filtered.isEmpty)
             .accessibilityIdentifier("library.select")
         }
         if document.isSelectingPhotos {
             MobileLibraryToolbarItem(vertical: verticalToolbar) {
                 let all = selected.count == filtered.count && !filtered.isEmpty
-                Button {
+                LibrarySelectionScopeButton(allSelected: all, canSelect: !filtered.isEmpty) {
                     if all { document.clearPhotoSelection() }
                     else { document.selectAllPhotos(gridSnapshot.ids) }
-                } label: {
-                    Label(all ? T("Clear selection", "清空选择", "清空選擇") : T("Select all", "全选", "全選"), systemImage: all ? "xmark.square" : "checkmark.rectangle.stack")
                 }
-                .disabled(filtered.isEmpty).accessibilityIdentifier("library.select-all")
+                .accessibilityIdentifier("library.select-all")
             }
             if !selected.isEmpty {
                 ToolbarItemGroup(placement: .bottomBar) { selectionActions }
@@ -959,7 +952,57 @@ private struct LibraryCameraButtonStyle: ButtonStyle {
     }
 }
 
-private struct MobileLibraryToolbarItem<Content: View>: ToolbarContent {
+/// Export and camera import share the same native transfer slot.
+struct LibraryTransferToolbarItem<Content: View>: ToolbarContent {
+    let id: String
+    let vertical: Bool
+    @ViewBuilder var content: () -> Content
+
+    @ToolbarContentBuilder var body: some ToolbarContent {
+        if #available(iOS 27.1, *), vertical {
+            ToolbarItem(id: id, placement: .bottomBar) { content().labelStyle(.iconOnly) }
+                .axisBehavior(.verticalPreferred)
+        } else {
+            ToolbarItem(id: id, placement: .bottomBar) { content().labelStyle(.iconOnly) }
+        }
+    }
+}
+
+@MainActor func libraryUsesSystemSideToolbar(window: CGSize, hingeClosed: Bool?) -> Bool {
+    if #available(iOS 27.1, *), UIDevice.current.userInterfaceIdiom == .phone {
+        return hingeClosed == true || (window.width > 0 && window.width > window.height)
+    }
+    return false
+}
+
+struct LibrarySelectionModeButton: View {
+    let selecting: Bool
+    let canSelect: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(selecting ? T("Done", "完成", "完成") : T("Select", "选择", "選擇"),
+               systemImage: selecting ? "checkmark" : "checkmark.circle", action: action)
+            .disabled(!selecting && !canSelect)
+    }
+}
+
+struct LibrarySelectionScopeButton: View {
+    let allSelected: Bool
+    let canSelect: Bool
+    var selectLabel: String? = nil
+    var clearLabel: String? = nil
+    let action: () -> Void
+
+    var body: some View {
+        Button(allSelected ? clearLabel ?? T("Clear selection", "清空选择", "清空選擇") :
+                            selectLabel ?? T("Select all", "全选", "全選"),
+               systemImage: allSelected ? "xmark.square" : "checkmark.rectangle.stack", action: action)
+            .disabled(!canSelect)
+    }
+}
+
+struct MobileLibraryToolbarItem<Content: View>: ToolbarContent {
     var placement: ToolbarItemPlacement = .topBarTrailing
     var vertical: Bool
     @ViewBuilder var content: () -> Content

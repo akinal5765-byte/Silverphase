@@ -7,6 +7,23 @@ dst=${3:?Pass a new output .app path}
 : "${SIGN_IDENTITY:?Use an existing Apple Development signing identity}"
 base="$(cd "$(dirname "$0")" && pwd)"
 [[ "$src" == *.app && "$dst" == *.app && -d "$src" && ! -e "$dst" ]]
+repo="$(cd "$base/../../.." && pwd)"
+for pack in FilmDamageScreened FilmDamageUnified; do
+    case "$pack" in
+        FilmDamageScreened) source=screened-20261205-a ;;
+        FilmDamageUnified) source=unified-20261205 ;;
+    esac
+    for file in atlas.json atlas.u8; do
+        if ! cmp -s "$src/AppResources/$pack/$file" "$repo/assets/film-damage/$source/$file"; then
+            echo "Missing or stale public film damage resource: $pack/$file" >&2
+            exit 1
+        fi
+    done
+done
+if [[ -e "$src/AppResources/FilmDamageV06/atlas.json" || -e "$src/AppResources/FilmDamageV06/atlas.u8" ]]; then
+    echo "Camera Lab must not contain a private film damage atlas." >&2
+    exit 1
+fi
 tmp="$(mktemp -d "$(dirname "$dst")/.sony-camera-stage.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 ent="$tmp/entitlements.plist"

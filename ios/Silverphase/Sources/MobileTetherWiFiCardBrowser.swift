@@ -46,6 +46,21 @@ struct MobileCameraTransferNotice: View {
     }
 }
 
+struct MobileCameraImportButton: View {
+    let card: MobileTetherWiFiCardState
+    let canImport: Bool
+    let identifier: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(T("Import Selected", "导入所选", "匯入已選"), systemImage: "square.and.arrow.down", action: action)
+            .tint(.primary)
+            .disabled(!canImport || card.importing || card.selected.isEmpty)
+            .accessibilityValue(T("\(card.selected.count) selected", "已选 \(card.selected.count) 张", "已選 \(card.selected.count) 張"))
+            .accessibilityIdentifier(identifier)
+    }
+}
+
 /// Debug-only camera catalogue. The Sony lab uses explicit system accessory authorization.
 @MainActor
 struct MobileTetherWiFiCardBrowser: View {
@@ -62,6 +77,8 @@ struct MobileTetherWiFiCardBrowser: View {
     @State private var gridGlobalViewport: CGRect = .zero
     @State private var headerHeight: CGFloat = 0
     @State private var viewportWidth: CGFloat = 0
+    @State private var phoneWindowSize: CGSize = .zero
+    @State private var hingeClosed: Bool?
     @State private var scrolling = false
     @State private var settledAspects: [UInt64: CGFloat] = [:]
     @State private var film: String
@@ -91,7 +108,7 @@ struct MobileTetherWiFiCardBrowser: View {
     }
 
     private let gap = LibraryMasonryPlan.gap
-    private var displayed: [MobileTetherWiFiPhoto] { card.photos.filter(filter.includes) }
+    private var displayed: [MobileTetherWiFiPhoto] { card.catalogue(for: filter.day).filter(filter.includes) }
     private var displayedSelection: Set<UInt64> { Set(displayed.map(\.id)).intersection(card.selected) }
     private var hiddenSelectionCount: Int { card.selected.count - displayedSelection.count }
     private var selectableDisplayedIDs: Set<UInt64> {
@@ -170,43 +187,37 @@ struct MobileTetherWiFiCardBrowser: View {
                 }
             }
             .background(MobileStyle.canvas.ignoresSafeArea())
+            .background {
+                ProcessBarGeometryProbe(windowSizeChanged: { phoneWindowSize = $0 },
+                                        hingeChanged: { hingeClosed = $0 })
+                    .allowsHitTesting(false)
+            }
             .navigationTitle(selecting ? T("\(card.selected.count) selected", "已选 \(card.selected.count) 张", "已選 \(card.selected.count) 張") :
                 T("Camera Library", "相机图库", "相機圖庫"))
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(card.importing || card.savingCurrentFile)
             .toolbar {
                 if card.connected {
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        if !selecting { libraryMenu }
-                        Button(selecting ? T("Done", "完成", "完成") : T("Select", "选择", "選擇")) {
+                    MobileLibraryToolbarItem(vertical: usesSideToolbar) {
+                        LibrarySelectionModeButton(selecting: selecting, canSelect: !displayed.isEmpty) {
                             selecting.toggle()
                         }
-                        .disabled(card.importing || displayed.isEmpty && !selecting)
+                        .disabled(card.importing)
                         .accessibilityIdentifier("tether.wifi-selection-mode")
                     }
-                    if selecting || !card.selected.isEmpty {
-                        ToolbarItemGroup(placement: .bottomBar) {
-                            if selecting {
-                                Button {
-                                    card.toggleVisibleSelection(selectableDisplayedIDs)
-                                } label: {
-                                    let all = !selectableDisplayedIDs.isEmpty && selectableDisplayedIDs.isSubset(of: card.selected)
-                                    Label(all ? T("Clear visible selection", "清除当前选择", "清除目前選擇") :
-                                                T("Select loaded photos", "全选已加载照片", "全選已載入相片"),
-                                          systemImage: all ? "xmark.square" : "checkmark.rectangle.stack")
-                                }
-                                .labelStyle(.iconOnly)
-                                .disabled(card.importing || selectableDisplayedIDs.isEmpty)
-                                .accessibilityIdentifier("tether.wifi-select-visible")
-                            }
-                            Spacer()
-                            Button(T("Import (\(card.selected.count))", "导入（\(card.selected.count)）", "匯入（\(card.selected.count)）")) {
-                                let pickedFilm = film
-                                card.importSelection { await onFile($0, $1, pickedFilm) }
-                            }
-                            .disabled(!canImport || card.selected.isEmpty || card.importing)
-                            .tint(MobileStyle.accent)
-                            .accessibilityIdentifier("tether.wifi-card-import")
+                    if selecting {
+                        MobileLibraryToolbarItem(vertical: usesSideToolbar) { selectVisibleButton }
+                    } else {
+                        MobileLibraryToolbarItem(vertical: usesSideToolbar) { libraryMenu }
+                    }
+                    if #available(iOS 26, *), !usesSideToolbar {
+                        ToolbarSpacer(.flexible, placement: .bottomBar)
+                    }
+                    LibraryTransferToolbarItem(id: "camera.native-import", vertical: usesSideToolbar) {
+                        MobileCameraImportButton(card: card, canImport: canImport,
+                                                 identifier: "tether.wifi-card-import") {
+                            let pickedFilm = film
+                            card.importSelection { await onFile($0, $1, pickedFilm) }
                         }
                     }
                 }
@@ -247,6 +258,7 @@ struct MobileTetherWiFiCardBrowser: View {
             if !connected { filter = .init(); closeDetail(); selecting = false; settledAspects = [:] }
         }
         .sheet(isPresented: $choosingDate) { datePicker }
+        .onChange(of: filter.day) { _, day in card.selectDate(day) }
         .onChange(of: filter) {
             scroll.scrollTo(edge: .top)
         }
@@ -254,6 +266,21 @@ struct MobileTetherWiFiCardBrowser: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { card.disconnect() }
         }
+    }
+
+    private var usesSideToolbar: Bool {
+        libraryUsesSystemSideToolbar(window: phoneWindowSize, hingeClosed: hingeClosed)
+    }
+
+    private var selectVisibleButton: some View {
+        let all = !selectableDisplayedIDs.isEmpty && selectableDisplayedIDs.isSubset(of: card.selected)
+        return LibrarySelectionScopeButton(allSelected: all,
+            canSelect: !card.importing && !selectableDisplayedIDs.isEmpty,
+            selectLabel: T("Select loaded photos", "全选已加载照片", "全選已載入相片"),
+            clearLabel: T("Clear visible selection", "清除当前选择", "清除目前選擇")) {
+            card.toggleVisibleSelection(selectableDisplayedIDs)
+        }
+        .accessibilityIdentifier("tether.wifi-select-visible")
     }
 
     private var photoBrowser: some View {
@@ -288,7 +315,20 @@ struct MobileTetherWiFiCardBrowser: View {
                 .padding(.horizontal, 12).padding(.top, 6)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
 
-                if items.isEmpty, !card.hasMore, !card.loadingPage {
+                if let day = filter.day, card.dateLoading {
+                    ProgressView(T("Reading photos for \(day.formatted(date: .abbreviated, time: .omitted))…",
+                                   "正在读取 \(day.formatted(date: .abbreviated, time: .omitted)) 的照片…",
+                                   "正在讀取 \(day.formatted(date: .abbreviated, time: .omitted)) 的相片…"))
+                        .frame(maxWidth: .infinity).padding(.vertical, 14)
+                } else if let day = filter.day, let failure = card.dateError {
+                    ContentUnavailableView {
+                        Label(T("Couldn’t Read This Date", "无法读取该日期", "無法讀取該日期"), systemImage: "wifi.exclamationmark")
+                    } description: {
+                        Text(failure)
+                    } actions: {
+                        Button(T("Retry", "重试", "重試")) { card.selectDate(day) }
+                    }
+                } else if items.isEmpty, !card.hasMore(for: filter.day), !card.loadingPage {
                     ContentUnavailableView(
                         filter.isActive ? T("No Matching Photos", "没有符合筛选的照片", "沒有符合篩選的相片") :
                             T("No Supported Photos", "没有可导入的照片", "沒有可匯入的相片"),
@@ -297,7 +337,7 @@ struct MobileTetherWiFiCardBrowser: View {
                     cameraGrid(items)
                 }
 
-                if card.hasMore || card.loadingPage {
+                if card.hasMore(for: filter.day) || (filter.day == nil && card.loadingPage) {
                     Group {
                         if !card.importing {
                             ProgressView(items.isEmpty && filter.isActive ?
@@ -350,8 +390,7 @@ struct MobileTetherWiFiCardBrowser: View {
         return ZStack(alignment: .topLeading) {
             Color.clear.allowsHitTesting(false)
             ForEach(plan.tiles(in: lower...upper)) { placement in
-                tile(items[placement.index])
-                    .frame(width: placement.frame.width, height: placement.frame.height)
+                tile(items[placement.index], size: placement.frame.size)
                     .offset(x: placement.frame.minX, y: placement.frame.minY)
             }
         }
@@ -419,9 +458,9 @@ struct MobileTetherWiFiCardBrowser: View {
             Button(T("Disconnect", "断开相机", "中斷相機連線"), systemImage: "wifi.slash") { card.disconnect() }
                 .disabled(card.importing || card.savingCurrentFile)
         } label: {
-            Label(T("Options", "选项", "選項"), systemImage: "ellipsis.circle")
+            Label(T("Options", "选项", "選項"), systemImage: filter.isActive ? "ellipsis.circle.fill" : "ellipsis.circle")
         }
-        .tint(filter.isActive ? MobileStyle.accent : .primary)
+        .tint(.primary)
         .accessibilityIdentifier("tether.wifi-options")
         .disabled(card.importing)
     }
@@ -459,7 +498,7 @@ struct MobileTetherWiFiCardBrowser: View {
         }
     }
 
-    private func tile(_ photo: MobileTetherWiFiPhoto) -> some View {
+    private func tile(_ photo: MobileTetherWiFiPhoto, size: CGSize) -> some View {
         let selected = card.selected.contains(photo.id)
         let imported = card.imported.contains(photo.id)
         let badge = MobileTetherPhotoFormat.fromFilename(photo.name).badge
@@ -476,10 +515,13 @@ struct MobileTetherWiFiCardBrowser: View {
             }
         } label: {
             Color(uiColor: .secondarySystemBackground)
+                .frame(width: size.width, height: size.height)
                 .overlay {
                     if let thumbnail = card.thumbnails[photo.id] {
                         Image(decorative: thumbnail, scale: 1)
                             .resizable().scaledToFill()
+                            .frame(width: size.width, height: size.height)
+                            .clipped()
                     } else {
                         Image(systemName: "photo").foregroundStyle(.secondary)
                     }
@@ -570,6 +612,37 @@ final class MobileTetherWiFiCardState {
     private(set) var importing = false
     private(set) var savingCurrentFile = false
     private(set) var photos: [MobileTetherWiFiPhoto] = []
+    private(set) var selectedDate: Date?
+    private(set) var dateLoading = false
+    private(set) var dateError: String?
+    private var dateResult: [MobileTetherWiFiPhoto]?
+    @ObservationIgnored private var extraPhotos: [UInt64: MobileTetherWiFiPhoto] = [:]
+    @ObservationIgnored private var wantedDate: Date?
+
+    func catalogue(for day: Date?) -> [MobileTetherWiFiPhoto] {
+        guard let day, day == selectedDate else { return photos }
+        if let dateResult { return dateResult }
+        return dateLoading || dateError != nil ? [] : photos
+    }
+
+    func hasMore(for day: Date?) -> Bool {
+        if let day, day == selectedDate, (dateResult != nil || dateLoading || dateError != nil) { return false }
+        return hasMore
+    }
+
+    func selectDate(_ day: Date?) {
+        selectedDate = day
+        dateResult = nil
+        dateError = nil
+        guard let day, session != nil else {
+            wantedDate = nil
+            dateLoading = false
+            return
+        }
+        wantedDate = day
+        dateLoading = true
+        pump()
+    }
     private(set) var thumbnails: [UInt64: CGImage] = [:]
     private(set) var thumbnailAspects: [UInt64: CGFloat] = [:]
     private(set) var thumbnailRevision: UInt64 = 0
@@ -605,6 +678,7 @@ final class MobileTetherWiFiCardState {
     @ObservationIgnored private var session: MobileTetherWiFiSession?
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var known: Set<UInt64> = []
+    @ObservationIgnored private var listedIDs: Set<UInt64> = []
     @ObservationIgnored private var visible: [MobileTetherWiFiPhoto] = []
     @ObservationIgnored private var thumbnailOrder: [UInt64] = []
     @ObservationIgnored private var unavailableThumbnails: Set<UInt64> = []
@@ -628,6 +702,7 @@ final class MobileTetherWiFiCardState {
                   capturedAt: Date(timeIntervalSince1970: number < 13 ? 1_750_000_000 : 1_749_700_000))
         }
         known = Set(photos.map(\.id))
+        listedIDs = known
         thumbnails = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, asset) })
         thumbnailAspects = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, 1.5) })
         thumbnailRevision += 1
@@ -722,7 +797,9 @@ final class MobileTetherWiFiCardState {
         session = nil
         connected = false; connecting = false; importing = false; loadingPage = false
         pendingBatch = nil; wantsPage = false; hasMore = true; batchProgress = nil
-        error = nil; photos = []; known = []; selected = []; imported = []
+        error = nil; photos = []; known = []; listedIDs = []; selected = []; imported = []
+        selectedDate = nil; wantedDate = nil; dateResult = nil; dateError = nil
+        dateLoading = false; extraPhotos = [:]
         thumbnails = [:]; thumbnailAspects = [:]; visible = []; thumbnailOrder = []; unavailableThumbnails = []
         wantedPreview = nil; preview = nil; previewFailed = nil; detailThumbnailRequests = []
         thumbnailRevision &+= 1
@@ -751,13 +828,16 @@ final class MobileTetherWiFiCardState {
         if wantedPreview?.id != photo?.id {
             wantedPreview = photo
             previewFailed = nil
+            if let rating = photo?.cameraRatingRaw, let protect = photo?.cameraProtectRaw {
+                MobileSonyCameraTrace.record("photo metadata candidates: rating=\(rating <= 5 ? String(rating) : "other") protect=\(protect <= 1 ? String(protect) : "other")")
+            }
         }
         pump()
     }
 
     func setDetailThumbnailWindow(_ ids: [UInt64]) {
         let lookup = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) })
-        detailThumbnailRequests = ids.compactMap { lookup[$0] }
+        detailThumbnailRequests = ids.compactMap { extraPhotos[$0] ?? lookup[$0] }
         trimThumbnails()
         pump()
     }
@@ -776,7 +856,9 @@ final class MobileTetherWiFiCardState {
 
     func importSelection(_ save: @escaping @MainActor (URL, String) async -> Bool) {
         guard connected, !importing else { return }
-        let targets = photos.filter { selected.contains($0.id) }
+        var targets = photos.filter { selected.contains($0.id) }
+        let listed = Set(targets.map(\.id))
+        targets += selected.subtracting(listed).sorted().compactMap { extraPhotos[$0] }
         guard !targets.isEmpty else { return }
         error = nil; importing = true
         batchProgress = BatchProgress(total: targets.count)
@@ -826,6 +908,24 @@ final class MobileTetherWiFiCardState {
                     await self.run(batch, id: id) { photo, name in
                         await self.importPhoto(photo, name: name, save: batch.save, session: session, id: id)
                     }
+                } else if let day = self.wantedDate {
+                    self.wantedDate = nil
+                    do {
+                        let result = try await session.photos(on: day)
+                        guard self.isCurrent(id) else { return }
+                        guard self.selectedDate == day, self.wantedDate == nil else { continue }
+                        self.dateResult = result
+                        for photo in result ?? [] {
+                            self.extraPhotos[photo.id] = photo
+                            self.known.insert(photo.id)
+                        }
+                    } catch {
+                        guard self.isCurrent(id) else { return }
+                        guard self.selectedDate == day, self.wantedDate == nil else { continue }
+                        self.dateError = error.localizedDescription
+                    }
+                    self.dateLoading = false
+                    self.pageRevision += 1
                 } else if let target = self.wantedPreview,
                           self.preview?.id != target.id, self.previewFailed != target.id {
                     let data = try? await session.preview(target)
@@ -842,7 +942,9 @@ final class MobileTetherWiFiCardState {
                         let page = try await session.nextPage()
                         guard self.isCurrent(id) else { return }
                         self.hasMore = !page.isEmpty
-                        self.photos += page.filter { self.known.insert($0.id).inserted }
+                        self.known.formUnion(page.map(\.id))
+                        self.photos += page.filter { self.listedIDs.insert($0.id).inserted }
+                        for photo in page { self.extraPhotos[photo.id] = nil }
                         if MobileSonyCameraLink.enabled {
                             MobileSonyCameraTrace.record("card page read; images=\(page.count)")
                         }

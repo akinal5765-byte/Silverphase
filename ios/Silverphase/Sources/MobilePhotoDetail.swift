@@ -532,9 +532,7 @@ struct MobilePhotoDetail: View {
             ToolbarItem(placement: .topBarTrailing) {
                 more(photo)
             }.axisBehavior(.verticalPreferred).visibilityPriority(.low)
-            ToolbarItem(id: "photo-detail.native-export", placement: .bottomBar) {
-                exportTool(photo)
-            }.axisBehavior(.verticalPreferred)
+            LibraryTransferToolbarItem(id: "photo-detail.native-export", vertical: true) { exportTool(photo) }
             ToolbarItem(id: "photo-detail.native-info", placement: .bottomBar) {
                 infoTool(photo)
             }.axisBehavior(.verticalPreferred)

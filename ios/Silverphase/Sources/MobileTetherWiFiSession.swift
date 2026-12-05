@@ -9,6 +9,8 @@ struct MobileTetherWiFiPhoto: Sendable, Identifiable {
     var capturedAt: Date? = nil
     // Sony gives the camera's local capture date separately from the timestamp.
     var cameraDay: DateComponents? = nil
+    var cameraRatingRaw: UInt32? = nil
+    var cameraProtectRaw: UInt32? = nil
 
     var filterDate: Date? {
         if let cameraDay, let date = Calendar(identifier: .gregorian).date(from: cameraDay) { return date }
@@ -203,6 +205,42 @@ actor MobileTetherWiFiSession {
         [UInt32(truncatingIfNeeded: v), UInt32(v >> 32)]
     }
 
+    private func sonyCatalogueDay(_ day: UInt64, deadline: DispatchTime) async throws -> [MobileTetherWiFiPhoto] {
+        let batch = try await sonyFetch(day, count: 1000, deadline: deadline)
+        let dayEnd = day + 86_400_000
+        // Refuse partial days rather than silently giving an incomplete selection.
+        if batch.records == 1000, !sonyDateIndex || (batch.lastTimestamp ?? 0) < dayEnd {
+            throw Failure.limit
+        }
+        var cameraCalendar = Calendar(identifier: .gregorian)
+        cameraCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return try batch.entries.sorted(by: { $0.localCreated > $1.localCreated }).compactMap { entry in
+            if sonyDateIndex, !(day..<dayEnd).contains(entry.localCreated) { return nil }
+            guard sonyFiles[entry.id] != nil || sonyFiles.count < 100_000 else { throw Failure.limit }
+            sonyFiles[entry.id] = entry
+            let date = entry.created > 0 ? Date(timeIntervalSince1970: Double(entry.created) / 1000) : nil
+            let cameraDay = entry.localCreated > 0 ? cameraCalendar.dateComponents([.year, .month, .day],
+                from: Date(timeIntervalSince1970: Double(entry.localCreated) / 1000)) : nil
+            return .init(id: entry.id, name: entry.name, byteCount: entry.size, capturedAt: date,
+                         cameraDay: cameraDay, cameraRatingRaw: entry.ratingRaw, cameraProtectRaw: entry.protectRaw)
+        }
+    }
+
+    // The date index uses the camera's wall calendar, represented as a UTC
+    // midnight bucket. Never send the phone's local midnight instant as-is.
+    func photos(on day: Date) async throws -> [MobileTetherWiFiPhoto]? {
+        guard modernSony, sonyDateIndex else { return nil }
+        var gregorian = Calendar(identifier: .gregorian)
+        let dateComponents = gregorian.dateComponents([.year, .month, .day], from: day)
+        gregorian.timeZone = TimeZone(secondsFromGMT: 0)!
+        guard let absolute = gregorian.date(from: dateComponents) else { return [] }
+        let seconds = absolute.timeIntervalSince1970
+        guard seconds >= 0, seconds < 4_200_000_000 else { return [] }
+        try await reserve()
+        defer { busy = false }
+        return try await sonyCatalogueDay(UInt64(seconds) * 1000, deadline: .now() + .seconds(20))
+    }
+
     private func nextSonyPage() async throws -> [MobileTetherWiFiPhoto] {
         let deadline = DispatchTime.now() + .seconds(35)
         if sonyDays == nil {
@@ -212,25 +250,8 @@ actor MobileTetherWiFiSession {
             } else { sonyDays = [0] }
         }
         while sonyPending.count < Self.pageSize, let day = sonyDays?.first {
-            let batch = try await sonyFetch(day, count: 1000, deadline: deadline)
-            // Do not silently hide frames after the prototype's per-day safety limit.
-            if batch.records == 1000, !sonyDateIndex || (batch.lastTimestamp ?? 0) < day + 86_400_000 {
-                throw Failure.limit
-            }
+            sonyPending += try await sonyCatalogueDay(day, deadline: deadline)
             sonyDays?.removeFirst()
-            for entry in batch.entries.sorted(by: { $0.created > $1.created }) {
-                if sonyDateIndex, entry.localCreated < day || entry.localCreated >= day + 86_400_000 { continue }
-                guard sonyFiles[entry.id] == nil else { continue }
-                guard sonyFiles.count < 100_000 else { throw Failure.limit }
-                sonyFiles[entry.id] = entry
-                let date = entry.created > 0 ? Date(timeIntervalSince1970: Double(entry.created) / 1000) : nil
-                var cameraCalendar = Calendar(identifier: .gregorian)
-                cameraCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
-                let cameraDay = entry.localCreated > 0 ? cameraCalendar.dateComponents([.year, .month, .day],
-                    from: Date(timeIntervalSince1970: Double(entry.localCreated) / 1000)) : nil
-                sonyPending.append(.init(id: entry.id, name: entry.name, byteCount: entry.size,
-                                         capturedAt: date, cameraDay: cameraDay))
-            }
         }
         let result = Array(sonyPending.prefix(Self.pageSize))
         sonyPending.removeFirst(result.count)

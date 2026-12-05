@@ -11,6 +11,8 @@ enum MobileSonyCardCatalog {
         let created: UInt64
         let modified: UInt64
         let localCreated: UInt64
+        let ratingRaw: UInt32
+        let protectRaw: UInt32
     }
     struct Batch: Sendable {
         let identity: Data
@@ -94,7 +96,11 @@ enum MobileSonyCardCatalog {
             guard [created, modified, local].allSatisfy({ $0 < UInt64(Int64.max) }) else { throw Failure.malformed }
             let timestamp = localTime ? local : created
             if let previous = last { last = max(previous, timestamp) } else { last = timestamp }
-            _ = try r.bytes(16)
+            _ = try r.uint(8)
+            // The v4 reference documents two adjacent fields. Keep their
+            // wire values until the camera verifies the rating/protect domains.
+            let ratingRaw = UInt32(try r.uint(4))
+            let protectRaw = UInt32(try r.uint(4))
             let dummy = try r.uint(4) != 0
             let marks = try r.bounded(4096)
             _ = try r.bytes(marks)
@@ -122,7 +128,7 @@ enum MobileSonyCardCatalog {
                 let id = (UInt64(1) << 56) | file << 32 | content
                 guard ids.insert(id).inserted else { throw Failure.malformed }
                 results.append(.init(id: id, name: filename, size: Int(size), created: created,
-                                     modified: modified, localCreated: local))
+                                     modified: modified, localCreated: local, ratingRaw: ratingRaw, protectRaw: protectRaw))
             }
         }
         guard r.offset == data.count else { throw Failure.malformed }

@@ -22,8 +22,10 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(app.images["photo-detail.image"].exists)
         let importSelection = app.buttons["tether.detail-import-selection"]
         XCTAssertFalse(importSelection.isEnabled)
+        let detailImportFrame = importSelection.frame
         check.tap()
         XCTAssertTrue(importSelection.isEnabled)
+        XCTAssertEqual(importSelection.frame, detailImportFrame, "Import stays in the native transfer slot")
         app.buttons["tether.detail-info"].tap()
         XCTAssertTrue(app.staticTexts["photo-info.title"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts["photo-info.filename"].exists)
@@ -125,6 +127,10 @@ final class PhotoImportTests: XCTestCase {
             XCTAssertFalse(notification.exists)
         }
 
+        let gridImport = app.buttons["tether.wifi-card-import"]
+        XCTAssertTrue(gridImport.exists)
+        XCTAssertFalse(gridImport.isEnabled)
+        let gridImportFrame = gridImport.frame
         first.tap()
         let check = app.buttons["tether.detail-select"]
         XCTAssertTrue(check.waitForExistence(timeout: 10))
@@ -135,7 +141,8 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 8))
         app.buttons["tether.wifi-selection-mode"].tap()
         app.buttons["Fixture-2.ARW"].tap()
-        app.buttons["tether.wifi-card-import"].tap()
+        XCTAssertEqual(gridImport.frame, gridImportFrame, "Grid import does not jump when entering multi-select or checking a tile")
+        gridImport.tap()
         verifyTransfer()
     }
 
