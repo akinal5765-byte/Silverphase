@@ -1004,7 +1004,14 @@ struct MobilePhoto: Codable, Identifiable {
             for key in keys { photo.recipe.removeValue(forKey: key) }
             // Desktop's explicit output-section Reset turns highlight expansion
             // off; creating/resetting the whole photo still defaults to on.
-            if stage == .output { photo.recipe["extended_dynamic_range"] = .bool(false) }
+            if stage == .output {
+                photo.recipe["extended_dynamic_range"] = .bool(false)
+#if SILVERPHASE_FILM_DAMAGE_LAB
+                // Reset the effect switches without changing their saved setup.
+                photo.recipe.removeValue(forKey: MobileFilmDamageRecipe.dust)
+                photo.recipe.removeValue(forKey: MobileFilmDamageRecipe.scratches)
+#endif
+            }
         }
     }
     func reset() { edit { $0.recipe = [:]; $0.geometry = MobileGeometry() } }
