@@ -16,7 +16,7 @@ struct MobileTetherPhotoDetail: View {
     let entryImage: CGImage?
     let onBrowse: (UInt64) -> Void
     let onDismiss: () -> Void
-    let save: @MainActor (URL, String) async -> Bool
+    let save: @MainActor (URL, String, MobileImportedPhotoMarks) async -> Bool
     let initialID: UInt64
 
     @State private var current: UInt64
@@ -33,7 +33,7 @@ struct MobileTetherPhotoDetail: View {
     init(card: MobileTetherWiFiCardState, initialID: UInt64, filter: MobileTetherCatalogueFilter,
          canImport: Bool, gridFrames: [UInt64: CGRect], gridBackdrop: UIImage?, entryImage: CGImage?,
          onBrowse: @escaping (UInt64) -> Void, onDismiss: @escaping () -> Void,
-         save: @escaping @MainActor (URL, String) async -> Bool) {
+         save: @escaping @MainActor (URL, String, MobileImportedPhotoMarks) async -> Bool) {
         self.card = card
         self.initialID = initialID
         self.filter = filter

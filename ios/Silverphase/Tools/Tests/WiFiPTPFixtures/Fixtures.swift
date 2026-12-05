@@ -104,7 +104,7 @@ func sonyHandshake(version: String = "4.0") -> Data {
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
         defer { try? FileManager.default.removeItem(at:dir) }
         let out=dir.appendingPathComponent(selected.name)
-        try await dataSession.download(selected,to:out)
+        _ = try await dataSession.download(selected,to:out)
         let exported=try Data(contentsOf:out)
         check(exported==raw,"raw bytes")
         let cases = [transfer(0,leaf)+transfer(1,Data("JPEG".utf8)),
@@ -116,7 +116,7 @@ func sonyHandshake(version: String = "4.0") -> Data {
         for c in cases {
             let target=dir.appendingPathComponent("failed.ARW")
             let ss=MobileTetherWiFiSession.fixture(c)
-            await fails { try await ss.download(selected,to:target) }
+            await fails { _ = try await ss.download(selected,to:target) }
             let files=try FileManager.default.contentsOfDirectory(atPath:dir.path)
             check(files==[selected.name],"no staged bytes after failed request")
         }
@@ -151,7 +151,9 @@ func sonyHandshake(version: String = "4.0") -> Data {
               "detail preview never downloads the original")
 
         let sonyOut = dir.appendingPathComponent("selected.ARW")
-        try await sony.download(page[0], to: sonyOut)
+        let marks = try await sony.download(page[0], to: sonyOut)
+        check(marks.rating == page[0].importMarks.rating && marks.isProtected == page[0].importMarks.isProtected,
+                  "Downloaded original retains that object's camera marks")
         let exact = try Data(contentsOf: sonyOut)
         check(exact == raw, "Sony original bytes")
         await sony.close()
@@ -167,7 +169,7 @@ func sonyHandshake(version: String = "4.0") -> Data {
             try await changing.fixtureInitializeSony()
             let selection = try await changing.nextPage()[0]
             let noFile = dir.appendingPathComponent("sony-rejected.ARW")
-            await fails { try await changing.download(selection, to: noFile) }
+            await fails { _ = try await changing.download(selection, to: noFile) }
             check(!FileManager.default.fileExists(atPath: noFile.path), "Sony refuses stale, wrong or truncated card")
         }
         let chunk = raw + Data(repeating: 0x4a, count: 2 * 1024 * 1024 - raw.count)
@@ -178,7 +180,7 @@ func sonyHandshake(version: String = "4.0") -> Data {
         try await streaming.fixtureInitializeSony()
         let large = try await streaming.nextPage()[0]
         let largeOut = dir.appendingPathComponent("multi-chunk.ARW")
-        try await streaming.download(large, to: largeOut)
+        _ = try await streaming.download(large, to: largeOut)
         let largeBytes = try Data(contentsOf: largeOut)
         check(largeBytes == chunk + tail, "Sony multi-chunk offsets preserve original bytes")
         let streamOps = await streaming.fixtureCommands()

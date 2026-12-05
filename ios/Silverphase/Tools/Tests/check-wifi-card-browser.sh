@@ -13,5 +13,5 @@ cd "$temp"
 @MainActor
 ' -e 's/^private final class MobileTetherWiFiCardState/final class MobileTetherWiFiCardState/' -e '$ { /^#endif$/d; }' -e '/^@Observable$/d' -e 's/@ObservationIgnored //g'
 } > CardState.swift
-xcrun swiftc -swift-version 6 -D SILVERPHASE_APP -D DEBUG -module-cache-path "$temp/cache" CardState.swift "$here/../../Sources/MobileCameraImportLease.swift" "$here/../../Sources/MobileTetherPhotoFormat.swift" "$here/WiFiCardBrowserFlow.swift" -o flow
+xcrun swiftc -swift-version 6 -D SILVERPHASE_APP -D DEBUG -module-cache-path "$temp/cache" CardState.swift "$here/../../Sources/MobileImportedPhotoMarks.swift" "$here/../../Sources/MobileCameraImportLease.swift" "$here/../../Sources/MobileTetherPhotoFormat.swift" "$here/WiFiCardBrowserFlow.swift" -o flow
 ./flow

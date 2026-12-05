@@ -95,10 +95,10 @@ struct MobileTetherWiFiCardBrowser: View {
     @State private var host = ""
     @State private var card = MobileTetherWiFiCardState()
     let canImport: Bool
-    let onFile: @MainActor (URL, String, String) async -> Bool
+    let onFile: @MainActor (URL, String, String, MobileImportedPhotoMarks) async -> Bool
 
     init(canImport: Bool, initialFilm: String = MobileCameraRecipe.defaultFilmID,
-         onFile: @escaping @MainActor (URL, String, String) async -> Bool) {
+         onFile: @escaping @MainActor (URL, String, String, MobileImportedPhotoMarks) async -> Bool) {
         self.canImport = canImport
         self._film = State(initialValue: initialFilm)
         self.onFile = onFile
@@ -201,7 +201,7 @@ struct MobileTetherWiFiCardBrowser: View {
                         MobileCameraImportButton(card: card, canImport: canImport,
                                                  identifier: "tether.wifi-card-import") {
                             let pickedFilm = film
-                            card.importSelection { await onFile($0, $1, pickedFilm) }
+                            card.importSelection { url, name, marks in await onFile(url, name, pickedFilm, marks) }
                         }
                     }
                 }
@@ -221,8 +221,8 @@ struct MobileTetherWiFiCardBrowser: View {
                                     canImport: canImport, gridFrames: route.frames,
                                     gridBackdrop: route.backdrop, entryImage: route.seed,
                                     onBrowse: { detailReturnID = $0 },
-                                    onDismiss: { closeDetail() }) { url, name in
-                await onFile(url, name, film)
+                                    onDismiss: { closeDetail() }) { url, name, marks in
+                await onFile(url, name, film, marks)
             }
             .interactiveDismissDisabled()
         }
@@ -351,7 +351,11 @@ struct MobileTetherWiFiCardBrowser: View {
             },
             request: { _, _ in nil }, tileContent: { AnyView(tileControls(items[$0])) },
             tileMenu: { _ in nil },
-            badges: { .init(format: MobileTetherPhotoFormat.fromFilename(items[$0].name).badge) },
+            badges: { index in
+                let photo = items[index], marks = photo.importMarks
+                return .init(format: MobileTetherPhotoFormat.fromFilename(photo.name).badge,
+                             rating: marks.rating ?? 0, locked: marks.isProtected == true)
+            },
             remoteRaster: { card.thumbnails[items[$0].id] },
             remoteWindow: { ids in card.setGridThumbnailWindow(ids.map(Self.recordID)) },
             rangeSelectionIDs: selecting ? ids.filter { !card.imported.contains(Self.recordID($0)) } : nil,
@@ -485,6 +489,7 @@ struct MobileTetherWiFiCardBrowser: View {
         .buttonStyle(.plain)
         .disabled((selecting && imported) || card.importing)
         .accessibilityLabel(photo.name)
+        .accessibilityHint(photo.importMarks.isProtected == true ? T("Locked on camera", "相机内已锁定", "相機上已鎖定") : "")
         .accessibilityValue(imported ? T("Imported", "已导入", "已匯入") :
                             (selected ? T("Selected", "已选择", "已選擇") : T("Not selected", "未选择", "未選擇")))
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -604,7 +609,7 @@ final class MobileTetherWiFiCardState {
     }
     private struct Batch {
         let photos: [MobileTetherWiFiPhoto]
-        let save: @MainActor (URL, String) async -> Bool
+        let save: @MainActor (URL, String, MobileImportedPhotoMarks) async -> Bool
     }
 
     @ObservationIgnored private var generation = UUID()
@@ -804,7 +809,7 @@ final class MobileTetherWiFiCardState {
         selected.formIntersection(visible)
     }
 
-    func importSelection(_ save: @escaping @MainActor (URL, String) async -> Bool) {
+    func importSelection(_ save: @escaping @MainActor (URL, String, MobileImportedPhotoMarks) async -> Bool) {
         guard connected, !importing, !backgrounded else { return }
         var targets = photos.filter { selected.contains($0.id) }
         let listed = Set(targets.map(\.id))
@@ -988,7 +993,7 @@ final class MobileTetherWiFiCardState {
     }
 
     private func importPhoto(_ photo: MobileTetherWiFiPhoto, name: String,
-                             save: @MainActor (URL, String) async -> Bool,
+                             save: @MainActor (URL, String, MobileImportedPhotoMarks) async -> Bool,
                              session: MobileTetherWiFiSession, id: UUID) async -> Bool {
         let pathExtension = URL(fileURLWithPath: name).pathExtension
         guard !pathExtension.isEmpty, photo.byteCount > 0 else { return false }
@@ -998,7 +1003,7 @@ final class MobileTetherWiFiCardState {
         do {
             try fm.createDirectory(at: folder, withIntermediateDirectories: false)
             defer { try? fm.removeItem(at: folder) }
-            try await session.download(photo, to: url) { [weak self] bytes in
+            let marks = try await session.download(photo, to: url) { [weak self] bytes in
                 // A fully received original still needs an integrity check and
                 // local-library commit. Reserve the last unit for that commit.
                 guard let self, self.isCurrent(id), let p = self.batchProgress else { return }
@@ -1011,7 +1016,7 @@ final class MobileTetherWiFiCardState {
                   info.fileSize == photo.byteCount else { return false }
             savingCurrentFile = true
             defer { savingCurrentFile = false }
-            return await save(url, name)
+            return await save(url, name, marks)
         } catch {
             if await session.closed, isCurrent(id) {
                 disconnect()
