@@ -613,6 +613,9 @@ final class MobileTetherWiFiCardState {
         }
         guard let small = Self.decodeThumbnail(jpeg) else { return }
         let asset = MobileSonyGridRaster.normalize(small, width: 9504, height: 6336)
+        if Self.diagnoseThumbnails {
+            print("[CameraGridFixture] decoded=\(small.width)x\(small.height) shown=\(asset.width)x\(asset.height)")
+        }
         photos = (1...36).map { number in
             .init(id: UInt64(number), name: "Fixture-\(number).\(number.isMultiple(of: 3) ? "JPG" : "ARW")", byteCount: 23_456,
                   capturedAt: Date(timeIntervalSince1970: number < 13 ? 1_750_000_000 : 1_749_700_000))
@@ -1006,20 +1009,44 @@ nonisolated enum MobileSonyGridRaster {
         func matches(horizontal: Bool, depth: Int) -> Bool {
             let n = horizontal ? h : w, span = horizontal ? w : h
             guard depth >= 2, n - 2*depth >= 8 else { return false }
-            func darkCount(_ line: Int) -> Int {
+            func darkCount(_ line: Int, allowChroma: Bool) -> Int {
                 var count = 0
                 for t in 0..<span {
                     let i = 4 * (horizontal ? line*w + t : t*w + line)
-                    if max(pixels[i], max(pixels[i+1], pixels[i+2])) <= 16 { count += 1 }
+                    let r = Int(pixels[i]), g = Int(pixels[i+1]), b = Int(pixels[i+2])
+                    let peak = max(r, max(g, b))
+                    if allowChroma {
+                        // Luma stays near black when 4:2:0 JPEG reconstructs
+                        // a colored edge slightly into neutral padding.
+                        if peak <= 80 && 54*r + 183*g + 19*b <= 16*256 { count += 1 }
+                    } else if peak <= 16 {
+                        count += 1
+                    }
                 }
                 return count
             }
-            // Allow minor JPEG ringing at the junction. Check every outer row,
-            // not just corners; check for actual content on BOTH inner sides.
-            for i in 0..<max(depth-1, 1) {
-                guard darkCount(i)*100 >= span*97, darkCount(n-1-i)*100 >= span*97 else { return false }
+            // Every row of both predicted borders must be black over nearly
+            // the full span. Require neutral outer cores and tolerate low-luma
+            // decoder chroma only on the last two rows before the actual photo.
+            // Require non-dark image content beyond both junctions as well.
+            let neutralDepth = max(1, depth-2)
+#if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("--camera-thumbnail-diagnostics"),
+               ProcessInfo.processInfo.arguments.contains("--camera-shared-gallery-fixture") {
+                func summary(_ lines: [Int], allowChroma: Bool) -> String {
+                    lines.map { String(darkCount($0, allowChroma: allowChroma)) }.joined(separator: ",")
+                }
+                let leading = Array(0..<depth+2), trailing = leading.map { n-1-$0 }
+                print("[CameraGridFixture] horizontal=\(horizontal) depth=\(depth) span=\(span) neutral=\(summary(leading, allowChroma: false))/\(summary(trailing, allowChroma: false)) dark=\(summary(leading, allowChroma: true))/\(summary(trailing, allowChroma: true))")
             }
-            return darkCount(depth+1)*100 < span*90 && darkCount(n-depth-2)*100 < span*90
+#endif
+            for i in 0..<depth {
+                let allowChroma = i >= neutralDepth
+                guard darkCount(i, allowChroma: allowChroma)*100 >= span*97,
+                      darkCount(n-1-i, allowChroma: allowChroma)*100 >= span*97 else { return false }
+            }
+            return darkCount(depth+1, allowChroma: true)*100 < span*90
+                && darkCount(n-depth-2, allowChroma: true)*100 < span*90
         }
         for target in aspects {
             let horizontal = target > carrier

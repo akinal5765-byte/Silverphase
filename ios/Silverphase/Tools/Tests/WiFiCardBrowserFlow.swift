@@ -41,11 +41,21 @@ actor MobileTetherWiFiSession {
     }
 
     static func checkSonyGridRaster() {
-        func carrier(_ w: Int, _ h: Int, paint: CGRect) -> CGImage {
+        func carrier(_ w: Int, _ h: Int, paint: CGRect,
+                     color: CGColor = CGColor(red: 0.2, green: 0.7, blue: 0.98, alpha: 1),
+                     simulatedChroma: CGColor? = nil) -> CGImage {
             let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w*4,
                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
             c.setFillColor(CGColor(gray: 0, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
-            c.setFillColor(CGColor(red: 0.2, green: 0.7, blue: 0.98, alpha: 1)); c.fill(paint)
+            c.setFillColor(color); c.fill(paint)
+            if let simulatedChroma {
+                // Exact post-decode example independent of platform JPEG
+                // encoder subsampling: two blue-only inner matte rows.
+                c.setFillColor(simulatedChroma)
+                c.fill(CGRect(x: 0, y: 5, width: w, height: 2))
+                c.fill(CGRect(x: 0, y: h-7, width: w, height: 2))
+                return c.makeImage()!
+            }
             let data = NSMutableData()
             let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)!
             CGImageDestinationAddImage(destination, c.makeImage()!, nil)
@@ -59,7 +69,14 @@ actor MobileTetherWiFiSession {
                         kCGImageSourceThumbnailMaxPixelSize: 320] as CFDictionary
             return CGImageSourceCreateThumbnailAtIndex(source, 0, opts)!
         }
-        let landscape = carrier(160, 120, paint: CGRect(x: 0, y: 7, width: 160, height: 106))
+        let landscapeRect = CGRect(x: 0, y: 7, width: 160, height: 106)
+        let landscape = carrier(160, 120, paint: landscapeRect)
+        let warmPurple = CGColor(red: 0.38, green: 0.33, blue: 0.96, alpha: 1)
+        let saturatedJPEG = carrier(160, 120, paint: landscapeRect, color: warmPurple)
+        let chromaRinging = carrier(160, 120, paint: landscapeRect, color: warmPurple,
+                                    simulatedChroma: CGColor(red: 0, green: 0, blue: 0.24, alpha: 1))
+        let realDarkEdge = carrier(160, 120, paint: landscapeRect, color: warmPurple,
+                                   simulatedChroma: CGColor(red: 0.18, green: 0.18, blue: 0.18, alpha: 1))
         let portrait = carrier(120, 160, paint: CGRect(x: 7, y: 0, width: 106, height: 160))
         let sidePadded = carrier(160, 120, paint: CGRect(x: 40, y: 0, width: 80, height: 120))
         let unpadded = carrier(160, 120, paint: CGRect(x: 0, y: 0, width: 160, height: 120))
@@ -67,6 +84,8 @@ actor MobileTetherWiFiSession {
         let night = carrier(160, 120, paint: CGRect(x: 20, y: 48, width: 10, height: 10))
         for (image, sw, sh, w, h) in [
             (landscape, 9504, 6336, 160, 106), (portrait, 9504, 6336, 106, 160),
+            (saturatedJPEG, 9504, 6336, 160, 106), (chromaRinging, 9504, 6336, 160, 106),
+            (realDarkEdge, 9504, 6336, 160, 120),
             (sidePadded, 6336, 9504, 80, 120), (unpadded, 9504, 6336, 160, 120),
             (asymmetric, 9504, 6336, 160, 120), (night, 9504, 6336, 160, 120),
             (landscape, 0, 0, 160, 120), (landscape, 4000, 3000, 160, 120)] {
@@ -81,7 +100,7 @@ actor MobileTetherWiFiSession {
             precondition(shown.width == 160 && shown.height == 106)
             print("Public ILCE-7RM5 sample 6235: \(real.width)×\(real.height) → \(shown.width)×\(shown.height)")
         }
-        print("Sony DCF JPEG decode and 8 grid geometry checks passed")
+        print("Sony DCF JPEG decode and 11 grid geometry checks passed")
     }
 
     @MainActor static func main() async {

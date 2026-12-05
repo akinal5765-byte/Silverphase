@@ -233,7 +233,10 @@ The small, oriented browsing rendition is not necessarily the photo's
 aspect ratio. For a 160×120 (or rotated 120×160) DCF carrier, use the optional
 image dimensions already present in the Sony v4 file record. Remove only centered
 black padding consistent with those dimensions **and** confirmed on both
-opposing edges of the decoded JPEG. Missing metadata, inconsistent geometry
+opposing edges of the decoded JPEG. Every predicted margin row is checked.
+The outer cores must be neutral black; only the innermost two rows allow
+limited JPEG chroma bleed at black luminance, followed by image content on
+both sides. Missing metadata, inconsistent geometry
 or ambiguous dark scenes preserve the complete thumbnail. This affects the
 display raster only, makes no additional camera request and never crops an
 imported original. It applies to square and original-ratio tiles and filmstrip seeds.
