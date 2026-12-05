@@ -27,4 +27,19 @@ enum MobileTetherPhotoFormat: String, CaseIterable, Identifiable {
         }
     }
 }
+
+struct MobileTetherCatalogueFilter: Equatable {
+    var format = MobileTetherPhotoFormat.all
+    var day: Date?
+    var rating: LibraryPhotoRatingFilter = .all
+    var protection: LibraryPhotoProtectionFilter = .all
+    var isActive: Bool { format != .all || day != nil || rating != .all || protection != .all }
+
+    func includes(_ photo: MobileTetherWiFiPhoto) -> Bool {
+        let marks = photo.importMarks
+        guard format.matches(photo.name), rating.matches(marks.rating), protection.matches(marks.isProtected) else { return false }
+        guard let day else { return true }
+        return photo.filterDate.map { Calendar.current.isDate($0, inSameDayAs: day) } ?? false
+    }
+}
 #endif

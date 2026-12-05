@@ -31,7 +31,8 @@ struct MobileLibrary: View {
     @State private var detailInfo: MobilePhoto?
     @State private var detailDelete: MobilePhoto?
     @State private var photoInfo: MobilePhoto?
-    @State private var minimumRating = 0
+    @State private var ratingFilter: LibraryPhotoRatingFilter = .all
+    @State private var protectionFilter: LibraryPhotoProtectionFilter = .all
     @State private var flagFilter = "all"
     @State private var search = ""
     @State private var pickingPhotos = false
@@ -67,7 +68,7 @@ struct MobileLibrary: View {
         // Read the array to subscribe to record mutations even on cache hits.
         let records = document.photos
         let key = LibraryGridCache.Key(documentID: ObjectIdentifier(document), photosRevision: document.libraryPhotosRevision, dateRevision: legacyDatesRevision,
-                                       newestFirst: newestFirst, minimumRating: minimumRating, flag: flagFilter,
+                                       newestFirst: newestFirst, rating: ratingFilter, protection: protectionFilter, flag: flagFilter,
                                        rawOnly: rawOnly, format: formatFilter, search: search)
         return gridCache.snapshot(records: records, key: key, date: {
             $0.libraryDate ?? legacyPhotoDates[$0.id]?.date ?? .distantPast
@@ -680,7 +681,7 @@ struct MobileLibrary: View {
         return type?.conforms(to: .rawImage) == true
     }
 
-    private var hasFilters: Bool { formatFilter != nil || rawOnly || minimumRating > 0 || flagFilter != "all" }
+    private var hasFilters: Bool { formatFilter != nil || rawOnly || ratingFilter != .all || protectionFilter != .all || flagFilter != "all" }
 
     @ToolbarContentBuilder private var libraryToolbar: some ToolbarContent {
         if !document.isSelectingPhotos {
@@ -746,13 +747,7 @@ struct MobileLibrary: View {
                                 filterOption(format, selected: formatFilter == format) { formatFilter = format; rawOnly = false }
                             }
                         }.accessibilityIdentifier("library.format-filter").disabled(availableFormats.isEmpty)
-                        Menu(T("Rating", "星级", "星級"), systemImage: "star") {
-                            ForEach(0...5, id: \.self) { rating in
-                                filterOption(rating == 0 ? T("All ratings", "全部星级", "全部星級") : T("At least \(rating) stars", "至少 \(rating) 星", "至少 \(rating) 星"), selected: minimumRating == rating) {
-                                    minimumRating = rating
-                                }
-                            }
-                        }.accessibilityIdentifier("library.rating-filter")
+                        LibraryMarkFilterMenus(rating: $ratingFilter, protection: $protectionFilter, prefix: "library")
                         Menu(T("Flag", "旗标", "旗標"), systemImage: "flag") {
                             filterOption(T("All flags", "全部旗标", "全部旗標"), selected: flagFilter == "all") { flagFilter = "all" }
                             filterOption(T("Unflagged", "无旗标", "無旗標"), selected: flagFilter == "none") { flagFilter = "none" }
@@ -761,7 +756,7 @@ struct MobileLibrary: View {
                         }.accessibilityIdentifier("library.flag-filter")
                         if hasFilters {
                             Button(T("Clear filters", "清除筛选", "清除篩選"), systemImage: "arrow.counterclockwise") {
-                                rawOnly = false; formatFilter = nil; minimumRating = 0; flagFilter = "all"
+                                rawOnly = false; formatFilter = nil; ratingFilter = .all; protectionFilter = .all; flagFilter = "all"
                             }
                         }
                     }
@@ -808,13 +803,6 @@ struct MobileLibrary: View {
     }
 #endif
 
-    private func filterOption(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            if selected { Label(title, systemImage: "checkmark") }
-            else { Text(title) }
-        }
-    }
-
     @ViewBuilder private var selectionActions: some View {
         Button(T("Edit", "编辑", "編輯"), systemImage: "slider.horizontal.3") { open(selected) }
             .accessibilityIdentifier("library.edit-selected")
@@ -856,6 +844,57 @@ private struct LibraryPhotoDetailRequest: Identifiable {
     var entryImage: CGImage? = nil
     var entryRadius: CGFloat = 0
 }
+
+@MainActor private func filterOption(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        if selected { Label(title, systemImage: "checkmark") }
+        else { Text(title) }
+    }
+}
+
+/// Keep the camera and local gallery mark menus identical. Only the local
+/// library owns pick/reject flags; the Sony still catalogue does not.
+private extension LibraryPhotoRatingFilter {
+    @MainActor var title: String {
+        switch self {
+        case .all: T("All ratings", "全部星级", "全部星級")
+        case .unrated: T("Unrated", "未评分", "未評分")
+        case .atLeast(let rating): T("At least \(rating) stars", "至少 \(rating) 星", "至少 \(rating) 星")
+        }
+    }
+}
+
+private extension LibraryPhotoProtectionFilter {
+    @MainActor var title: String {
+        switch self {
+        case .all: T("All photos", "所有照片", "所有相片")
+        case .locked: T("Locked", "已锁定", "已鎖定")
+        case .unlocked: T("Unlocked", "未锁定", "未鎖定")
+        }
+    }
+}
+
+struct LibraryMarkFilterMenus: View {
+    @Binding var rating: LibraryPhotoRatingFilter
+    @Binding var protection: LibraryPhotoProtectionFilter
+    let prefix: String
+
+    var body: some View {
+        Menu(T("Rating", "星级", "星級"), systemImage: "star") {
+            ForEach(LibraryPhotoRatingFilter.choices, id: \.self) { choice in
+                filterOption(choice.title, selected: rating == choice) { rating = choice }
+            }
+        }
+        .accessibilityIdentifier("\(prefix).rating-filter")
+        Menu(T("Lock status", "锁定状态", "鎖定狀態"), systemImage: "key") {
+            ForEach(LibraryPhotoProtectionFilter.allCases, id: \.self) { choice in
+                filterOption(choice.title, selected: protection == choice) { protection = choice }
+            }
+        }
+        .accessibilityIdentifier("\(prefix).protection-filter")
+    }
+}
+
 /// Shared between local and camera catalogues; each browser owns its preferences.
 struct LibraryThumbnailDisplayOptions: View {
     @Binding var square: Bool
@@ -1057,7 +1096,8 @@ private struct LibraryFormatBadge: View {
         let photosRevision: UInt64
         let dateRevision: UInt64
         let newestFirst: Bool
-        let minimumRating: Int
+        let rating: LibraryPhotoRatingFilter
+        let protection: LibraryPhotoProtectionFilter
         let flag: String
         let rawOnly: Bool
         let format: String?
@@ -1110,7 +1150,7 @@ private struct LibraryFormatBadge: View {
             ordering = key.order
         }
         let photos = ordered.filter { photo in
-            photo.rating >= key.minimumRating && (key.flag == "all" || photo.flag == key.flag) &&
+            key.rating.matches(photo.rating) && key.protection.matches(photo.isProtectedFromDeletion) && (key.flag == "all" || photo.flag == key.flag) &&
                 (!key.rawOnly || isRAW(photo)) && (key.format == nil || format(photo) == key.format) &&
                 (key.search.isEmpty || photo.name.localizedStandardContains(key.search))
         }
