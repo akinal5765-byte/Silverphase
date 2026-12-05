@@ -223,3 +223,11 @@ For the next physical check, copy only `Documents/SonyCameraConnection.log`
 from the Camera Lab app data container with `devicectl device copy from`.
 The bounded trace contains stages, counts, and error domain/code only.
 It contains no camera or network identifiers, file names, or image data.
+
+The Wi-Fi card UI uses the current library's square thumbnail density and
+selection treatment. Format filters (RAW, JPEG, HEIF and Other) operate on
+catalogue metadata, with a lazy footer requesting the next page. If an
+incoming page contains no matching item, it continues when the footer is
+visible; an empty result is shown only at the actual end of the card.
+Format changes keep earlier selections; the UI calls out hidden selections
+and offers to clear them before import. The photo transfer remains unchanged.

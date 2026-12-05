@@ -35,6 +35,10 @@ actor MobileTetherWiFiSession {
     }
 
     @MainActor static func main() async {
+        precondition(MobileTetherPhotoFormat.raw.matches("A.ArW"))
+        precondition(MobileTetherPhotoFormat.jpeg.matches("A.JPEG") && MobileTetherPhotoFormat.jpeg.matches("B.JPG"))
+        precondition(MobileTetherPhotoFormat.heif.matches("A.HIF") && MobileTetherPhotoFormat.heif.matches("B.HEIC"))
+        precondition(!MobileTetherPhotoFormat.raw.matches("A.JPG") && MobileTetherPhotoFormat.other.matches("test.TIF"))
         let state = MobileTetherWiFiCardState()
         state.connect("8.8.8.8")
         precondition(state.error != nil && !state.connected)
@@ -42,8 +46,15 @@ actor MobileTetherWiFiSession {
         await spinUntil { state.photos.count == 3 }
         var imports: [String] = []
         var staged: [URL] = []
-        precondition(imports.isEmpty && state.selected.isEmpty)
-        state.toggle(2); state.toggle(3)
+        precondition(imports.isEmpty && state.selected.isEmpty && state.pageRevision == 1)
+        state.toggle(2)
+        state.toggleVisibleSelection([1, 3, 999])
+        precondition(state.selected == [1, 2, 3], "select only known visible items, preserving other selection")
+        state.toggleVisibleSelection([1, 3])
+        precondition(state.selected == [2], "clear only visible items")
+        state.toggle(3)
+        state.clearSelectionOutside([2, 3])
+        precondition(state.selected == [2, 3])
         state.importSelection { url, name in
             precondition((try? Data(contentsOf: url)) == Data([1, 2, 3]))
             imports.append(name); staged.append(url)
@@ -61,7 +72,7 @@ actor MobileTetherWiFiSession {
         precondition(imports == ["C.ARW", "B.ARW"] && state.selected.isEmpty && state.imported == [2, 3])
         precondition(staged[0].deletingLastPathComponent() != staged[1].deletingLastPathComponent())
         state.loadMore()
-        await spinUntil { !state.hasMore && !state.loadingPage }
+        await spinUntil { !state.hasMore && !state.loadingPage && state.pageRevision == 2 }
         state.disconnect()
         precondition(!state.connected && state.photos.isEmpty && state.imported.isEmpty)
         print("Wi-Fi browser flow assertions passed")

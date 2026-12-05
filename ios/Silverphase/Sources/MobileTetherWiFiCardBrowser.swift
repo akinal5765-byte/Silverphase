@@ -9,6 +9,8 @@ import SwiftUI
 struct MobileTetherWiFiCardBrowser: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var format: MobileTetherPhotoFormat = .all
     @State private var host = ""
     @State private var card = MobileTetherWiFiCardState()
     let canImport: Bool
@@ -19,7 +21,23 @@ struct MobileTetherWiFiCardBrowser: View {
         self.onFile = onFile
     }
 
-    private let columns = [GridItem(.adaptive(minimum: 110), spacing: 12)]
+    // Silverphase 1.4.6 gallery: medium density, four-point gutters, native
+    // toolbar, and in-card badges. Stable square frames don't wait for a raster.
+    private let gap: CGFloat = 4
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: horizontalSizeClass == .regular ? 138 : 96), spacing: gap)]
+    }
+    private var displayed: [MobileTetherWiFiPhoto] { card.photos.filter { format.matches($0.name) } }
+    private var displayedSelection: Set<UInt64> { Set(displayed.map(\.id)).intersection(card.selected) }
+    private var hiddenSelectionCount: Int { card.selected.count - displayedSelection.count }
+    private var selectableDisplayedIDs: Set<UInt64> {
+        Set(displayed.lazy.map(\.id)).subtracting(card.imported)
+    }
+    private struct PageTrigger: Equatable {
+        let revision: Int
+        let format: MobileTetherPhotoFormat
+        let importing: Bool
+    }
 
     var body: some View {
         NavigationStack {
@@ -74,45 +92,7 @@ struct MobileTetherWiFiCardBrowser: View {
                         if let error = card.error { Text(error).foregroundStyle(.red) }
                     }
                 } else {
-                    if MobileSonyCameraLink.enabled {
-                        HStack {
-                            Label(T("Select Photos", "选照片", "選擇相片"), systemImage: "photo.on.rectangle")
-                                .font(.headline)
-                            Spacer()
-                            Text(T("Slot 1", "卡槽 1", "插槽 1")).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal).padding(.vertical, 10)
-                    }
-                    if let error = card.error {
-                        Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal).padding(.top, 8)
-                    }
-                    if let progress = card.batchProgress {
-                        ProgressView(value: Double(progress.finished), total: Double(progress.total)) {
-                            Text(T("Imported \(progress.succeeded) of \(progress.total)",
-                                   "已导入 \(progress.succeeded)／\(progress.total) 张",
-                                   "已匯入 \(progress.succeeded)／\(progress.total) 張"))
-                        }.padding()
-                    }
-                    if card.photos.isEmpty, !card.hasMore, !card.loadingPage {
-                        ContentUnavailableView(T("No Supported Photos", "没有可导入的照片", "沒有可匯入的照片"),
-                                               systemImage: "photo.on.rectangle.angled")
-                    } else {
-                        ScrollView {
-                            LazyVGrid(columns: columns, spacing: 12) {
-                                ForEach(card.photos) { photo in tile(photo) }
-                            }
-                            .padding(.horizontal)
-                            if card.loadingPage {
-                                ProgressView(T("Reading Camera Card…", "正在读取相机卡…", "正在讀取相機記憶卡…")).padding()
-                            } else if card.hasMore {
-                                Button(T("Load More", "载入更多", "載入更多")) { card.loadMore() }
-                                    .disabled(card.importing)
-                                    .padding()
-                                    .accessibilityIdentifier("tether.wifi-load-more")
-                            }
-                        }
-                        .accessibilityIdentifier("tether.wifi-card-grid")
-                    }
+                    photoBrowser
                 }
             }
             .navigationTitle(T("Wi-Fi Camera Card", "Wi-Fi 相机卡", "Wi-Fi 相機記憶卡"))
@@ -127,60 +107,184 @@ struct MobileTetherWiFiCardBrowser: View {
                 }
                 if card.connected {
                     ToolbarItemGroup(placement: .confirmationAction) {
-                        Button(T("Disconnect", "断开", "中斷連線"), systemImage: "wifi.slash") { card.disconnect() }
-                            .labelStyle(.iconOnly)
-                            .disabled(card.savingCurrentFile)
-                        Button(T("Import (\(card.selected.count))", "导入（\(card.selected.count)）", "匯入（\(card.selected.count)）")) {
+                        formatMenu
+                    }
+                    ToolbarItemGroup(placement: .bottomBar) {
+                        Button {
+                            card.toggleVisibleSelection(selectableDisplayedIDs)
+                        } label: {
+                            let all = !selectableDisplayedIDs.isEmpty && selectableDisplayedIDs.isSubset(of: card.selected)
+                            Label(all ? T("Clear visible selection", "清除当前选择", "清除目前選擇") :
+                                        T("Select visible photos", "全选当前照片", "全選目前相片"),
+                                  systemImage: all ? "xmark.square" : "checkmark.rectangle.stack")
+                        }
+                        .labelStyle(.iconOnly)
+                        .disabled(card.importing || selectableDisplayedIDs.isEmpty)
+                        .accessibilityIdentifier("tether.wifi-select-visible")
+
+                        Spacer()
+                        Button(T("Import (\(card.selected.count))", "导入（\(card.selected.count)）", "匯入（\(card.selected.count)）"),
+                               systemImage: "square.and.arrow.down") {
                             card.importSelection(onFile)
                         }
-                        .disabled(!canImport || card.selected.isEmpty || card.importing || card.loadingPage)
+                        .disabled(!canImport || card.selected.isEmpty || card.importing)
                         .accessibilityIdentifier("tether.wifi-card-import")
                     }
                 }
             }
         }
         .interactiveDismissDisabled(card.importing || card.savingCurrentFile)
+        .onChange(of: card.connected) { _, connected in
+            if !connected { format = .all }
+        }
         .onDisappear { card.disconnect() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { card.disconnect() }
         }
     }
 
+    private var photoBrowser: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(T("Select Photos", "选照片", "選擇相片")).font(.headline)
+                    if MobileSonyCameraLink.enabled {
+                        Text(T("Slot 1", "卡槽 1", "插槽 1")).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if hiddenSelectionCount > 0 {
+                        Text(T("\(hiddenSelectionCount) selected outside this filter. Import includes them.",
+                               "另有 \(hiddenSelectionCount) 项选中内容不在当前筛选里，导入时也会包含。",
+                               "另有 \(hiddenSelectionCount) 個已選項目不在目前篩選內，匯入時也會包含。"))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if let error = card.error {
+                        Text(error).font(.footnote).foregroundStyle(.red)
+                    }
+                    if let progress = card.batchProgress {
+                        ProgressView(value: Double(progress.finished), total: Double(progress.total)) {
+                            Text(T("Imported \(progress.succeeded) of \(progress.total)",
+                                   "已导入 \(progress.succeeded)／\(progress.total) 张",
+                                   "已匯入 \(progress.succeeded)／\(progress.total) 張"))
+                        }.font(.footnote)
+                    }
+                }
+                .padding(.horizontal, 12).padding(.top, 6)
+
+                if displayed.isEmpty, !card.hasMore, !card.loadingPage {
+                    ContentUnavailableView(
+                        format == .all ? T("No Supported Photos", "没有可导入的照片", "沒有可匯入的相片") :
+                            T("No Photos in This Format", "没有这种格式的照片", "沒有這種格式的相片"),
+                        systemImage: "photo.on.rectangle.angled")
+                } else {
+                    LazyVGrid(columns: columns, spacing: gap) {
+                        ForEach(displayed) { photo in tile(photo) }
+                    }
+                    .padding(.horizontal, gap)
+                }
+
+                if card.hasMore || card.loadingPage {
+                    Group {
+                        if !card.importing {
+                            ProgressView(displayed.isEmpty && format != .all ?
+                                         T("Finding photos in this format…", "正在查找这种格式的照片…", "正在尋找這種格式的相片…") :
+                                         T("Reading Camera Card…", "正在读取相机卡…", "正在讀取相機記憶卡…"))
+                                .font(.footnote)
+                        } else {
+                            Color.clear.frame(height: 1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .task(id: PageTrigger(revision: card.pageRevision, format: format, importing: card.importing)) {
+                        // A lazy footer only requests the next page near the viewport.
+                        // If a filtered page adds no visible rows it stays in place and
+                        // keeps requesting pages until there is a match or real EOF.
+                        guard !Task.isCancelled else { return }
+                        card.loadMore()
+                    }
+                    .accessibilityIdentifier("tether.wifi-pagination")
+                }
+            }
+        }
+        .accessibilityIdentifier("tether.wifi-card-grid")
+    }
+
+    private var formatMenu: some View {
+        Menu {
+            Picker(T("Format", "格式", "格式"), selection: $format) {
+                ForEach(MobileTetherPhotoFormat.allCases) { option in
+                    Text(formatTitle(option)).tag(option)
+                }
+            }
+            .pickerStyle(.inline)
+            if hiddenSelectionCount > 0 {
+                Button(T("Clear hidden selection", "清除筛选外的选择", "清除篩選外的選擇"), systemImage: "xmark.circle") {
+                    card.clearSelectionOutside(displayedSelection)
+                }
+            }
+            Button(T("Disconnect", "断开相机", "中斷相機連線"), systemImage: "wifi.slash") { card.disconnect() }
+                .disabled(card.importing || card.savingCurrentFile)
+        } label: {
+            Label(format == .all ? T("Format", "格式", "格式") : formatTitle(format),
+                  systemImage: format == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+        }
+        .accessibilityLabel(T("Format filter", "格式筛选", "格式篩選"))
+        .accessibilityValue(formatTitle(format))
+        .accessibilityIdentifier("tether.wifi-format")
+        .disabled(card.importing)
+    }
+
+    private func formatTitle(_ option: MobileTetherPhotoFormat) -> String {
+        switch option {
+        case .all: T("All Formats", "所有格式", "所有格式")
+        case .other: T("Other", "其他", "其他")
+        case .raw, .jpeg, .heif: option.badge ?? ""
+        }
+    }
+
     private func tile(_ photo: MobileTetherWiFiPhoto) -> some View {
         let selected = card.selected.contains(photo.id)
         let imported = card.imported.contains(photo.id)
+        let badge = MobileTetherPhotoFormat.fromFilename(photo.name).badge
         return Button {
             card.toggle(photo.id)
         } label: {
-            VStack(spacing: 5) {
-                RoundedRectangle(cornerRadius: 9)
-                    .fill(.quaternary)
-                    .aspectRatio(1, contentMode: .fit)
-                    .overlay {
-                        if let thumbnail = card.thumbnails[photo.id] {
-                            Image(decorative: thumbnail, scale: 1).resizable().scaledToFit()
-                        } else {
-                            Image(systemName: "photo").foregroundStyle(.secondary)
-                        }
+            Color(uiColor: .secondarySystemBackground)
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    if let thumbnail = card.thumbnails[photo.id] {
+                        Image(decorative: thumbnail, scale: 1)
+                            .resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "photo").foregroundStyle(.secondary)
                     }
-                    .clipShape(.rect(cornerRadius: 9))
-                    .overlay(alignment: .topTrailing) {
-                        if selected || imported {
-                            Image(systemName: imported ? "checkmark.circle" : "checkmark.circle.fill")
-                                .font(.title3.bold())
-                                .foregroundStyle(.white, Color.accentColor)
-                                .padding(4)
-                                .background(.black.opacity(0.65), in: .circle)
-                                .padding(4)
-                        }
+                }
+                .clipped()
+                .overlay(alignment: .bottomLeading) {
+                    if let badge {
+                        Text(badge)
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5).padding(.vertical, 3)
+                            .background(.black.opacity(0.7), in: .rect(cornerRadius: 4))
+                            .padding(gap)
                     }
-                Text(photo.name).font(.caption).lineLimit(1).truncationMode(.middle)
-            }
+                }
+                .overlay(alignment: .topTrailing) {
+                    Image(systemName: imported || selected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(selected ? MobileStyle.accent : .white)
+                        .background(.black.opacity(0.65), in: Circle())
+                        .padding(6)
+                }
+                .clipped()
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(imported || card.importing)
         .accessibilityLabel(photo.name)
-        .accessibilityValue(imported ? T("Imported", "已导入", "已匯入") : "")
+        .accessibilityValue(imported ? T("Imported", "已导入", "已匯入") :
+                            (selected ? T("Selected", "已选择", "已選擇") : T("Not selected", "未选择", "未選擇")))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .onAppear { card.showThumbnail(photo) }
         .onDisappear { card.hideThumbnail(photo.id) }
@@ -195,6 +299,7 @@ private final class MobileTetherWiFiCardState {
     @ObservationIgnored private lazy var sony = MobileSonyCameraLink()
     private(set) var connected = false
     private(set) var loadingPage = false
+    private(set) var pageRevision = 0
     private(set) var hasMore = true
     private(set) var importing = false
     private(set) var savingCurrentFile = false
@@ -298,6 +403,7 @@ private final class MobileTetherWiFiCardState {
         if MobileSonyCameraLink.enabled { sony.disconnect() }
         else if let session { Task { await session.close() } }
         connectionStage = nil
+        pageRevision = 0
         session = nil
         connected = false; connecting = false; importing = false; loadingPage = false
         pendingBatch = nil; wantsPage = false; hasMore = true; batchProgress = nil
@@ -318,8 +424,20 @@ private final class MobileTetherWiFiCardState {
         if selected.remove(id) == nil { selected.insert(id) }
     }
 
+    func toggleVisibleSelection(_ visible: Set<UInt64>) {
+        guard connected, !importing else { return }
+        let eligible = visible.intersection(known).subtracting(imported)
+        if eligible.isSubset(of: selected) { selected.subtract(eligible) }
+        else { selected.formUnion(eligible) }
+    }
+
+    func clearSelectionOutside(_ visible: Set<UInt64>) {
+        guard connected, !importing else { return }
+        selected.formIntersection(visible)
+    }
+
     func importSelection(_ save: @escaping @MainActor (URL, String) async -> Bool) {
-        guard connected, !importing, !loadingPage else { return }
+        guard connected, !importing else { return }
         let targets = photos.filter { selected.contains($0.id) }
         guard !targets.isEmpty else { return }
         error = nil; importing = true
@@ -374,6 +492,7 @@ private final class MobileTetherWiFiCardState {
                                        "無法讀取相機記憶卡。請重新連線。") + "\n" + error.localizedDescription
                     }
                     self.loadingPage = false
+                    self.pageRevision += 1
                 } else if let photo = self.visible.first(where: {
                     self.thumbnails[$0.id] == nil && !self.unavailableThumbnails.contains($0.id)
                 }) {
