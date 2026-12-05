@@ -38,13 +38,16 @@ struct MobileLibrary: View {
     @State private var pickingPhotos = false
     @State private var importing = false
     @State private var showingCamera = false
+#if SILVERPHASE_APP && (DEBUG || SILVERPHASE_SONY_CAMERA_CANDIDATE)
+    @State private var showingWiFiCameraLibrary = false
+#else
+    private let showingWiFiCameraLibrary = false
+#endif
 #if DEBUG
     @State private var showingTether = false
-    @State private var showingWiFiCameraLibrary = false
     @State private var tetherEditPhoto: MobilePhoto?
 #else
     private let showingTether = false
-    private let showingWiFiCameraLibrary = false
 #endif
     @State private var cameraDetail: LibraryPhotoDetailRequest?
     @State private var visiblePhotoID: UUID?
@@ -125,8 +128,8 @@ struct MobileLibrary: View {
             }
             .toolbar { libraryToolbar }
             .disabled(document.isInteractionLocked)
-#if DEBUG && SILVERPHASE_APP
-#if targetEnvironment(simulator)
+#if SILVERPHASE_APP && (DEBUG || SILVERPHASE_SONY_CAMERA_CANDIDATE)
+#if DEBUG && targetEnvironment(simulator)
             .task {
                 let arguments = ProcessInfo.processInfo.arguments
                 if arguments.contains("--camera-shared-gallery-fixture"),
@@ -682,7 +685,7 @@ struct MobileLibrary: View {
                 Menu {
                     Button(T("Import from Photos", "从照片导入", "從照片導入"), systemImage: "photo.on.rectangle") { pickingPhotos = true }
                     Button(T("Import from Files", "从文件导入", "從檔案導入"), systemImage: "folder") { importing = true }
-#if DEBUG && SILVERPHASE_APP
+#if SILVERPHASE_APP && (DEBUG || SILVERPHASE_SONY_CAMERA_CANDIDATE)
                     if MobileSonyCameraLink.enabled {
                         Button(T("Import from Camera (Wi‑Fi)", "从相机导入（Wi‑Fi）", "從相機匯入（Wi‑Fi）"),
                                systemImage: "wifi") { showingWiFiCameraLibrary = true }

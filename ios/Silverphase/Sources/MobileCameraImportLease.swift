@@ -1,4 +1,4 @@
-#if SILVERPHASE_APP && DEBUG
+#if SILVERPHASE_APP && (DEBUG || SILVERPHASE_SONY_CAMERA_CANDIDATE)
 import Foundation
 
 /// An execution grant, not a second downloader. A request in the scheduler
@@ -16,7 +16,7 @@ import Foundation
     func finish(success: Bool) {}
 }
 @MainActor func mobileCameraImportLease() -> any MobileCameraImportLease {
-#if os(iOS) && SILVERPHASE_SONY_CAMERA_LAB && !targetEnvironment(macCatalyst)
+#if os(iOS) && (SILVERPHASE_SONY_CAMERA_LAB || SILVERPHASE_SONY_CAMERA_CANDIDATE) && !targetEnvironment(macCatalyst)
     if #available(iOS 26, *), let bundleID = Bundle.main.bundleIdentifier,
        (Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String])?
         .contains(bundleID + ".cameraImport.*") == true {
@@ -26,7 +26,7 @@ import Foundation
     return MobileForegroundCameraLease()
 }
 
-#if os(iOS) && SILVERPHASE_SONY_CAMERA_LAB && !targetEnvironment(macCatalyst)
+#if os(iOS) && (SILVERPHASE_SONY_CAMERA_LAB || SILVERPHASE_SONY_CAMERA_CANDIDATE) && !targetEnvironment(macCatalyst)
 import BackgroundTasks
 
 @available(iOS 26, *)

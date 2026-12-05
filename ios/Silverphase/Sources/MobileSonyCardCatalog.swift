@@ -1,4 +1,4 @@
-#if SILVERPHASE_APP && DEBUG
+#if SILVERPHASE_APP && (DEBUG || SILVERPHASE_SONY_CAMERA_CANDIDATE)
 import Foundation
 
 // Version-four Sony card datasets. Interoperability reference: Alpha GPS

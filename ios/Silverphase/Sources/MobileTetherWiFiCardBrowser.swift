@@ -1,4 +1,4 @@
-#if SILVERPHASE_APP && DEBUG
+#if SILVERPHASE_APP && (DEBUG || SILVERPHASE_SONY_CAMERA_CANDIDATE)
 import ImageIO
 import Network
 import Observation
@@ -257,7 +257,7 @@ struct MobileTetherWiFiCardBrowser: View {
             }
             .interactiveDismissDisabled()
         }
-#if targetEnvironment(simulator)
+#if DEBUG && targetEnvironment(simulator)
         .task {
             if ProcessInfo.processInfo.arguments.contains("--camera-shared-gallery-fixture") {
                 card.installSimulatorFixture()
@@ -662,7 +662,7 @@ final class MobileTetherWiFiCardState {
     @ObservationIgnored private var wantsPage = false
     @ObservationIgnored private var pendingBatch: Batch?
 
-#if targetEnvironment(simulator)
+#if DEBUG && targetEnvironment(simulator)
     @ObservationIgnored private var simulatorFixture = false
 
     func installSimulatorFixture() {
@@ -786,7 +786,7 @@ final class MobileTetherWiFiCardState {
     func disconnect() {
         importLease.finish(success: false)
         generation = UUID()
-#if targetEnvironment(simulator)
+#if DEBUG && targetEnvironment(simulator)
         simulatorFixture = false
 #endif
         worker?.cancel()
@@ -899,7 +899,7 @@ final class MobileTetherWiFiCardState {
             self.stopImportForBackground()
         }
         let batch = Batch(targets: targets, save: save)
-#if targetEnvironment(simulator)
+#if DEBUG && targetEnvironment(simulator)
         if simulatorFixture, session == nil {
             worker = Task { [weak self] in
                 guard let self else { return }
@@ -1177,7 +1177,7 @@ nonisolated enum MobileSonyGridRaster {
             // decoder chroma only on the last two rows before the actual photo.
             // Require non-dark image content beyond both junctions as well.
             let neutralDepth = max(1, depth-2)
-#if targetEnvironment(simulator)
+#if DEBUG && targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("--camera-thumbnail-diagnostics"),
                ProcessInfo.processInfo.arguments.contains("--camera-shared-gallery-fixture") {
                 func summary(_ lines: [Int], allowChroma: Bool) -> String {

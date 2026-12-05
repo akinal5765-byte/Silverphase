@@ -1,4 +1,4 @@
-#if SILVERPHASE_APP && DEBUG
+#if SILVERPHASE_APP && (DEBUG || SILVERPHASE_SONY_CAMERA_CANDIDATE)
 import Foundation
 import OSLog
 
@@ -25,9 +25,12 @@ enum MobileSonyWiFiState: UInt8 {
 /// Bluetooth identifiers, passwords, card contents, or filenames.
 @MainActor
 enum MobileSonyCameraTrace {
+    #if DEBUG
     private static let logger = Logger(subsystem: "com.silverphase.editor.sonycameralab", category: "connection")
     private static let date = ISO8601DateFormatter()
+    #endif
     static func record(_ stage: String, error: (any Error)? = nil) {
+        #if DEBUG
         let code = (error as NSError?).map { " [\($0.domain):\($0.code)]" } ?? ""
         let line = "\(date.string(from: Date())) \(stage)\(code)\n"
         logger.notice("\(line, privacy: .public)")
@@ -36,6 +39,7 @@ enum MobileSonyCameraTrace {
         let file = directory.appendingPathComponent("SonyCameraConnection.log")
         let old = (try? Data(contentsOf: file)) ?? Data()
         try? (Data(old.suffix(16_384)) + Data(line.utf8)).write(to: file, options: .atomic)
+        #endif
     }
 }
 #endif
