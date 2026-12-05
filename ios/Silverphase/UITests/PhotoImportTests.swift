@@ -665,6 +665,50 @@ final class PhotoImportTests: XCTestCase {
         }
     }
 
+    @MainActor func testSelectAllDeletionKeepsLockedPhotoUntilExplicitUnlock() {
+        let app = XCUIApplication()
+        let fixture = ["--library-ui-regression", "--library-protection-fixture",
+                       "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-mobile.language", "english"]
+        app.launchArguments = fixture + ["--reset-library-fixture"]
+        app.launch()
+        defer { app.terminate() }
+
+        let locked = app.buttons["library.photo.来源"]
+        let unlocked = app.buttons["library.photo.目标 A"]
+        XCTAssertTrue(locked.waitForExistence(timeout: 15))
+        app.buttons["library.select"].tap()
+        app.buttons["library.select-all"].tap()
+        app.buttons["library.selection-menu"].tap()
+        app.buttons["Remove from Library"].tap()
+        let confirmation = app.alerts["Remove from Library?"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        XCTAssertTrue(confirmation.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Delete 2 from the library and keep 1 locked")).firstMatch.exists)
+        confirmation.buttons["Delete"].tap()
+        XCTAssertTrue(unlocked.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(locked.exists)
+
+        app.buttons["library.selection-menu"].tap()
+        app.buttons["Remove from Library"].tap()
+        XCTAssertTrue(app.staticTexts["Locked photos kept"].waitForExistence(timeout: 5))
+        XCTAssertFalse(confirmation.exists)
+        XCTAssertTrue(locked.exists)
+
+        app.terminate()
+        app.launchArguments = fixture
+        app.launch()
+        XCTAssertTrue(locked.waitForExistence(timeout: 15))
+        locked.tap()
+        let trash = app.buttons["photo-detail.delete"]
+        XCTAssertTrue(trash.waitForExistence(timeout: 8)); XCTAssertFalse(trash.isEnabled)
+        app.buttons["photo-detail.menu"].tap()
+        app.buttons["Unlock Photo"].tap()
+        XCTAssertTrue(trash.isEnabled)
+        trash.tap()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        confirmation.buttons["Delete"].tap()
+        XCTAssertTrue(locked.waitForNonExistence(timeout: 5))
+    }
+
     @MainActor func testPhotoDetailTrashUsesLibraryConfirmation() {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--documentation-captures",
