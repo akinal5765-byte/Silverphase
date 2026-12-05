@@ -308,7 +308,9 @@ def build() -> str:
              "ENABLE_TESTABILITY": "YES", "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "DEBUG",
              "GCC_OPTIMIZATION_LEVEL": "0"}
     release = {"SWIFT_OPTIMIZATION_LEVEL": '"-O"', "DEBUG_INFORMATION_FORMAT": '"dwarf-with-dsym"',
-               "SWIFT_COMPILATION_MODE": "wholemodule"}
+               "SWIFT_COMPILATION_MODE": "wholemodule",
+               "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "SILVERPHASE_FILM_DAMAGE_LAB",
+               "MTL_PREPROCESSOR_DEFINITIONS": '"SILVERPHASE_FILM_DAMAGE_LAB=1"'}
 
     def cfg_list(tag: str, settings: dict) -> str:
         d = cfg(tag, "Debug", settings, debug)

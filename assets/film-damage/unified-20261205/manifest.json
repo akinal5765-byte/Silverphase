@@ -1,0 +1,32 @@
+{
+  "asset_id": "unified-20261205",
+  "format": "u8-mask-atlas-v1",
+  "width": 4096,
+  "height": 1966,
+  "counts": {
+    "dust": 90,
+    "hair-fiber": 144,
+    "scratch": 90
+  },
+  "total": 324,
+  "source_counts": {
+    "previous_library": 202,
+    "later_batches": 122
+  },
+  "screening": {
+    "full_inventory": 1053,
+    "passes_first_visual_review": 388,
+    "retained_in_previous_working_set": 293,
+    "additionally_rechecked": 33,
+    "excluded_as_duplicate": {},
+    "excluded_on_final_review": [
+      "dust-v06-14-23",
+      "v07-06-s2-04"
+    ]
+  },
+  "sha256": {
+    "atlas.u8": "7a34efca092685f7be6d7b876f004e480fffc12160a7b7589d058b2dbc47665d",
+    "atlas.json": "9792ecd989220c573764609d27709c263e74fcf294e2b8585ea4c1493bddf2c5"
+  },
+  "origin": "Project-generated film damage masks. No third-party scan textures."
+}

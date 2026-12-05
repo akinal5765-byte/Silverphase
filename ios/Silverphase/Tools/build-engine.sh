@@ -68,19 +68,35 @@ damage_identity=com.silverphase.editor.filmdamagelab
 damage_target="$resources/FilmDamageV06"
 screened_damage_target="$resources/FilmDamageScreened"
 screened_damage_atlas="$repo/assets/film-damage/screened-20261205-a"
+unified_damage_target="$resources/FilmDamageUnified"
+unified_damage_atlas="$repo/assets/film-damage/unified-20261205"
+stage_public_damage() {
+    mkdir -p "$screened_damage_target" "$unified_damage_target"
+    cp "$screened_damage_atlas/atlas.json" "$screened_damage_atlas/atlas.u8" "$screened_damage_target/"
+    cp "$unified_damage_atlas/atlas.json" "$unified_damage_atlas/atlas.u8" "$unified_damage_target/"
+}
 if [[ "${CONFIGURATION:-}" == Debug && "${PRODUCT_BUNDLE_IDENTIFIER:-}" == "$damage_identity" && " ${SWIFT_ACTIVE_COMPILATION_CONDITIONS:-} " == *" SILVERPHASE_FILM_DAMAGE_LAB "* ]]; then
     atlas="${SILVERPHASE_FILM_DAMAGE_ATLAS_DIR:?Supply the local packed atlas directory for the film damage lab.}"
     if [[ ! -s "$atlas/atlas.json" || ! -s "$atlas/atlas.u8" ]]; then
         echo "Film damage lab requires a packed local atlas.json and atlas.u8." >&2; exit 1
     fi
-    mkdir -p "$damage_target" "$screened_damage_target"
+    mkdir -p "$damage_target"
     cp "$atlas/atlas.json" "$atlas/atlas.u8" "$damage_target/"
-    cp "$screened_damage_atlas/atlas.json" "$screened_damage_atlas/atlas.u8" "$screened_damage_target/"
+    stage_public_damage
+    damage_flags=(-DSILVERPHASE_FILM_DAMAGE_LAB=1 -DSILVERPHASE_IOS_FILM_DAMAGE_LAB=1)
+elif [[ "${CONFIGURATION:-}" == Release && "${PRODUCT_BUNDLE_IDENTIFIER:-}" == com.silverphase.editor ]]; then
+    stage_public_damage
+    if [[ -n "${SILVERPHASE_FILM_DAMAGE_ATLAS_DIR:-}" ]]; then
+        mkdir -p "$damage_target"
+        cp "$SILVERPHASE_FILM_DAMAGE_ATLAS_DIR/atlas.json" "$SILVERPHASE_FILM_DAMAGE_ATLAS_DIR/atlas.u8" "$damage_target/"
+    else
+        rm -f "$damage_target/atlas.json" "$damage_target/atlas.u8"
+    fi
     damage_flags=(-DSILVERPHASE_FILM_DAMAGE_LAB=1 -DSILVERPHASE_IOS_FILM_DAMAGE_LAB=1)
 else
     # No private atlas or experimental shader code in normal builds, even
     # when reusing an existing build directory.
-    for lab_target in "$damage_target" "$screened_damage_target"; do
+    for lab_target in "$damage_target" "$screened_damage_target" "$unified_damage_target"; do
         rm -f "$lab_target/atlas.json" "$lab_target/atlas.u8"
         if [[ -d "$lab_target" ]]; then rmdir "$lab_target" || { echo "Unexpected lab assets in the build." >&2; exit 1; }; fi
     done

@@ -62,7 +62,7 @@ CineStill 800T printed on Kodak Vision 2383, rendered at **7008 × 4672 px**. Th
 
 Film damage is an experimental effect, separate from film grain. In experimental 1.4.6 builds for Mac, iPhone, and iPad, Scan / Output has separate switches for dust and fibers and for scratches. Both are off by default. The feature is not in current public downloads.
 
-The [293 screened masks](assets/film-damage/screened-20261205-a/manifest.json) are in the repository, but are not bundled yet. Integration is underway for both platforms. Earlier experimental builds still use the original mask library.
+The [324 screened masks](assets/film-damage/unified-20261205/manifest.json) combine approved masks from the original library with later batches. The library is planned for offline use in Silverphase 1.4.6 on macOS and iOS.
 
 **Same photograph, damage off and on.** Dust, fibers, and scratches are disabled on the left and enabled on the right. The stock, crop, and grain are identical. Look for the faint marks in the blue sky.
 

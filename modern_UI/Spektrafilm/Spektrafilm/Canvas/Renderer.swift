@@ -117,14 +117,22 @@ final class Renderer: NSObject {
 
     private lazy var legacyDamageAtlas = loadDamageAtlas(.legacy)
     private lazy var screenedDamageAtlas = loadDamageAtlas(.screened)
+    private lazy var unifiedDamageAtlas = loadDamageAtlas(.unified)
 
     private func stampAtlas(for version: FilmDamageAtlasVersion) -> (DamageAtlasCatalog, MTLTexture)? {
-        version == .legacy ? legacyDamageAtlas : screenedDamageAtlas
+        switch version {
+        case .legacy: legacyDamageAtlas
+        case .screened: screenedDamageAtlas
+        case .unified: unifiedDamageAtlas
+        }
     }
 
     private func loadDamageAtlas(_ version: FilmDamageAtlasVersion) -> (DamageAtlasCatalog, MTLTexture)? {
-        guard let dir=Bundle.main.resourceURL?.appendingPathComponent(version.rawValue),
-              let manifest=try? Data(contentsOf:dir.appendingPathComponent("atlas.json")),
+        guard let root=Bundle.main.resourceURL else { return nil }
+        let direct=root.appendingPathComponent(version.rawValue)
+        let nested=root.appendingPathComponent("Resources").appendingPathComponent(version.rawValue)
+        let dir=FileManager.default.fileExists(atPath: direct.appendingPathComponent("atlas.json").path) ? direct : nested
+        guard let manifest=try? Data(contentsOf:dir.appendingPathComponent("atlas.json")),
               let catalog=try? JSONDecoder().decode(DamageAtlasCatalog.self,from:manifest),
               catalog.valid(for: version),
               let data=try? Data(contentsOf:dir.appendingPathComponent("atlas.u8")),

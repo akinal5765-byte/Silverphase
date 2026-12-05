@@ -5,6 +5,7 @@ import Metal
 enum FilmDamageAtlasVersion: String, Codable, Equatable, Sendable {
     case legacy = "FilmDamageV06"
     case screened = "FilmDamageScreened"
+    case unified = "FilmDamageUnified"
 }
 
 struct FilmDamageSettings: Equatable, Codable, Sendable {
@@ -63,9 +64,11 @@ struct DamageAtlasCatalog: Decodable {
     let stamps: [Stamp]
 
     func valid(for version: FilmDamageAtlasVersion = .legacy) -> Bool {
-        let expected = version == .legacy
-            ? ["dust": 168, "hair-fiber": 125, "scratch": 81]
-            : ["dust": 85, "hair-fiber": 142, "scratch": 66]
+        let expected: [String: Int] = switch version {
+        case .legacy: ["dust": 168, "hair-fiber": 125, "scratch": 81]
+        case .screened: ["dust": 85, "hair-fiber": 142, "scratch": 66]
+        case .unified: ["dust": 90, "hair-fiber": 144, "scratch": 90]
+        }
         return (1...8192).contains(width) && (1...8192).contains(height)
         && Dictionary(grouping: stamps, by: \.category).mapValues { $0.count } == expected
         && Set(stamps.map(\.id)).count == stamps.count
@@ -248,8 +251,9 @@ struct FilmDamagePlan: Equatable {
         // budget. The underlying RNG reservoir is unchanged, so each
         // retained particle keeps its original shape, position and strength.
         let dustBudget = format == "Custom" ? Self.customDustBudget(areaMM2: w*h, reservoir: density) : density
-        let useScreened = settings.effectiveAtlasVersion == .screened
-        let cappedBudget = useScreened ? min(dustBudget, atlas.stamps.lazy.filter { $0.category == "dust" }.count) : dustBudget
+        let useScreened = settings.effectiveAtlasVersion != .legacy
+        // Expanding the library adds variety, not more dust per photograph.
+        let cappedBudget = useScreened ? min(dustBudget, 85, atlas.stamps.lazy.filter { $0.category == "dust" }.count) : dustBudget
         let candidateLimit = settings.scanCleanliness?.dustLimit(cappedBudget) ??
             (format=="135" ? [density, density/5, density*2/5][settings.effectiveDensityTrial] : density)
         let fiberCount=s8 ? 4 : short < 10 ? 5 : short < 27 ? 6 : 7
