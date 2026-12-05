@@ -605,8 +605,10 @@ struct MobileLibrary: View {
             action(T("Pick", "保留", "保留"), "flag.fill") { document.markPhotos([photo.id], flag: "pick") },
             action(T("Reject", "淘汰", "淘汰"), "flag.slash") { document.markPhotos([photo.id], flag: "reject") },
             action(T("Clear flag", "清除旗标", "清除旗標")) { document.markPhotos([photo.id], flag: "none") },
-            action(photo.isProtectedFromDeletion ? T("Unlock Photo", "解锁照片", "解鎖相片") : T("Lock Photo", "锁定照片", "鎖定相片"),
-                   "key.fill") { document.setPhotoProtection(!photo.isProtectedFromDeletion, for: [photo.id]) },
+            UIAction(title: photo.isProtectedFromDeletion ? T("Unlock Photo", "解锁照片", "解鎖相片") : T("Lock Photo", "锁定照片", "鎖定相片"),
+                     image: MobileLibraryMarkBadges.protectionActionIcon) { _ in
+                document.setPhotoProtection(!photo.isProtectedFromDeletion, for: [photo.id])
+            },
             action(T("Remove from Library", "从图库删除", "從圖庫刪除"), "trash",
                    attributes: photo.isProtectedFromDeletion ? [.destructive, .disabled] : [.destructive]) { requestDeletion([photo.id]) }
         ])

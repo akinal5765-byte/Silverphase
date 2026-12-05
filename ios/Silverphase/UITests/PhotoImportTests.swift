@@ -1984,21 +1984,21 @@ final class PhotoImportTests: XCTestCase {
                     }
                     guard let start = runStart else { continue }
                     runStart = nil
-                    guard y - start > Int(48 * scaleY) else { continue }
+                    guard start > first, y - start > Int(48 * scaleY) else { continue }
                     let mid = (start + y) / 2
                     var left = center
                     while left > 0, color(left - 1, mid) { left -= 1 }
                     guard center - left > Int(24 * scaleX) else { continue }
                     let testX = left + Int(18 * scaleX)
-                    let (r, g, b) = channels(center, y - Int(11 * scaleY))
+                    let (r, g, b) = channels(center, start + Int(11 * scaleY))
                     func isPill(_ x: Int, _ row: Int) -> Bool {
                         let (a, b0, c) = channels(x, row)
                         return Double(a + b0 + c) < Double(r + g + b) * 0.60
                     }
-                    let painted = (y - Int(14 * scaleY)..<y - Int(2 * scaleY)).last { isPill(testX, $0) }
-                    guard let painted else { XCTFail("No RAW badge at full raster bottom"); continue }
-                    XCTAssertEqual(CGFloat(y - 1 - painted) / scaleY, 4, accuracy: 1.2)
-                    let row = y - Int(12 * scaleY)
+                    let painted = (start + Int(2 * scaleY)..<start + Int(14 * scaleY)).first { isPill(testX, $0) }
+                    guard let painted else { XCTFail("No RAW badge at full raster top"); continue }
+                    XCTAssertEqual(CGFloat(painted - start) / scaleY, 4, accuracy: 1.2)
+                    let row = start + Int(12 * scaleY)
                     let edge = (left + Int(2 * scaleX)..<left + Int(13 * scaleX)).first { isPill($0, row) }
                     guard let edge else { XCTFail("No RAW badge at full raster left"); continue }
                     XCTAssertEqual(CGFloat(edge - left) / scaleX, 4, accuracy: 1.4)
@@ -2099,12 +2099,12 @@ final class PhotoImportTests: XCTestCase {
         defer { app.terminate() }
         let grid = app.collectionViews["library.native-grid"]
         XCTAssertTrue(grid.waitForExistence(timeout: 20))
-        for index in 0..<8 {
+        for index in 0..<16 {
             let id = String(format: "library.photo.Frame %03d", index)
             let cell = grid.cells.containing(.button, identifier: id).firstMatch
             XCTAssertTrue(cell.waitForExistence(timeout: 5))
-            // Read actual painted plates just inside their lower padding, below
-            // text and symbols; counting AX views alone can't catch stuck pills.
+            // Check the two rails on the real screenshot, inside the plates'
+            // blank padding and above/below glyph ink.
             let screenshot = cell.screenshot()
             let cg = try XCTUnwrap(screenshot.image.cgImage)
             let w = cg.width, h = cg.height, scale = CGFloat(w) / cell.frame.width
@@ -2121,22 +2121,30 @@ final class PhotoImportTests: XCTestCase {
             }
             let base = luminance(w / 2, h / 2)
             XCTAssertGreaterThan(base, 110, "Solid-color thumbnail must actually have loaded")
-            let row = h - Int(5.5 * scale)
-            var runs: [Range<Int>] = []
-            var start: Int?
-            for x in 0...w {
-                if x < w && luminance(x, row) < base / 2 {
-                    if start == nil { start = x }
-                } else if let left = start {
-                    if x - left > Int(4 * scale) { runs.append(left..<x) }
-                    start = nil
+            func plates(at row: Int) -> [Range<Int>] {
+                var runs: [Range<Int>] = []
+                var start: Int?
+                for x in 0...w {
+                    if x < w && luminance(x, row) < base / 2 {
+                        if start == nil { start = x }
+                    } else if let left = start {
+                        if x - left > Int(4 * scale) { runs.append(left..<x) }
+                        start = nil
+                    }
                 }
+                return runs
             }
-            XCTAssertEqual(runs.count, index.nonzeroBitCount, "Unexpected joined, empty or missing plate: frame \(index)")
-            for pair in zip(runs, runs.dropFirst()) {
-                XCTAssertGreaterThanOrEqual(CGFloat(pair.1.lowerBound - pair.0.upperBound) / scale, 2)
+            let upper = plates(at: Int(5.5 * scale))
+            let lower = plates(at: h - Int(5.5 * scale))
+            XCTAssertEqual(upper.count, index & 1, "Format top-left: frame \(index)")
+            XCTAssertEqual(lower.count, (index >> 1).nonzeroBitCount, "Rating, flag and key bottom-left: frame \(index)")
+            for runs in [upper, lower] {
+                for pair in zip(runs, runs.dropFirst()) {
+                    XCTAssertGreaterThanOrEqual(CGFloat(pair.1.lowerBound - pair.0.upperBound) / scale, 2)
+                }
+                if let left = runs.first?.lowerBound { XCTAssertGreaterThanOrEqual(CGFloat(left) / scale, 3) }
+                if let right = runs.last?.upperBound { XCTAssertGreaterThanOrEqual(CGFloat(w - right) / scale, 3) }
             }
-            if let right = runs.last?.upperBound { XCTAssertGreaterThanOrEqual(CGFloat(w - right) / scale, 3) }
         }
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "Gallery corner marks — smallest square tiles"

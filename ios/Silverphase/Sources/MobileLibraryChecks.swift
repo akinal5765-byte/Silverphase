@@ -272,6 +272,8 @@ import UniformTypeIdentifiers
             try require(scaledRAWPreviewReplicatesOnlyTheGuardBand(), "scaled RAW preview preserves extent and interior without brightness thresholds")
             let doc = MobileDocument(directory: directory); doc.active = false; doc.editorVisible = false
             try checkProtectedDeletion(directory.appendingPathComponent("Protected"), require: require)
+            try require(MobileLibraryMarkBadges.layoutRegression(),
+                        "file format stays top-left; all rating/flag/key combinations fit bottom-left on 72/84/128-point cards; the key keeps its Sony playback silhouette")
             try require(largeGridSnapshotIsCached(doc),
                         "8,000-photo grid reuses order and format work across 200 layout updates and reuses order when filtering")
             var portrait = MobilePhoto(name: "Portrait", filename: "portrait.jpg")
@@ -431,11 +433,12 @@ import UniformTypeIdentifiers
                 photo.sourceTypeIdentifier = UTType.rawImage.identifier
             }
             if testMarks {
-                // All eight combinations recur through reuse. Alternate pick
+                // All sixteen combinations recur through reuse. Alternate pick
                 // and reject so their different symbol widths are exercised.
                 if index & 1 != 0 { photo.sourceTypeIdentifier = UTType.rawImage.identifier }
                 photo.rating = index & 2 != 0 ? index % 5 + 1 : 0
                 photo.flag = index & 4 == 0 ? "none" : (index.isMultiple(of: 2) ? "pick" : "reject")
+                if index & 8 != 0 { photo.protectedFromDeletion = true }
             }
             photo.sourceAspect = size.width / size.height * (mismatchedThumbnailSize ? 0.82 : 1)
             photo.sourceMegapixels = size.width * size.height / 1_000_000
