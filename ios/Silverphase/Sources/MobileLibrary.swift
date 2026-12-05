@@ -573,6 +573,7 @@ struct MobileLibrary: View {
             store: nativeGrid, thumbnails: thumbnails, previewRevision: document.libraryPreviewRevision,
             previewRendering: document.libraryPreviewRendering,
             selectionEnabled: document.isSelectingPhotos && !document.isInteractionLocked,
+            selectionControlsVisible: document.isSelectingPhotos,
             selected: document.selectedPhotoIDs, displayScale: displayScale,
             headerBottom: document.isSelectingPhotos ? nil : nativeHeaderBottom,
             bottomControls: usesProminentCamera && !document.isSelectingPhotos && !searchFocused
@@ -602,16 +603,8 @@ struct MobileLibrary: View {
             if document.isSelectingPhotos { document.togglePhotoSelection(photo.id) }
             else { showDetail(photo) }
         } label: {
-            // The hosted view owns taps and selection only; the native card owns artwork.
+            // The hosted view owns taps and accessibility; the native card owns the glyph.
             Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment: .topTrailing) {
-                    if document.isSelectingPhotos {
-                        let isSelected = document.selectedPhotoIDs.contains(photo.id)
-                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                            .font(.title3).foregroundStyle(isSelected ? MobileStyle.accent : .white)
-                            .background(.black.opacity(0.65), in: Circle()).padding(6)
-                    }
-                }
                 .clipped()
                 .contentShape(Rectangle())
         }
@@ -1684,6 +1677,7 @@ struct NativeLibraryGrid: UIViewControllerRepresentable {
     let previewRevision: UInt64
     let previewRendering: MobileDocument.LibraryPreviewRendering?
     let selectionEnabled: Bool
+    var selectionControlsVisible: Bool? = nil
     let selected: Set<UUID>
     let displayScale: CGFloat
     let headerBottom: CGFloat?
@@ -1699,6 +1693,7 @@ struct NativeLibraryGrid: UIViewControllerRepresentable {
     var rangeSelectionIDs: [UUID]? = nil
     var allowAppendedItems = false
     var isImported: (Int) -> Bool = { _ in false }
+    var showsKeptSelection = false
 
     struct TileBadges: Equatable {
         var format: String? = nil
@@ -1753,6 +1748,7 @@ struct NativeLibraryGrid: UIViewControllerRepresentable {
         let selectionEnabled: Bool
         let selected: Bool
         let imported: Bool
+        let showsSelection: Bool
         let badges: TileBadges
         let size: CGSize
         let square: Bool
@@ -1762,6 +1758,7 @@ struct NativeLibraryGrid: UIViewControllerRepresentable {
         fileprivate var menuProvider: (() -> UIMenu?)?
         private let rasterView = UIImageView()
         private let markBadges = MobileLibraryMarkBadges()
+        let selectionIndicator = LibraryPhotoSelectionIndicator()
         private var rasterEntry: LibraryThumbnailEntry?
         private var loadingRaster: Task<Void, Never>?
 
@@ -1776,6 +1773,7 @@ struct NativeLibraryGrid: UIViewControllerRepresentable {
             rasterView.accessibilityElementsHidden = true
             backgroundView = rasterView
             rasterView.addSubview(markBadges)
+            rasterView.addSubview(selectionIndicator)
             addInteraction(UIContextMenuInteraction(delegate: self))
         }
 
@@ -1787,6 +1785,10 @@ struct NativeLibraryGrid: UIViewControllerRepresentable {
             // edges. SwiftUI owns controls, never raster position or scale.
             rasterView.frame = bounds
             markBadges.frame = rasterView.bounds
+            let edge = LibraryPhotoSelectionIndicator.diameter
+            let inset = EditorDesign.unit + 2
+            selectionIndicator.frame = CGRect(x: max(0, bounds.width - inset - edge), y: inset,
+                                               width: edge, height: edge)
         }
 
         func bindBadges(_ values: TileBadges) {
@@ -1873,6 +1875,7 @@ struct NativeLibraryGrid: UIViewControllerRepresentable {
             rasterEntry = nil
             rasterView.image = nil
             markBadges.clear()
+            selectionIndicator.show(.hidden, motion: .none)
             contentConfiguration = nil
         }
     }
@@ -1912,8 +1915,15 @@ struct NativeLibraryGrid: UIViewControllerRepresentable {
             lastBoundWidth = view.bounds.width
             let refresh = change || widthChanged || next.previewRevision != parent.previewRevision || next.selected != parent.selected
                 || next.selectionEnabled != parent.selectionEnabled || next.displayScale != parent.displayScale
+                || next.selectionControlsVisible != parent.selectionControlsVisible || next.showsKeptSelection != parent.showsKeptSelection
                 || next.rangeSelectionIDs != parent.rangeSelectionIDs
                 || next.previewRendering != parent.previewRendering
+            let motion: LibraryPhotoSelectionIndicator.Motion
+            if initialized, !orderChanged, !change, next.selected != parent.selected,
+               next.selected.symmetricDifference(parent.selected).count <= 4,
+               !touching, !view.isDragging, !view.isDecelerating {
+                motion = selectionProbe.isSelectingRange ? .range : .tap
+            } else { motion = .none }
             parent = next; initialized = true
             if change {
                 layout.update { [weak self] width in
@@ -1926,7 +1936,7 @@ struct NativeLibraryGrid: UIViewControllerRepresentable {
                 view.layoutIfNeeded()
                 if let anchor { parent.store.reveal(anchor) }
                 for path in view.indexPathsForVisibleItems {
-                    configure(view.cellForItem(at: path), at: path)
+                    configure(view.cellForItem(at: path), at: path, motion: motion)
                 }
                 lastWarmBand = nil
                 lastDateID = nil
@@ -1955,7 +1965,8 @@ struct NativeLibraryGrid: UIViewControllerRepresentable {
             if !touching { scheduleRest() }
         }
 
-        private func configure(_ cell: UICollectionViewCell?, at indexPath: IndexPath) {
+        private func configure(_ cell: UICollectionViewCell?, at indexPath: IndexPath,
+                               motion: LibraryPhotoSelectionIndicator.Motion = .none) {
             let index = indexPath.item
             guard let cell = cell as? TileCell, let plan = parent.store.layout?.plan,
                   plan.tiles.indices.contains(index), parent.ids.indices.contains(index) else { return }
@@ -1972,10 +1983,18 @@ struct NativeLibraryGrid: UIViewControllerRepresentable {
                 guard let self, self.parent.ids.indices.contains(index), self.parent.ids[index] == id else { return nil }
                 return self.parent.tileMenu(index)
             }
+            let selected = parent.selected.contains(id), imported = parent.isImported(index)
+            let showsSelection = (parent.selectionControlsVisible ?? parent.selectionEnabled)
+                || (parent.showsKeptSelection && (selected || imported))
             let key = CellKey(id: id, request: request, selectionEnabled: parent.selectionEnabled,
-                selected: parent.selected.contains(id), imported: parent.isImported(index),
+                selected: selected, imported: imported, showsSelection: showsSelection,
                 badges: parent.badges(index), size: frame.size, square: parent.square)
             guard key != cell.key else { return }
+            let previous = cell.key
+            let animation = previous?.id == id && previous?.showsSelection == true ? motion : .none
+            let selectionState: LibraryPhotoSelectionIndicator.State = !showsSelection ? .hidden
+                : (imported ? .imported : selected ? .selected : .unselected)
+            cell.selectionIndicator.show(selectionState, motion: animation)
             cell.key = key
             cell.bindBadges(key.badges)
             let tileContent = parent.tileContent(index)
