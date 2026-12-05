@@ -248,6 +248,9 @@ Camera details now use the same `DetailZoomCanvas`, `DetailFilmstrip` and
 read-only catalogue metadata, not library file URLs. Opening and pulling the
 image closed use the same grid transition, with an in-memory backdrop only.
 The standalone checkmark below the top-left filename uses the grid's
-selection. The separate import toolbar icon imports that selection, never
-an implicit current image. A forward swipe at
+selection. Leaving the viewer keeps the selection and the import action
+visible without enabling range selection; tap Select to enter that mode.
+The separate import toolbar icon imports that selection, never an implicit
+current image. Both screens present batch counts and the result using the
+standard top notification; the progress bar counts completed files, not bytes. A forward swipe at
 a filtered page boundary keeps loading catalogue pages until a match or EOF.

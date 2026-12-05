@@ -64,6 +64,9 @@ actor MobileTetherWiFiSession {
         await spinUntil { !state.importing }
         precondition(imports == ["C.ARW"] && state.selected == [2])
         precondition(state.batchProgress?.finished == 2 && state.batchProgress?.succeeded == 1)
+        guard let firstResult = state.batchProgress, firstResult.completed else { preconditionFailure("Missing batch result") }
+        state.dismissBatchProgress(firstResult.id)
+        precondition(state.batchProgress != nil, "A stale progress token cannot clear the result")
         precondition(!FileManager.default.fileExists(atPath: staged[0].path))
         state.importSelection { url, name in
             imports.append(name); staged.append(url)
@@ -72,6 +75,12 @@ actor MobileTetherWiFiSession {
         await spinUntil { !state.importing }
         precondition(imports == ["C.ARW", "B.ARW"] && state.selected.isEmpty && state.imported == [2, 3])
         precondition(staged[0].deletingLastPathComponent() != staged[1].deletingLastPathComponent())
+        state.dismissBatchProgress(firstResult.resultID)
+        guard let retryResult = state.batchProgress, retryResult.completed, retryResult.succeeded == 1 else {
+            preconditionFailure("An earlier result cannot dismiss the retry")
+        }
+        state.dismissBatchProgress(retryResult.resultID)
+        precondition(state.batchProgress == nil)
         state.loadMore()
         await spinUntil { !state.hasMore && !state.loadingPage && state.pageRevision == 2 }
         state.disconnect()

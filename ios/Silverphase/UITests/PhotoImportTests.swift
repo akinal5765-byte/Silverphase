@@ -34,6 +34,18 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(app.buttons["tether.wifi-card-import"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["tether.wifi-card-import"].isEnabled)
         XCTAssertEqual(first.value as? String, "Selected")
+        XCTAssertEqual(app.buttons["tether.wifi-selection-mode"].label, "Select")
+        let second = app.buttons["Fixture-2.ARW"]
+        second.tap()
+        XCTAssertTrue(check.waitForExistence(timeout: 8))
+        XCTAssertEqual(filename.label, "Fixture-2.ARW")
+        XCTAssertEqual(check.value as? String, "Not selected")
+        XCTAssertTrue(importSelection.isEnabled, "The earlier selection survives opening a different photo")
+        app.buttons["tether.detail-back"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        first.tap()
+        XCTAssertTrue(check.waitForExistence(timeout: 8))
+        XCTAssertEqual(check.value as? String, "Selected")
     }
 
     @MainActor func testCameraGridUsesSharedDisplayOptionsAndCombinesFilters() {
@@ -84,6 +96,38 @@ final class PhotoImportTests: XCTestCase {
         choose("Capture Date", "All Dates")
         XCTAssertTrue(app.buttons["Fixture-15.JPG"].waitForExistence(timeout: 5))
         XCTAssertFalse(first.exists)
+    }
+
+    @MainActor func testCameraImportRunsInSharedTopNotification() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
+                               "--camera-shared-gallery-fixture", "-mobile.language", "english"]
+        app.launch()
+        let first = app.buttons["Fixture-1.ARW"]
+        XCTAssertTrue(first.waitForExistence(timeout: 18))
+        let progress = app.descendants(matching: .any).matching(identifier: "editor.operation-progress")
+        let result = app.descendants(matching: .any).matching(identifier: "editor.notification")
+        func verifyTransfer() {
+            let notification = progress.firstMatch
+            XCTAssertTrue(notification.waitForExistence(timeout: 3))
+            XCTAssertEqual(progress.count, 1)
+            XCTAssertLessThan(notification.frame.midY, app.frame.height * 0.35)
+            XCTAssertTrue(result.firstMatch.waitForExistence(timeout: 10))
+            XCTAssertFalse(notification.exists)
+        }
+
+        first.tap()
+        let check = app.buttons["tether.detail-select"]
+        XCTAssertTrue(check.waitForExistence(timeout: 10))
+        check.tap()
+        app.buttons["tether.detail-import-selection"].tap()
+        verifyTransfer()
+        app.buttons["tether.detail-back"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        app.buttons["tether.wifi-selection-mode"].tap()
+        app.buttons["Fixture-2.ARW"].tap()
+        app.buttons["tether.wifi-card-import"].tap()
+        verifyTransfer()
     }
 
     @MainActor func testJapaneseKoreanGermanLibraryCameraAndExport() {

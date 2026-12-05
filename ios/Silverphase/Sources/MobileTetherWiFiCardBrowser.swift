@@ -16,6 +16,36 @@ struct MobileTetherCatalogueFilter: Equatable {
     }
 }
 
+/// One shared notification surface for the card grid and its photo viewer.
+struct MobileCameraTransferNotice: View {
+    let card: MobileTetherWiFiCardState
+    var isCovered = false
+
+    var body: some View {
+        MobileNotificationCenter(notification: message, isCovered: isCovered, dismiss: card.dismissBatchProgress)
+    }
+
+    private var message: MobileNotification? {
+        guard let batch = card.batchProgress else { return nil }
+        let total = batch.total, succeeded = batch.succeeded, finished = batch.finished
+        if batch.completed {
+            let failed = total - succeeded
+            let imported = T("Imported \(succeeded) of \(total) photos",
+                             "已导入 \(succeeded)／\(total) 张照片", "已匯入 \(succeeded)／\(total) 張相片")
+            guard failed > 0 else { return .init(id: batch.resultID, style: .success, title: imported) }
+            let detail = T("\(failed) failed and remain selected for retry.",
+                           "\(failed) 张未导入，仍保留勾选，可重试。", "\(failed) 張未匯入，仍保留勾選，可重試。")
+            return .init(id: batch.resultID, style: succeeded == 0 ? .failure : .warning, title: imported, detail: detail)
+        }
+        let stage: MobileOperationProgress.Stage = card.savingCurrentFile ? .copying : .receiving
+        let detail = [stage.title, "\(min(total, finished + 1)) / \(total)", batch.filename]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+        return .init(id: batch.id, style: .progress,
+            title: T("Importing from Camera", "正在从相机导入", "正在從相機匯入"),
+            detail: detail, fraction: Double(finished) / Double(max(1, total)))
+    }
+}
+
 /// Debug-only camera catalogue. The Sony lab uses explicit system accessory authorization.
 @MainActor
 struct MobileTetherWiFiCardBrowser: View {
@@ -150,24 +180,25 @@ struct MobileTetherWiFiCardBrowser: View {
                         if !selecting { libraryMenu }
                         Button(selecting ? T("Done", "完成", "完成") : T("Select", "选择", "選擇")) {
                             selecting.toggle()
-                            if !selecting { card.clearSelectionOutside([]) }
                         }
                         .disabled(card.importing || displayed.isEmpty && !selecting)
                         .accessibilityIdentifier("tether.wifi-selection-mode")
                     }
-                    if selecting {
+                    if selecting || !card.selected.isEmpty {
                         ToolbarItemGroup(placement: .bottomBar) {
-                            Button {
-                                card.toggleVisibleSelection(selectableDisplayedIDs)
-                            } label: {
-                                let all = !selectableDisplayedIDs.isEmpty && selectableDisplayedIDs.isSubset(of: card.selected)
-                                Label(all ? T("Clear visible selection", "清除当前选择", "清除目前選擇") :
-                                            T("Select loaded photos", "全选已加载照片", "全選已載入相片"),
-                                      systemImage: all ? "xmark.square" : "checkmark.rectangle.stack")
+                            if selecting {
+                                Button {
+                                    card.toggleVisibleSelection(selectableDisplayedIDs)
+                                } label: {
+                                    let all = !selectableDisplayedIDs.isEmpty && selectableDisplayedIDs.isSubset(of: card.selected)
+                                    Label(all ? T("Clear visible selection", "清除当前选择", "清除目前選擇") :
+                                                T("Select loaded photos", "全选已加载照片", "全選已載入相片"),
+                                          systemImage: all ? "xmark.square" : "checkmark.rectangle.stack")
+                                }
+                                .labelStyle(.iconOnly)
+                                .disabled(card.importing || selectableDisplayedIDs.isEmpty)
+                                .accessibilityIdentifier("tether.wifi-select-visible")
                             }
-                            .labelStyle(.iconOnly)
-                            .disabled(card.importing || selectableDisplayedIDs.isEmpty)
-                            .accessibilityIdentifier("tether.wifi-select-visible")
                             Spacer()
                             Button(T("Import (\(card.selected.count))", "导入（\(card.selected.count)）", "匯入（\(card.selected.count)）")) {
                                 let pickedFilm = film
@@ -180,12 +211,12 @@ struct MobileTetherWiFiCardBrowser: View {
                     }
                 }
             }
+        .overlay {
+            if detail == nil { MobileCameraTransferNotice(card: card, isCovered: choosingDate) }
+        }
         // Same presentation choreography as MobileLibrary: suppress the
         // system's cover animation and let the shared detail canvas do it.
         .fullScreenCover(item: $detail, onDismiss: {
-            // A selection that began in the viewer should remain visible and
-            // actionable in the grid, not be hidden behind another Select tap.
-            if card.connected, !card.selected.isEmpty { selecting = true }
             if let id = detailReturnID, visibleDetailFrames[id] == nil {
                 let items = displayed
                 if let index = items.firstIndex(where: { $0.id == id }), viewportWidth > 12 {
@@ -252,13 +283,7 @@ struct MobileTetherWiFiCardBrowser: View {
                     if let error = card.error {
                         Text(error).font(.footnote).foregroundStyle(.red)
                     }
-                    if let progress = card.batchProgress {
-                        ProgressView(value: Double(progress.finished), total: Double(progress.total)) {
-                            Text(T("Imported \(progress.succeeded) of \(progress.total)",
-                                   "已导入 \(progress.succeeded)／\(progress.total) 张",
-                                   "已匯入 \(progress.succeeded)／\(progress.total) 張"))
-                        }.font(.footnote)
-                    }
+
                 }
                 .padding(.horizontal, 12).padding(.top, 6)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
@@ -376,6 +401,11 @@ struct MobileTetherWiFiCardBrowser: View {
                     }
                 }
             }
+            if !card.selected.isEmpty {
+                Button(T("Clear selection", "清空选择", "清空選擇"), systemImage: "xmark.square") {
+                    card.clearSelectionOutside([])
+                }
+            }
             if hiddenSelectionCount > 0 {
                 Button(T("Clear hidden selection", "清除筛选外的选择", "清除篩選外的選擇"), systemImage: "xmark.circle") {
                     card.clearSelectionOutside(displayedSelection)
@@ -466,7 +496,7 @@ struct MobileTetherWiFiCardBrowser: View {
                     }
                 }
                 .overlay(alignment: .topTrailing) {
-                    if selecting || imported {
+                    if selecting || imported || selected {
                         Image(systemName: imported || selected ? "checkmark.circle.fill" : "circle")
                             .font(.title3)
                             .foregroundStyle(selected ? MobileStyle.accent : .white)
@@ -552,7 +582,20 @@ final class MobileTetherWiFiCardState {
     private(set) var imported: Set<UInt64> = []
     private(set) var error: String?
     private(set) var batchProgress: BatchProgress?
-    struct BatchProgress { var finished = 0; var succeeded = 0; var total: Int }
+    struct BatchProgress {
+        let id = UUID()
+        let resultID = UUID()
+        var finished = 0
+        var succeeded = 0
+        var filename = ""
+        var completed = false
+        let total: Int
+    }
+
+    func dismissBatchProgress(_ id: UUID) {
+        guard let progress = batchProgress, progress.completed, progress.resultID == id else { return }
+        batchProgress = nil
+    }
     private struct Batch {
         let photos: [MobileTetherWiFiPhoto]
         let save: @MainActor (URL, String) async -> Bool
@@ -569,6 +612,8 @@ final class MobileTetherWiFiCardState {
     @ObservationIgnored private var pendingBatch: Batch?
 
 #if targetEnvironment(simulator)
+    @ObservationIgnored private var simulatorFixture = false
+
     func installSimulatorFixture() {
         guard !connected else { return }
         let asset = UIGraphicsImageRenderer(size: CGSize(width: 216, height: 144)).image { context in
@@ -587,6 +632,7 @@ final class MobileTetherWiFiCardState {
         thumbnailAspects = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, 1.5) })
         thumbnailRevision += 1
         hasMore = false
+        simulatorFixture = true
         connected = true
     }
 #endif
@@ -664,6 +710,9 @@ final class MobileTetherWiFiCardState {
 
     func disconnect() {
         generation = UUID()
+#if targetEnvironment(simulator)
+        simulatorFixture = false
+#endif
         worker?.cancel()
         worker = nil
         if MobileSonyCameraLink.enabled { sony.disconnect() }
@@ -731,7 +780,22 @@ final class MobileTetherWiFiCardState {
         guard !targets.isEmpty else { return }
         error = nil; importing = true
         batchProgress = BatchProgress(total: targets.count)
-        pendingBatch = Batch(photos: targets, save: save)
+        let batch = Batch(photos: targets, save: save)
+#if targetEnvironment(simulator)
+        if simulatorFixture, session == nil {
+            let id = generation
+            worker = Task { [weak self] in
+                guard let self else { return }
+                defer { if self.generation == id { self.worker = nil } }
+                await self.run(batch, id: id) { _, _ in
+                    do { try await Task.sleep(for: .seconds(5)); return true }
+                    catch { return false }
+                }
+            }
+            return
+        }
+#endif
+        pendingBatch = batch
         pump()
     }
 
@@ -759,7 +823,9 @@ final class MobileTetherWiFiCardState {
             while self.isCurrent(id) {
                 if let batch = self.pendingBatch {
                     self.pendingBatch = nil
-                    await self.run(batch, session: session, id: id)
+                    await self.run(batch, id: id) { photo, name in
+                        await self.importPhoto(photo, name: name, save: batch.save, session: session, id: id)
+                    }
                 } else if let target = self.wantedPreview,
                           self.preview?.id != target.id, self.previewFailed != target.id {
                     let data = try? await session.preview(target)
@@ -815,12 +881,13 @@ final class MobileTetherWiFiCardState {
         }
     }
 
-    private func run(_ batch: Batch, session: MobileTetherWiFiSession, id: UUID) async {
-        var lastFailed: String?
+    private func run(_ batch: Batch, id: UUID,
+                     transfer: @MainActor (MobileTetherWiFiPhoto, String) async -> Bool) async {
         for photo in batch.photos {
             guard isCurrent(id) else { return }
-            let lastComponent = URL(fileURLWithPath: photo.name).lastPathComponent
-            let succeeded = await importPhoto(photo, name: lastComponent, save: batch.save, session: session, id: id)
+            let name = URL(fileURLWithPath: photo.name).lastPathComponent
+            batchProgress?.filename = name
+            let succeeded = await transfer(photo, name)
             guard isCurrent(id) else { return }
             batchProgress?.finished += 1
             if MobileSonyCameraLink.enabled { MobileSonyCameraTrace.record(succeeded ? "selected original imported" : "selected original import failed") }
@@ -828,14 +895,10 @@ final class MobileTetherWiFiCardState {
                 batchProgress?.succeeded += 1
                 selected.remove(photo.id)
                 imported.insert(photo.id)
-            } else { lastFailed = lastComponent }
+            }
         }
+        batchProgress?.completed = true
         importing = false
-        if let lastFailed {
-            error = T("Some originals couldn't be imported. Last failure: \(lastFailed). Failed items are still selected.",
-                      "部分原片未能导入，最近失败：\(lastFailed)。失败的项目仍保持选中。",
-                      "部分原檔未能匯入，最近失敗：\(lastFailed)。失敗的項目仍保持選取。")
-        }
     }
 
     private func importPhoto(_ photo: MobileTetherWiFiPhoto, name: String,

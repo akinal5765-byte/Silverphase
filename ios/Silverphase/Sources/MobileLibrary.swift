@@ -43,6 +43,7 @@ struct MobileLibrary: View {
     @State private var tetherEditPhoto: MobilePhoto?
 #else
     private let showingTether = false
+    private let showingWiFiCameraLibrary = false
 #endif
     @State private var cameraDetail: LibraryPhotoDetailRequest?
     @State private var visiblePhotoID: UUID?
@@ -287,7 +288,11 @@ struct MobileLibrary: View {
         } message: { ids in
             Text(T("This deletes the in-app originals and edit records for \(ids.count) photos. It cannot be undone; Photos and the sources you imported from are not affected.", "将删除 \(ids.count) 张照片的应用内原文件和编辑记录。此操作无法撤销，系统相册和导入来源不受影响。", "將刪除 \(ids.count) 張照片的應用內原檔案和編輯記錄。此操作無法還原，系統相簿和導入來源不受影響。"))
         }
-        .overlay { notification(covered: showingCamera || showingTether || detail != nil || editor != nil || exportRequest != nil || pickingPhotos || importing || settings != nil || about != nil || copyRequest != nil || photoInfo != nil) }
+        .overlay {
+            if !showingWiFiCameraLibrary {
+                notification(covered: showingCamera || showingTether || detail != nil || editor != nil || exportRequest != nil || pickingPhotos || importing || settings != nil || about != nil || copyRequest != nil || photoInfo != nil)
+            }
+        }
     }
     private static func format(of photo: MobilePhoto) -> String? {
         let stored = URL(fileURLWithPath: photo.filename).pathExtension.lowercased()

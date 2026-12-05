@@ -79,6 +79,9 @@ struct MobileTetherPhotoDetail: View {
                         .transition(.opacity)
                 }
             }
+            .overlay {
+                MobileCameraTransferNotice(card: card, isCovered: info)
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(showsChrome ? .visible : .hidden, for: .navigationBar)
             .toolbar(showsChrome ? .visible : .hidden, for: .bottomBar)
@@ -126,7 +129,6 @@ struct MobileTetherPhotoDetail: View {
                 .accessibilityIdentifier("tether.detail-info")
         }
         ToolbarItemGroup(placement: .bottomBar) {
-            if card.importing { ProgressView() }
             if pendingForward != nil { ProgressView().accessibilityLabel(T("Reading Camera Card", "正在读取相机卡", "正在讀取相機記憶卡")) }
             if let error = card.error { Text(error).font(.caption).lineLimit(2) }
             Spacer()
