@@ -1891,7 +1891,8 @@ final class PhotoImportTests: XCTestCase {
     }
 
     private func assertGalleryPaintedGaps(_ image: UIImage, in app: CGRect, columns: [Int], top: CGFloat,
-                                         bottom: CGFloat, exact: Bool = false, expectBadges: Bool = false) {
+                                         bottom: CGFloat, exact: Bool = false, expectBadges: Bool = false,
+                                         occlusion: CGRect = .null) {
         guard let cgImage = image.cgImage else { return XCTFail("Gallery screenshot has no pixel data") }
         let width = cgImage.width, height = cgImage.height
         let scaleX = CGFloat(width) / app.width, scaleY = CGFloat(height) / app.height
@@ -1904,6 +1905,14 @@ final class PhotoImportTests: XCTestCase {
             return true
         }
         guard painted else { return XCTFail("Couldn't read gallery screenshot") }
+        // A floating control paints over the raster on compact phones. Never
+        // classify its coloured pixels as photo pixels or its glyph as a gap.
+        func lastSampleRow(in column: Int) -> Int {
+            let x = CGFloat(column)
+            let crossesButton = !occlusion.isNull && x >= occlusion.minX && x <= occlusion.maxX
+            let limit = crossesButton ? min(bottom, occlusion.minY) : bottom
+            return min(height, Int((limit - app.minY) * scaleY))
+        }
         if expectBadges {
             // A hosted button's accessibility frame is not its painted
             // rect (particularly near the lower safe area). Use the solid
@@ -1919,8 +1928,9 @@ final class PhotoImportTests: XCTestCase {
             }
             var checked = 0
             let first = max(0, Int((top - app.minY) * scaleY))
-            let last = min(height, Int((bottom - app.minY) * scaleY))
             for col in columns {
+                let last = lastSampleRow(in: col)
+                guard first < last else { continue }
                 let center = Int((CGFloat(col) - app.minX) * scaleX)
                 var runStart: Int?
                 for y in first..<last {
@@ -1959,7 +1969,9 @@ final class PhotoImportTests: XCTestCase {
             guard x >= 0, x < width else { continue }
             var previousTile = false
             var gapStart: Int?
-            for y in max(0, Int((top - app.minY) * scaleY))..<min(height, Int((bottom - app.minY) * scaleY)) {
+            let first = max(0, Int((top - app.minY) * scaleY)), last = lastSampleRow(in: column)
+            guard first < last else { continue }
+            for y in first..<last {
                 let i = (y * width + x) * 4
                 let r = Int(rgba[i]), g = Int(rgba[i + 1]), b = Int(rgba[i + 2])
                 let isTile = max(r, g, b) - min(r, g, b) > 22
@@ -2034,6 +2046,60 @@ final class PhotoImportTests: XCTestCase {
         waitForRed { $0 > 115 }
     }
 
+    @MainActor func testGalleryDisplaysSeparateMarkBadges() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "--gallery-mark-badge-fixture", "-mobile.library.squareThumbnails", "YES",
+                               "-mobile.library.thumbnailSize", "小", "-mobile.library.newestFirst", "NO"]
+        app.launch()
+        defer { app.terminate() }
+        let grid = app.collectionViews["library.native-grid"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 20))
+        for index in 0..<8 {
+            let id = String(format: "library.photo.Frame %03d", index)
+            let cell = grid.cells.containing(.button, identifier: id).firstMatch
+            XCTAssertTrue(cell.waitForExistence(timeout: 5))
+            // Read actual painted plates just inside their lower padding, below
+            // text and symbols; counting AX views alone can't catch stuck pills.
+            let screenshot = cell.screenshot()
+            let cg = try XCTUnwrap(screenshot.image.cgImage)
+            let w = cg.width, h = cg.height, scale = CGFloat(w) / cell.frame.width
+            var pixels = [UInt8](repeating: 0, count: w * h * 4)
+            try pixels.withUnsafeMutableBytes { data in
+                let ctx = try XCTUnwrap(CGContext(data: data.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                    bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+            func luminance(_ x: Int, _ y: Int) -> Int {
+                let i = (y * w + x) * 4
+                return Int(pixels[i]) + Int(pixels[i+1]) + Int(pixels[i+2])
+            }
+            let base = luminance(w / 2, h / 2)
+            XCTAssertGreaterThan(base, 110, "Solid-color thumbnail must actually have loaded")
+            let row = h - Int(5.5 * scale)
+            var runs: [Range<Int>] = []
+            var start: Int?
+            for x in 0...w {
+                if x < w && luminance(x, row) < base / 2 {
+                    if start == nil { start = x }
+                } else if let left = start {
+                    if x - left > Int(4 * scale) { runs.append(left..<x) }
+                    start = nil
+                }
+            }
+            XCTAssertEqual(runs.count, index.nonzeroBitCount, "Unexpected joined, empty or missing plate: frame \(index)")
+            for pair in zip(runs, runs.dropFirst()) {
+                XCTAssertGreaterThanOrEqual(CGFloat(pair.1.lowerBound - pair.0.upperBound) / scale, 2)
+            }
+            if let right = runs.last?.upperBound { XCTAssertGreaterThanOrEqual(CGFloat(w - right) / scale, 3) }
+        }
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Gallery corner marks — smallest square tiles"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     @MainActor func testGalleryRasterEdgesAreStableWithDifferentPreviewAspect() {
         for square in ["NO", "YES"] {
             let app = XCUIApplication()
@@ -2058,9 +2124,12 @@ final class PhotoImportTests: XCTestCase {
             attachment.name = "Raster fills visible gallery tiles (square " + square + ")"
             attachment.lifetime = .keepAlways
             add(attachment)
+            let camera = app.buttons["library.camera"]
+            let frame = camera.exists ? camera.frame : CGRect.null
+            let floating = frame.minY > app.frame.midY ? frame.insetBy(dx: -4, dy: -4) : .null
             assertGalleryPaintedGaps(screenshot.image, in: app.frame, columns: columns,
                                      top: date.frame.maxY + 25, bottom: grid.frame.maxY - 3, exact: true,
-                                     expectBadges: true)
+                                     expectBadges: true, occlusion: floating)
         }
     }
 
