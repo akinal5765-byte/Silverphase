@@ -1,4 +1,7 @@
-#if SILVERPHASE_APP && DEBUG
+#if SILVERPHASE_SONY_CAMERA_CANDIDATE && DEBUG
+#error("The production-ID camera candidate must use the non-Debug Release configuration.")
+#endif
+#if SILVERPHASE_APP && (DEBUG || SILVERPHASE_SONY_CAMERA_CANDIDATE)
 import AccessorySetupKit
 @preconcurrency import CoreBluetooth
 import Network
@@ -69,7 +72,10 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
     }
 
     static var enabled: Bool {
-        #if SILVERPHASE_SONY_CAMERA_LAB
+        #if SILVERPHASE_SONY_CAMERA_CANDIDATE
+        Bundle.main.bundleIdentifier == "com.silverphase.editor" &&
+            Bundle.main.object(forInfoDictionaryKey: "SilverphaseCameraReleaseCandidate") as? Bool == true
+        #elseif SILVERPHASE_SONY_CAMERA_LAB
         Bundle.main.object(forInfoDictionaryKey: "SilverphaseCameraLabMode") as? String == "SILVERPHASE_SONY_CAMERA_LAB"
         #else
         false

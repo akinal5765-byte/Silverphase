@@ -79,12 +79,25 @@ debug_info = plistlib.dumps({**app_info,
     'NSAccessorySetupBluetoothCompanyIdentifiers': ['012D'],
     'NSAccessorySetupBluetoothServices': ['8000CC00-CC00-FFFF-FFFF-FFFFFFFFFFFF'],
 }, sort_keys=False)
-debug_info_path = root / 'Debug-Info.plist'
-if '--check' in sys.argv:
-    if not debug_info_path.exists() or debug_info_path.read_bytes() != debug_info:
-        sys.exit('Debug-Info.plist is stale; run Tools/gen-project.py')
-else:
-    debug_info_path.write_bytes(debug_info)
+# Explicit opt-in for an unsigned internal archive, not an App Store submission.
+# It keeps the official identities but grants no signing capabilities by itself.
+camera_candidate_info = plistlib.dumps({**app_info,
+    'NSLocalNetworkUsageDescription': 'Silverphase browses and imports original photos from your camera on your local network.',
+    'NSBluetoothAlwaysUsageDescription': 'Connect to a Sony camera you choose to import photos.',
+    'NSAccessorySetupKitSupports': ['Bluetooth'],
+    'NSAccessorySetupBluetoothCompanyIdentifiers': ['012D'],
+    'NSAccessorySetupBluetoothServices': ['8000CC00-CC00-FFFF-FFFF-FFFFFFFFFFFF'],
+    'SilverphaseCameraReleaseCandidate': True,
+    'BGTaskSchedulerPermittedIdentifiers': ['$(PRODUCT_BUNDLE_IDENTIFIER).cameraImport.*'],
+    'UIBackgroundModes': ['processing'],
+}, sort_keys=False)
+for name, contents in [('Debug-Info.plist', debug_info), ('CameraCandidate-Info.plist', camera_candidate_info)]:
+    path = root / name
+    if '--check' in sys.argv:
+        if not path.exists() or path.read_bytes() != contents:
+            sys.exit(f'{name} is stale; run Tools/gen-project.py')
+    else:
+        path.write_bytes(contents)
 configs = []
 for name in ['Debug', 'Release']:
     settings = {
@@ -99,7 +112,7 @@ for name in ['Debug', 'Release']:
         'OTHER_LDFLAGS': '$(DERIVED_FILE_DIR)/libSilverphaseEngine.a -lc++ -framework Metal -framework Foundation -framework QuartzCore -framework Accelerate -framework CoreText -framework CoreGraphics',
         'CLANG_MODULE_CACHE_PATH': '$(DERIVED_FILE_DIR)/module-cache',
         'SWIFT_OPTIMIZATION_LEVEL': '-Onone' if name == 'Debug' else '-O',
-        'ALWAYS_SEARCH_USER_PATHS': 'NO', 'SWIFT_ACTIVE_COMPILATION_CONDITIONS': ('SILVERPHASE_APP DEBUG $(SILVERPHASE_CAMERA_LAB_FLAGS) $(SILVERPHASE_CAMERA_LAB_DAMAGE_FLAGS)' + (' SILVERPHASE_FILM_DAMAGE_LAB' if damage_lab else '')) if name == 'Debug' else 'SILVERPHASE_APP SILVERPHASE_FILM_DAMAGE_LAB',
+        'ALWAYS_SEARCH_USER_PATHS': 'NO', 'SWIFT_ACTIVE_COMPILATION_CONDITIONS': ('SILVERPHASE_APP DEBUG $(SILVERPHASE_CAMERA_LAB_FLAGS) $(SILVERPHASE_CAMERA_LAB_DAMAGE_FLAGS)' + (' SILVERPHASE_FILM_DAMAGE_LAB' if damage_lab else '')) if name == 'Debug' else 'SILVERPHASE_APP SILVERPHASE_FILM_DAMAGE_LAB $(SILVERPHASE_CAMERA_CANDIDATE_FLAGS)',
         'DEBUG_INFORMATION_FORMAT': 'dwarf' if name == 'Debug' else 'dwarf-with-dsym', 'GENERATE_INFOPLIST_FILE': 'NO',
     }
     settings['CLANG_ENABLE_OBJC_ARC'] = 'YES'
@@ -107,6 +120,11 @@ for name in ['Debug', 'Release']:
     if name == 'Debug':
         settings['GCC_PREPROCESSOR_DEFINITIONS'] = '$(inherited) DEBUG=1'
         settings['INFOPLIST_FILE'] = 'Debug-Info.plist'
+    else:
+        # Host-only variables: the same xcodebuild invocation must not
+        # overwrite the Info.plists or compile flags for either extension.
+        settings['SILVERPHASE_APP_RELEASE_INFO'] = 'Info.plist'
+        settings['INFOPLIST_FILE'] = '$(SILVERPHASE_APP_RELEASE_INFO)'
     configs.append(obj('config:' + name, 'isa = XCBuildConfiguration; name = ' + name + '; buildSettings = {' + ''.join(k + ' = ' + quote(v) + ';' for k,v in settings.items()) + '};'))
 config_list = obj('configs', f'isa = XCConfigurationList; buildConfigurations = ({",".join(configs)}); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;')
 extension_targets, extension_dependencies, extension_phases = [], [], []

@@ -322,3 +322,24 @@ Protocol field cross-check: [alpha2go Sony v4 parser,
 02883425](https://github.com/knallli/alpha2go/blob/02883425c9445c653b2950210187cdd1547320c2/ptpip/sonyremote.go).
 Its broader nonzero protection handling is intentionally not adopted: only
 0/1 was verified on the current α7R V sample.
+
+### Internal camera archive with the App Store identity
+
+`archive-sony-camera-candidate.sh` is a **non-Debug, unsigned preflight**
+of the Wi-Fi camera work. It uses the established iOS Release archive
+flow and the same app and camera extension identifiers. A normal Release
+still has no Sony camera entry. This opt-in enables only the Sony camera
+browser and its user-started background imports; the old USB/FTP prototype,
+Camera Lab trace file and camera simulator fixtures remain Debug-only.
+It includes no experimental local material overlay.
+
+An archive with the same bundle identifier is not itself an installable
+update. Before signing, the official app's matching device or distribution
+profile must include [Hotspot Configuration](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.networking.hotspotconfiguration)
+and [Access Wi-Fi Information](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.networking.wifi-info),
+in addition to the established app capabilities and signing identity.
+A Camera Lab profile belongs to a different identifier and cannot sign this
+candidate. Do not uninstall an existing app to force installation. Validate
+the signed host and extensions and test an upgrade path with a disposable
+library before any public submission. This script does not change version
+or build metadata, so choose a unique distribution build number separately.

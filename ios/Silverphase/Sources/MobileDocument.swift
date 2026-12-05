@@ -739,7 +739,7 @@ struct MobilePhoto: Codable, Identifiable {
             }
             photos += imported
             let committed = save()
-#if SILVERPHASE_SONY_CAMERA_LAB && DEBUG
+#if (SILVERPHASE_SONY_CAMERA_LAB && DEBUG) || SILVERPHASE_SONY_CAMERA_CANDIDATE
             // In this opt-in transfer path, a completed download isn't a successful
             // import until the library's atomic manifest write has also succeeded.
             if requireLibraryCommit && !committed {
