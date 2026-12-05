@@ -2346,15 +2346,24 @@ final class PhotoImportTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--clipboard-ui-regression"]
         app.launch()
-        func reveal(_ element: XCUIElement) {
-            for _ in 0..<5 where !element.isHittable { app.swipeUp() }
-            if !element.isHittable {
-                for _ in 0..<5 where !element.isHittable { app.swipeDown() }
-            }
+        func scrollRows(up: Bool) {
+            let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.77))
+            let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.52))
+            (up ? lower : upper).press(forDuration: 0.05, thenDragTo: up ? upper : lower,
+                                        withVelocity: .slow, thenHoldForDuration: 0.10)
+        }
+        func reveal(_ element: XCUIElement, preferEarlier: Bool = false) {
+            for _ in 0..<6 where !element.isHittable { scrollRows(up: !preferEarlier) }
+            for _ in 0..<6 where !element.isHittable { scrollRows(up: preferEarlier) }
             XCTAssertTrue(element.isHittable)
         }
-        func check(_ element: XCUIElement) {
-            reveal(element)
+        func state(_ element: XCUIElement, preferEarlier: Bool = false) -> String? {
+            // A long expanded Form virtualizes offscreen rows on Duo.
+            if !element.exists { reveal(element, preferEarlier: preferEarlier) }
+            return element.value as? String
+        }
+        func check(_ element: XCUIElement, preferEarlier: Bool = false) {
+            reveal(element, preferEarlier: preferEarlier)
             element.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).tap()
         }
         func keepScreenshot(_ name: String) {
@@ -2394,8 +2403,8 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertGreaterThan(disclosure.frame.minX, scanDisclosure.frame.minX)
         XCTAssertGreaterThan(group.frame.midY, scan.frame.midY)
         XCTAssertEqual(group.frame.maxX, scan.frame.maxX, accuracy: 1, "Use the existing checkbox column")
-        XCTAssertEqual(scan.value as? String, "未选择")
-        XCTAssertEqual(group.value as? String, "未选择")
+        XCTAssertEqual(state(scan, preferEarlier: true), "未选择")
+        XCTAssertEqual(state(group, preferEarlier: true), "未选择")
         XCTAssertFalse(dust.exists)
         keepScreenshot("Scan expanded with Film Damage as a collapsed subgroup")
 
@@ -2406,39 +2415,40 @@ final class PhotoImportTests: XCTestCase {
             let button = app.buttons["clipboard.item." + id]
             reveal(button)
             XCTAssertEqual(button.label, label)
-            XCTAssertEqual(button.value as? String, "未选择")
+            XCTAssertEqual(state(button), "未选择")
             XCTAssertGreaterThan(button.frame.midY, group.frame.midY)
         }
         XCTAssertFalse(app.buttons["clipboard.item.damageSeed"].exists)
 
         // A normal scan control and the subgroup remain independently selectable.
-        check(sharpening)
-        XCTAssertEqual(scan.value as? String, "部分选中")
-        XCTAssertEqual(group.value as? String, "未选择")
+        check(sharpening, preferEarlier: true)
+        XCTAssertEqual(state(scan, preferEarlier: true), "部分选中")
+        XCTAssertEqual(state(group, preferEarlier: true), "未选择")
         check(advance)
-        XCTAssertEqual(advance.value as? String, "已选择")
-        XCTAssertEqual(group.value as? String, "部分选中")
-        XCTAssertEqual(scan.value as? String, "部分选中")
-        XCTAssertEqual(sharpening.value as? String, "已选择")
+        XCTAssertEqual(state(advance), "已选择")
+        XCTAssertEqual(state(group, preferEarlier: true), "部分选中")
+        XCTAssertEqual(state(scan, preferEarlier: true), "部分选中")
+        XCTAssertEqual(state(sharpening, preferEarlier: true), "已选择")
         XCTAssertTrue(confirm.isEnabled)
-        keepScreenshot("Scan and Film Damage open with a single damage option selected")
+        reveal(group, preferEarlier: true)
+        keepScreenshot("Film Damage expanded with a single damage option selected")
 
-        check(group)
-        XCTAssertEqual(group.value as? String, "已选择")
-        XCTAssertEqual(advance.value as? String, "已选择")
-        XCTAssertEqual(scan.value as? String, "部分选中")
-        check(group)
-        XCTAssertEqual(group.value as? String, "未选择")
-        XCTAssertEqual(advance.value as? String, "未选择")
-        XCTAssertEqual(sharpening.value as? String, "已选择")
+        check(group, preferEarlier: true)
+        XCTAssertEqual(state(group, preferEarlier: true), "已选择")
+        XCTAssertEqual(state(advance), "已选择")
+        XCTAssertEqual(state(scan, preferEarlier: true), "部分选中")
+        check(group, preferEarlier: true)
+        XCTAssertEqual(state(group, preferEarlier: true), "未选择")
+        XCTAssertEqual(state(advance), "未选择")
+        XCTAssertEqual(state(sharpening, preferEarlier: true), "已选择")
 
-        check(scan)
-        XCTAssertEqual(scan.value as? String, "已选择")
-        XCTAssertEqual(group.value as? String, "已选择")
-        XCTAssertEqual(advance.value as? String, "已选择")
-        check(scan)
-        XCTAssertEqual(scan.value as? String, "未选择")
-        XCTAssertEqual(group.value as? String, "未选择")
+        check(scan, preferEarlier: true)
+        XCTAssertEqual(state(scan, preferEarlier: true), "已选择")
+        XCTAssertEqual(state(group, preferEarlier: true), "已选择")
+        XCTAssertEqual(state(advance), "已选择")
+        check(scan, preferEarlier: true)
+        XCTAssertEqual(state(scan, preferEarlier: true), "未选择")
+        XCTAssertEqual(state(group, preferEarlier: true), "未选择")
         XCTAssertFalse(confirm.isEnabled)
 
         reveal(scanDisclosure)
@@ -2446,21 +2456,21 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(disclosure.waitForNonExistence(timeout: 3))
         XCTAssertFalse(advance.exists)
         XCTAssertFalse(sharpening.exists)
-        reveal(selectAll)
+        reveal(selectAll, preferEarlier: true)
         selectAll.tap()
         reveal(scanDisclosure)
-        XCTAssertEqual(scan.value as? String, "已选择")
+        XCTAssertEqual(state(scan, preferEarlier: true), "已选择")
         XCTAssertFalse(disclosure.exists, "Select All must not open a disclosure")
         scanDisclosure.tap()
         reveal(disclosure)
-        XCTAssertEqual(group.value as? String, "已选择")
-        reveal(clear)
+        XCTAssertEqual(state(group, preferEarlier: true), "已选择")
+        reveal(clear, preferEarlier: true)
         clear.tap()
         reveal(disclosure)
-        XCTAssertEqual(scan.value as? String, "未选择")
-        XCTAssertEqual(group.value as? String, "未选择")
+        XCTAssertEqual(state(scan, preferEarlier: true), "未选择")
+        XCTAssertEqual(state(group, preferEarlier: true), "未选择")
         XCTAssertFalse(confirm.isEnabled)
-        check(group)
+        check(group, preferEarlier: true)
         confirm.tap()
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 3))
     }
