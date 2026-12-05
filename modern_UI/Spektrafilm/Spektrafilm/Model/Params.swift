@@ -498,7 +498,7 @@ struct FilmParams: Codable, Equatable, Sendable {
     var preflashExposure: Double = 0                 // 0…1, enlarger preflash
     var glareActive: Bool = true
 #if SILVERPHASE_FILM_DAMAGE_LAB
-    var filmDamage = FilmDamageSettings()
+    var filmDamage = FilmDamageSettings(atlasVersion: .screened)
 #endif
     /// Scanner USM: keep the original full-resolution radius (0.7 px).
     /// A relative strength of 1 maps to the historical amount of 0.7.
@@ -681,7 +681,7 @@ struct FilmParams: Codable, Equatable, Sendable {
         scannerSharpeningActive = try c.decodeIfPresent(Bool.self, forKey: .scannerSharpeningActive) ?? true
         scannerSharpeningStrength = try c.decodeIfPresent(Double.self, forKey: .scannerSharpeningStrength) ?? 1
 #if SILVERPHASE_FILM_DAMAGE_LAB
-        filmDamage = try c.decodeIfPresent(FilmDamageSettings.self, forKey: .filmDamage) ?? .init()
+        filmDamage = try c.decodeIfPresent(FilmDamageSettings.self, forKey: .filmDamage) ?? .init(atlasVersion: .screened)
 #endif
         scanFilm = try c.decode(Bool.self, forKey: .scanFilm)
         // An older sidecar without this key keeps the rendering it had when

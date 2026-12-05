@@ -598,6 +598,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return args[i+1]
                 }
                 let target = value("--film-damage-proof-size").flatMap(Int.init) ?? 1200
+                var probe = session.params
+                probe.filmDamage.atlasVersion = args.contains("--film-damage-proof-fresh-recipe") ? .screened : .legacy
+                session.params = probe
                 guard target > 0, session.canApplyFilmDamage else { throw CocoaError(.fileReadCorruptFile) }
                 let seed = value("--film-damage-proof-seed").flatMap(UInt32.init) ?? 125
                 let densityTrial = value("--film-damage-proof-density").flatMap(Int.init)
@@ -614,7 +617,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 for item in [("off", false, false), ("dust", true, false), ("scratches", false, true), ("both", true, true), ("replay", true, true)] {
                     var p=session.params
                     if args.contains("--film-damage-proof-fresh-recipe") {
-                        var fresh = FilmDamageSettings()
+                        var fresh = FilmDamageSettings(atlasVersion: .screened)
                         fresh.dust = item.1
                         fresh.scratches = item.2
                         fresh.seed = seed

@@ -66,19 +66,24 @@ cp "$here/Resources/DesktopControlDefaults.json" "$resources/DesktopControlDefau
 damage_flags=()
 damage_identity=com.silverphase.editor.filmdamagelab
 damage_target="$resources/FilmDamageV06"
+screened_damage_target="$resources/FilmDamageScreened"
+screened_damage_atlas="$repo/assets/film-damage/screened-20261205-a"
 if [[ "${CONFIGURATION:-}" == Debug && "${PRODUCT_BUNDLE_IDENTIFIER:-}" == "$damage_identity" && " ${SWIFT_ACTIVE_COMPILATION_CONDITIONS:-} " == *" SILVERPHASE_FILM_DAMAGE_LAB "* ]]; then
     atlas="${SILVERPHASE_FILM_DAMAGE_ATLAS_DIR:?Supply the local packed atlas directory for the film damage lab.}"
     if [[ ! -s "$atlas/atlas.json" || ! -s "$atlas/atlas.u8" ]]; then
         echo "Film damage lab requires a packed local atlas.json and atlas.u8." >&2; exit 1
     fi
-    mkdir -p "$damage_target"
+    mkdir -p "$damage_target" "$screened_damage_target"
     cp "$atlas/atlas.json" "$atlas/atlas.u8" "$damage_target/"
+    cp "$screened_damage_atlas/atlas.json" "$screened_damage_atlas/atlas.u8" "$screened_damage_target/"
     damage_flags=(-DSILVERPHASE_FILM_DAMAGE_LAB=1 -DSILVERPHASE_IOS_FILM_DAMAGE_LAB=1)
 else
     # No private atlas or experimental shader code in normal builds, even
     # when reusing an existing build directory.
-    rm -f "$damage_target/atlas.json" "$damage_target/atlas.u8"
-    if [[ -d "$damage_target" ]]; then rmdir "$damage_target" || { echo "Unexpected lab assets in the build." >&2; exit 1; }; fi
+    for lab_target in "$damage_target" "$screened_damage_target"; do
+        rm -f "$lab_target/atlas.json" "$lab_target/atlas.u8"
+        if [[ -d "$lab_target" ]]; then rmdir "$lab_target" || { echo "Unexpected lab assets in the build." >&2; exit 1; }; fi
+    done
 fi
 ui_stamp="$(shasum -a 256 "$repo/modern_UI/Spektrafilm/Spektrafilm/Canvas/Shaders.metal" "$here/Shaders/MobileView.metal") $sdk ${damage_flags[*]:-none}"
 if [[ ! -f "$out/ui-stamp" || "$(cat "$out/ui-stamp")" != "$ui_stamp" ]]; then

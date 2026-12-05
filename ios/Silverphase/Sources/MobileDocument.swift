@@ -896,6 +896,12 @@ struct MobilePhoto: Codable, Identifiable {
                 }
             }
             if key == "_temperature" || key == "_tint" { photo.recipe["_whiteBalancePreset"] = .string("custom") }
+#if SILVERPHASE_FILM_DAMAGE_LAB
+            if (key == MobileFilmDamageRecipe.dust || key == MobileFilmDamageRecipe.scratches),
+               photo.recipe[MobileFilmDamageRecipe.atlasVersion] == nil {
+                photo.recipe[MobileFilmDamageRecipe.atlasVersion] = .string(MobileFilmDamageRecipe.version(photo.recipe).rawValue)
+            }
+#endif
             photo.recipe[key] = value
             if key == "_filmFrame" || key == "_filmSide" {
                 let name = photo.recipe["_filmFrame"]?.stringValue ?? "135"
@@ -1007,6 +1013,10 @@ struct MobilePhoto: Codable, Identifiable {
             if stage == .output {
                 photo.recipe["extended_dynamic_range"] = .bool(false)
 #if SILVERPHASE_FILM_DAMAGE_LAB
+                // Keep the same atlas when switches are re-enabled after reset.
+                if photo.recipe[MobileFilmDamageRecipe.dust] != nil || photo.recipe[MobileFilmDamageRecipe.scratches] != nil {
+                    photo.recipe[MobileFilmDamageRecipe.atlasVersion] = .string(MobileFilmDamageRecipe.version(photo.recipe).rawValue)
+                }
                 // Reset the effect switches without changing their saved setup.
                 photo.recipe.removeValue(forKey: MobileFilmDamageRecipe.dust)
                 photo.recipe.removeValue(forKey: MobileFilmDamageRecipe.scratches)

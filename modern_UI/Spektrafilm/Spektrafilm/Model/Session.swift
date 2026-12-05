@@ -112,7 +112,7 @@ final class Session: CanvasHost {
     var canApplyFilmDamage: Bool {
         !digitalIntermediateActive && (!params.scanFilm || filmIsPositive)
             && !params.filmPresentationActive && workingSpaceName == Self.defaultWorkingSpace
-            && renderer.filmDamageResourcesAvailable
+            && renderer.filmDamageResourcesAvailable(for: params.filmDamage.effectiveAtlasVersion)
     }
 
     var filmDamagePlan: FilmDamagePlan? {

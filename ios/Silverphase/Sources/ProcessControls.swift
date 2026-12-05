@@ -206,7 +206,7 @@ struct ProcessControls: View {
     private var filmDamageControls: some View {
         let recipe = document.current?.recipe ?? [:]
         let settings = MobileFilmDamageRecipe.settings(recipe)
-        let supplied = MobileFilmDamageSource.bundled != nil
+        let supplied = MobileFilmDamageSource.source(for: settings.effectiveAtlasVersion) != nil
         let frame = document.value("film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }
         let controlsEnabled = supplied && (try? MobileProcessContract.wire(recipe, aspect: 1))
             .map { MobileFilmDamageRecipe.eligible(recipe: recipe, wire: $0, stock: frame) } == true

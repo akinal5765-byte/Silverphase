@@ -58,9 +58,11 @@ Layerlight 的应用与图标保留其独立权利，不适用 Silverphase 的�
 
 CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素**渲染，招牌边缘和路面的局部直接从渲染像素提取，未放大或额外锐化。颗粒与光晕是模拟工艺本身的一部分。
 
-### 胶片灰尘与划痕 · macOS 实验预览
+### 胶片灰尘与划痕 · 1.4.6 实验预览
 
-胶片瑕疵是独立于画面颗粒的实验效果；[开发中的 macOS 功能](https://github.com/akinal5765-byte/Silverphase/pull/71)尚未包含在当前下载版。
+胶片瑕疵是独立于画面颗粒的实验效果。macOS、iPhone 和 iPad 的 1.4.6 实验构建在「扫描／输出」中提供这个分组，灰尘与毛发、划痕可分别开启，默认都关闭。当前公开下载版不含此功能。
+
+新配方使用同一套随实验包分发的 [293 枚复筛素材](assets/film-damage/screened-20261205-a/manifest.json)，无需另行下载。先前的实验配方仍使用原有素材库，避免重开照片时换掉原来的痕迹。
 
 **同一张实拍，瑕疵开关。** 左边关闭灰尘、纤维和划痕，右边开启；胶片、构图与颗粒不变。留意蓝天中的细小痕迹。
 
@@ -74,7 +76,7 @@ CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素*
 
 [查看整张 135 黑底测试图](docs/site/gallery/film-damage-black-effect.webp) · [样片、配方与来源](docs/showcase/README.zh-CN.md#film-damage-preview)
 
-**素材单例。** 从当前 Mac 测试包的素材库挑出灰尘、毛发与纤维、过片划痕各 6 个。下图把它们分别放大，方便看轮廓与虚实；不表示它们在成片里的大小或明暗。
+**素材单例。** 从早期 Mac 实验素材库挑出灰尘、毛发与纤维、过片划痕各 6 个。下图把它们分别放大，方便看轮廓与虚实；不表示它们在成片里的大小或明暗，也不是这次复筛后的全套素材。
 
 [![胶片瑕疵素材单例：灰尘与碎屑、毛发与纤维、过片划痕各六例](docs/showcase/05-film-damage-material-study.webp)](docs/showcase/05-film-damage-material-study.webp)
 
@@ -143,6 +145,8 @@ CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素*
 可从「照片」或「文件」导入，也可直接拍摄。支持本地图库、评分与旗标、批量编辑与导出，并为常规 iPhone、iPhone Duo 和 iPad 提供各自的布局。[iOS 指南](ios/README.zh-CN.md) · [平台控制与设备限制](ios/CONTROL-AUDIT.md) · [真实照片界面截图](screenshots/ios/2026-11-27/README.md)
 
 ## 版本记录
+
+1.4.6 仍在开发中，见[双平台开发与分发说明](docs/development/RELEASE-1.4.6.md)。下表是已发布版本。
 
 | 版本 | 平台 | 构建 | 主要改动 | 说明 |
 |---|---|---:|---|---|
