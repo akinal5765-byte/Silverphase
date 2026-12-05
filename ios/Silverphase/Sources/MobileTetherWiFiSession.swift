@@ -63,7 +63,7 @@ actor MobileTetherWiFiSession {
     private var eventPump: Task<Void, Never>?
     private var transaction: UInt32 = 0
     private var busy = false
-    private var closed = false
+    private(set) var closed = false
 
     private var modernSony = false
     private var sessionOpen = false
@@ -333,7 +333,8 @@ actor MobileTetherWiFiSession {
         }
     }
 
-    func download(_ photo: MobileTetherWiFiPhoto, to destination: URL) async throws {
+    func download(_ photo: MobileTetherWiFiPhoto, to destination: URL,
+                  progress: (@MainActor @Sendable (Int) -> Void)? = nil) async throws {
         try await reserve()
         defer { busy = false }
         guard (1...Self.originalLimit).contains(photo.byteCount) else { throw Failure.limit }
@@ -376,10 +377,11 @@ actor MobileTetherWiFiSession {
                     }
                     try file.write(contentsOf: chunk)
                     offset += chunk.count
+                    await progress?(offset)
                 }
             } else {
                 _ = try await request(.getObject, parameters: [UInt32(photo.id)], limit: photo.byteCount,
-                                      expectedLength: photo.byteCount, file: file, deadline: deadline)
+                                      expectedLength: photo.byteCount, file: file, progress: progress, deadline: deadline)
             }
             let ext = (photo.name as NSString).pathExtension.lowercased()
             if ext == "arw" {
@@ -431,6 +433,7 @@ actor MobileTetherWiFiSession {
 
     private func request(_ op: Operation, parameters: [UInt32] = [], limit: Int,
                          expectedLength: Int? = nil, file: FileHandle? = nil,
+                         progress: (@MainActor @Sendable (Int) -> Void)? = nil,
                          deadline: DispatchTime) async throws -> Data {
         try Task.checkCancellation()
         guard !closed, transaction < UInt32.max else { throw Failure.disconnected }
@@ -445,6 +448,7 @@ actor MobileTetherWiFiSession {
         let expectsData = limit > 0
         responseParameters = []
         var total: Int?
+        var lastReported = 0
         var transferred = 0
         var ended = false
         var result = Data()
@@ -491,6 +495,11 @@ actor MobileTetherWiFiSession {
                     let chunk = try await command.readExactly(min(remaining, 64 * 1024), deadline)
                     if let file { try file.write(contentsOf: chunk) } else { result.append(chunk) }
                     remaining -= chunk.count
+                    let bytes = transferred - remaining
+                    if let progress, (bytes == total || bytes - lastReported >= 2 * 1024 * 1024) {
+                        lastReported = bytes
+                        await progress(bytes)
+                    }
                 }
                 ended = packet.kind == 12
             default:
