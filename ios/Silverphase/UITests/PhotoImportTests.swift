@@ -101,8 +101,17 @@ final class PhotoImportTests: XCTestCase {
     @MainActor func testCameraImportRunsInSharedTopNotification() {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
-                               "--camera-shared-gallery-fixture", "-mobile.language", "english"]
+                               "--camera-shared-gallery-fixture", "--camera-shared-gallery-manual-entry",
+                               "-mobile.language", "english"]
         app.launch()
+        let menu = app.buttons["library.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 18))
+        menu.tap()
+        let entry = app.buttons["library.tether"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        XCTAssertEqual(entry.label, "Import from Camera (Wi‑Fi)")
+        XCTAssertFalse(app.buttons["Camera Transfer Tools"].exists)
+        entry.tap()
         let first = app.buttons["Fixture-1.ARW"]
         XCTAssertTrue(first.waitForExistence(timeout: 18))
         let progress = app.descendants(matching: .any).matching(identifier: "editor.operation-progress")

@@ -235,8 +235,9 @@ loaded page matches, loading continues until a match or the end of the card.
 Filters keep earlier selections; the UI reports hidden selections and
 offers to clear them before import. The photo transfer remains unchanged.
 
-The Sony lab's main-library Camera Import command pushes a full-screen Camera
-Library rather than presenting a sheet. Tap a photo to open its own page with
+The Sony lab's Import from Camera (Wi‑Fi) command pushes a full-screen Camera
+Library rather than presenting a sheet. USB and FTP remain code-only experiments
+for Camera Lab and are not exposed in its menus. Tap a photo to open its own page with
 zoom, adjacent photos, filmstrip, file information, and explicit original
 import. Viewing asks for the camera's preview rendition only. Use Select to
 activate the same range gesture as the local library: start horizontally,

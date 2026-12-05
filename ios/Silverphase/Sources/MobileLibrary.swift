@@ -127,7 +127,9 @@ struct MobileLibrary: View {
 #if DEBUG && SILVERPHASE_APP
 #if targetEnvironment(simulator)
             .task {
-                if ProcessInfo.processInfo.arguments.contains("--camera-shared-gallery-fixture") {
+                let arguments = ProcessInfo.processInfo.arguments
+                if arguments.contains("--camera-shared-gallery-fixture"),
+                   !arguments.contains("--camera-shared-gallery-manual-entry") {
                     showingWiFiCameraLibrary = true
                 }
             }
@@ -745,22 +747,19 @@ struct MobileLibrary: View {
                     }
 #if DEBUG
                     Section {
-                        Button(T("Camera Import", "从相机导入", "從相機匯入"), systemImage: "camera.on.rectangle") {
-#if SILVERPHASE_APP
-                            if MobileSonyCameraLink.enabled { showingWiFiCameraLibrary = true }
-                            else { showingTether = true }
-#else
-                            showingTether = true
-#endif
-                        }
-                        .disabled(document.isInteractionLocked)
-                        .accessibilityIdentifier("library.tether")
 #if SILVERPHASE_APP
                         if MobileSonyCameraLink.enabled {
-                            Button(T("Camera Transfer Tools", "相机传输工具", "相機傳輸工具"), systemImage: "cable.connector") {
-                                showingTether = true
-                            }.disabled(document.isInteractionLocked)
+                            Button(T("Import from Camera (Wi‑Fi)", "从相机导入（Wi‑Fi）", "從相機匯入（Wi‑Fi）"),
+                                   systemImage: "wifi") {
+                                showingWiFiCameraLibrary = true
+                            }
+                            .disabled(document.isInteractionLocked)
+                            .accessibilityIdentifier("library.tether")
+                        } else {
+                            debugTetherEntry
                         }
+#else
+                        debugTetherEntry
 #endif
                     }
 #endif
@@ -789,6 +788,16 @@ struct MobileLibrary: View {
             }
         }
     }
+
+#if DEBUG
+    private var debugTetherEntry: some View {
+        Button(T("Camera Import", "从相机导入", "從相機匯入"), systemImage: "camera.on.rectangle") {
+            showingTether = true
+        }
+        .disabled(document.isInteractionLocked)
+        .accessibilityIdentifier("library.tether")
+    }
+#endif
 
     private func filterOption(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
