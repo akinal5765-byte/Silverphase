@@ -438,7 +438,6 @@ import UniformTypeIdentifiers
                 photo.flag = index & 4 == 0 ? "none" : (index.isMultiple(of: 2) ? "pick" : "reject")
             }
             photo.sourceAspect = size.width / size.height * (mismatchedThumbnailSize ? 0.82 : 1)
-            if index == 0, ProcessInfo.processInfo.arguments.contains("--library-protection-fixture") { photo.protectedFromDeletion = true }
             photo.sourceMegapixels = size.width * size.height / 1_000_000
             do {
                 let source = document.url(for: photo)
@@ -488,6 +487,7 @@ import UniformTypeIdentifiers
             let format: UTType = mixFormats ? [.jpeg, .png, .tiff][index] : .jpeg
             let ext = format.preferredFilenameExtension ?? "jpg"
             var photo = MobilePhoto(name: name, filename: "fixture-\(index).\(ext)")
+            if index == 0, ProcessInfo.processInfo.arguments.contains("--library-protection-fixture") { photo.protectedFromDeletion = true }
             photo.sourceMegapixels = size.width * size.height / 1_000_000; photo.sourceAspect = size.width / size.height
             photo.recipe["exposure_compensation_ev"] = .double(documentation ? 0 : index == 0 ? 1 : -Double(index))
             if index == 1, ProcessInfo.processInfo.arguments.contains("--legacy-simulation-fixture") {
