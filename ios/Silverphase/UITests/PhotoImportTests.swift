@@ -2372,7 +2372,10 @@ final class PhotoImportTests: XCTestCase {
             XCTAssertEqual(button.value as? String, "未选择")
         }
         XCTAssertFalse(app.buttons["clipboard.item.damageSeed"].exists)
-        app.buttons["clipboard.item.damageAdvance"].tap()
+        // Match the real trailing checkbox hit target (the row centre does not select).
+        let advance = app.buttons["clipboard.item.damageAdvance"]
+        advance.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).tap()
+        XCTAssertEqual(advance.value as? String, "已选择")
         XCTAssertEqual(group.value as? String, "部分选中")
         XCTAssertTrue(app.buttons["clipboard.confirm-copy"].isEnabled)
         app.buttons["clipboard.confirm-copy"].tap()
