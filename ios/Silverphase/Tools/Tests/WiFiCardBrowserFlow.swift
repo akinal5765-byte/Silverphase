@@ -5,8 +5,15 @@ func T(_ en: String, _ zh: String, _ zhHant: String) -> String { en }
 struct MobileTetherWiFiPhoto: Sendable, Identifiable { let id: UInt64; let name: String; let byteCount: Int; var cameraRatingRaw: UInt32? = nil; var cameraProtectRaw: UInt32? = nil; var pixelWidth = 0; var pixelHeight = 0 }
 actor MobileTetherWiFiSession {
     var page = 0
+    var closed = false
+    var loseNetwork = false
     var failedOnSecond = false
-    static func connect(host: String) async throws -> MobileTetherWiFiSession { Self() }
+    static func connect(host: String) async throws -> MobileTetherWiFiSession {
+        let session = Self()
+        if host == "192.168.1.42" { await session.useDisconnectFixture() }
+        return session
+    }
+    private func useDisconnectFixture() { loseNetwork = true }
     func nextPage() async throws -> [MobileTetherWiFiPhoto] {
         defer { page += 1 }
         if page == 0 { return [.init(id: 1, name: "A.ARW", byteCount: 3), .init(id: 2, name: "B.ARW", byteCount: 3), .init(id: 3, name: "C.ARW", byteCount: 3)] }
@@ -17,7 +24,9 @@ actor MobileTetherWiFiSession {
     }
     func preview(_ photo: MobileTetherWiFiPhoto) async throws -> Data { Data() }
     func thumbnail(_ photo: MobileTetherWiFiPhoto) async throws -> Data { Data() }
-    func download(_ photo: MobileTetherWiFiPhoto, to destination: URL) async throws {
+    func download(_ photo: MobileTetherWiFiPhoto, to destination: URL, progress: (@MainActor @Sendable (Int) -> Void)? = nil) async throws {
+        await progress?(1)
+        if loseNetwork { closed = true; throw CancellationError() }
         if photo.id == 2, !failedOnSecond {
             failedOnSecond = true
             try Data([1, 2]).write(to: destination)
@@ -34,10 +43,106 @@ actor MobileTetherWiFiSession {
     func disconnect() {}
 }
 @MainActor enum MobileSonyCameraTrace { static func record(_ stage: String, error: (any Error)? = nil) {} }
+@MainActor final class TestLease: MobileCameraImportLease {
+    var active = false
+    var grant = true
+    var stop: (@MainActor () -> Void)?
+    var begun: [Int] = []
+    var outcomes: [Bool] = []
+    var updates: [Int64] = []
+    private var live = false
+    func begin(total: Int, granted: @escaping @MainActor () -> Void, foregroundOnly: @escaping @MainActor () -> Void, stopped: @escaping @MainActor () -> Void) {
+        precondition(!live)
+        begun.append(total); updates.removeAll(); live = true; stop = stopped; active = grant
+        if grant { granted() } else { foregroundOnly() }
+    }
+    func update(units: Int64, saved: Int) {
+        precondition(live && units >= (updates.last ?? 0))
+        updates.append(units)
+    }
+    func finish(success: Bool) {
+        guard live else { return }
+        live = false; active = false; stop = nil; outcomes.append(success)
+    }
+}
 @main struct Flow {
     @MainActor static func spinUntil(_ condition: () -> Bool) async {
         for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(2)) }
         precondition(condition())
+    }
+
+    @MainActor static func checkBackgroundBatch() async {
+        let granted = TestLease()
+        let card = MobileTetherWiFiCardState(importLease: granted)
+        card.connect("192.168.1.2"); await spinUntil { card.photos.count == 3 }
+        precondition(granted.begun.isEmpty)
+        card.toggle(1); card.toggle(3)
+        var restored: [String] = []
+        card.importSelection { url, name in
+            precondition((try? Data(contentsOf: url)) == Data([1, 2, 3]))
+            restored.append(name); return true
+        }
+        card.enterBackground()
+        precondition(card.connected && card.batchProgress?.supportsBackground == true)
+        card.loadMore()  // must never run a background catalogue after this batch
+        await spinUntil { !card.importing }
+        precondition(granted.begun == [2] && granted.outcomes == [true])
+        precondition(granted.updates.contains { $0 > 0 && $0 < 1000 } && granted.updates.last == 2000)
+        precondition(!card.connected && card.batchProgress?.succeeded == 2 && restored == ["A.ARW", "C.ARW"])
+        card.enterForeground(); precondition(!card.connected, "never reconnect automatically")
+
+        let denied = TestLease(); denied.grant = false
+        let fallback = MobileTetherWiFiCardState(importLease: denied)
+        fallback.connect("192.168.1.2"); await spinUntil { fallback.connected && !fallback.photos.isEmpty }
+        fallback.toggle(1)
+        fallback.importSelection { _, _ in preconditionFailure("No grant: must stop on background transition") }
+        precondition(fallback.batchProgress?.supportsBackground == false)
+        fallback.enterBackground()
+        precondition(!fallback.connected && denied.outcomes == [false])
+        fallback.enterForeground(); fallback.connect("192.168.1.2"); await spinUntil { !fallback.photos.isEmpty }
+        fallback.toggle(1)
+        fallback.importSelection { _, _ in true }
+        await spinUntil { !fallback.importing }
+        precondition(fallback.imported == [1], "scheduler denial must not break foreground import")
+
+        let cancelled = TestLease()
+        let inflight = MobileTetherWiFiCardState(importLease: cancelled)
+        inflight.connect("192.168.1.2"); await spinUntil { !inflight.photos.isEmpty }
+        inflight.toggle(1); inflight.toggle(3)
+        var receiver: CheckedContinuation<Void, Never>?
+        var handoff: URL?
+        var saved: [String] = []
+        inflight.importSelection { url, name in
+            handoff = url
+            await withCheckedContinuation { receiver = $0 }
+            precondition(FileManager.default.fileExists(atPath: url.path), "do not remove a file handed to library")
+            saved.append(name); return true
+        }
+        await spinUntil { receiver != nil }
+        inflight.enterBackground()
+        let expire = cancelled.stop
+        expire?(); expire?()
+        precondition(!inflight.connected && inflight.savingCurrentFile && cancelled.outcomes == [false])
+        receiver?.resume()
+        await spinUntil { !inflight.savingCurrentFile }
+        precondition(saved == ["A.ARW"] && !(FileManager.default.fileExists(atPath: handoff!.path)))
+        precondition(!inflight.connected)
+
+        let partial = TestLease()
+        let broken = MobileTetherWiFiCardState(importLease: partial)
+        broken.connect("192.168.1.2"); await spinUntil { !broken.photos.isEmpty }
+        broken.toggle(2); broken.toggle(3)
+        broken.importSelection { _, _ in preconditionFailure("Incomplete original or remainder saved after failure") }
+        broken.enterBackground(); await spinUntil { !broken.connected }
+        precondition(partial.outcomes == [false] && broken.error != nil)
+
+        let lost = TestLease()
+        let disconnected = MobileTetherWiFiCardState(importLease: lost)
+        disconnected.connect("192.168.1.42"); await spinUntil { !disconnected.photos.isEmpty }
+        disconnected.toggle(1); disconnected.toggle(3)
+        disconnected.importSelection { _, _ in preconditionFailure("Broken connection cannot save") }
+        disconnected.enterBackground(); await spinUntil { !disconnected.connected }
+        precondition(lost.outcomes == [false] && disconnected.error?.contains("connection lost") == true)
     }
 
     static func checkSonyGridRaster() {
@@ -164,6 +269,7 @@ actor MobileTetherWiFiSession {
         await spinUntil { !state.hasMore && !state.loadingPage && state.pageRevision == 3 }
         state.disconnect()
         precondition(!state.connected && state.photos.isEmpty && state.imported.isEmpty)
-        print("Wi-Fi browser flow assertions passed")
+        await checkBackgroundBatch()
+        print("Wi-Fi browser flow assertions passed (including background admission, transfer, expiration and fallback)")
     }
 }

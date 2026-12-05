@@ -54,6 +54,17 @@ cp "$profile" "$app/embedded.mobileprovision"
 if [[ "$(/usr/libexec/PlistBuddy -c 'Print :SilverphaseCameraLabMode' "$app/Info.plist")" != SILVERPHASE_SONY_CAMERA_LAB ]]; then
     echo 'This build does not include the Sony camera browser.' >&2; exit 1
 fi
+# Camera Lab alone may request continued execution of a user-selected Wi-Fi
+# import. Use the staged app's identity; never alter the shipping Info.plist.
+python3 - "$app/Info.plist" <<'PLIST'
+import plistlib, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+info = plistlib.loads(p.read_bytes())
+info["BGTaskSchedulerPermittedIdentifiers"] = [info["CFBundleIdentifier"] + ".cameraImport.*"]
+info["UIBackgroundModes"] = list(dict.fromkeys([*info.get("UIBackgroundModes", []), "processing"]))
+p.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
+PLIST
 while IFS= read -r -d '' item; do
     codesign --force --sign "$SIGN_IDENTITY" "$item"
 done < <(find "$app" -name '*.dylib' -type f -print0)

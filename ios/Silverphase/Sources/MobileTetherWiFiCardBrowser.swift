@@ -38,7 +38,10 @@ struct MobileCameraTransferNotice: View {
             return .init(id: batch.resultID, style: succeeded == 0 ? .failure : .warning, title: imported, detail: detail)
         }
         let stage: MobileOperationProgress.Stage = card.savingCurrentFile ? .copying : .receiving
-        let detail = [stage.title, "\(min(total, finished + 1)) / \(total)", batch.filename]
+        let scope = batch.supportsBackground
+            ? T("Can continue in background", "可在后台继续", "可在背景繼續")
+            : T("Keep app open", "请保持应用在前台", "請保持 App 在前景")
+        let detail = [scope, stage.title, "\(min(total, finished + 1)) / \(total)", batch.filename]
             .filter { !$0.isEmpty }.joined(separator: " · ")
         return .init(id: batch.id, style: .progress,
             title: T("Importing from Camera", "正在从相机导入", "正在從相機匯入"),
@@ -249,7 +252,8 @@ struct MobileTetherWiFiCardBrowser: View {
         }
         .onDisappear { if detail == nil { card.disconnect() } }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { card.disconnect() }
+            if phase == .background { card.enterBackground() }
+            else if phase == .active { card.enterForeground() }
         }
     }
 
@@ -533,6 +537,27 @@ struct MobileTetherWiFiCardBrowser: View {
 @MainActor
 @Observable
 final class MobileTetherWiFiCardState {
+    @ObservationIgnored private let importLease: any MobileCameraImportLease
+    @ObservationIgnored private var backgrounded = false
+    init(importLease: (any MobileCameraImportLease)? = nil) {
+        self.importLease = importLease ?? mobileCameraImportLease()
+    }
+    func enterForeground() { backgrounded = false }
+    func enterBackground() {
+        backgrounded = true
+        guard importing, importLease.active else {
+            if importing { stopImportForBackground() } else { disconnect() }
+            return
+        }
+        // The worker may finish an already-in-flight read, but must never start
+        // catalogue, thumbnail or discovery work once the selected batch ends.
+    }
+    private func stopImportForBackground() {
+        disconnect()
+        error = T("Camera import stopped. Photos already saved remain in your library.",
+                  "相机导入已停止，已保存的照片仍在图库中。", "相機匯入已停止，已儲存的相片仍在圖庫中。")
+    }
+
     private(set) var connecting = false
     private(set) var connectionStage: String?
     @ObservationIgnored private lazy var sony = MobileSonyCameraLink()
@@ -593,6 +618,7 @@ final class MobileTetherWiFiCardState {
         var succeeded = 0
         var filename = ""
         var completed = false
+        var supportsBackground = false
         let total: Int
     }
 
@@ -606,6 +632,7 @@ final class MobileTetherWiFiCardState {
     }
 
     @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private var usesSonyLink = false
     @ObservationIgnored private var session: MobileTetherWiFiSession?
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var known: Set<UInt64> = []
@@ -656,7 +683,8 @@ final class MobileTetherWiFiCardState {
 #endif
 
     func connectSony(reuse: Bool) {
-        guard !connecting, !connected, !savingCurrentFile else { return }
+        guard !connecting, !connected, !savingCurrentFile, !backgrounded else { return }
+        usesSonyLink = true
         connecting = true
         error = nil
         let id = generation
@@ -692,7 +720,8 @@ final class MobileTetherWiFiCardState {
     }
 
     func connect(_ input: String) {
-        guard !connecting, !connected, !savingCurrentFile else { return }
+        guard !connecting, !connected, !savingCurrentFile, !backgrounded else { return }
+        usesSonyLink = false
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let address = IPv4Address(trimmed), Self.isCameraAddress(address) else {
             error = T("Enter the camera's private or link-local IPv4 address.",
@@ -727,13 +756,14 @@ final class MobileTetherWiFiCardState {
     }
 
     func disconnect() {
+        importLease.finish(success: false)
         generation = UUID()
 #if targetEnvironment(simulator)
         simulatorFixture = false
 #endif
         worker?.cancel()
         worker = nil
-        if MobileSonyCameraLink.enabled { sony.disconnect() }
+        if usesSonyLink { sony.disconnect() }
         else if let session { Task { await session.close() } }
         connectionStage = nil
         pageRevision = 0
@@ -799,17 +829,27 @@ final class MobileTetherWiFiCardState {
     }
 
     func importSelection(_ save: @escaping @MainActor (URL, String) async -> Bool) {
-        guard connected, !importing else { return }
+        guard connected, !importing, !backgrounded else { return }
         var targets = photos.filter { selected.contains($0.id) }
         let listed = Set(targets.map(\.id))
         targets += selected.subtracting(listed).sorted().compactMap { extraPhotos[$0] }
         guard !targets.isEmpty else { return }
         error = nil; importing = true
         batchProgress = BatchProgress(total: targets.count)
+        let id = generation
+        importLease.begin(total: targets.count, granted: { [weak self] in
+            guard let self, self.generation == id, self.importing else { return }
+            self.batchProgress?.supportsBackground = true
+        }, foregroundOnly: { [weak self] in
+            guard let self, self.generation == id, self.importing else { return }
+            self.batchProgress?.supportsBackground = false
+        }) { [weak self] in
+            guard let self, self.generation == id, self.importing else { return }
+            self.stopImportForBackground()
+        }
         let batch = Batch(photos: targets, save: save)
 #if targetEnvironment(simulator)
         if simulatorFixture, session == nil {
-            let id = generation
             worker = Task { [weak self] in
                 guard let self else { return }
                 defer { if self.generation == id { self.worker = nil } }
@@ -858,7 +898,8 @@ final class MobileTetherWiFiCardState {
                     await self.run(batch, id: id) { photo, name in
                         await self.importPhoto(photo, name: name, save: batch.save, session: session, id: id)
                     }
-                } else if let day = self.wantedDate {
+                } else if self.backgrounded { return }
+                else if let day = self.wantedDate {
                     self.wantedDate = nil
                     do {
                         let result = try await session.photos(on: day)
@@ -953,9 +994,21 @@ final class MobileTetherWiFiCardState {
                 selected.remove(photo.id)
                 imported.insert(photo.id)
             }
+            if let progress = batchProgress {
+                importLease.update(units: Int64(progress.finished) * 1000, saved: progress.succeeded)
+            }
+            if !succeeded && backgrounded {
+                stopImportForBackground(); return
+            }
         }
         batchProgress?.completed = true
         importing = false
+        importLease.finish(success: batchProgress?.succeeded == batch.photos.count)
+        if backgrounded {
+            let result = batchProgress
+            disconnect()
+            batchProgress = result
+        }
     }
 
     private func importPhoto(_ photo: MobileTetherWiFiPhoto, name: String,
@@ -969,7 +1022,13 @@ final class MobileTetherWiFiCardState {
         do {
             try fm.createDirectory(at: folder, withIntermediateDirectories: false)
             defer { try? fm.removeItem(at: folder) }
-            try await session.download(photo, to: url)
+            try await session.download(photo, to: url) { [weak self] bytes in
+                // A fully received original still needs an integrity check and
+                // local-library commit. Reserve the last unit for that commit.
+                guard let self, self.isCurrent(id), let p = self.batchProgress else { return }
+                let received = Int64(min(photo.byteCount, max(0, bytes))) * 999 / Int64(photo.byteCount)
+                self.importLease.update(units: Int64(p.finished) * 1000 + received, saved: p.succeeded)
+            }
             guard isCurrent(id) else { return false }
             let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
             guard info.isRegularFile == true, info.isSymbolicLink == false,
@@ -977,7 +1036,14 @@ final class MobileTetherWiFiCardState {
             savingCurrentFile = true
             defer { savingCurrentFile = false }
             return await save(url, name)
-        } catch { return false }
+        } catch {
+            if await session.closed, isCurrent(id) {
+                disconnect()
+                self.error = T("Camera connection lost. Photos already saved remain in your library.",
+                          "相机连接已断开，已保存的照片仍在图库中。", "相機已中斷連線，已儲存的相片仍在圖庫中。")
+            }
+            return false
+        }
     }
 
     private func trimThumbnails() {
