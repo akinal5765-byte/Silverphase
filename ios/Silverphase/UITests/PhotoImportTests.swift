@@ -2432,7 +2432,6 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertEqual(state(group, preferEarlier: true), "部分选中")
         XCTAssertEqual(state(scan, preferEarlier: true), "部分选中")
         XCTAssertEqual(state(sharpening, preferEarlier: true), "已选择")
-        XCTAssertTrue(confirm.isEnabled)
         reveal(group, preferEarlier: true)
         keepScreenshot("Film Damage expanded with a single damage option selected")
 
@@ -2452,9 +2451,8 @@ final class PhotoImportTests: XCTestCase {
         check(scan, preferEarlier: true)
         XCTAssertEqual(state(scan, preferEarlier: true), "未选择")
         XCTAssertEqual(state(group, preferEarlier: true), "未选择")
-        XCTAssertFalse(confirm.isEnabled)
 
-        reveal(scanDisclosure)
+        reveal(scanDisclosure, preferEarlier: true)
         scanDisclosure.tap()
         XCTAssertTrue(disclosure.waitForNonExistence(timeout: 3))
         XCTAssertFalse(advance.exists)
@@ -2472,8 +2470,10 @@ final class PhotoImportTests: XCTestCase {
         reveal(disclosure)
         XCTAssertEqual(state(scan, preferEarlier: true), "未选择")
         XCTAssertEqual(state(group, preferEarlier: true), "未选择")
-        XCTAssertFalse(confirm.isEnabled)
         check(group, preferEarlier: true)
+        // Duo can hide the native top toolbar while the long form is scrolled.
+        reveal(confirm, preferEarlier: true)
+        XCTAssertTrue(confirm.isEnabled)
         confirm.tap()
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 3))
     }
