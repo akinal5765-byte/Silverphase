@@ -59,7 +59,6 @@ struct MobilePhotoDetail: View {
     @State private var stripProxyID: UUID?
     @State private var pageIndexes: [UUID: Int] = [:]
     @State private var recentRenditions: [(key: URL, edge: Int, image: CGImage)] = []
-    private static let stripBand: CGFloat = 58
     private static let titledFilmLabelWidth: CGFloat = 108
     private static let toolbarFilmSymbolSize: CGFloat = 22
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -74,7 +73,7 @@ struct MobilePhotoDetail: View {
     }
 
     private enum HingeReading { case pending, measured(Bool?) }
-    private enum Placement: Equatable { case bottom, systemSide, duoPortrait, iPad }
+    private typealias Placement = LibraryDetailToolbarPlacement
     private var usesSpreadPhotoActions: Bool { placement == .duoPortrait }
     private var detailWindowSize: CGSize { windowSize == .zero ? initialWindowSize : windowSize }
     private var hingeClosed: Bool? {
@@ -89,16 +88,7 @@ struct MobilePhotoDetail: View {
     }
 
     private var placement: Placement {
-#if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("--gallery-duo-portrait-layout") { return .duoPortrait }
-#endif
-        if UIDevice.current.userInterfaceIdiom == .pad { return .iPad }
-        let closed = hingeClosed
-        if #available(iOS 27.1, *), let closed {
-            let size = detailWindowSize
-            return closed || size.width >= size.height ? .systemSide : .duoPortrait
-        }
-        return .bottom
+        .resolve(window: detailWindowSize, hingeClosed: hingeClosed)
     }
 
     private struct PreviewRequest: Equatable {
@@ -155,17 +145,8 @@ struct MobilePhotoDetail: View {
             }
         }
         .tint(.primary)
-        .overlay {
-            if entryCurtain, !reduceMotion, entryTarget != nil, let gridBackdrop {
-                GeometryReader { geometry in
-                    Image(uiImage: gridBackdrop).resizable().scaledToFill()
-                        .frame(width: geometry.size.width, height: geometry.size.height).clipped()
-                }
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-        }
+        .modifier(LibraryDetailEntryBackdrop(image: gridBackdrop,
+            visible: entryCurtain && !reduceMotion && entryTarget != nil))
         .background(MobileStyle.canvas.ignoresSafeArea())
         .task(id: PreviewRequest(source: photo.map { document.libraryRenderRequestKey($0) }, scrubbing: stripScrubbing, edge: fitEdge, zoomed: zoomedDemand)) {
             if previewID != photoID { preview = nil; previewID = nil }
@@ -338,24 +319,10 @@ struct MobilePhotoDetail: View {
     }
 
     private func content(_ photo: MobilePhoto) -> some View {
-        ZStack {
-            // The canvas uses the whole window. Chrome is laid out in the
-            // safe area above it; none of those controls changes the fit.
-            picture(photo).ignoresSafeArea(.container, edges: .all)
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                // Don't leave UIKit's embedded strip as an invisible,
-                // discoverable or touchable native view while zoomed.
-                if showsControls {
-                    filmstrip.frame(height: Self.stripBand).transition(.opacity)
-                }
-            }
-            // The strip may go to the bottom edge only when the actions
-            // are in the system side lane, not above a real bottom toolbar.
-            .padding(.bottom, placement == .systemSide ? EditorDesign.contentInset : 0)
-            .ignoresSafeArea(.container, edges: placement == .systemSide ? .bottom : [])
-            .allowsHitTesting(showsControls)
-            .accessibilityHidden(!showsControls)
+        LibraryDetailCanvasLayout(showsControls: showsControls, usesSideToolbar: placement == .systemSide) {
+            picture(photo)
+        } filmstrip: {
+            self.filmstrip
         }
         .overlay(alignment: .top) {
             if showsControls {
@@ -599,9 +566,7 @@ struct MobilePhotoDetail: View {
                     .font(EditorDesign.parameter).monospacedDigit()
                     .foregroundStyle(.secondary).lineLimit(1)
             } else {
-                Text(photo.name)
-                    .font(EditorDesign.panelTitle).lineLimit(1)
-                    .frame(maxWidth: 88, alignment: .leading)
+                LibraryDetailFilename(name: photo.name)
             }
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -1240,10 +1205,81 @@ struct MobileFilmPickerGrid: View {
 }
 
 
-private struct DetailNoScrollMask: ViewModifier {
+struct DetailNoScrollMask: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26.0, *) { content.scrollEdgeEffectHidden(true, for: .top) }
         else { content }
+    }
+}
+
+/// The main gallery's compact filename fallback and the camera's actual
+/// filename both belong in the same native leading toolbar slot.
+struct LibraryDetailFilename: View {
+    let name: String
+
+    var body: some View {
+        Text(name)
+            .font(EditorDesign.panelTitle)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: 88, alignment: .leading)
+    }
+}
+
+enum LibraryDetailToolbarPlacement: Equatable {
+    case bottom, systemSide, duoPortrait, iPad
+
+    @MainActor static func resolve(window: CGSize, hingeClosed: Bool?) -> Self {
+#if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--gallery-duo-portrait-layout") { return .duoPortrait }
+#endif
+        if UIDevice.current.userInterfaceIdiom == .pad { return .iPad }
+        if #available(iOS 27.1, *), let hingeClosed {
+            return hingeClosed || window.width >= window.height ? .systemSide : .duoPortrait
+        }
+        return .bottom
+    }
+}
+
+/// Shared fit canvas and strip lanes; inserting or removing native controls
+/// must never change the photo viewport or leave a hidden strip hittable.
+struct LibraryDetailCanvasLayout<Canvas: View, Filmstrip: View>: View {
+    let showsControls: Bool
+    let usesSideToolbar: Bool
+    @ViewBuilder var canvas: () -> Canvas
+    @ViewBuilder var filmstrip: () -> Filmstrip
+
+    var body: some View {
+        ZStack {
+            canvas().ignoresSafeArea(.container, edges: .all)
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                if showsControls { filmstrip().frame(height: 58).transition(.opacity) }
+            }
+            .padding(.bottom, usesSideToolbar ? EditorDesign.contentInset : 0)
+            .ignoresSafeArea(.container, edges: usesSideToolbar ? .bottom : [])
+            .allowsHitTesting(showsControls)
+            .accessibilityHidden(!showsControls)
+        }
+    }
+}
+
+struct LibraryDetailEntryBackdrop: ViewModifier {
+    let image: UIImage?
+    let visible: Bool
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if visible, let image {
+                GeometryReader { geometry in
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
     }
 }
 
@@ -1259,6 +1295,12 @@ private enum DetailQuickPreviewCache {
 
 @MainActor
 enum LibraryDetailTransition {
+    static func withoutSystemAnimation(_ action: () -> Void) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction, action)
+    }
+
     static func captureBackdrop(reduceMotion: Bool) -> UIImage? {
         guard !reduceMotion,
               let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
@@ -1368,6 +1410,7 @@ struct DetailZoomCanvas: UIViewRepresentable {
     let onTap: () -> Void
     let onZoomChrome: (UUID, Bool) -> Void
     var onUnloadedPage: ((Int) -> Void)? = nil
+    var onEntryFinished: (() -> Void)? = nil
 
     func makeUIView(context: Context) -> ZoomView { ZoomView() }
 
@@ -1384,6 +1427,7 @@ struct DetailZoomCanvas: UIViewRepresentable {
         view.onPull = onPull; view.onDismiss = onDismiss
         view.entryTarget = entryTarget; view.entryImage = entryImage; view.entryRadius = entryRadius
         view.onEntryStarted = onEntryStarted
+        view.onEntryFinished = onEntryFinished
         view.onDemand = onDemand
         view.onCompare = onCompare
         view.update(photoID: photoID, name: name, image: image, developed: developed, prefersCoverFill: prefersCoverFill)
@@ -1436,6 +1480,7 @@ struct DetailZoomCanvas: UIViewRepresentable {
         private var scheduledEntry = false
         private var handledBack = 0
         var entryTarget: CGRect?
+        var onEntryFinished: (() -> Void)?
         var entryImage: CGImage?
         var entryRadius: CGFloat = 0
         var onEntryStarted: (() -> Void)?
@@ -2023,6 +2068,7 @@ struct DetailZoomCanvas: UIViewRepresentable {
                 guard !self.reduceMotion, self.transitionHost == nil, let tile = self.entryTarget,
                       LibraryEntryTilePolicy.canAnimate(tile, within: window.bounds) else {
                     self.onEntryStarted?()
+                    self.onEntryFinished?()
                     return
                 }
                 self.startTransition(showsGrid: true)
@@ -2042,6 +2088,7 @@ struct DetailZoomCanvas: UIViewRepresentable {
                     self.transitionGrid.alpha = 0
                 } completion: { [weak self] _ in
                     self?.removeTransition()
+                    self?.onEntryFinished?()
                 }
             }
         }

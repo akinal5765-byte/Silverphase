@@ -74,6 +74,8 @@ struct MobileTetherWiFiCardBrowser: View {
     @State private var choosingDate = false
     @Environment(\.displayScale) private var displayScale
     @State private var nativeGrid = NativeLibraryGridStore()
+    @State private var liveHeading = LibraryLiveHeading()
+    @State private var nativeHeaderBottom: CGFloat?
     @State private var unusedLocalCache = LibraryThumbnailCache()
     @State private var phoneWindowSize: CGSize = .zero
     @State private var hingeClosed: Bool?
@@ -88,6 +90,9 @@ struct MobileTetherWiFiCardBrowser: View {
         let frames: [UInt64: CGRect]
         let backdrop: UIImage?
         let seed: CGImage?
+        let entryRadius: CGFloat
+        let initialWindowSize: CGSize
+        let initialHingeClosed: Bool?
     }
     @State private var host = ""
     @State private var card = MobileTetherWiFiCardState()
@@ -174,7 +179,7 @@ struct MobileTetherWiFiCardBrowser: View {
                     .allowsHitTesting(false)
             }
             .navigationTitle(selecting ? T("\(card.selected.count) selected", "已选 \(card.selected.count) 张", "已選 \(card.selected.count) 張") :
-                T("Camera Library", "相机图库", "相機圖庫"))
+                card.connected ? "" : cameraLibraryTitle)
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(card.importing || card.savingCurrentFile)
             .toolbar {
@@ -209,14 +214,18 @@ struct MobileTetherWiFiCardBrowser: View {
         // Same presentation choreography as MobileLibrary: suppress the
         // system's cover animation and let the shared detail canvas do it.
         .fullScreenCover(item: $detail, onDismiss: {
-            if let id = detailReturnID,
-               let index = gridItems(displayed).firstIndex(where: { $0.id == id }) {
+            let id = detailReturnID
+            Task { @MainActor in
+                guard detail == nil, detailReturnID == id, let id,
+                      let index = gridItems(displayed).firstIndex(where: { $0.id == id }) else { return }
                 nativeGrid.revealIfOutsideViewport(index, animated: !reduceMotion)
             }
         }) { route in
             MobileTetherPhotoDetail(card: card, initialID: route.id, filter: filter,
                                     canImport: canImport, gridFrames: route.frames,
                                     gridBackdrop: route.backdrop, entryImage: route.seed,
+                                    entryRadius: route.entryRadius, initialWindowSize: route.initialWindowSize,
+                                    initialHingeClosed: route.initialHingeClosed,
                                     onBrowse: { detailReturnID = $0 },
                                     onDismiss: { closeDetail() }) { url, name in
                 await onFile(url, name, film)
@@ -248,6 +257,8 @@ struct MobileTetherWiFiCardBrowser: View {
         libraryUsesSystemSideToolbar(window: phoneWindowSize, hingeClosed: hingeClosed)
     }
 
+    private var cameraLibraryTitle: String { T("Camera Library", "相机图库", "相機圖庫") }
+
     private var selectVisibleButton: some View {
         let all = !selectableDisplayedIDs.isEmpty && selectableDisplayedIDs.isSubset(of: card.selected)
         return LibrarySelectionScopeButton(allSelected: all,
@@ -265,8 +276,7 @@ struct MobileTetherWiFiCardBrowser: View {
         let waitingForShape = items.count < candidates.count
         let geometryWork = waitingForShape
             ? candidates.dropFirst(items.count).prefix(24).map(\.id) : []
-        return VStack(spacing: 0) {
-            browserStatus
+        return Group {
             if let day = filter.day, card.dateLoading {
                 ProgressView(T("Reading photos for \(day.formatted(date: .abbreviated, time: .omitted))…",
                                "正在读取 \(day.formatted(date: .abbreviated, time: .omitted)) 的照片…",
@@ -296,11 +306,25 @@ struct MobileTetherWiFiCardBrowser: View {
                         T("No Supported Photos", "没有可导入的照片", "沒有可匯入的相片"),
                     systemImage: "photo.on.rectangle.angled")
             } else {
-                GeometryReader { proxy in
-                    cameraGrid(items, bounds: proxy.frame(in: .global), waitingForShape: waitingForShape)
+                LibraryGridSurface(underlapsBottom: usesSideToolbar) { bounds in
+                    cameraGrid(items, bounds: bounds, waitingForShape: waitingForShape)
                 }
             }
         }
+        .modifier(LibraryHeaderBar {
+            VStack(alignment: .leading, spacing: EditorDesign.unit) {
+                if !selecting {
+                    LibraryHeaderTitle(hasPhoto: !items.isEmpty, live: liveHeading,
+                                       title: cameraLibraryTitle, accessibilityPrefix: "tether.wifi")
+                }
+                browserStatus
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { bottom in
+                if nativeHeaderBottom != bottom { nativeHeaderBottom = bottom }
+            }
+        })
+        .modifier(LibraryBottomEdgeTreatment())
         .task(id: geometryWork) { card.prepareGridGeometry(geometryWork) }
         .accessibilityIdentifier("tether.wifi-card-grid")
     }
@@ -339,7 +363,11 @@ struct MobileTetherWiFiCardBrowser: View {
             store: nativeGrid, thumbnails: unusedLocalCache, previewRevision: display, previewRendering: nil,
             selectionEnabled: selecting && !card.importing && detail == nil,
             selected: Set(card.selected.map(Self.tileID)), displayScale: displayScale,
-            headerBottom: nil, bottomControls: 0, onVisibleDay: { _ in },
+            headerBottom: nativeHeaderBottom, bottomControls: 0, onVisibleDay: { index in
+                guard items.indices.contains(index) else { return }
+                let day = items[index].filterDate.map(MobileImageMetadata.day(containing:))
+                if liveHeading.day != day { liveHeading.day = day }
+            },
             plan: { width, minimum in
                 LibraryMasonryPlan(width: width, minimumWidth: minimum,
                     photos: items.map { (Self.tileID($0.id), card.thumbnailAspects[$0.id] ?? 1) },
@@ -460,10 +488,9 @@ struct MobileTetherWiFiCardBrowser: View {
                 detailReturnID = photo.id
                 let route = CameraCardDetailRoute(id: photo.id, frames: visibleDetailFrames,
                     backdrop: LibraryDetailTransition.captureBackdrop(reduceMotion: reduceMotion),
-                    seed: card.thumbnails[photo.id])
-                var transaction = Transaction(animation: nil)
-                transaction.disablesAnimations = true
-                withTransaction(transaction) { detail = route }
+                    seed: card.thumbnails[photo.id], entryRadius: squareThumbnails ? 0 : LibraryMasonryPlan.radius,
+                    initialWindowSize: phoneWindowSize, initialHingeClosed: hingeClosed)
+                LibraryDetailTransition.withoutSystemAnimation { detail = route }
             }
         } label: {
             Color.clear
@@ -488,9 +515,7 @@ struct MobileTetherWiFiCardBrowser: View {
 
     private func closeDetail() {
         guard detail != nil else { return }
-        var transaction = Transaction(animation: nil)
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { detail = nil }
+        LibraryDetailTransition.withoutSystemAnimation { detail = nil }
     }
 
     // Reuse the library's range-selection gesture. Sony content IDs are

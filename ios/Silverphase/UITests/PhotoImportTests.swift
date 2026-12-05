@@ -108,6 +108,63 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertFalse(first.exists)
     }
 
+    @MainActor func testCameraGridReusesTheLibraryChromeAndDetailCanvas() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
+                               "--camera-shared-gallery-fixture", "-mobile.language", "english",
+                               "-mobile.cameraLibrary.squareThumbnails", "NO"]
+        app.launch()
+
+        let grid = app.collectionViews["library.native-grid"]
+        let first = grid.buttons["Fixture-1.ARW"]
+        let date = app.staticTexts["tether.wifi.visible-date"]
+        XCTAssertTrue(first.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["tether.wifi.brand"].exists)
+        XCTAssertTrue(date.waitForExistence(timeout: 5))
+        let initialDate = date.label
+        XCTAssertNotEqual(initialDate, "Date unknown")
+        XCTAssertEqual(grid.frame.maxX, app.frame.maxX, accuracy: 2,
+                       "The collection and its indicator reach the screen edge, not the camera sidebar")
+        XCTAssertGreaterThanOrEqual(first.frame.minY + 2, date.frame.maxY,
+                                    "The first row begins below the measured shared header")
+
+        grid.swipeUp(velocity: .fast)
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", initialDate), object: date)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 6), .completed, "Date follows the frontmost visible camera photo")
+
+        let importButton = app.buttons["tether.wifi-card-import"]
+        let last = grid.buttons["Fixture-36.JPG"]
+        for _ in 0..<4 where !last.isHittable { grid.swipeUp(velocity: .fast) }
+        XCTAssertTrue(last.isHittable)
+        XCTAssertTrue(importButton.exists)
+        if importButton.frame.midY > app.frame.height * 0.87 {
+            XCTAssertLessThanOrEqual(last.frame.maxY, importButton.frame.minY + 2,
+                                     "A horizontal import bar cannot cover the final row")
+        }
+        let gridShot = XCTAttachment(screenshot: app.screenshot())
+        gridShot.name = "Camera grid scrolled under shared native header"
+        gridShot.lifetime = .keepAlways
+        add(gridShot)
+
+        for _ in 0..<2 {
+            last.tap()
+            let photo = app.images["photo-detail.image"]
+            let back = app.buttons["tether.detail-back"]
+            let check = app.buttons["tether.detail-select"]
+            XCTAssertTrue(photo.waitForExistence(timeout: 10))
+            XCTAssertTrue(check.waitForExistence(timeout: 6))
+            XCTAssertEqual(photo.label, "Fixture-36.JPG")
+            XCTAssertTrue(app.collectionViews["photo-detail.filmstrip"].exists)
+            let frame = photo.frame
+            check.tap()
+            XCTAssertEqual(photo.frame, frame, "Updating the import controls cannot resize the shared detail canvas")
+            back.tap()
+            XCTAssertTrue(back.waitForNonExistence(timeout: 6))
+            XCTAssertTrue(last.isHittable, "Returning from detail keeps the same camera card in view")
+        }
+    }
+
     @MainActor private func assertCameraThumbnailFillsTile(_ tile: XCUIElement, in app: XCUIApplication, layout: String) {
         let appFrame = app.frame
         let frame = tile.frame.offsetBy(dx: -appFrame.minX, dy: -appFrame.minY)
