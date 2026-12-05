@@ -479,6 +479,7 @@
   "Session|{1} frames · pick one in the filmstrip to develop.": "사진 {1}장 · 필름 스트립에서 현상할 사진을 선택하세요.",
   "Session|{1} from the baked print LUT in {2} ms — no glare, and not your print grade; the real print is rendering.": "미리 계산된 인화 LUT로 {1} 미리보기를 생성했습니다({2} ms). 글레어와 인화 보정은 적용하지 않았으며 전체 인화 결과를 렌더링 중입니다.",
   "SettingsClipboard|Copies only the aspect ratio and follows the target’s orientation. Keeps the target’s crop centre, straightening, rotation and flips.": "종횡비만 복사하며 방향은 대상 사진을 따릅니다. 자르기 중심, 수평 보정, 회전 및 뒤집기는 유지됩니다.",
+  "SettingsClipboard|Copies the selected settings with a new pattern for each photo.": "선택한 설정을 복사하고, 사진마다 흔적의 배치를 새로 생성합니다.",
   "SettingsClipboard|Crop Ratio": "자르기 비율",
   "SettingsClipboard|Development contrast and colour separation.": "현상 대비 및 색 분리입니다.",
   "SettingsClipboard|Film Stock": "필름 종류",

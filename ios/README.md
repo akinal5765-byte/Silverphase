@@ -397,6 +397,8 @@ filter result. Paste applies directly to the selected photos without another
 range sheet, keeps the selection, and supports one undo/redo for the whole batch,
 even after changing the preview. Single-photo paste uses the same clipboard.
 
+Under **Scan → Film Damage**, select dust and fibres, scan cleanliness, scratches or film advance independently. Pasting settings for an active effect gives each destination a fresh pattern that stays fixed in preview and export. Dust and scratches share that pattern; leave the group unchecked to keep a photo’s existing marks.
+
 Only editable intent is copied: each target retains its own metadata, lens
 calibration and As Shot decode, and refits scene placement. Photo edits are automatically saved in the local library; the clipboard and undo history remain transient.
 The Debug `--clipboard-regression` flag writes `Documents/clipboard-report.json`

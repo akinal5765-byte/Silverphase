@@ -62,6 +62,48 @@ final class CopySettingsDialogTests: XCTestCase {
         XCTAssertEqual(reopened.clipboard?.items, [.grain, .scannerSharpening])
     }
 
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    func testNestedDamageSelectionsAreIndependentAndRemembered() throws {
+        let session = Session()
+        session.selection = URL(fileURLWithPath: "/tmp/source.tif")
+        session.clipboardGroups = [.output]
+        session.requestCopySettings()
+        let first = try XCTUnwrap(session.copySettingsRequest)
+        let damageItems = Set(ClipboardGroup.filmDamage.selectionItems)
+        let scanItems = Set(ClipboardGroup.output.selectionItems)
+        XCTAssertTrue(damageItems.isSubset(of: first.offered))
+        XCTAssertTrue(first.items.isDisjoint(with: damageItems),
+                      "a previously remembered Scan Output group must not select Film Damage")
+        XCTAssertEqual(first.items, scanItems.subtracting(damageItems))
+
+        session.confirmCopySettings(requestID: first.id, items: [.scannerSharpening, .damageDust, .damageAdvance])
+        let reopened = Session()
+        reopened.selection = session.selection
+        reopened.requestCopySettings()
+        let second = try XCTUnwrap(reopened.copySettingsRequest)
+        XCTAssertEqual(second.items, [.scannerSharpening, .damageDust, .damageAdvance])
+        XCTAssertFalse(second.items.contains(.damageScratches))
+        XCTAssertFalse(second.items.contains(.damageCleanliness))
+
+        // Clearing the Film Damage group must not clear a separate scan item.
+        reopened.confirmCopySettings(requestID: second.id,
+                                     items: second.items.subtracting(damageItems))
+        reopened.copySettings()
+        XCTAssertEqual(reopened.clipboard?.items, [.scannerSharpening])
+        XCTAssertEqual(reopened.clipboard?.groups, [.output])
+
+        // Selecting the parent applies the entire displayed Scan subtree.
+        reopened.requestCopySettings()
+        let third = try XCTUnwrap(reopened.copySettingsRequest)
+        reopened.confirmCopySettings(requestID: third.id,
+                                     items: third.items.union(scanItems.intersection(third.offered)))
+        XCTAssertEqual(reopened.clipboard?.items, scanItems)
+        XCTAssertEqual(reopened.clipboard?.groups, [.output, .filmDamage], "model ownership stays separate")
+        XCTAssertEqual(reopened.clipboard?.displayedGroups, [.output], "the status counts one visible Scan group")
+        XCTAssertFalse(scanItems.contains(.dateBack))
+    }
+#endif
+
     func testEmptyRememberedSelectionCanReopenDialogAndEmptyConfirmationDoesNothing() throws {
         let s = Session()
         s.selection = URL(fileURLWithPath: "/tmp/source.tif")

@@ -194,16 +194,12 @@ struct MobileCopySettingsSheet: View {
                     overview
                 }
                 Section {
-                    ForEach(MobileClipboardGroup.allCases) { group in
-                        let children = group.items.filter(request.offered.contains)
-                        if !children.isEmpty {
-                            groupRow(group, children: children)
-                                .listRowInsets(copyRowInsets)
-                            if expanded.contains(group) {
-                                ForEach(children) { item in
-                                    itemRow(item).listRowInsets(copyRowInsets)
-                                }
-                            }
+                    ForEach(pickerRows) { row in
+                        switch row {
+                        case let .group(group, members, depth):
+                            groupRow(group, members: members, depth: depth).listRowInsets(copyRowInsets)
+                        case let .item(item, depth):
+                            itemRow(item, depth: depth).listRowInsets(copyRowInsets)
                         }
                     }
                 }
@@ -226,7 +222,42 @@ struct MobileCopySettingsSheet: View {
         }.tint(.primary).presentationDetents([.large]).presentationBackground(MobileStyle.canvas).preferredColorScheme(.dark)
     }
 
+    private enum PickerRow: Identifiable {
+        case group(MobileClipboardGroup, Set<MobileClipboardItem>, Int)
+        case item(MobileClipboardItem, Int)
+
+        var id: String {
+            switch self {
+            case let .group(group, _, _): "group." + group.id
+            case let .item(item, _): "item." + item.id
+            }
+        }
+    }
+
+    private var pickerRows: [PickerRow] {
+        let offered = request.offered
+        var rows: [PickerRow] = []
+        func append(_ group: MobileClipboardGroup, depth: Int) {
+            let members = Set(group.pickerItems).intersection(offered)
+            guard !members.isEmpty else { return }
+            rows.append(.group(group, members, depth))
+            guard expanded.contains(group) else { return }
+            for item in group.items where offered.contains(item) {
+                rows.append(.item(item, depth + 1))
+            }
+            for child in group.pickerChildren { append(child, depth: depth + 1) }
+        }
+        for root in MobileClipboardGroup.pickerRoots { append(root, depth: 0) }
+        return rows
+    }
+
     private let copyRowInsets = EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 16)
+    private let copyDisclosureWidth: CGFloat = 44
+    private let copyDisclosureSpacing: CGFloat = 4
+
+    private func childTitleInset(_ depth: Int) -> CGFloat {
+        56 + CGFloat(depth - 1) * 16
+    }
 
     private var overview: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -283,22 +314,23 @@ struct MobileCopySettingsSheet: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 
-    private func groupRow(_ group: MobileClipboardGroup, children: [MobileClipboardItem]) -> some View {
-        let members = Set(children)
+    private func groupRow(_ group: MobileClipboardGroup, members: Set<MobileClipboardItem>, depth: Int) -> some View {
         let checked = members.isSubset(of: items)
         let partial = !checked && !members.isDisjoint(with: items)
+        // Align a subgroup title with the surrounding direct child settings.
+        let leading = depth == 0 ? 0 : childTitleInset(depth) - copyDisclosureWidth - copyDisclosureSpacing
         return HStack(spacing: 0) {
-            if children.count > 1 {
+            if members.count > 1 || !group.pickerChildren.isEmpty {
                 Button {
                     withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.87)) {
                         if expanded.contains(group) { expanded.remove(group) } else { expanded.insert(group) }
                     }
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: copyDisclosureSpacing) {
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold))
                             .rotationEffect(.degrees(expanded.contains(group) ? 90 : 0))
-                            .frame(width: 44, height: 44)
+                            .frame(width: copyDisclosureWidth, height: 44)
                             .accessibilityHidden(true)
                         choiceTitle(group.title, isGroup: true)
                         Spacer(minLength: 8)
@@ -315,12 +347,14 @@ struct MobileCopySettingsSheet: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel(T("Options for \(group.title)", "\(group.title)的细项", "\(group.title)的細項"))
                 .accessibilityIdentifier("clipboard.expand." + group.id)
+                .padding(.leading, leading)
             } else {
-                HStack(spacing: 4) {
-                    Color.clear.frame(width: 44, height: 1)
+                HStack(spacing: copyDisclosureSpacing) {
+                    Color.clear.frame(width: copyDisclosureWidth, height: 1)
                     choiceTitle(group.title, isGroup: true)
                     Spacer(minLength: 0)
                 }
+                .padding(.leading, leading)
                 .accessibilityHidden(true)
             }
             checkButton(title: group.title, hint: group.detail,
@@ -331,7 +365,7 @@ struct MobileCopySettingsSheet: View {
         }
     }
 
-    private func itemRow(_ item: MobileClipboardItem) -> some View {
+    private func itemRow(_ item: MobileClipboardItem, depth: Int) -> some View {
         let checked = items.contains(item)
         return HStack(spacing: 0) {
             choiceTitle(item.title, isGroup: false)
@@ -342,7 +376,7 @@ struct MobileCopySettingsSheet: View {
                 if checked { items.remove(item) } else { items.insert(item) }
             }
         }
-        .padding(.leading, 56)
+        .padding(.leading, childTitleInset(depth))
     }
 
     private func choiceTitle(_ title: String, isGroup: Bool) -> some View {

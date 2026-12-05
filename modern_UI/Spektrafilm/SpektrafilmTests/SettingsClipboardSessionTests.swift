@@ -65,6 +65,68 @@ final class SettingsClipboardSessionTests: XCTestCase {
         XCTAssertEqual(s.geometry, original)
     }
 
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    func testDamagePasteGivesCanvasAndOfflineTargetsUniqueStoredSeedsAndUndo() async throws {
+        let urls = try copies(of: "_smoke_1mp.tif", count: 3)
+        let key = Session.clipboardGroupsKey
+        let remembered = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let remembered { UserDefaults.standard.set(remembered, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        var target = Sidecar()
+        target.params.filmDamage.seed = 789
+        target.params.filmDamage.atlasVersion = .screened
+        for url in urls { try target.save(for: url) }
+
+        let s = Session()
+        s.open(urls: urls)
+        s.click(urls[0])
+        try await waitUntil("source to decode") { s.decoded?.sourceURL == urls[0] }
+        let original = s.sidecar
+        var source = original
+        source.params.filmDamage = .init(dust: true, scratches: true, seed: 456,
+                                         direction: 2, scanCleanliness: .moreTraces, atlasVersion: .legacy)
+        s.sidecar = source
+        s.requestCopySettings()
+        let request = try XCTUnwrap(s.copySettingsRequest)
+        s.confirmCopySettings(requestID: request.id, groups: [.filmDamage])
+        s.sidecar = original
+        s.click(urls[1], command: true)
+        s.click(urls[2], command: true)
+        XCTAssertEqual(Set(s.pasteTargets), Set(urls))
+
+        s.pasteSettings()
+        s.flushSave()
+        let results = try urls.map { try XCTUnwrap(Sidecar.load(for: $0)).params.filmDamage }
+        XCTAssertEqual(Set(results.map(\.seed)).count, urls.count)
+        for damage in results {
+            XCTAssertNotEqual(damage.seed, 0)
+            XCTAssertNotEqual(damage.seed, original.params.filmDamage.seed)
+            XCTAssertNotEqual(damage.seed, source.params.filmDamage.seed)
+            XCTAssertTrue(damage.dust)
+            XCTAssertTrue(damage.scratches)
+            XCTAssertEqual(damage.scanCleanliness, .moreTraces)
+            XCTAssertEqual(damage.direction, 2)
+            XCTAssertEqual(damage.effectiveAtlasVersion, .unified)
+        }
+        XCTAssertEqual(s.params.filmDamage, results[0], "the disk and canvas must use the same placement")
+        s.pasteSettings()
+        let repeatSeed = s.params.filmDamage.seed
+        XCTAssertNotEqual(repeatSeed, results[0].seed, "pasting again asks for a fresh placement")
+        let repeatedOffline = try urls.dropFirst().map { try XCTUnwrap(Sidecar.load(for: $0)).params.filmDamage }
+        s.undo()
+        XCTAssertEqual(s.params.filmDamage, results[0], "rapid repeated pastes are distinct undo steps")
+        s.undo()
+        s.flushSave()
+        XCTAssertEqual(s.params.filmDamage, original.params.filmDamage)
+        XCTAssertEqual(try XCTUnwrap(Sidecar.load(for: urls[0])).params.filmDamage, original.params.filmDamage)
+        for (url, expected) in zip(urls.dropFirst(), repeatedOffline) {
+            XCTAssertEqual(try XCTUnwrap(Sidecar.load(for: url)).params.filmDamage, expected)
+        }
+    }
+#endif
+
     // MARK: - §5.1 the develop race
 
     /// An edit made while the engine is being handed the frame reaches the
