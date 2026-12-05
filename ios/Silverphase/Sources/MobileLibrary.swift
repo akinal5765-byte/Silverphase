@@ -139,7 +139,7 @@ struct MobileLibrary: View {
                     guard !document.isInteractionLocked, let stock = StockCatalog.shared.stock(film), stock.isFilm else { return false }
                     let previous = document.photos.count
                     await document.importFiles([url], displayNames: [url: name],
-                                               capturedFilm: stock, announceSuccess: false).value
+                                               capturedFilm: stock, announceSuccess: false, requireLibraryCommit: true).value
                     return document.photos.count > previous
                 }
             }

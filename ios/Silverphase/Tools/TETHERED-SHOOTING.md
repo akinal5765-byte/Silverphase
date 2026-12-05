@@ -185,8 +185,8 @@ device to start its Wi-Fi, reads the credentials over that Bluetooth session,
 then joins via the iOS Wi-Fi dialog. Credentials are neither persisted nor
 logged. Only the verified Wi-Fi gateway is contacted; the lab has no IP input.
 The Sony DID and supported-operation list must advertise the combined mode and
-version-4 catalogue before the lab proceeds. Slot 1, foreground, selected
-still-image originals only. No shutter, ratings, deletion or remote settings.
+version-4 catalogue before the lab proceeds. Slot 1, selected still-image
+originals only; browsing and pairing remain foreground operations. No shutter, ratings, deletion or remote settings.
 
 Build a Debug device app with both the flag above and
 `SILVERPHASE_CAMERA_LAB_DAMAGE_FLAGS=SILVERPHASE_FILM_DAMAGE_LAB`, plus
@@ -205,7 +205,23 @@ stage that stalls. On success check the catalogue, import one selected ARW,
 compare it with the same card file, disconnect, and test explicit reconnect.
 Neither synthetic data nor a successful iPhone build establishes camera support.
 Without verified real-camera support, do not broaden the feature to other
-firmware, slot 2, or background use.
+firmware or slot 2.
+
+**Selected-batch background test (iOS 26+; Camera Lab only).** Start an import
+from the grid or detail page with a selection large enough to observe several
+files. The existing top progress notice reads “Keep app open” until iOS grants
+continued execution, then “Can continue in background.” Switch to another app
+or lock the phone without force-quitting. Monitor the system Live Activity on
+the Lock Screen or Dynamic Island: the bar includes received bytes within the
+current original; the subtitle counts files committed to the local library.
+Return to the library and verify the count and original sizes. Repeat once
+with a cancellation from the activity, once with the camera Wi‑Fi disconnected,
+and once with no selected batch. Partial files must not appear, completed
+originals must remain, and idle browsing must disconnect. A system denial or
+older OS falls back to foreground import. No task relaunches a camera session.
+The test covers the actual link and file protection; synthetic tests cannot
+establish that this phone and firmware retain their connection while locked.
+See [Apple’s continued-processing API](https://developer.apple.com/documentation/backgroundtasks/bgcontinuedprocessingtask).
 
 Interoperability reference and credit: [Saschl and Alpha GPS contributors,
 commit 69155325](https://github.com/Saschl/Alpha-GPS/tree/69155325a2665e560dcf8f9352d7b26c7aa8d797),
