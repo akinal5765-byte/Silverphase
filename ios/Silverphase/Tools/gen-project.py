@@ -11,7 +11,7 @@ damage_lab = '--film-damage-lab' in sys.argv
 project_name = 'SilverphaseFilmDamageLab.xcodeproj' if damage_lab else 'Silverphase.xcodeproj'
 bundle_prefix = 'com.silverphase.editor.filmdamagelab' if damage_lab else 'com.silverphase.editor'
 shared = repo / 'modern_UI/Spektrafilm/Spektrafilm/Model'
-sources = sorted((root / 'Sources').glob('*.swift')) + [root / 'Sources/SilverphaseFTPReceiver.mm'] + [shared / 'StockCatalogCore.swift', shared / 'ParamValue.swift', shared / 'Geometry.swift', shared / 'CameraBrightnessFit.swift', shared / 'OutputGamutPolicy.swift', shared / 'RAWDecodeSharpening.swift', shared.parent / 'Canvas/FilmDamage.swift']
+sources = sorted((root / 'Sources').glob('*.swift')) + [shared / 'StockCatalogCore.swift', shared / 'ParamValue.swift', shared / 'Geometry.swift', shared / 'CameraBrightnessFit.swift', shared / 'OutputGamutPolicy.swift', shared / 'RAWDecodeSharpening.swift', shared.parent / 'Canvas/FilmDamage.swift']
 def uid(value): return hashlib.sha1(value.encode()).hexdigest()[:24].upper()
 def quote(value): return '"' + value.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n') + '"'
 objects = []
@@ -20,8 +20,7 @@ def obj(key, body):
 refs, builds = [], []
 for source in sources:
     path = os.path.relpath(source, root)
-    file_type = 'sourcecode.cpp.objcpp' if source.suffix == '.mm' else 'sourcecode.swift'
-    ref = obj(path, f'isa = PBXFileReference; lastKnownFileType = {file_type}; path = {quote(path)}; sourceTree = SOURCE_ROOT;')
+    ref = obj(path, f'isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = {quote(path)}; sourceTree = SOURCE_ROOT;')
     refs.append(ref)
     builds.append(obj('build:' + path, f'isa = PBXBuildFile; fileRef = {ref};'))
 # Both platforms compile the same Icon Composer source; no copied PNG catalog.
@@ -70,9 +69,7 @@ source_phase = obj('sources', f'isa = PBXSourcesBuildPhase; buildActionMask = 21
 script_phase = obj('engine', 'isa = PBXShellScriptBuildPhase; buildActionMask = 2147483647; alwaysOutOfDate = 1; files = (); inputPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "bash \\\"$SRCROOT/Tools/build-engine.sh\\\"";')
 app_info = plistlib.loads((root / 'Info.plist').read_bytes())
 debug_info = plistlib.dumps({**app_info,
-    'NSCameraUsageDescription': '拍摄照片或在联机拍摄时接收外接相机原片，以所选胶片显影。',
     'NSLocalNetworkUsageDescription': 'Silverphase browses and imports original photos from your camera on your local network.',
-    'NSBonjourServices': ['_ftp._tcp.'],
     'NSBluetoothAlwaysUsageDescription': 'Connect to a Sony camera you choose to import photos.',
     'NSAccessorySetupKitSupports': ['Bluetooth'],
     'SilverphaseCameraLabMode': '$(SILVERPHASE_CAMERA_LAB_FLAGS)',
