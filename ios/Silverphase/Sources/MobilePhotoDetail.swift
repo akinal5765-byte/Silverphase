@@ -532,9 +532,7 @@ struct MobilePhotoDetail: View {
             ToolbarItem(placement: .topBarTrailing) {
                 more(photo)
             }.axisBehavior(.verticalPreferred).visibilityPriority(.low)
-            ToolbarItem(id: "photo-detail.native-export", placement: .bottomBar) {
-                exportTool(photo)
-            }.axisBehavior(.verticalPreferred)
+            LibraryTransferToolbarItem(id: "photo-detail.native-export", vertical: true) { exportTool(photo) }
             ToolbarItem(id: "photo-detail.native-info", placement: .bottomBar) {
                 infoTool(photo)
             }.axisBehavior(.verticalPreferred)
@@ -998,20 +996,7 @@ struct MobilePhotoDetail: View {
             }
             photoID = id
         }
-        .frame(height: 56)
-        .frame(maxWidth: 560)
-        .mask {
-            if reduceTransparency {
-                Rectangle()
-            } else {
-                HStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 12)
-                    Rectangle()
-                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 12)
-                }
-            }
-        }
-        .padding(.horizontal, EditorDesign.gutter)
+        .modifier(LibraryDetailFilmstripChrome())
     }
 
     private func deleteTool(_ photo: MobilePhoto) -> some View {
@@ -1272,7 +1257,22 @@ private enum DetailQuickPreviewCache {
     }()
 }
 
-private struct DetailToolbarAxis: ViewModifier {
+@MainActor
+enum LibraryDetailTransition {
+    static func captureBackdrop(reduceMotion: Bool) -> UIImage? {
+        guard !reduceMotion,
+              let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive })?.keyWindow else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = min(1.25, window.traitCollection.displayScale)
+        format.opaque = true
+        return UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        }
+    }
+}
+
+struct DetailToolbarAxis: ViewModifier {
     let usesTop: Bool
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 27.1, *) {
@@ -1283,7 +1283,7 @@ private struct DetailToolbarAxis: ViewModifier {
 
 /// UIKit's zoom recognizer, deceleration, and rubber-banding are used instead
 /// of composing SwiftUI magnify/drag gestures that compete with photo paging.
-private struct DetailPageNeighbor {
+struct DetailPageNeighbor {
     let id: UUID
     let image: CGImage?
 }
@@ -1329,7 +1329,7 @@ enum GalleryTileAudit {
 }
 #endif
 
-private struct GalleryCanvasDemand: Equatable {
+struct GalleryCanvasDemand: Equatable {
     let photoID: UUID
     let fitEdge: Int
     let viewport: MobileViewport?
@@ -1337,7 +1337,7 @@ private struct GalleryCanvasDemand: Equatable {
     let nativeZoom: Bool
 }
 
-private struct DetailZoomCanvas: UIViewRepresentable {
+struct DetailZoomCanvas: UIViewRepresentable {
     let photoID: UUID
     let name: String
     let image: CGImage?
@@ -1367,6 +1367,7 @@ private struct DetailZoomCanvas: UIViewRepresentable {
     let onDismiss: () -> Void
     let onTap: () -> Void
     let onZoomChrome: (UUID, Bool) -> Void
+    var onUnloadedPage: ((Int) -> Void)? = nil
 
     func makeUIView(context: Context) -> ZoomView { ZoomView() }
 
@@ -1378,6 +1379,7 @@ private struct DetailZoomCanvas: UIViewRepresentable {
     func updateUIView(_ view: ZoomView, context: Context) {
         view.onPage = onPage; view.onTap = onTap; view.reduceMotion = reduceMotion
         view.onZoomChrome = onZoomChrome
+        view.onUnloadedPage = onUnloadedPage
         view.neighbors = neighbors; view.gridBackdrop = gridBackdrop; view.gridTarget = gridTarget
         view.onPull = onPull; view.onDismiss = onDismiss
         view.entryTarget = entryTarget; view.entryImage = entryImage; view.entryRadius = entryRadius
@@ -1449,6 +1451,7 @@ private struct DetailZoomCanvas: UIViewRepresentable {
         var onPage: ((Int) -> Void)?
         var onTap: (() -> Void)?
         var onZoomChrome: ((UUID, Bool) -> Void)?
+        var onUnloadedPage: ((Int) -> Void)?
         private var restoreChromeAtFit = false
         private var pinchActive = false
 
@@ -1995,7 +1998,10 @@ private struct DetailZoomCanvas: UIViewRepresentable {
                         || (abs(d.x) > 24 && abs(v.x) > 420 && d.x * v.x > 0)
                     if enough, let candidate = neighbors[step] {
                         finishPage(step: step, candidate: candidate)
-                    } else { restoreTransition(pulling: false) }
+                    } else {
+                        restoreTransition(pulling: false)
+                        if enough { onUnloadedPage?(step) }
+                    }
                 } else {
                     let enough = d.y >= min(160, transitionViewport.height * 0.19) || (d.y > 28 && v.y > 680)
                     if enough { finishPull() } else { restoreTransition(pulling: true) }

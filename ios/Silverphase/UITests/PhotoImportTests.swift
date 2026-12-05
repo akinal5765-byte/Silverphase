@@ -3,6 +3,193 @@ import XCTest
 final class PhotoImportTests: XCTestCase {
     private typealias LocalizedCase = (String, String, String, String, String, String)
 
+    @MainActor func testCameraUsesSharedDetailAndKeepsGridSelection() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
+                               "--camera-shared-gallery-fixture", "-mobile.language", "english"]
+        app.launch()
+        let first = app.buttons["Fixture-1.ARW"]
+        XCTAssertTrue(first.waitForExistence(timeout: 25))
+        first.tap()
+
+        let check = app.buttons["tether.detail-select"]
+        XCTAssertTrue(check.waitForExistence(timeout: 12))
+        let filename = app.staticTexts["tether.detail-filename"]
+        XCTAssertEqual(filename.label, "Fixture-1.ARW")
+        XCTAssertGreaterThanOrEqual(check.frame.minY, filename.frame.maxY)
+        XCTAssertEqual(check.frame.minX, filename.frame.minX, accuracy: 2)
+        XCTAssertTrue(app.collectionViews["photo-detail.filmstrip"].exists)
+        XCTAssertTrue(app.images["photo-detail.image"].exists)
+        let importSelection = app.buttons["tether.detail-import-selection"]
+        XCTAssertFalse(importSelection.isEnabled)
+        let detailImportFrame = importSelection.frame
+        check.tap()
+        XCTAssertTrue(importSelection.isEnabled)
+        XCTAssertEqual(importSelection.frame, detailImportFrame, "Import stays in the native transfer slot")
+        app.buttons["tether.detail-info"].tap()
+        XCTAssertTrue(app.staticTexts["photo-info.title"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["photo-info.filename"].exists)
+        app.buttons["photo-info.done"].tap()
+
+        app.buttons["tether.detail-back"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["tether.wifi-card-import"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["tether.wifi-card-import"].isEnabled)
+        XCTAssertEqual(first.value as? String, "Selected")
+        XCTAssertEqual(app.buttons["tether.wifi-selection-mode"].label, "Select")
+        let second = app.buttons["Fixture-2.ARW"]
+        second.tap()
+        XCTAssertTrue(check.waitForExistence(timeout: 8))
+        XCTAssertEqual(filename.label, "Fixture-2.ARW")
+        XCTAssertEqual(check.value as? String, "Not selected")
+        XCTAssertTrue(importSelection.isEnabled, "The earlier selection survives opening a different photo")
+        app.buttons["tether.detail-back"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        first.tap()
+        XCTAssertTrue(check.waitForExistence(timeout: 8))
+        XCTAssertEqual(check.value as? String, "Selected")
+    }
+
+    @MainActor func testCameraGridUsesSharedDisplayOptionsAndCombinesFilters() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
+                               "--camera-shared-gallery-fixture", "-mobile.language", "english"]
+        app.launch()
+        let options = app.buttons["tether.wifi-options"]
+        let first = app.buttons["Fixture-1.ARW"]
+        XCTAssertTrue(first.waitForExistence(timeout: 18))
+        func choose(_ menu: String, _ option: String) {
+            options.tap()
+            let submenu = app.buttons[menu]
+            let choice = app.buttons[option]
+            for _ in 0..<3 {
+                guard submenu.waitForExistence(timeout: 3) else { break }
+                submenu.coordinate(withNormalizedOffset: CGVector(dx: 0.83, dy: 0.5)).tap()
+                if choice.waitForExistence(timeout: 2) { choice.tap(); return }
+            }
+            XCTFail("Missing \(option) in \(menu)")
+        }
+        choose("Photo shape", "Square")
+        choose("Thumbnail size", "Small")
+        XCTAssertEqual(first.frame.width, first.frame.height, accuracy: 2)
+        assertCameraThumbnailFillsTile(first, in: app, layout: "square-small")
+        let smallWidth = first.frame.width
+        choose("Thumbnail size", "Large")
+        XCTAssertGreaterThan(first.frame.width, smallWidth + 20)
+        choose("Photo shape", "Original ratio")
+        XCTAssertEqual(first.frame.width / first.frame.height, 1.5, accuracy: 0.03)
+        assertCameraThumbnailFillsTile(first, in: app, layout: "original-large")
+        choose("Thumbnail size", "Small")
+        XCTAssertTrue(app.buttons["Fixture-13.ARW"].exists)
+
+        choose("Capture Date", "Choose Date…")
+        let apply = app.buttons["tether.wifi-apply-date"]
+        XCTAssertTrue(apply.waitForExistence(timeout: 5))
+        apply.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Fixture-13.ARW"].exists)
+        choose("Format", "JPEG")
+        let jpeg = app.buttons["Fixture-3.JPG"]
+        XCTAssertTrue(jpeg.waitForExistence(timeout: 5))
+        XCTAssertFalse(first.exists)
+        XCTAssertFalse(app.buttons["Fixture-15.JPG"].exists)
+
+        jpeg.tap()
+        XCTAssertTrue(app.buttons["tether.detail-select"].waitForExistence(timeout: 10))
+        let strip = app.collectionViews["photo-detail.filmstrip"]
+        XCTAssertTrue(strip.exists)
+        XCTAssertFalse(strip.buttons["Fixture-15.JPG"].exists)
+
+        app.buttons["tether.detail-back"].tap()
+        XCTAssertTrue(jpeg.waitForExistence(timeout: 6))
+        choose("Capture Date", "All Dates")
+        XCTAssertTrue(app.buttons["Fixture-15.JPG"].waitForExistence(timeout: 5))
+        XCTAssertFalse(first.exists)
+    }
+
+    @MainActor private func assertCameraThumbnailFillsTile(_ tile: XCUIElement, in app: XCUIApplication, layout: String) {
+        let appFrame = app.frame
+        let frame = tile.frame.offsetBy(dx: -appFrame.minX, dy: -appFrame.minY)
+        let screenshot = app.screenshot()
+        guard let image = UIImage(data: screenshot.pngRepresentation)?.cgImage else {
+            return XCTFail("Camera raster screenshot unavailable")
+        }
+        let sx = CGFloat(image.width) / appFrame.width, sy = CGFloat(image.height) / appFrame.height
+        // Test top/bottom as well: a DCF letterbox spans the whole width and
+        // previously passed when only the two horizontal-edge pixels were sampled.
+        let probes = [("left", CGPoint(x: frame.minX + 6, y: frame.minY + frame.height * 0.19)),
+                      ("right", CGPoint(x: frame.maxX - 6, y: frame.minY + frame.height * 0.19)),
+                      ("top", CGPoint(x: frame.midX, y: frame.minY + 2)),
+                      ("bottom", CGPoint(x: frame.midX, y: frame.maxY - 2))]
+        for (edge, probe) in probes {
+            let point = CGRect(x: floor(probe.x * sx), y: floor(probe.y * sy), width: 1, height: 1)
+            guard let pixel = image.cropping(to: point) else { return XCTFail("Tile edge outside screenshot") }
+            var rgba = [UInt8](repeating: 0, count: 4)
+            rgba.withUnsafeMutableBytes { buffer in
+                let context = CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                        bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                context?.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            let blueExcess = Int(rgba[2]) - Int(rgba[0])
+            if blueExcess <= 25 {
+                let attachment = XCTAttachment(screenshot: screenshot)
+                attachment.name = "Camera raster \(layout) \(edge)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+            XCTAssertGreaterThan(blueExcess, 25,
+                "Camera raster \(layout): \(edge) edge, tile \(frame), pixel \(point.origin), RGBA \(rgba)")
+        }
+    }
+
+    @MainActor func testCameraImportRunsInSharedTopNotification() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
+                               "--camera-shared-gallery-fixture", "--camera-shared-gallery-manual-entry",
+                               "-mobile.language", "english"]
+        app.launch()
+        let menu = app.buttons["library.import"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 18))
+        menu.tap()
+        let entry = app.buttons["library.tether"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        XCTAssertEqual(entry.label, "Import from Camera (Wi‑Fi)")
+        XCTAssertFalse(app.buttons["Camera Transfer Tools"].exists)
+        entry.tap()
+        let first = app.buttons["Fixture-1.ARW"]
+        XCTAssertTrue(first.waitForExistence(timeout: 18))
+        let progress = app.descendants(matching: .any).matching(identifier: "editor.operation-progress")
+        let result = app.descendants(matching: .any).matching(identifier: "editor.notification")
+        func verifyTransfer() {
+            let notification = progress.firstMatch
+            XCTAssertTrue(notification.waitForExistence(timeout: 3))
+            XCTAssertEqual(progress.count, 1)
+            XCTAssertLessThan(notification.frame.midY, app.frame.height * 0.35)
+            XCTAssertTrue(result.firstMatch.waitForExistence(timeout: 10))
+            XCTAssertFalse(notification.exists)
+        }
+
+        let gridImport = app.buttons["tether.wifi-card-import"]
+        XCTAssertTrue(gridImport.exists)
+        XCTAssertFalse(gridImport.isEnabled)
+        let gridImportFrame = gridImport.frame
+        first.tap()
+        let check = app.buttons["tether.detail-select"]
+        XCTAssertTrue(check.waitForExistence(timeout: 10))
+        check.tap()
+        app.buttons["tether.detail-import-selection"].tap()
+        verifyTransfer()
+        app.buttons["tether.detail-back"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        app.buttons["tether.wifi-selection-mode"].tap()
+        app.buttons["Fixture-2.ARW"].tap()
+        XCTAssertEqual(gridImport.frame, gridImportFrame, "Grid import does not jump when entering multi-select or checking a tile")
+        gridImport.tap()
+        verifyTransfer()
+    }
+
     @MainActor func testJapaneseKoreanGermanLibraryCameraAndExport() {
         checkLocalizedLibraryCameraAndExport([
             ("ja", "ja_JP", "system", "写真情報", "キャンセル", "フィルムを選ぶ"),
@@ -2137,12 +2324,19 @@ final class PhotoImportTests: XCTestCase {
         let initialFrame = grid.frame
         XCTAssertEqual(initialFrame.maxX, app.frame.maxX, accuracy: 2,
                        "The native indicator is at the window edge, outside the side rail")
+        func scrollGrid() {
+            let start = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.76))
+            let end = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.3))
+            start.press(forDuration: 0.05, thenDragTo: end)
+        }
         let modes: [(mode: String, label: String)] = [("original", "Original ratio"), ("square", "Square"),
                                                     ("original", "Original ratio"), ("square", "Square")]
         for (mode, label) in modes {
-            grid.swipeUp(velocity: .fast)
+            scrollGrid()
             selectShape(mode, label)
-            XCTAssertTrue(grid.isHittable)
+            // The native collection is an accessibility container, not
+            // the painted cards' touch target. Gesture + date prove scrolling.
+            XCTAssertTrue(grid.exists)
             let frame = grid.frame
             XCTAssertEqual(frame.minX, initialFrame.minX, accuracy: 0.5)
             XCTAssertEqual(frame.maxX, initialFrame.maxX, accuracy: 0.5)
@@ -2150,8 +2344,10 @@ final class PhotoImportTests: XCTestCase {
             XCTAssertEqual(frame.maxY, initialFrame.maxY, accuracy: 0.5)
             XCTAssertTrue(day.exists)
             let before = day.label
-            grid.swipeUp(velocity: .fast)
-            XCTAssertNotEqual(day.label, before, "Scrolling responds after a shape change")
+            scrollGrid()
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label != %@", before), object: day)], timeout: 5),
+                           .completed, "Scrolling responds after a shape change")
             let shot = XCTAttachment(screenshot: app.screenshot())
             shot.name = "Shared gallery layout - " + mode
             shot.lifetime = .keepAlways

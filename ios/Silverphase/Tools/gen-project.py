@@ -11,7 +11,7 @@ damage_lab = '--film-damage-lab' in sys.argv
 project_name = 'SilverphaseFilmDamageLab.xcodeproj' if damage_lab else 'Silverphase.xcodeproj'
 bundle_prefix = 'com.silverphase.editor.filmdamagelab' if damage_lab else 'com.silverphase.editor'
 shared = repo / 'modern_UI/Spektrafilm/Spektrafilm/Model'
-sources = sorted((root / 'Sources').glob('*.swift')) + [shared / 'StockCatalogCore.swift', shared / 'ParamValue.swift', shared / 'Geometry.swift', shared / 'CameraBrightnessFit.swift', shared / 'OutputGamutPolicy.swift', shared / 'RAWDecodeSharpening.swift', shared.parent / 'Canvas/FilmDamage.swift']
+sources = sorted((root / 'Sources').glob('*.swift')) + [root / 'Sources/SilverphaseFTPReceiver.mm'] + [shared / 'StockCatalogCore.swift', shared / 'ParamValue.swift', shared / 'Geometry.swift', shared / 'CameraBrightnessFit.swift', shared / 'OutputGamutPolicy.swift', shared / 'RAWDecodeSharpening.swift', shared.parent / 'Canvas/FilmDamage.swift']
 def uid(value): return hashlib.sha1(value.encode()).hexdigest()[:24].upper()
 def quote(value): return '"' + value.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n') + '"'
 objects = []
@@ -20,7 +20,8 @@ def obj(key, body):
 refs, builds = [], []
 for source in sources:
     path = os.path.relpath(source, root)
-    ref = obj(path, f'isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = {quote(path)}; sourceTree = SOURCE_ROOT;')
+    file_type = 'sourcecode.cpp.objcpp' if source.suffix == '.mm' else 'sourcecode.swift'
+    ref = obj(path, f'isa = PBXFileReference; lastKnownFileType = {file_type}; path = {quote(path)}; sourceTree = SOURCE_ROOT;')
     refs.append(ref)
     builds.append(obj('build:' + path, f'isa = PBXBuildFile; fileRef = {ref};'))
 # Both platforms compile the same Icon Composer source; no copied PNG catalog.
@@ -68,6 +69,22 @@ product = obj('product', 'isa = PBXFileReference; explicitFileType = wrapper.app
 source_phase = obj('sources', f'isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ({",".join(builds)}); runOnlyForDeploymentPostprocessing = 0;')
 script_phase = obj('engine', 'isa = PBXShellScriptBuildPhase; buildActionMask = 2147483647; alwaysOutOfDate = 1; files = (); inputPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "bash \\\"$SRCROOT/Tools/build-engine.sh\\\"";')
 app_info = plistlib.loads((root / 'Info.plist').read_bytes())
+debug_info = plistlib.dumps({**app_info,
+    'NSCameraUsageDescription': '拍摄照片或在联机拍摄时接收外接相机原片，以所选胶片显影。',
+    'NSLocalNetworkUsageDescription': 'Silverphase browses and imports original photos from your camera on your local network.',
+    'NSBonjourServices': ['_ftp._tcp.'],
+    'NSBluetoothAlwaysUsageDescription': 'Connect to a Sony camera you choose to import photos.',
+    'NSAccessorySetupKitSupports': ['Bluetooth'],
+    'SilverphaseCameraLabMode': '$(SILVERPHASE_CAMERA_LAB_FLAGS)',
+    'NSAccessorySetupBluetoothCompanyIdentifiers': ['012D'],
+    'NSAccessorySetupBluetoothServices': ['8000CC00-CC00-FFFF-FFFF-FFFFFFFFFFFF'],
+}, sort_keys=False)
+debug_info_path = root / 'Debug-Info.plist'
+if '--check' in sys.argv:
+    if not debug_info_path.exists() or debug_info_path.read_bytes() != debug_info:
+        sys.exit('Debug-Info.plist is stale; run Tools/gen-project.py')
+else:
+    debug_info_path.write_bytes(debug_info)
 configs = []
 for name in ['Debug', 'Release']:
     settings = {
@@ -82,9 +99,14 @@ for name in ['Debug', 'Release']:
         'OTHER_LDFLAGS': '$(DERIVED_FILE_DIR)/libSilverphaseEngine.a -lc++ -framework Metal -framework Foundation -framework QuartzCore -framework Accelerate -framework CoreText -framework CoreGraphics',
         'CLANG_MODULE_CACHE_PATH': '$(DERIVED_FILE_DIR)/module-cache',
         'SWIFT_OPTIMIZATION_LEVEL': '-Onone' if name == 'Debug' else '-O',
-        'ALWAYS_SEARCH_USER_PATHS': 'NO', 'SWIFT_ACTIVE_COMPILATION_CONDITIONS': ('SILVERPHASE_APP DEBUG' + (' SILVERPHASE_FILM_DAMAGE_LAB' if damage_lab else '')) if name == 'Debug' else 'SILVERPHASE_APP SILVERPHASE_FILM_DAMAGE_LAB',
+        'ALWAYS_SEARCH_USER_PATHS': 'NO', 'SWIFT_ACTIVE_COMPILATION_CONDITIONS': ('SILVERPHASE_APP DEBUG $(SILVERPHASE_CAMERA_LAB_FLAGS) $(SILVERPHASE_CAMERA_LAB_DAMAGE_FLAGS)' + (' SILVERPHASE_FILM_DAMAGE_LAB' if damage_lab else '')) if name == 'Debug' else 'SILVERPHASE_APP SILVERPHASE_FILM_DAMAGE_LAB',
         'DEBUG_INFORMATION_FORMAT': 'dwarf' if name == 'Debug' else 'dwarf-with-dsym', 'GENERATE_INFOPLIST_FILE': 'NO',
     }
+    settings['CLANG_ENABLE_OBJC_ARC'] = 'YES'
+    settings['CLANG_CXX_LANGUAGE_STANDARD'] = 'c++20'
+    if name == 'Debug':
+        settings['GCC_PREPROCESSOR_DEFINITIONS'] = '$(inherited) DEBUG=1'
+        settings['INFOPLIST_FILE'] = 'Debug-Info.plist'
     configs.append(obj('config:' + name, 'isa = XCBuildConfiguration; name = ' + name + '; buildSettings = {' + ''.join(k + ' = ' + quote(v) + ';' for k,v in settings.items()) + '};'))
 config_list = obj('configs', f'isa = XCConfigurationList; buildConfigurations = ({",".join(configs)}); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;')
 extension_targets, extension_dependencies, extension_phases = [], [], []
