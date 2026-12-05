@@ -673,7 +673,8 @@ struct MobilePhoto: Codable, Identifiable {
     @discardableResult func importFiles(_ urls: [URL], displayNames: [URL: String] = [:], removeSourcesAfterImport: Bool = false,
                                         continuingPhotoSelection: Bool = false, capturedFilm: Stock? = nil,
                                         capturedRecipes: [URL: MobileCameraRecipe] = [:],
-                                        announceSuccess: Bool = true, requireLibraryCommit: Bool = false) -> Task<Void, Never> {
+                                        announceSuccess: Bool = true, requireLibraryCommit: Bool = false,
+                                        initialMarks: [URL: MobileImportedPhotoMarks] = [:]) -> Task<Void, Never> {
         let adoptingPicker = continuingPhotoSelection && isImporting && operation?.stage == .receiving
         guard libraryWritable, !delivering, !isInteractionLocked || adoptingPicker else { return Task {} }
         if !adoptingPicker { beginImport(stage: .copying, total: urls.count) }
@@ -693,6 +694,10 @@ struct MobilePhoto: Codable, Identifiable {
                     // Validate the captured film before copying/renaming its
                     // original. An obsolete extension recipe must not leave an
                     // untracked RAW copy behind on each handoff retry.
+                    if let marks = initialMarks[source] {
+                        if let rating = marks.rating { photo.rating = rating }
+                        if let protection = marks.isProtected { photo.protectedFromDeletion = protection }
+                    }
                     if let capturedFilm { Self.applyFilm(capturedFilm, to: &photo.recipe) }
                     if let capturedRecipe = capturedRecipes[source] {
                         try Self.applyCapturedRecipe(capturedRecipe, to: &photo.recipe)

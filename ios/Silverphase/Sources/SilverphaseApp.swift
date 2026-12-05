@@ -208,6 +208,8 @@ import OSLog
             MobileLibraryChecks.neutralPickerLifecycle()
         } else if ProcessInfo.processInfo.arguments.contains("--compact-editor-ui-regression") {
             MobileSmokeChecks.prepareCompactPhoneUI(document)
+        } else if ProcessInfo.processInfo.arguments.contains("--camera-mark-import-regression") {
+            await MobileLibraryChecks.importedCameraMarks()
         } else if ProcessInfo.processInfo.arguments.contains("--library-regression") {
             MobileLibraryChecks.run()
             await MobileLibraryChecks.exportBatch()

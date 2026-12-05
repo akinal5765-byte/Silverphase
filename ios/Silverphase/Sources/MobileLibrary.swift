@@ -135,11 +135,12 @@ struct MobileLibrary: View {
             }
 #endif
             .navigationDestination(isPresented: $showingWiFiCameraLibrary) {
-                MobileTetherWiFiCardBrowser(canImport: !document.isInteractionLocked) { url, name, film in
+                MobileTetherWiFiCardBrowser(canImport: !document.isInteractionLocked) { url, name, film, marks in
                     guard !document.isInteractionLocked, let stock = StockCatalog.shared.stock(film), stock.isFilm else { return false }
                     let previous = document.photos.count
                     await document.importFiles([url], displayNames: [url: name],
-                                               capturedFilm: stock, announceSuccess: false, requireLibraryCommit: true).value
+                                               capturedFilm: stock, announceSuccess: false, requireLibraryCommit: true,
+                                               initialMarks: [url: marks]).value
                     return document.photos.count > previous
                 }
             }

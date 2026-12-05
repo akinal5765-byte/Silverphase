@@ -186,7 +186,7 @@ then joins via the iOS Wi-Fi dialog. Credentials are neither persisted nor
 logged. Only the verified Wi-Fi gateway is contacted; the lab has no IP input.
 The Sony DID and supported-operation list must advertise the combined mode and
 version-4 catalogue before the lab proceeds. Slot 1, selected still-image
-originals only; browsing and pairing remain foreground operations. No shutter, ratings, deletion or remote settings.
+originals only; browsing and pairing remain foreground operations. No shutter, deletion or remote settings.
 
 Build a Debug device app with both the flag above and
 `SILVERPHASE_CAMERA_LAB_DAMAGE_FLAGS=SILVERPHASE_FILM_DAMAGE_LAB`, plus
@@ -301,3 +301,24 @@ a filtered page boundary keeps loading catalogue pages until a match or EOF.
 Sony v4 catalogue rating/protection candidate values are read without writing
 back. Verify their interpretation on known rated, protected and unmarked
 photos before showing badges. No still-photo flag mapping is assumed.
+
+### Still-photo markers (Sony v4 Camera Lab)
+
+Grid cards share the main gallery's format, star and key chip renderer. Only
+the verified 0–5 still-photo rating and 0/1 protection values are interpreted.
+Zero rating shows no star. Unknown or missing values do not set a local mark.
+The same original is revalidated before reading its bytes; its marks are
+written with the newly imported record in both foreground and background.
+Sony protection becomes a local library lock. It prevents accidental deletion,
+not editing/export; unlock from the local photo menu. Unlocking does not write
+to the card, and a subsequent import never changes earlier local rows.
+
+Sony's [Rating](https://helpguide.sony.net/ilc/2230/v1/en/contents/TP0002925732.html)
+and [Protect](https://helpguide.sony.net/ilc/2230/v1/en/contents/TP0002887805.html)
+apply to stills. The [Clip Flag](https://helpguide.sony.net/ilc/2230/v1/en/contents/TP1002101513.html)
+and Shot Mark are movie controls, not the gallery's still-photo Pick/Reject.
+
+Protocol field cross-check: [alpha2go Sony v4 parser,
+02883425](https://github.com/knallli/alpha2go/blob/02883425c9445c653b2950210187cdd1547320c2/ptpip/sonyremote.go).
+Its broader nonzero protection handling is intentionally not adopted: only
+0/1 was verified on the current α7R V sample.

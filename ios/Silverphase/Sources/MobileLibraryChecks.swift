@@ -255,6 +255,61 @@ import UniformTypeIdentifiers
                     FileManager.default.fileExists(atPath: again.url(for: local).path), "only the explicitly unlocked photo is removed after reopening")
     }
 
+    static func importedCameraMarks() async {
+        let report = URL.documentsDirectory.appendingPathComponent("camera-mark-import-report.json")
+        let fixture = URL.temporaryDirectory.appendingPathComponent("Camera-Mark-Checks-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        do {
+            func require(_ condition: Bool, _ message: String) throws {
+                guard condition else { throw MobileFailure.message(message) }
+            }
+            let directory = fixture.appendingPathComponent("Library")
+            let document = MobileDocument(directory: directory)
+            document.active = false; document.editorVisible = false
+            let assets = fixture.appendingPathComponent("Card")
+            try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+            let urls = ["protected.jpg", "plain.jpg", "unknown.jpg"].map { assets.appendingPathComponent($0) }
+            let source = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 16, height: 16))
+            guard let image = CIContext().createCGImage(source, from: source.extent) else {
+                throw MobileFailure.message("No camera fixture raster")
+            }
+            for url in urls {
+                guard let writer = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
+                    throw MobileFailure.message("No camera fixture writer")
+                }
+                CGImageDestinationAddImage(writer, image, nil)
+                try require(CGImageDestinationFinalize(writer), "Could not write the fixture")
+            }
+            for (url, marks) in zip(urls, [MobileImportedPhotoMarks(ratingRaw: 5, protectRaw: 1),
+                                          .init(ratingRaw: 0, protectRaw: 0), .init(ratingRaw: UInt32.max, protectRaw: 2)]) {
+                await document.importFiles([url], announceSuccess: false, requireLibraryCommit: true,
+                                           initialMarks: [url: marks]).value
+            }
+            let reopened = MobileDocument(directory: directory); reopened.editorVisible = false; reopened.active = false
+            try require(reopened.photos.count == 3, "All three originals must be committed")
+            let locked = reopened.photos[0], plain = reopened.photos[1], unknown = reopened.photos[2]
+            try require(locked.rating == 5 && locked.isProtectedFromDeletion && locked.flag == "none",
+                        "A marked photo has the expected native rating and lock, but no guessed flag")
+            try require(plain.rating == 0 && plain.protectedFromDeletion == false &&
+                        unknown.rating == 0 && unknown.protectedFromDeletion == nil, "Unmarked and unknown inputs have safe separate semantics")
+            let original = try Data(contentsOf: urls[0])
+            let saved = try Data(contentsOf: reopened.url(for: locked))
+            try require(original == saved, "The committed original must be byte-identical")
+            reopened.beginPhotoSelection()
+            reopened.selectAllPhotos(reopened.photos.map(\.id))
+            try require(reopened.removePhotos(reopened.selectedPhotoIDs) == 2 &&
+                        reopened.photos.map(\.id) == [locked.id], "Select-all must keep the marked original")
+            try require(FileManager.default.fileExists(atPath: reopened.url(for: locked).path) &&
+                        !FileManager.default.fileExists(atPath: reopened.url(for: plain).path) &&
+                        !FileManager.default.fileExists(atPath: reopened.url(for: unknown).path) &&
+                        urls.allSatisfy { FileManager.default.fileExists(atPath: $0.path) },
+                        "Only the unprotected local copies should be removed; every source is preserved")
+            try JSONSerialization.data(withJSONObject: ["passed": true]).write(to: report, options: .atomic)
+        } catch {
+            try? JSONSerialization.data(withJSONObject: ["passed": false, "error": error.localizedDescription]).write(to: report, options: .atomic)
+        }
+    }
+
     static func run() {
         let directory = URL.temporaryDirectory.appendingPathComponent("Library-Checks-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -139,9 +139,9 @@ struct MobileTetherCaptureView: View {
             }
             .navigationTitle(T("Camera Import", "从相机导入", "從相機匯入"))
             .navigationDestination(isPresented: $browsingWiFi) {
-                MobileTetherWiFiCardBrowser(canImport: !document.isInteractionLocked, initialFilm: filmID) { url, name, film in
+                MobileTetherWiFiCardBrowser(canImport: !document.isInteractionLocked, initialFilm: filmID) { url, name, film, marks in
                     guard scenePhase != .background else { return false }
-                    return await receive([url], names: [url: name], film: film)
+                    return await receive([url], names: [url: name], film: film, initialMarks: [url: marks])
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -292,7 +292,8 @@ struct MobileTetherCaptureView: View {
         }
     }
 
-    @discardableResult @MainActor private func receive(_ urls: [URL], names: [URL: String] = [:], film: String, picker: Bool = false) async -> Bool {
+    @discardableResult @MainActor private func receive(_ urls: [URL], names: [URL: String] = [:], film: String, picker: Bool = false,
+                                                                 initialMarks marks: [URL: MobileImportedPhotoMarks] = [:]) async -> Bool {
         guard !urls.isEmpty else { return false }
         guard let stock = StockCatalog.shared.stock(film), stock.isFilm else {
             if picker {
@@ -307,7 +308,8 @@ struct MobileTetherCaptureView: View {
         defer { receiving = false }
         document.error = nil
         await document.importFiles(urls, displayNames: names, removeSourcesAfterImport: picker,
-                                   continuingPhotoSelection: picker, capturedFilm: stock, announceSuccess: false).value
+                                   continuingPhotoSelection: picker, capturedFilm: stock, announceSuccess: false,
+                                   requireLibraryCommit: !marks.isEmpty, initialMarks: marks).value
         if document.photos.count > previous { latest = document.photos.last }
         if let problem = document.error { error = problem; document.error = nil }
         else if document.photos.count == previous {

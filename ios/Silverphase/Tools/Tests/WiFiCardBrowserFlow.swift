@@ -24,13 +24,19 @@ actor MobileTetherWiFiSession {
     }
     func preview(_ photo: MobileTetherWiFiPhoto) async throws -> Data { Data() }
     func thumbnail(_ photo: MobileTetherWiFiPhoto) async throws -> Data { Data() }
-    func download(_ photo: MobileTetherWiFiPhoto, to destination: URL, progress: (@MainActor @Sendable (Int) -> Void)? = nil) async throws {
+    func download(_ photo: MobileTetherWiFiPhoto, to destination: URL, progress: (@MainActor @Sendable (Int) -> Void)? = nil) async throws -> MobileImportedPhotoMarks {
         await progress?(1)
         if loseNetwork { closed = true; throw CancellationError() }
         if photo.id == 2, !failedOnSecond {
             failedOnSecond = true
             try Data([1, 2]).write(to: destination)
         } else { try Data([1, 2, 3]).write(to: destination) }
+        return switch photo.id {
+        case 1: .init(ratingRaw: 5, protectRaw: 1)
+        case 2: .init(ratingRaw: 0, protectRaw: 0)
+        case 3: .init(ratingRaw: UInt32.max, protectRaw: 10)
+        default: .init()
+        }
     }
     func close() async {}
 }
@@ -141,8 +147,10 @@ actor MobileTetherWiFiSession {
         precondition(granted.begun.isEmpty)
         card.toggle(1); card.toggle(3)
         var restored: [String] = []
-        card.importSelection { url, name in
+        card.importSelection { url, name, marks in
             precondition((try? Data(contentsOf: url)) == Data([1, 2, 3]))
+            if name == "A.ARW" { precondition(marks.rating == 5 && marks.isProtected == true) }
+            else { precondition(marks.rating == nil && marks.isProtected == nil) }
             restored.append(name); return true
         }
         card.enterBackground()
@@ -158,13 +166,13 @@ actor MobileTetherWiFiSession {
         let fallback = MobileTetherWiFiCardState(importLease: denied)
         fallback.connect("192.168.1.2"); await spinUntil { fallback.connected && !fallback.photos.isEmpty }
         fallback.toggle(1)
-        fallback.importSelection { _, _ in preconditionFailure("No grant: must stop on background transition") }
+        fallback.importSelection { _, _, _ in preconditionFailure("No grant: must stop on background transition") }
         precondition(fallback.batchProgress?.supportsBackground == false)
         fallback.enterBackground()
         precondition(!fallback.connected && denied.outcomes == [false])
         fallback.enterForeground(); fallback.connect("192.168.1.2"); await spinUntil { !fallback.photos.isEmpty }
         fallback.toggle(1)
-        fallback.importSelection { _, _ in true }
+        fallback.importSelection { _, _, _ in true }
         await spinUntil { !fallback.importing }
         precondition(fallback.imported == [1], "scheduler denial must not break foreground import")
 
@@ -175,7 +183,7 @@ actor MobileTetherWiFiSession {
         var receiver: CheckedContinuation<Void, Never>?
         var handoff: URL?
         var saved: [String] = []
-        inflight.importSelection { url, name in
+        inflight.importSelection { url, name, _ in
             handoff = url
             await withCheckedContinuation { receiver = $0 }
             precondition(FileManager.default.fileExists(atPath: url.path), "do not remove a file handed to library")
@@ -195,7 +203,7 @@ actor MobileTetherWiFiSession {
         let broken = MobileTetherWiFiCardState(importLease: partial)
         broken.connect("192.168.1.2"); await spinUntil { !broken.photos.isEmpty }
         broken.toggle(2); broken.toggle(3)
-        broken.importSelection { _, _ in preconditionFailure("Incomplete original or remainder saved after failure") }
+        broken.importSelection { _, _, _ in preconditionFailure("Incomplete original or remainder saved after failure") }
         broken.enterBackground(); await spinUntil { !broken.connected }
         precondition(partial.outcomes == [false] && broken.error != nil)
 
@@ -203,7 +211,7 @@ actor MobileTetherWiFiSession {
         let disconnected = MobileTetherWiFiCardState(importLease: lost)
         disconnected.connect("192.168.1.42"); await spinUntil { !disconnected.photos.isEmpty }
         disconnected.toggle(1); disconnected.toggle(3)
-        disconnected.importSelection { _, _ in preconditionFailure("Broken connection cannot save") }
+        disconnected.importSelection { _, _, _ in preconditionFailure("Broken connection cannot save") }
         disconnected.enterBackground(); await spinUntil { !disconnected.connected }
         precondition(lost.outcomes == [false] && disconnected.error?.contains("connection lost") == true)
     }
@@ -230,7 +238,7 @@ actor MobileTetherWiFiSession {
         state.toggle(3)
         state.clearSelectionOutside([2, 3])
         precondition(state.selected == [2, 3])
-        state.importSelection { url, name in
+        state.importSelection { url, name, marks in
             precondition((try? Data(contentsOf: url)) == Data([1, 2, 3]))
             imports.append(name); staged.append(url)
             return true
@@ -242,13 +250,16 @@ actor MobileTetherWiFiSession {
         state.dismissBatchProgress(firstResult.id)
         precondition(state.batchProgress != nil, "A stale progress token cannot clear the result")
         precondition(!FileManager.default.fileExists(atPath: staged[0].path))
-        state.importSelection { url, name in
+        state.importSelection { url, name, marks in
+            precondition(name == "B.ARW" && marks.rating == 0 && marks.isProtected == false)
             imports.append(name); staged.append(url)
             return true
         }
         await spinUntil { !state.importing }
         precondition(imports == ["C.ARW", "B.ARW"] && state.selected.isEmpty && state.imported == [2, 3])
         precondition(staged[0].deletingLastPathComponent() != staged[1].deletingLastPathComponent())
+        state.toggle(2)
+        precondition(state.selected.isEmpty, "Already saved files cannot reenter this camera session's selection")
         state.dismissBatchProgress(firstResult.resultID)
         guard let retryResult = state.batchProgress, retryResult.completed, retryResult.succeeded == 1 else {
             preconditionFailure("An earlier result cannot dismiss the retry")
@@ -262,7 +273,7 @@ actor MobileTetherWiFiSession {
         state.toggle(5)
         state.selectDate(nil)
         precondition(state.selected == [5] && !state.photos.contains { $0.id == 5 })
-        state.importSelection { _, name in imports.append(name); return true }
+        state.importSelection { _, name, _ in imports.append(name); return true }
         await spinUntil { !state.importing }
         precondition(imports.last == "Older.ARW")
         state.loadMore()

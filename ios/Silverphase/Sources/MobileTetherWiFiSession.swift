@@ -14,6 +14,8 @@ struct MobileTetherWiFiPhoto: Sendable, Identifiable {
     var pixelWidth: Int = 0
     var pixelHeight: Int = 0
 
+    var importMarks: MobileImportedPhotoMarks { .init(ratingRaw: cameraRatingRaw, protectRaw: cameraProtectRaw) }
+
     var filterDate: Date? {
         if let cameraDay, let date = Calendar(identifier: .gregorian).date(from: cameraDay) { return date }
         return capturedAt
@@ -337,7 +339,7 @@ actor MobileTetherWiFiSession {
     }
 
     func download(_ photo: MobileTetherWiFiPhoto, to destination: URL,
-                  progress: (@MainActor @Sendable (Int) -> Void)? = nil) async throws {
+                  progress: (@MainActor @Sendable (Int) -> Void)? = nil) async throws -> MobileImportedPhotoMarks {
         try await reserve()
         defer { busy = false }
         guard (1...Self.originalLimit).contains(photo.byteCount) else { throw Failure.limit }
@@ -346,11 +348,17 @@ actor MobileTetherWiFiSession {
         guard !fm.fileExists(atPath: destination.path) else { throw Failure.destinationExists }
 
         do {
+            var marks = MobileImportedPhotoMarks()
             if modernSony {
                 guard let expected = sonyFiles[photo.id] else { throw Failure.changed }
                 let batch = try await sonyFetch(sonyDateIndex ? expected.localCreated : expected.created, count: 1000,
                                                 deadline: .now() + .seconds(15))
-                guard batch.entries.contains(expected) else { throw Failure.changed }
+                // Revalidate the same original, but do not reject independent
+                // mark changes. Take the actual marks paired with this transfer.
+                guard let actual = batch.entries.first(where: { $0.matchesOriginal(expected) }) else {
+                    throw Failure.changed
+                }
+                marks = .init(ratingRaw: actual.ratingRaw, protectRaw: actual.protectRaw)
             } else {
                 let handle = UInt32(photo.id)
                 let data = try await request(.getObjectInfo, parameters: [handle], limit: 65_536,
@@ -397,6 +405,7 @@ actor MobileTetherWiFiSession {
             try Task.checkCancellation()
             guard !closed else { throw Failure.disconnected }
             try fm.moveItem(at: staging, to: destination)
+            return marks
         } catch {
             stop()
             throw error

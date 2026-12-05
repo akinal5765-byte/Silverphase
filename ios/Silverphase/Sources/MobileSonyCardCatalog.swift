@@ -15,6 +15,12 @@ enum MobileSonyCardCatalog {
         let protectRaw: UInt32
         let pixelWidth: Int
         let pixelHeight: Int
+
+        func matchesOriginal(_ other: Self) -> Bool {
+            id == other.id && name == other.name && size == other.size
+                && created == other.created && modified == other.modified && localCreated == other.localCreated
+                && pixelWidth == other.pixelWidth && pixelHeight == other.pixelHeight
+        }
     }
     struct Batch: Sendable {
         let identity: Data
