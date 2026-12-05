@@ -58,9 +58,11 @@ Layerlight and its icon retain their separate rights and are outside Silverphase
 
 CineStill 800T printed on Kodak Vision 2383, rendered at **7008 × 4672 px**. The sign and pavement details are direct 1:1 crops, with no enlargement or extra sharpening. Grain and halation are part of the simulation.
 
-### Film dust and scratches · Experimental on macOS
+### Film dust and scratches · 1.4.6 experimental preview
 
-Film damage is an experimental effect, separate from film grain. It is [in development for macOS](https://github.com/akinal5765-byte/Silverphase/pull/71) and is not included in current downloads.
+Film damage is an experimental effect, separate from film grain. In experimental 1.4.6 builds for Mac, iPhone, and iPad, Scan / Output has separate switches for dust and fibers and for scratches. Both are off by default. The feature is not in current public downloads.
+
+The [293 screened masks](assets/film-damage/screened-20261205-a/manifest.json) are in the repository, but are not bundled yet. Integration is underway for both platforms. Earlier experimental builds still use the original mask library.
 
 **Same photograph, damage off and on.** Dust, fibers, and scratches are disabled on the left and enabled on the right. The stock, crop, and grain are identical. Look for the faint marks in the blue sky.
 
@@ -74,7 +76,7 @@ Film damage is an experimental effect, separate from film grain. It is [in devel
 
 [View the full 135 test frame](docs/site/gallery/film-damage-black-effect.webp) · [Image and recipe notes](docs/showcase/README.md#film-damage-preview)
 
-**A closer look at individual marks.** Six examples each of dust and debris, hair and fibers, and transport scratches from the current Mac test build's mask library. Enlarged to show their shapes and texture, not their scale or brightness in a finished photograph.
+**A closer look at individual marks.** Six examples each of dust and debris, hair and fibers, and transport scratches from the earlier Mac experimental library. These examples are enlarged to show shape and texture, not their scale or brightness in a finished photograph. They do not show the full screened set.
 
 [![Eighteen film damage mask examples, grouped into dust and debris, hair and fibers, and transport scratches](docs/showcase/05-film-damage-material-study.webp)](docs/showcase/05-film-damage-material-study.webp)
 
@@ -143,6 +145,8 @@ Work with folders, soft-proof images, and create two-photo half-frame compositio
 Import from Photos or Files, or use the in-app camera. The editor has a local library, ratings and flags, batch editing and export, and layouts for conventional iPhones, iPhone Duo, and iPad. [iOS guide](ios/README.md) · [Controls and device limitations](ios/CONTROL-AUDIT.en.md) · [Real-photo screenshots](screenshots/ios/2026-11-27/README.md)
 
 ## Release notes
+
+1.4.6 is still in development. See [development and distribution notes](docs/development/RELEASE-1.4.6.md) for both platforms. The table contains released versions.
 
 | Version | Platform | Build | Highlights | Details |
 |---|---|---:|---|---|
