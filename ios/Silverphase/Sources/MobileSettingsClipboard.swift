@@ -50,6 +50,23 @@ enum MobileClipboardGroup: String, CaseIterable, Identifiable, Sendable {
     }
     var items: [MobileClipboardItem] { MobileClipboardItem.allCases.filter { $0.group == self } }
     var keys: Set<String> { Set(items.flatMap(\.keys)) }
+
+    /// Film Damage has its own paste scope but lives under Scan in the picker,
+    /// just as it does in the editor. Keep ownership separate from selection.
+    static var pickerRoots: [Self] {
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        allCases.filter { $0 != .filmDamage }
+#else
+        allCases
+#endif
+    }
+    var pickerChildren: [Self] {
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        if self == .output { return [.filmDamage] }
+#endif
+        return []
+    }
+    var pickerItems: [MobileClipboardItem] { items + pickerChildren.flatMap(\.pickerItems) }
 }
 
 enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {

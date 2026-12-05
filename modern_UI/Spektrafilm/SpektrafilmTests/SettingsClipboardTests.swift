@@ -8,7 +8,7 @@ final class SettingsClipboardTests: XCTestCase {
     @MainActor func testProcessGroupsReuseInspectorTitlesAndOrder() {
         let groups: [ClipboardGroup] = [.camera, .film, .development, .print, .output]
         let stages: [InspectorStage] = [.camera, .film, .development, .print, .output]
-        XCTAssertEqual(Array(ClipboardGroup.offered.prefix(5)), groups)
+        XCTAssertEqual(Array(ClipboardGroup.topLevel.prefix(5)), groups)
         XCTAssertEqual(groups.map(\.title), stages.map(\.title))
     }
 
@@ -85,13 +85,19 @@ final class SettingsClipboardTests: XCTestCase {
     }
 
 #if SILVERPHASE_FILM_DAMAGE_LAB
-    @MainActor func testDamageOfferedAsSeparateGroupUsingInspectorLabels() {
+    @MainActor func testDamageNestedOnlyUnderScanAndUsesInspectorLabels() {
         let choices: [ClipboardItem] = [.damageDust, .damageCleanliness, .damageScratches, .damageAdvance]
         let labels = [FilmDamageSection.Copy.dust, FilmDamageSection.Copy.cleanliness,
                       FilmDamageSection.Copy.scratches, FilmDamageSection.Copy.advance]
         let request = SettingsCopyRequest(settings: Sidecar(), sourceName: "src", items: Set(choices),
                                           sourceSize: nil, supportsCameraMatch: false, isPair: false)
-        XCTAssertEqual(ClipboardGroup.filmDamage.items, choices)
+        XCTAssertTrue(ClipboardGroup.topLevel.contains(.output))
+        XCTAssertFalse(ClipboardGroup.topLevel.contains(.filmDamage))
+        XCTAssertEqual(ClipboardGroup.topLevel.flatMap(\.presentedSubgroups), [.filmDamage])
+        XCTAssertEqual(ClipboardGroup.output.presentedSubgroups, [.filmDamage])
+        XCTAssertEqual(ClipboardGroup.output.items, [.hdr, .glare, .scannerSharpening])
+        XCTAssertEqual(ClipboardGroup.output.selectionItems, ClipboardGroup.output.items + choices)
+        XCTAssertEqual(ClipboardGroup.filmDamage.selectionItems, choices)
         XCTAssertEqual(ClipboardGroup.filmDamage.title, FilmDamageSection.Copy.damage)
         XCTAssertEqual(choices.map(\.title), labels)
         XCTAssertTrue(Set(choices).isSubset(of: request.offered))

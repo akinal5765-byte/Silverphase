@@ -18,7 +18,7 @@
 import Foundation
 
 enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
-    /// The boxes the copy dialog shows. 遮罩 (the Tone Mask and local masks) is not
+    /// The groups the copy dialog can present at any level. 遮罩 (the Tone Mask and local masks) is not
     /// offered while both are withdrawn (`FeatureFlags`): a box for settings
     /// that cannot be seen or changed would be a box that lies. The group stays
     /// in the model, so its fields keep their one owner.
@@ -49,6 +49,23 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
     }
 
     var id: String { rawValue }
+
+    private var presentationParent: ClipboardGroup? {
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        if self == .filmDamage { return .output }
+#endif
+        return nil
+    }
+
+    static var topLevel: [ClipboardGroup] { offered.filter { $0.presentationParent == nil } }
+
+    var presentedSubgroups: [ClipboardGroup] {
+        Self.offered.filter { $0.presentationParent == self }
+    }
+
+    /// A parent checkbox covers all offered descendants. This is presentation
+    /// only; old group selections still resolve to their original owned items.
+    var selectionItems: [ClipboardItem] { items + presentedSubgroups.flatMap(\.selectionItems) }
 
     /// The stored fields this group owns, as prefixes of the encoded sidecar
     /// (`params.effects` owns every `params.effects.*`).

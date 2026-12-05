@@ -63,15 +63,18 @@ final class CopySettingsDialogTests: XCTestCase {
     }
 
 #if SILVERPHASE_FILM_DAMAGE_LAB
-    func testDamageAndScanOutputSelectionsAreIndependentAndRemembered() throws {
+    func testNestedDamageSelectionsAreIndependentAndRemembered() throws {
         let session = Session()
         session.selection = URL(fileURLWithPath: "/tmp/source.tif")
         session.clipboardGroups = [.output]
         session.requestCopySettings()
         let first = try XCTUnwrap(session.copySettingsRequest)
-        XCTAssertTrue(Set(ClipboardGroup.filmDamage.items).isSubset(of: first.offered))
-        XCTAssertTrue(first.items.isDisjoint(with: ClipboardGroup.filmDamage.items),
+        let damageItems = Set(ClipboardGroup.filmDamage.selectionItems)
+        let scanItems = Set(ClipboardGroup.output.selectionItems)
+        XCTAssertTrue(damageItems.isSubset(of: first.offered))
+        XCTAssertTrue(first.items.isDisjoint(with: damageItems),
                       "a previously remembered Scan Output group must not select Film Damage")
+        XCTAssertEqual(first.items, scanItems.subtracting(damageItems))
 
         session.confirmCopySettings(requestID: first.id, items: [.scannerSharpening, .damageDust, .damageAdvance])
         let reopened = Session()
@@ -84,10 +87,18 @@ final class CopySettingsDialogTests: XCTestCase {
 
         // Clearing the Film Damage group must not clear a separate scan item.
         reopened.confirmCopySettings(requestID: second.id,
-                                     items: second.items.subtracting(ClipboardGroup.filmDamage.items))
+                                     items: second.items.subtracting(damageItems))
         reopened.copySettings()
         XCTAssertEqual(reopened.clipboard?.items, [.scannerSharpening])
         XCTAssertEqual(reopened.clipboard?.groups, [.output])
+
+        // Selecting the parent applies the entire displayed Scan subtree.
+        reopened.requestCopySettings()
+        let third = try XCTUnwrap(reopened.copySettingsRequest)
+        reopened.confirmCopySettings(requestID: third.id,
+                                     items: third.items.union(scanItems.intersection(third.offered)))
+        XCTAssertEqual(reopened.clipboard?.items, scanItems)
+        XCTAssertFalse(scanItems.contains(.dateBack))
     }
 #endif
 
