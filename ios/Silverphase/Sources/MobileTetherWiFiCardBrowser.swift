@@ -326,7 +326,6 @@ struct MobileTetherWiFiCardBrowser: View {
         })
         .modifier(LibraryBottomEdgeTreatment())
         .task(id: geometryWork) { card.prepareGridGeometry(geometryWork) }
-        .accessibilityIdentifier("tether.wifi-card-grid")
     }
 
     @ViewBuilder private var browserStatus: some View {

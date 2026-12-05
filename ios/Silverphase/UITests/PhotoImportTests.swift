@@ -113,7 +113,8 @@ final class PhotoImportTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
                                "--camera-shared-gallery-fixture", "-mobile.language", "english",
-                               "-mobile.cameraLibrary.squareThumbnails", "NO"]
+                               "-mobile.cameraLibrary.squareThumbnails", "YES",
+                               "-mobile.cameraLibrary.thumbnailSize", "大"]
         app.launch()
 
         let grid = app.collectionViews["library.native-grid"]
@@ -122,6 +123,8 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 20))
         XCTAssertTrue(app.staticTexts["tether.wifi.brand"].exists)
         XCTAssertTrue(date.waitForExistence(timeout: 5))
+        let knownDate = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", "Date unknown"), object: date)
+        XCTAssertEqual(XCTWaiter.wait(for: [knownDate], timeout: 5), .completed)
         let initialDate = date.label
         XCTAssertNotEqual(initialDate, "Date unknown")
         XCTAssertEqual(grid.frame.maxX, app.frame.maxX, accuracy: 2,
@@ -147,18 +150,31 @@ final class PhotoImportTests: XCTestCase {
         gridShot.lifetime = .keepAlways
         add(gridShot)
 
-        for _ in 0..<2 {
+        for attempt in 0..<2 {
             last.tap()
             let photo = app.images["photo-detail.image"]
             let back = app.buttons["tether.detail-back"]
             let check = app.buttons["tether.detail-select"]
+            let name = app.staticTexts["tether.detail-filename"]
             XCTAssertTrue(photo.waitForExistence(timeout: 10))
             XCTAssertTrue(check.waitForExistence(timeout: 6))
+            XCTAssertTrue(name.exists)
+            XCTAssertEqual(name.label, "Fixture-36.JPG")
+            XCTAssertGreaterThanOrEqual(check.frame.minY, name.frame.maxY)
+            XCTAssertEqual(check.frame.minX, name.frame.minX, accuracy: 2)
             XCTAssertEqual(photo.label, "Fixture-36.JPG")
             XCTAssertTrue(app.collectionViews["photo-detail.filmstrip"].exists)
             let frame = photo.frame
+            XCTAssertEqual(check.value as? String, attempt == 0 ? "Not selected" : "Selected")
             check.tap()
+            XCTAssertEqual(check.value as? String, attempt == 0 ? "Selected" : "Not selected")
             XCTAssertEqual(photo.frame, frame, "Updating the import controls cannot resize the shared detail canvas")
+            if attempt == 0 {
+                let detailShot = XCTAttachment(screenshot: app.screenshot())
+                detailShot.name = "Camera detail native filename and selected checkmark"
+                detailShot.lifetime = .keepAlways
+                add(detailShot)
+            }
             back.tap()
             XCTAssertTrue(back.waitForNonExistence(timeout: 6))
             XCTAssertTrue(last.isHittable, "Returning from detail keeps the same camera card in view")
