@@ -73,13 +73,13 @@ final class PhotoImportTests: XCTestCase {
         choose("Photo shape", "Square")
         choose("Thumbnail size", "Small")
         XCTAssertEqual(first.frame.width, first.frame.height, accuracy: 2)
-        assertCameraThumbnailFillsTile(first, in: app)
+        assertCameraThumbnailFillsTile(first, in: app, layout: "square-small")
         let smallWidth = first.frame.width
         choose("Thumbnail size", "Large")
         XCTAssertGreaterThan(first.frame.width, smallWidth + 20)
         choose("Photo shape", "Original ratio")
         XCTAssertEqual(first.frame.width / first.frame.height, 1.5, accuracy: 0.03)
-        assertCameraThumbnailFillsTile(first, in: app)
+        assertCameraThumbnailFillsTile(first, in: app, layout: "original-large")
         choose("Thumbnail size", "Small")
         XCTAssertTrue(app.buttons["Fixture-13.ARW"].exists)
 
@@ -108,19 +108,21 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertFalse(first.exists)
     }
 
-    @MainActor private func assertCameraThumbnailFillsTile(_ tile: XCUIElement, in app: XCUIApplication) {
-        guard let image = UIImage(data: app.screenshot().pngRepresentation)?.cgImage else {
+    @MainActor private func assertCameraThumbnailFillsTile(_ tile: XCUIElement, in app: XCUIApplication, layout: String) {
+        let appFrame = app.frame
+        let frame = tile.frame.offsetBy(dx: -appFrame.minX, dy: -appFrame.minY)
+        let screenshot = app.screenshot()
+        guard let image = UIImage(data: screenshot.pngRepresentation)?.cgImage else {
             return XCTFail("Camera raster screenshot unavailable")
         }
-        let frame = tile.frame.offsetBy(dx: -app.frame.minX, dy: -app.frame.minY)
-        let sx = CGFloat(image.width) / app.frame.width, sy = CGFloat(image.height) / app.frame.height
+        let sx = CGFloat(image.width) / appFrame.width, sy = CGFloat(image.height) / appFrame.height
         // Test top/bottom as well: a DCF letterbox spans the whole width and
         // previously passed when only the two horizontal-edge pixels were sampled.
-        let probes = [CGPoint(x: frame.minX + 6, y: frame.minY + frame.height * 0.19),
-                      CGPoint(x: frame.maxX - 6, y: frame.minY + frame.height * 0.19),
-                      CGPoint(x: frame.midX, y: frame.minY + 2),
-                      CGPoint(x: frame.midX, y: frame.maxY - 2)]
-        for probe in probes {
+        let probes = [("left", CGPoint(x: frame.minX + 6, y: frame.minY + frame.height * 0.19)),
+                      ("right", CGPoint(x: frame.maxX - 6, y: frame.minY + frame.height * 0.19)),
+                      ("top", CGPoint(x: frame.midX, y: frame.minY + 2)),
+                      ("bottom", CGPoint(x: frame.midX, y: frame.maxY - 2))]
+        for (edge, probe) in probes {
             let point = CGRect(x: floor(probe.x * sx), y: floor(probe.y * sy), width: 1, height: 1)
             guard let pixel = image.cropping(to: point) else { return XCTFail("Tile edge outside screenshot") }
             var rgba = [UInt8](repeating: 0, count: 4)
@@ -130,7 +132,15 @@ final class PhotoImportTests: XCTestCase {
                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
                 context?.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
             }
-            XCTAssertGreaterThan(Int(rgba[2]) - Int(rgba[0]), 25, "Camera raster must fill the card on all four sides")
+            let blueExcess = Int(rgba[2]) - Int(rgba[0])
+            if blueExcess <= 25 {
+                let attachment = XCTAttachment(screenshot: screenshot)
+                attachment.name = "Camera raster \(layout) \(edge)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+            XCTAssertGreaterThan(blueExcess, 25,
+                "Camera raster \(layout): \(edge) edge, tile \(frame), pixel \(point.origin), RGBA \(rgba)")
         }
     }
 
