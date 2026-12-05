@@ -558,6 +558,70 @@ enum MobileLockedCameraChecks {
             }
             checks.append("folded Duo fixes the control bank and rotates only the glyphs relative to it")
 
+            // Render the *production print surface*, not just a 4:3 bounding
+            // box: an inverted 90-degree turn has exactly the same bounds.
+            let finder = CGSize(width: 40, height: 76)
+            func red(at point: CGPoint, in cg: CGImage) throws -> Bool {
+                guard let pixel = cg.cropping(to: CGRect(origin: point, size: CGSize(width: 1, height: 1))) else {
+                    throw MobileFailure.message("Missing orientation landmark")
+                }
+                var rgba = [UInt8](repeating: 0, count: 4)
+                let ok = rgba.withUnsafeMutableBytes { bytes in
+                    guard let ctx = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                        bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                    ctx.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                    return true
+                }
+                try require(ok && rgba[3] > 245, "Transparent edge in framed print at \(point): \(rgba)")
+                try require(abs(Int(rgba[0]) - Int(rgba[2])) > 96,
+                            "Missing red/blue contrast at print landmark \(point): \(rgba)")
+                return rgba[0] > rgba[2]
+            }
+            for capture in [0.0, 180.0] { // same portrait-locked window, opposite physical landscapes
+                for mirrored in [false, true] {
+                    let shot = MobileCameraShutterPresentation(shutterTurn: 0, outerFinderAngle: 90,
+                        captureAngle: capture, mirrored: mirrored)
+                    let view = MobileCameraPrintSurface(envelope: finder, aspect: 4.0/3.0,
+                        rotation: shot.rotation(in: 0), sharedAperture: true, cover: true, squareCorners: true) {
+                        HStack(spacing: 0) {
+                            Color(.sRGB, red: 1, green: 0, blue: 0)
+                            Color(.sRGB, red: 0, green: 0, blue: 1)
+                        }
+                    }
+                    let renderer = ImageRenderer(content: view)
+                    renderer.scale = 1
+                    guard let image = renderer.cgImage else { throw MobileFailure.message("No rendered print") }
+                    try require(image.width == 40 && image.height == 76, "Develop in the original finder aperture")
+                    let redOnTop = (capture == 0) != mirrored
+                    for x in [1, 38] {
+                        let top = try red(at: CGPoint(x: x, y: 1), in: image)
+                        let bottom = try red(at: CGPoint(x: x, y: 74), in: image)
+                        try require(top == redOnTop && bottom != redOnTop, "Printed pixels must keep finder direction")
+                    }
+                    try require((shot.rotation(in: 90) - shot.rotation(in: 0) - 90).remainder(dividingBy: 360) == 0,
+                                "A post-shutter window rotation compensates only once")
+                }
+            }
+            let unmodified = MobileCameraShutterPresentation(shutterTurn: 90, outerFinderAngle: nil, captureAngle: 270)
+            try require(unmodified.rotation(in: 90) == 0, "Inner Duo and regular cameras retain their previous rotation")
+            checks.append("folded Duo: asymmetric print covers the finder's four corners in both landscapes, with and without mirroring")
+
+            for pose in [0.0, 90, 180, -90] {
+                for scene in [0.0, 90, -90] {
+                    let glyph = MobileCameraViewfinderGeometry.outerControlRotation(scene: 0, device: pose)
+                    let angle = MobileCameraFocusOrientation.rotation(chrome: glyph, pinnedChromeMount: scene)
+                    let radians = (scene - pose) * .pi / 180
+                    let up = CGPoint(x: sin(radians) * 12, y: -cos(radians) * 12)
+                    let across = CGPoint(x: -up.y, y: up.x)
+                    try require(MobileCameraFocusOrientation.acceptsDrag(up, rotation: angle)
+                        && !MobileCameraFocusOrientation.acceptsDrag(across, rotation: angle)
+                        && abs(MobileCameraFocusOrientation.verticalDrag(up, rotation: angle) + 12) < 0.0001,
+                        "EV must increase toward the reticle's rotated top even if the folded window turns")
+                }
+            }
+            checks.append("folded Duo focus and EV share the shutter glyph direction in portrait and both landscape hosts")
+
             let legacy = try JSONDecoder().decode(MobileCameraRecipe.self,
                 from: Data(#"{"metering":"center_weighted","diffusion":"off"}"#.utf8))
             try require(legacy.filmID == nil, "Legacy captures must not invent a film")

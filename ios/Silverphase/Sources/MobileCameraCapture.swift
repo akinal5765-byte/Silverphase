@@ -658,7 +658,7 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
 
     @MainActor func capture(lens: MobileCameraLens, flash: AVCaptureDevice.FlashMode, portrait: Bool,
                             mirrored: Bool, pose: MobileCameraCapturePose? = nil,
-                            displayCaptureAngle: CGFloat? = nil, location: MobileCaptureLocation? = nil) async throws -> (data: Data, format: MobileCaptureFormat) {
+                            displayCaptureAngle: CGFloat? = nil, location: MobileCaptureLocation? = nil) async throws -> (data: Data, format: MobileCaptureFormat, angle: CGFloat) {
         let angle: CGFloat?
         if let displayCaptureAngle { angle = displayCaptureAngle }
         else if #available(iOS 27, *), let pose {
@@ -727,10 +727,11 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
                     settings.isPortraitEffectsMatteDeliveryEnabled = self.output.isPortraitEffectsMatteDeliveryEnabled
                 }
                 if self.output.supportedFlashModes.contains(flash) { settings.flashMode = flash }
+                let appliedAngle = connection.videoRotationAngle
                 let delegate = StillCaptureDelegate(format: format, lens: lens, requested: settings.maxPhotoDimensions) { result in
                     self.queue.async {
                         self.captureDelegate = nil
-                        continuation.resume(with: result.map { (data: $0, format: format) })
+                        continuation.resume(with: result.map { (data: $0, format: format, angle: appliedAngle) })
                     }
                 }
                 self.captureDelegate = delegate
@@ -939,8 +940,7 @@ struct MobileCameraPreview: UIViewRepresentable {
         override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
             let velocity = pan.velocity(in: self)
-            let swapsAxes = abs(exposureRotation.remainder(dividingBy: 180)) == 90
-            return canAdjustExposure && (swapsAxes ? abs(velocity.x) > abs(velocity.y) : abs(velocity.y) > abs(velocity.x))
+            return canAdjustExposure && MobileCameraFocusOrientation.acceptsDrag(velocity, rotation: exposureRotation)
         }
 
         @objc private func focusGesture(_ gesture: UIGestureRecognizer) {
@@ -961,9 +961,8 @@ struct MobileCameraPreview: UIViewRepresentable {
                     return
                 }
                 // Project the movement onto the same down axis as the rotated EV indicator.
-                let radians = exposureRotation * .pi / 180
                 let translation = pan.translation(in: self)
-                adjustExposure?(-sin(radians) * translation.x + cos(radians) * translation.y)
+                adjustExposure?(MobileCameraFocusOrientation.verticalDrag(translation, rotation: exposureRotation))
                 pan.setTranslation(.zero, in: self)
             case .ended, .cancelled, .failed:
                 dragRotation = nil
