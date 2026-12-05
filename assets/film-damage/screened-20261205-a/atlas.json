@@ -1,0 +1,3966 @@
+{
+  "width": 4096,
+  "height": 1800,
+  "stamps": [
+    {
+      "id": "dust-111",
+      "category": "dust",
+      "pixels": [
+        1150,
+        1033,
+        123,
+        108
+      ],
+      "visible": 97,
+      "core": 0,
+      "coverageP90": 0.5098039215686274,
+      "roundCore": 0.026954754529611723
+    },
+    {
+      "id": "dust-113",
+      "category": "dust",
+      "pixels": [
+        556,
+        1033,
+        91,
+        110
+      ],
+      "visible": 88,
+      "core": 0,
+      "coverageP90": 0.6113725490196082,
+      "roundCore": 0.09804701880357763
+    },
+    {
+      "id": "dust-121",
+      "category": "dust",
+      "pixels": [
+        416,
+        895,
+        88,
+        128
+      ],
+      "visible": 107,
+      "core": 0,
+      "coverageP90": 0.5686274509803921,
+      "roundCore": 0.026089102258969772
+    },
+    {
+      "id": "dust-212",
+      "category": "dust",
+      "pixels": [
+        3409,
+        1156,
+        90,
+        82
+      ],
+      "visible": 65,
+      "core": 0,
+      "coverageP90": 0.47843137254901963,
+      "roundCore": 0.6738463610895574
+    },
+    {
+      "id": "dust-222",
+      "category": "dust",
+      "pixels": [
+        3047,
+        895,
+        116,
+        118
+      ],
+      "visible": 97,
+      "core": 0,
+      "coverageP90": 0.49019607843137253,
+      "roundCore": 0.06448466054644816
+    },
+    {
+      "id": "dust-223",
+      "category": "dust",
+      "pixels": [
+        2509,
+        1262,
+        70,
+        68
+      ],
+      "visible": 43,
+      "core": 0,
+      "coverageP90": 0.49411764705882355,
+      "roundCore": 0.2732157740504286
+    },
+    {
+      "id": "dust-234",
+      "category": "dust",
+      "pixels": [
+        2461,
+        1156,
+        95,
+        85
+      ],
+      "visible": 69,
+      "core": 0,
+      "coverageP90": 0.5254901960784314,
+      "roundCore": 0.09117497281085953
+    },
+    {
+      "id": "dust-312",
+      "category": "dust",
+      "pixels": [
+        2038,
+        1262,
+        73,
+        69
+      ],
+      "visible": 45,
+      "core": 0,
+      "coverageP90": 0.796078431372549,
+      "roundCore": 0.46661493956247047
+    },
+    {
+      "id": "dust-314",
+      "category": "dust",
+      "pixels": [
+        2664,
+        1156,
+        94,
+        84
+      ],
+      "visible": 69,
+      "core": 0,
+      "coverageP90": 0.3058823529411765,
+      "roundCore": 0.07254732837772078
+    },
+    {
+      "id": "dust-323",
+      "category": "dust",
+      "pixels": [
+        2994,
+        1262,
+        65,
+        64
+      ],
+      "visible": 40,
+      "core": 0,
+      "coverageP90": 0.5372549019607843,
+      "roundCore": 0.65601670139247
+    },
+    {
+      "id": "dust-331",
+      "category": "dust",
+      "pixels": [
+        1174,
+        1156,
+        91,
+        91
+      ],
+      "visible": 66,
+      "core": 0,
+      "coverageP90": 0.5019607843137255,
+      "roundCore": 0.09055424229978175
+    },
+    {
+      "id": "dust-413",
+      "category": "dust",
+      "pixels": [
+        130,
+        1033,
+        102,
+        114
+      ],
+      "visible": 93,
+      "core": 0,
+      "coverageP90": 0.4549019607843137,
+      "roundCore": 0.06839306583456387
+    },
+    {
+      "id": "dust-414",
+      "category": "dust",
+      "pixels": [
+        2564,
+        1156,
+        92,
+        85
+      ],
+      "visible": 65,
+      "core": 0,
+      "coverageP90": 0.4392156862745098,
+      "roundCore": 0.6163623950522418
+    },
+    {
+      "id": "dust-432",
+      "category": "dust",
+      "pixels": [
+        1281,
+        1033,
+        108,
+        108
+      ],
+      "visible": 84,
+      "core": 0,
+      "coverageP90": 0.5843137254901961,
+      "roundCore": 0.1914970518585707
+    },
+    {
+      "id": "dust-434",
+      "category": "dust",
+      "pixels": [
+        3799,
+        1156,
+        84,
+        81
+      ],
+      "visible": 61,
+      "core": 0,
+      "coverageP90": 0.41568627450980394,
+      "roundCore": 0.07502664079601803
+    },
+    {
+      "id": "dust-531",
+      "category": "dust",
+      "pixels": [
+        3067,
+        1262,
+        72,
+        64
+      ],
+      "visible": 46,
+      "core": 0,
+      "coverageP90": 0.611764705882353,
+      "roundCore": 0.2634335127476406
+    },
+    {
+      "id": "dust-v06-06-22",
+      "category": "dust",
+      "pixels": [
+        1169,
+        1262,
+        86,
+        73
+      ],
+      "visible": 59,
+      "core": 0,
+      "coverageP90": 0.5764705882352941,
+      "roundCore": 0.44332579741984146
+    },
+    {
+      "id": "dust-v06-06-31",
+      "category": "dust",
+      "pixels": [
+        3507,
+        1156,
+        88,
+        82
+      ],
+      "visible": 62,
+      "core": 0,
+      "coverageP90": 0.5686274509803921,
+      "roundCore": 0.08395270441623492
+    },
+    {
+      "id": "dust-v06-07-11",
+      "category": "dust",
+      "pixels": [
+        3171,
+        895,
+        128,
+        118
+      ],
+      "visible": 102,
+      "core": 0,
+      "coverageP90": 0.5568627450980392,
+      "roundCore": 0.18942567802670532
+    },
+    {
+      "id": "dust-v06-07-13",
+      "category": "dust",
+      "pixels": [
+        3147,
+        1262,
+        67,
+        63
+      ],
+      "visible": 42,
+      "core": 0,
+      "coverageP90": 0.627843137254902,
+      "roundCore": 0.40734477333188945
+    },
+    {
+      "id": "dust-v06-07-21",
+      "category": "dust",
+      "pixels": [
+        3606,
+        1033,
+        98,
+        100
+      ],
+      "visible": 71,
+      "core": 0,
+      "coverageP90": 0.5098039215686274,
+      "roundCore": 0.29808886630078046
+    },
+    {
+      "id": "dust-v06-07-23",
+      "category": "dust",
+      "pixels": [
+        4,
+        1156,
+        126,
+        98
+      ],
+      "visible": 101,
+      "core": 0,
+      "coverageP90": 0.3568627450980392,
+      "roundCore": 0.11391559781811551
+    },
+    {
+      "id": "dust-v06-07-24",
+      "category": "dust",
+      "pixels": [
+        2587,
+        1262,
+        74,
+        68
+      ],
+      "visible": 46,
+      "core": 0,
+      "coverageP90": 0.6039215686274509,
+      "roundCore": 0.20200742469109742
+    },
+    {
+      "id": "dust-v06-07-31",
+      "category": "dust",
+      "pixels": [
+        240,
+        1033,
+        106,
+        114
+      ],
+      "visible": 91,
+      "core": 0,
+      "coverageP90": 0.6274509803921569,
+      "roundCore": 0.22453187984585946
+    },
+    {
+      "id": "dust-v06-07-34",
+      "category": "dust",
+      "pixels": [
+        573,
+        1156,
+        109,
+        94
+      ],
+      "visible": 79,
+      "core": 0,
+      "coverageP90": 0.29411764705882354,
+      "roundCore": 0.13848376200348045
+    },
+    {
+      "id": "dust-v06-08-13",
+      "category": "dust",
+      "pixels": [
+        4,
+        895,
+        105,
+        130
+      ],
+      "visible": 108,
+      "core": 0,
+      "coverageP90": 0.5254901960784314,
+      "roundCore": 0.02120957809508426
+    },
+    {
+      "id": "dust-v06-08-14",
+      "category": "dust",
+      "pixels": [
+        690,
+        1156,
+        103,
+        94
+      ],
+      "visible": 82,
+      "core": 0,
+      "coverageP90": 0.4117647058823529,
+      "roundCore": 0.07559873035706874
+    },
+    {
+      "id": "dust-v06-08-32",
+      "category": "dust",
+      "pixels": [
+        3603,
+        1156,
+        95,
+        82
+      ],
+      "visible": 69,
+      "core": 0,
+      "coverageP90": 0.396078431372549,
+      "roundCore": 0.12060227864329212
+    },
+    {
+      "id": "dust-v06-08-34",
+      "category": "dust",
+      "pixels": [
+        3222,
+        1262,
+        67,
+        63
+      ],
+      "visible": 42,
+      "core": 0,
+      "coverageP90": 0.4823529411764706,
+      "roundCore": 0.21406774400754325
+    },
+    {
+      "id": "dust-v06-09-31",
+      "category": "dust",
+      "pixels": [
+        2766,
+        1156,
+        83,
+        84
+      ],
+      "visible": 62,
+      "core": 0,
+      "coverageP90": 0.38823529411764707,
+      "roundCore": 0.08421411358356981
+    },
+    {
+      "id": "dust-v06-09-33",
+      "category": "dust",
+      "pixels": [
+        531,
+        1262,
+        85,
+        75
+      ],
+      "visible": 60,
+      "core": 0,
+      "coverageP90": 0.4588235294117647,
+      "roundCore": 0.05369170486875717
+    },
+    {
+      "id": "dust-v06-10-31",
+      "category": "dust",
+      "pixels": [
+        138,
+        1156,
+        103,
+        98
+      ],
+      "visible": 78,
+      "core": 0,
+      "coverageP90": 0.5411764705882353,
+      "roundCore": 0.12552837600719435
+    },
+    {
+      "id": "dust-v06-11-12",
+      "category": "dust",
+      "pixels": [
+        1401,
+        1262,
+        78,
+        72
+      ],
+      "visible": 52,
+      "core": 0,
+      "coverageP90": 0.6862745098039216,
+      "roundCore": 0.31717856981508685
+    },
+    {
+      "id": "dust-v06-11-23",
+      "category": "dust",
+      "pixels": [
+        3706,
+        1156,
+        85,
+        82
+      ],
+      "visible": 61,
+      "core": 0,
+      "coverageP90": 0.6862745098039216,
+      "roundCore": 0.3948789042619977
+    },
+    {
+      "id": "dust-v06-11-32",
+      "category": "dust",
+      "pixels": [
+        3297,
+        1262,
+        72,
+        63
+      ],
+      "visible": 47,
+      "core": 0,
+      "coverageP90": 0.5411764705882353,
+      "roundCore": 0.4197468010824778
+    },
+    {
+      "id": "dust-v06-12-14",
+      "category": "dust",
+      "pixels": [
+        2119,
+        1262,
+        72,
+        69
+      ],
+      "visible": 48,
+      "core": 0,
+      "coverageP90": 0.5843137254901961,
+      "roundCore": 0.2997132289447286
+    },
+    {
+      "id": "dust-v06-12-21",
+      "category": "dust",
+      "pixels": [
+        2872,
+        1033,
+        127,
+        102
+      ],
+      "visible": 102,
+      "core": 0,
+      "coverageP90": 0.4627450980392157,
+      "roundCore": 0.11903028603881546
+    },
+    {
+      "id": "dust-v06-13-11",
+      "category": "dust",
+      "pixels": [
+        840,
+        895,
+        146,
+        127
+      ],
+      "visible": 119,
+      "core": 0,
+      "coverageP90": 0.42745098039215684,
+      "roundCore": 0.0468835682005748
+    },
+    {
+      "id": "dust-v06-13-12",
+      "category": "dust",
+      "pixels": [
+        1087,
+        1156,
+        79,
+        92
+      ],
+      "visible": 70,
+      "core": 0,
+      "coverageP90": 0.6823529411764706,
+      "roundCore": 0.41394746793876214
+    },
+    {
+      "id": "dust-v06-13-13",
+      "category": "dust",
+      "pixels": [
+        1185,
+        895,
+        121,
+        124
+      ],
+      "visible": 98,
+      "core": 0,
+      "coverageP90": 0.3058823529411765,
+      "roundCore": 0.7302967433402214
+    },
+    {
+      "id": "dust-v06-13-21",
+      "category": "dust",
+      "pixels": [
+        3891,
+        1156,
+        81,
+        80
+      ],
+      "visible": 55,
+      "core": 0,
+      "coverageP90": 0.7098039215686275,
+      "roundCore": 0.41384123974988213
+    },
+    {
+      "id": "dust-v06-13-24",
+      "category": "dust",
+      "pixels": [
+        1397,
+        1033,
+        109,
+        108
+      ],
+      "visible": 80,
+      "core": 0,
+      "coverageP90": 0.2549019607843137,
+      "roundCore": 0.04469096498770239
+    },
+    {
+      "id": "dust-v06-13-32",
+      "category": "dust",
+      "pixels": [
+        3377,
+        1262,
+        71,
+        63
+      ],
+      "visible": 45,
+      "core": 0,
+      "coverageP90": 0.8117647058823529,
+      "roundCore": 0.6961894082780921
+    },
+    {
+      "id": "dust-v06-13-33",
+      "category": "dust",
+      "pixels": [
+        2462,
+        740,
+        140,
+        134
+      ],
+      "visible": 114,
+      "core": 0,
+      "coverageP90": 0.3058823529411765,
+      "roundCore": 0.14496749543853346
+    },
+    {
+      "id": "dust-v06-14-12",
+      "category": "dust",
+      "pixels": [
+        438,
+        1262,
+        85,
+        79
+      ],
+      "visible": 58,
+      "core": 0,
+      "coverageP90": 0.3843137254901961,
+      "roundCore": 0.12249477481636446
+    },
+    {
+      "id": "dust-v06-15-33",
+      "category": "dust",
+      "pixels": [
+        1822,
+        1156,
+        93,
+        88
+      ],
+      "visible": 67,
+      "core": 0,
+      "coverageP90": 0.48627450980392156,
+      "roundCore": 0.14453135117711158
+    },
+    {
+      "id": "hair-fiber-111",
+      "category": "hair-fiber",
+      "pixels": [
+        2502,
+        570,
+        151,
+        151
+      ],
+      "visible": 131,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-112",
+      "category": "hair-fiber",
+      "pixels": [
+        2199,
+        1262,
+        130,
+        69
+      ],
+      "visible": 103,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-113",
+      "category": "hair-fiber",
+      "pixels": [
+        1401,
+        895,
+        177,
+        123
+      ],
+      "visible": 149,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-114",
+      "category": "hair-fiber",
+      "pixels": [
+        354,
+        1033,
+        96,
+        113
+      ],
+      "visible": 89,
+      "core": 1.8,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-122",
+      "category": "hair-fiber",
+      "pixels": [
+        624,
+        1262,
+        192,
+        75
+      ],
+      "visible": 168,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-123",
+      "category": "hair-fiber",
+      "pixels": [
+        2066,
+        1156,
+        144,
+        86
+      ],
+      "visible": 117,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-124",
+      "category": "hair-fiber",
+      "pixels": [
+        2057,
+        570,
+        153,
+        153
+      ],
+      "visible": 130,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-131",
+      "category": "hair-fiber",
+      "pixels": [
+        460,
+        740,
+        151,
+        143
+      ],
+      "visible": 122,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-133",
+      "category": "hair-fiber",
+      "pixels": [
+        2661,
+        570,
+        138,
+        151
+      ],
+      "visible": 129,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-211",
+      "category": "hair-fiber",
+      "pixels": [
+        801,
+        1156,
+        186,
+        94
+      ],
+      "visible": 165,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-212",
+      "category": "hair-fiber",
+      "pixels": [
+        1793,
+        1262,
+        166,
+        71
+      ],
+      "visible": 143,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-213",
+      "category": "hair-fiber",
+      "pixels": [
+        1608,
+        570,
+        158,
+        154
+      ],
+      "visible": 131,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-221",
+      "category": "hair-fiber",
+      "pixels": [
+        1774,
+        570,
+        95,
+        154
+      ],
+      "visible": 130,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-222",
+      "category": "hair-fiber",
+      "pixels": [
+        1625,
+        1156,
+        189,
+        89
+      ],
+      "visible": 166,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-223",
+      "category": "hair-fiber",
+      "pixels": [
+        2669,
+        1262,
+        157,
+        67
+      ],
+      "visible": 135,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-231",
+      "category": "hair-fiber",
+      "pixels": [
+        3119,
+        570,
+        160,
+        148
+      ],
+      "visible": 138,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-232",
+      "category": "hair-fiber",
+      "pixels": [
+        2499,
+        1033,
+        114,
+        104
+      ],
+      "visible": 91,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-234",
+      "category": "hair-fiber",
+      "pixels": [
+        2857,
+        1156,
+        144,
+        84
+      ],
+      "visible": 120,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-311",
+      "category": "hair-fiber",
+      "pixels": [
+        2279,
+        740,
+        175,
+        135
+      ],
+      "visible": 149,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-312",
+      "category": "hair-fiber",
+      "pixels": [
+        1430,
+        740,
+        152,
+        138
+      ],
+      "visible": 123,
+      "core": 1.8,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-313",
+      "category": "hair-fiber",
+      "pixels": [
+        1049,
+        325,
+        94,
+        215
+      ],
+      "visible": 189,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-314",
+      "category": "hair-fiber",
+      "pixels": [
+        1720,
+        895,
+        140,
+        122
+      ],
+      "visible": 118,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-322",
+      "category": "hair-fiber",
+      "pixels": [
+        2429,
+        895,
+        188,
+        121
+      ],
+      "visible": 163,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-323",
+      "category": "hair-fiber",
+      "pixels": [
+        3277,
+        1033,
+        160,
+        101
+      ],
+      "visible": 132,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-324",
+      "category": "hair-fiber",
+      "pixels": [
+        1396,
+        325,
+        123,
+        193
+      ],
+      "visible": 168,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-331",
+      "category": "hair-fiber",
+      "pixels": [
+        3834,
+        895,
+        170,
+        115
+      ],
+      "visible": 147,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-332",
+      "category": "hair-fiber",
+      "pixels": [
+        1514,
+        1033,
+        139,
+        107
+      ],
+      "visible": 112,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-333",
+      "category": "hair-fiber",
+      "pixels": [
+        1527,
+        325,
+        183,
+        185
+      ],
+      "visible": 158,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-334",
+      "category": "hair-fiber",
+      "pixels": [
+        2338,
+        1033,
+        153,
+        106
+      ],
+      "visible": 127,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-411",
+      "category": "hair-fiber",
+      "pixels": [
+        512,
+        895,
+        186,
+        128
+      ],
+      "visible": 163,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-413",
+      "category": "hair-fiber",
+      "pixels": [
+        4,
+        570,
+        184,
+        162
+      ],
+      "visible": 164,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-421",
+      "category": "hair-fiber",
+      "pixels": [
+        2746,
+        1033,
+        118,
+        103
+      ],
+      "visible": 92,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-422",
+      "category": "hair-fiber",
+      "pixels": [
+        1661,
+        1033,
+        187,
+        107
+      ],
+      "visible": 164,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-423",
+      "category": "hair-fiber",
+      "pixels": [
+        3652,
+        740,
+        126,
+        131
+      ],
+      "visible": 105,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-424",
+      "category": "hair-fiber",
+      "pixels": [
+        3339,
+        325,
+        193,
+        173
+      ],
+      "visible": 173,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-431",
+      "category": "hair-fiber",
+      "pixels": [
+        3456,
+        1262,
+        218,
+        62
+      ],
+      "visible": 192,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-433",
+      "category": "hair-fiber",
+      "pixels": [
+        196,
+        570,
+        115,
+        161
+      ],
+      "visible": 143,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-434",
+      "category": "hair-fiber",
+      "pixels": [
+        1856,
+        1033,
+        131,
+        107
+      ],
+      "visible": 106,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-511",
+      "category": "hair-fiber",
+      "pixels": [
+        1995,
+        1033,
+        129,
+        107
+      ],
+      "visible": 105,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-512",
+      "category": "hair-fiber",
+      "pixels": [
+        3307,
+        895,
+        114,
+        118
+      ],
+      "visible": 92,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-513",
+      "category": "hair-fiber",
+      "pixels": [
+        1267,
+        325,
+        121,
+        197
+      ],
+      "visible": 170,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-514",
+      "category": "hair-fiber",
+      "pixels": [
+        1920,
+        740,
+        91,
+        136
+      ],
+      "visible": 114,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-521",
+      "category": "hair-fiber",
+      "pixels": [
+        2625,
+        895,
+        114,
+        121
+      ],
+      "visible": 98,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-523",
+      "category": "hair-fiber",
+      "pixels": [
+        3059,
+        740,
+        94,
+        132
+      ],
+      "visible": 104,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-531",
+      "category": "hair-fiber",
+      "pixels": [
+        1923,
+        1156,
+        135,
+        88
+      ],
+      "visible": 109,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-532",
+      "category": "hair-fiber",
+      "pixels": [
+        1868,
+        895,
+        105,
+        122
+      ],
+      "visible": 102,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-533",
+      "category": "hair-fiber",
+      "pixels": [
+        117,
+        895,
+        132,
+        129
+      ],
+      "visible": 110,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-534",
+      "category": "hair-fiber",
+      "pixels": [
+        2621,
+        1033,
+        117,
+        104
+      ],
+      "visible": 90,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-06-12",
+      "category": "hair-fiber",
+      "pixels": [
+        619,
+        740,
+        123,
+        143
+      ],
+      "visible": 121,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-06-13",
+      "category": "hair-fiber",
+      "pixels": [
+        3142,
+        325,
+        189,
+        175
+      ],
+      "visible": 159,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-06-21",
+      "category": "hair-fiber",
+      "pixels": [
+        1981,
+        895,
+        107,
+        122
+      ],
+      "visible": 95,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-06-24",
+      "category": "hair-fiber",
+      "pixels": [
+        2273,
+        325,
+        138,
+        182
+      ],
+      "visible": 158,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-06-31",
+      "category": "hair-fiber",
+      "pixels": [
+        1273,
+        1156,
+        206,
+        91
+      ],
+      "visible": 180,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-06-33",
+      "category": "hair-fiber",
+      "pixels": [
+        3445,
+        1033,
+        153,
+        101
+      ],
+      "visible": 123,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-06-34",
+      "category": "hair-fiber",
+      "pixels": [
+        3742,
+        895,
+        84,
+        117
+      ],
+      "visible": 94,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-07-11",
+      "category": "hair-fiber",
+      "pixels": [
+        912,
+        740,
+        167,
+        142
+      ],
+      "visible": 142,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-07-12",
+      "category": "hair-fiber",
+      "pixels": [
+        1268,
+        740,
+        154,
+        139
+      ],
+      "visible": 125,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-07-21",
+      "category": "hair-fiber",
+      "pixels": [
+        160,
+        740,
+        139,
+        145
+      ],
+      "visible": 116,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-07-22",
+      "category": "hair-fiber",
+      "pixels": [
+        3429,
+        895,
+        183,
+        118
+      ],
+      "visible": 159,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-07-24",
+      "category": "hair-fiber",
+      "pixels": [
+        3809,
+        325,
+        135,
+        164
+      ],
+      "visible": 143,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-07-31",
+      "category": "hair-fiber",
+      "pixels": [
+        1467,
+        570,
+        133,
+        155
+      ],
+      "visible": 132,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-07-32",
+      "category": "hair-fiber",
+      "pixels": [
+        655,
+        1033,
+        155,
+        109
+      ],
+      "visible": 125,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-07-33",
+      "category": "hair-fiber",
+      "pixels": [
+        1487,
+        1262,
+        212,
+        72
+      ],
+      "visible": 189,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-07-34",
+      "category": "hair-fiber",
+      "pixels": [
+        3161,
+        740,
+        119,
+        132
+      ],
+      "visible": 104,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-08-12",
+      "category": "hair-fiber",
+      "pixels": [
+        4,
+        1033,
+        118,
+        115
+      ],
+      "visible": 92,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-08-13",
+      "category": "hair-fiber",
+      "pixels": [
+        2132,
+        1033,
+        198,
+        107
+      ],
+      "visible": 175,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-08-21",
+      "category": "hair-fiber",
+      "pixels": [
+        2218,
+        1156,
+        128,
+        86
+      ],
+      "visible": 99,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-08-22",
+      "category": "hair-fiber",
+      "pixels": [
+        3540,
+        325,
+        102,
+        172
+      ],
+      "visible": 151,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-08-23",
+      "category": "hair-fiber",
+      "pixels": [
+        3860,
+        1033,
+        153,
+        99
+      ],
+      "visible": 124,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-08-24",
+      "category": "hair-fiber",
+      "pixels": [
+        2019,
+        740,
+        142,
+        136
+      ],
+      "visible": 119,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-08-31",
+      "category": "hair-fiber",
+      "pixels": [
+        4,
+        1262,
+        166,
+        80
+      ],
+      "visible": 140,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-08-34",
+      "category": "hair-fiber",
+      "pixels": [
+        3712,
+        1033,
+        140,
+        100
+      ],
+      "visible": 112,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-09-12",
+      "category": "hair-fiber",
+      "pixels": [
+        2610,
+        740,
+        85,
+        134
+      ],
+      "visible": 108,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-09-14",
+      "category": "hair-fiber",
+      "pixels": [
+        2747,
+        895,
+        155,
+        120
+      ],
+      "visible": 128,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-09-22",
+      "category": "hair-fiber",
+      "pixels": [
+        976,
+        325,
+        65,
+        216
+      ],
+      "visible": 192,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-09-24",
+      "category": "hair-fiber",
+      "pixels": [
+        3009,
+        1156,
+        218,
+        83
+      ],
+      "visible": 196,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-09-31",
+      "category": "hair-fiber",
+      "pixels": [
+        2096,
+        895,
+        168,
+        122
+      ],
+      "visible": 141,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-09-32",
+      "category": "hair-fiber",
+      "pixels": [
+        178,
+        1262,
+        155,
+        80
+      ],
+      "visible": 125,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-09-34",
+      "category": "hair-fiber",
+      "pixels": [
+        1314,
+        895,
+        79,
+        124
+      ],
+      "visible": 98,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-10-11",
+      "category": "hair-fiber",
+      "pixels": [
+        1087,
+        740,
+        173,
+        141
+      ],
+      "visible": 144,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-10-12",
+      "category": "hair-fiber",
+      "pixels": [
+        3287,
+        570,
+        107,
+        148
+      ],
+      "visible": 122,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-10-13",
+      "category": "hair-fiber",
+      "pixels": [
+        1055,
+        570,
+        151,
+        158
+      ],
+      "visible": 137,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-10-21",
+      "category": "hair-fiber",
+      "pixels": [
+        3235,
+        1156,
+        166,
+        83
+      ],
+      "visible": 138,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-10-22",
+      "category": "hair-fiber",
+      "pixels": [
+        426,
+        570,
+        148,
+        159
+      ],
+      "visible": 136,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-10-23",
+      "category": "hair-fiber",
+      "pixels": [
+        307,
+        740,
+        145,
+        144
+      ],
+      "visible": 121,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-10-31",
+      "category": "hair-fiber",
+      "pixels": [
+        3027,
+        325,
+        107,
+        177
+      ],
+      "visible": 151,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-10-33",
+      "category": "hair-fiber",
+      "pixels": [
+        818,
+        1033,
+        182,
+        109
+      ],
+      "visible": 165,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-10-34",
+      "category": "hair-fiber",
+      "pixels": [
+        706,
+        895,
+        126,
+        128
+      ],
+      "visible": 106,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-11-11",
+      "category": "hair-fiber",
+      "pixels": [
+        994,
+        895,
+        183,
+        127
+      ],
+      "visible": 155,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-11-12",
+      "category": "hair-fiber",
+      "pixels": [
+        2834,
+        1262,
+        152,
+        67
+      ],
+      "visible": 126,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-11-13",
+      "category": "hair-fiber",
+      "pixels": [
+        3288,
+        740,
+        208,
+        132
+      ],
+      "visible": 179,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-11-14",
+      "category": "hair-fiber",
+      "pixels": [
+        3402,
+        570,
+        110,
+        148
+      ],
+      "visible": 131,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-11-21",
+      "category": "hair-fiber",
+      "pixels": [
+        824,
+        1262,
+        149,
+        75
+      ],
+      "visible": 123,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-11-22",
+      "category": "hair-fiber",
+      "pixels": [
+        2851,
+        740,
+        200,
+        133
+      ],
+      "visible": 177,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-11-32",
+      "category": "hair-fiber",
+      "pixels": [
+        1263,
+        1262,
+        130,
+        73
+      ],
+      "visible": 103,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-11-34",
+      "category": "hair-fiber",
+      "pixels": [
+        249,
+        1156,
+        126,
+        98
+      ],
+      "visible": 102,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-12-11",
+      "category": "hair-fiber",
+      "pixels": [
+        981,
+        1262,
+        180,
+        74
+      ],
+      "visible": 157,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-12-13",
+      "category": "hair-fiber",
+      "pixels": [
+        1151,
+        325,
+        108,
+        213
+      ],
+      "visible": 186,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-12-14",
+      "category": "hair-fiber",
+      "pixels": [
+        1487,
+        1156,
+        130,
+        91
+      ],
+      "visible": 105,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-12-21",
+      "category": "hair-fiber",
+      "pixels": [
+        2337,
+        1262,
+        164,
+        69
+      ],
+      "visible": 139,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-12-31",
+      "category": "hair-fiber",
+      "pixels": [
+        1586,
+        895,
+        126,
+        123
+      ],
+      "visible": 103,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "hair-fiber-v06-12-32",
+      "category": "hair-fiber",
+      "pixels": [
+        3620,
+        895,
+        114,
+        118
+      ],
+      "visible": 90,
+      "core": 1.0,
+      "opticalCorePixels": 2.0
+    },
+    {
+      "id": "scratch-112",
+      "category": "scratch",
+      "pixels": [
+        2228,
+        1534,
+        181,
+        29
+      ],
+      "visible": 151,
+      "core": 2.0,
+      "trackCoreMedian": 0.5215686274509804,
+      "trackCoreP90": 0.6019607843137255
+    },
+    {
+      "id": "scratch-113",
+      "category": "scratch",
+      "pixels": [
+        3464,
+        1403,
+        317,
+        35
+      ],
+      "visible": 294,
+      "core": 4.0,
+      "trackCoreMedian": 0.7019607843137254,
+      "trackCoreP90": 0.8180392156862746
+    },
+    {
+      "id": "scratch-122",
+      "category": "scratch",
+      "pixels": [
+        1924,
+        1403,
+        346,
+        37
+      ],
+      "visible": 324,
+      "core": 3.0,
+      "trackCoreMedian": 0.8509803921568627,
+      "trackCoreP90": 0.9686274509803922
+    },
+    {
+      "id": "scratch-123",
+      "category": "scratch",
+      "pixels": [
+        2575,
+        1493,
+        164,
+        31
+      ],
+      "visible": 142,
+      "core": 2.0,
+      "trackCoreMedian": 0.43137254901960786,
+      "trackCoreP90": 0.6337254901960785
+    },
+    {
+      "id": "scratch-141",
+      "category": "scratch",
+      "pixels": [
+        3859,
+        1534,
+        176,
+        28
+      ],
+      "visible": 146,
+      "core": 1.0,
+      "trackCoreMedian": 0.5352941176470588,
+      "trackCoreP90": 0.6584313725490196
+    },
+    {
+      "id": "scratch-143",
+      "category": "scratch",
+      "pixels": [
+        2747,
+        1493,
+        215,
+        31
+      ],
+      "visible": 196,
+      "core": 1.0,
+      "trackCoreMedian": 0.49411764705882355,
+      "trackCoreP90": 0.7231372549019609
+    },
+    {
+      "id": "scratch-212",
+      "category": "scratch",
+      "pixels": [
+        1145,
+        1493,
+        203,
+        32
+      ],
+      "visible": 183,
+      "core": 2.0,
+      "trackCoreMedian": 0.4294117647058824,
+      "trackCoreP90": 0.5690196078431372
+    },
+    {
+      "id": "scratch-222",
+      "category": "scratch",
+      "pixels": [
+        3146,
+        1450,
+        349,
+        33
+      ],
+      "visible": 330,
+      "core": 3.0,
+      "trackCoreMedian": 0.8901960784313725,
+      "trackCoreP90": 0.9372549019607843
+    },
+    {
+      "id": "scratch-223",
+      "category": "scratch",
+      "pixels": [
+        2417,
+        1534,
+        192,
+        29
+      ],
+      "visible": 170,
+      "core": 2.0,
+      "trackCoreMedian": 0.36470588235294116,
+      "trackCoreP90": 0.4470588235294118
+    },
+    {
+      "id": "scratch-241",
+      "category": "scratch",
+      "pixels": [
+        3789,
+        1403,
+        270,
+        35
+      ],
+      "visible": 247,
+      "core": 2.0,
+      "trackCoreMedian": 0.39215686274509803,
+      "trackCoreP90": 0.4745098039215686
+    },
+    {
+      "id": "scratch-242",
+      "category": "scratch",
+      "pixels": [
+        2970,
+        1493,
+        130,
+        31
+      ],
+      "visible": 113,
+      "core": 2.0,
+      "trackCoreMedian": 0.4117647058823529,
+      "trackCoreP90": 0.5247058823529411
+    },
+    {
+      "id": "scratch-311",
+      "category": "scratch",
+      "pixels": [
+        2278,
+        1403,
+        333,
+        37
+      ],
+      "visible": 310,
+      "core": 2.0,
+      "trackCoreMedian": 0.6823529411764706,
+      "trackCoreP90": 0.8392156862745098
+    },
+    {
+      "id": "scratch-312",
+      "category": "scratch",
+      "pixels": [
+        386,
+        1534,
+        193,
+        30
+      ],
+      "visible": 174,
+      "core": 2.0,
+      "trackCoreMedian": 0.3607843137254902,
+      "trackCoreP90": 0.43058823529411766
+    },
+    {
+      "id": "scratch-321",
+      "category": "scratch",
+      "pixels": [
+        3503,
+        1450,
+        280,
+        33
+      ],
+      "visible": 250,
+      "core": 1.0,
+      "trackCoreMedian": 0.29411764705882354,
+      "trackCoreP90": 0.43882352941176483
+    },
+    {
+      "id": "scratch-323",
+      "category": "scratch",
+      "pixels": [
+        587,
+        1534,
+        170,
+        30
+      ],
+      "visible": 150,
+      "core": 2.0,
+      "trackCoreMedian": 0.2980392156862745,
+      "trackCoreP90": 0.4541176470588236
+    },
+    {
+      "id": "scratch-331",
+      "category": "scratch",
+      "pixels": [
+        1864,
+        1450,
+        329,
+        34
+      ],
+      "visible": 311,
+      "core": 1.0,
+      "trackCoreMedian": 0.42745098039215684,
+      "trackCoreP90": 0.5780392156862746
+    },
+    {
+      "id": "scratch-341",
+      "category": "scratch",
+      "pixels": [
+        1356,
+        1493,
+        159,
+        32
+      ],
+      "visible": 136,
+      "core": 2.0,
+      "trackCoreMedian": 0.3176470588235294,
+      "trackCoreP90": 0.40784313725490196
+    },
+    {
+      "id": "scratch-342",
+      "category": "scratch",
+      "pixels": [
+        2201,
+        1450,
+        326,
+        34
+      ],
+      "visible": 303,
+      "core": 4.0,
+      "trackCoreMedian": 0.5058823529411764,
+      "trackCoreP90": 0.596078431372549
+    },
+    {
+      "id": "scratch-343",
+      "category": "scratch",
+      "pixels": [
+        3108,
+        1493,
+        233,
+        31
+      ],
+      "visible": 205,
+      "core": 2.0,
+      "trackCoreMedian": 0.34509803921568627,
+      "trackCoreP90": 0.604313725490196
+    },
+    {
+      "id": "scratch-411",
+      "category": "scratch",
+      "pixels": [
+        2668,
+        1403,
+        335,
+        36
+      ],
+      "visible": 312,
+      "core": 4.0,
+      "trackCoreMedian": 0.6235294117647059,
+      "trackCoreP90": 0.7607843137254902
+    },
+    {
+      "id": "scratch-412",
+      "category": "scratch",
+      "pixels": [
+        4,
+        1573,
+        172,
+        28
+      ],
+      "visible": 143,
+      "core": 2.0,
+      "trackCoreMedian": 0.5411764705882353,
+      "trackCoreP90": 0.5811764705882354
+    },
+    {
+      "id": "scratch-421",
+      "category": "scratch",
+      "pixels": [
+        3011,
+        1403,
+        250,
+        36
+      ],
+      "visible": 223,
+      "core": 1.0,
+      "trackCoreMedian": 0.6823529411764706,
+      "trackCoreP90": 0.7780392156862745
+    },
+    {
+      "id": "scratch-422",
+      "category": "scratch",
+      "pixels": [
+        4,
+        1450,
+        356,
+        35
+      ],
+      "visible": 335,
+      "core": 4.0,
+      "trackCoreMedian": 0.6588235294117647,
+      "trackCoreP90": 0.8745098039215686
+    },
+    {
+      "id": "scratch-433",
+      "category": "scratch",
+      "pixels": [
+        765,
+        1534,
+        312,
+        30
+      ],
+      "visible": 283,
+      "core": 2.0,
+      "trackCoreMedian": 0.5588235294117647,
+      "trackCoreP90": 0.6309803921568627
+    },
+    {
+      "id": "scratch-513",
+      "category": "scratch",
+      "pixels": [
+        1523,
+        1493,
+        191,
+        32
+      ],
+      "visible": 161,
+      "core": 2.0,
+      "trackCoreMedian": 0.5803921568627451,
+      "trackCoreP90": 0.7611764705882353
+    },
+    {
+      "id": "scratch-531",
+      "category": "scratch",
+      "pixels": [
+        2617,
+        1534,
+        201,
+        29
+      ],
+      "visible": 174,
+      "core": 1.0,
+      "trackCoreMedian": 0.6392156862745098,
+      "trackCoreP90": 0.7137254901960784
+    },
+    {
+      "id": "scratch-532",
+      "category": "scratch",
+      "pixels": [
+        368,
+        1450,
+        351,
+        35
+      ],
+      "visible": 331,
+      "core": 3.0,
+      "trackCoreMedian": 0.5686274509803921,
+      "trackCoreP90": 0.6431372549019608
+    },
+    {
+      "id": "scratch-533",
+      "category": "scratch",
+      "pixels": [
+        727,
+        1450,
+        268,
+        35
+      ],
+      "visible": 242,
+      "core": 2.0,
+      "trackCoreMedian": 0.596078431372549,
+      "trackCoreP90": 0.7098039215686275
+    },
+    {
+      "id": "scratch-542",
+      "category": "scratch",
+      "pixels": [
+        1722,
+        1493,
+        265,
+        32
+      ],
+      "visible": 242,
+      "core": 2.0,
+      "trackCoreMedian": 0.5450980392156862,
+      "trackCoreP90": 0.6545098039215687
+    },
+    {
+      "id": "scratch-611",
+      "category": "scratch",
+      "pixels": [
+        4,
+        1350,
+        353,
+        45
+      ],
+      "visible": 333,
+      "core": 5.0,
+      "trackCoreMedian": 0.6862745098039216,
+      "trackCoreP90": 0.8352941176470589
+    },
+    {
+      "id": "scratch-612",
+      "category": "scratch",
+      "pixels": [
+        3269,
+        1403,
+        187,
+        36
+      ],
+      "visible": 168,
+      "core": 3.0,
+      "trackCoreMedian": 0.2901960784313726,
+      "trackCoreP90": 0.3615686274509804
+    },
+    {
+      "id": "scratch-613",
+      "category": "scratch",
+      "pixels": [
+        4,
+        1493,
+        341,
+        33
+      ],
+      "visible": 320,
+      "core": 2.0,
+      "trackCoreMedian": 0.6039215686274509,
+      "trackCoreP90": 0.792156862745098
+    },
+    {
+      "id": "scratch-621",
+      "category": "scratch",
+      "pixels": [
+        2535,
+        1450,
+        244,
+        34
+      ],
+      "visible": 225,
+      "core": 3.0,
+      "trackCoreMedian": 0.5764705882352941,
+      "trackCoreP90": 0.6486274509803922
+    },
+    {
+      "id": "scratch-623",
+      "category": "scratch",
+      "pixels": [
+        1003,
+        1450,
+        175,
+        35
+      ],
+      "visible": 152,
+      "core": 3.0,
+      "trackCoreMedian": 0.23333333333333334,
+      "trackCoreP90": 0.3176470588235294
+    },
+    {
+      "id": "scratch-631",
+      "category": "scratch",
+      "pixels": [
+        1085,
+        1534,
+        336,
+        30
+      ],
+      "visible": 311,
+      "core": 1.0,
+      "trackCoreMedian": 0.37254901960784315,
+      "trackCoreP90": 0.5360784313725491
+    },
+    {
+      "id": "scratch-642",
+      "category": "scratch",
+      "pixels": [
+        3349,
+        1493,
+        209,
+        31
+      ],
+      "visible": 191,
+      "core": 3.0,
+      "trackCoreMedian": 0.403921568627451,
+      "trackCoreP90": 0.45960784313725495
+    },
+    {
+      "id": "scratch-v06-07-13",
+      "category": "scratch",
+      "pixels": [
+        1995,
+        1493,
+        315,
+        32
+      ],
+      "visible": 288,
+      "core": 4.0,
+      "trackCoreMedian": 0.7607843137254902,
+      "trackCoreP90": 0.8203921568627451
+    },
+    {
+      "id": "scratch-v06-07-22",
+      "category": "scratch",
+      "pixels": [
+        1429,
+        1534,
+        217,
+        30
+      ],
+      "visible": 194,
+      "core": 2.0,
+      "trackCoreMedian": 0.4666666666666667,
+      "trackCoreP90": 0.5996078431372549
+    },
+    {
+      "id": "scratch-v06-07-43",
+      "category": "scratch",
+      "pixels": [
+        3566,
+        1493,
+        213,
+        31
+      ],
+      "visible": 190,
+      "core": 3.0,
+      "trackCoreMedian": 0.48627450980392156,
+      "trackCoreP90": 0.6125490196078432
+    },
+    {
+      "id": "scratch-v06-08-11",
+      "category": "scratch",
+      "pixels": [
+        1186,
+        1450,
+        304,
+        35
+      ],
+      "visible": 282,
+      "core": 4.0,
+      "trackCoreMedian": 0.5411764705882353,
+      "trackCoreP90": 0.7294117647058823
+    },
+    {
+      "id": "scratch-v06-08-12",
+      "category": "scratch",
+      "pixels": [
+        2787,
+        1450,
+        351,
+        34
+      ],
+      "visible": 329,
+      "core": 2.0,
+      "trackCoreMedian": 0.8156862745098039,
+      "trackCoreP90": 0.9254901960784314
+    },
+    {
+      "id": "scratch-v06-08-13",
+      "category": "scratch",
+      "pixels": [
+        2318,
+        1493,
+        161,
+        32
+      ],
+      "visible": 137,
+      "core": 2.0,
+      "trackCoreMedian": 0.2901960784313726,
+      "trackCoreP90": 0.36705882352941177
+    },
+    {
+      "id": "scratch-v06-08-22",
+      "category": "scratch",
+      "pixels": [
+        353,
+        1493,
+        242,
+        33
+      ],
+      "visible": 224,
+      "core": 3.0,
+      "trackCoreMedian": 0.2823529411764706,
+      "trackCoreP90": 0.4054901960784315
+    },
+    {
+      "id": "scratch-v06-08-31",
+      "category": "scratch",
+      "pixels": [
+        1654,
+        1534,
+        191,
+        30
+      ],
+      "visible": 165,
+      "core": 2.0,
+      "trackCoreMedian": 0.3607843137254902,
+      "trackCoreP90": 0.44313725490196076
+    },
+    {
+      "id": "scratch-v06-08-43",
+      "category": "scratch",
+      "pixels": [
+        1853,
+        1534,
+        327,
+        30
+      ],
+      "visible": 305,
+      "core": 2.0,
+      "trackCoreMedian": 0.5686274509803921,
+      "trackCoreP90": 0.7058823529411765
+    },
+    {
+      "id": "scratch-v06-09-12",
+      "category": "scratch",
+      "pixels": [
+        1498,
+        1450,
+        358,
+        35
+      ],
+      "visible": 337,
+      "core": 3.0,
+      "trackCoreMedian": 0.6784313725490196,
+      "trackCoreP90": 0.8313725490196079
+    },
+    {
+      "id": "scratch-v06-09-13",
+      "category": "scratch",
+      "pixels": [
+        3787,
+        1493,
+        154,
+        31
+      ],
+      "visible": 127,
+      "core": 1.0,
+      "trackCoreMedian": 0.4549019607843137,
+      "trackCoreP90": 0.6737254901960784
+    },
+    {
+      "id": "scratch-v06-09-22",
+      "category": "scratch",
+      "pixels": [
+        2826,
+        1534,
+        137,
+        29
+      ],
+      "visible": 115,
+      "core": 2.0,
+      "trackCoreMedian": 0.5725490196078431,
+      "trackCoreP90": 0.6423529411764706
+    },
+    {
+      "id": "scratch-v06-09-32",
+      "category": "scratch",
+      "pixels": [
+        4,
+        1534,
+        332,
+        31
+      ],
+      "visible": 306,
+      "core": 1.0,
+      "trackCoreMedian": 0.5529411764705883,
+      "trackCoreP90": 0.7043137254901961
+    },
+    {
+      "id": "scratch-v06-09-42",
+      "category": "scratch",
+      "pixels": [
+        2971,
+        1534,
+        156,
+        29
+      ],
+      "visible": 135,
+      "core": 1.0,
+      "trackCoreMedian": 0.6235294117647059,
+      "trackCoreP90": 0.7686274509803922
+    },
+    {
+      "id": "v07-01-dust-b-03",
+      "category": "hair-fiber",
+      "visible": 87,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        490,
+        1156,
+        75,
+        97
+      ]
+    },
+    {
+      "id": "v07-01-dust-b-10",
+      "category": "hair-fiber",
+      "visible": 61,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        1967,
+        1262,
+        63,
+        71
+      ]
+    },
+    {
+      "id": "v07-01-dust-b-16",
+      "category": "dust",
+      "visible": 47,
+      "core": 0,
+      "roundCore": 0.08850003305248622,
+      "coverageP90": 0.5823529411764706,
+      "pixels": [
+        467,
+        1350,
+        57,
+        40
+      ]
+    },
+    {
+      "id": "v07-01-fibers-07",
+      "category": "hair-fiber",
+      "visible": 300,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        2111,
+        4,
+        307,
+        270
+      ]
+    },
+    {
+      "id": "v07-01-scratch-b-01",
+      "category": "scratch",
+      "visible": 483,
+      "core": 2,
+      "trackCoreMedian": 0.7372549019607844,
+      "trackCoreP90": 0.9764705882352941,
+      "pixels": [
+        603,
+        1493,
+        493,
+        33
+      ]
+    },
+    {
+      "id": "v07-01-scratches-03",
+      "category": "scratch",
+      "visible": 324,
+      "core": 2,
+      "trackCoreMedian": 0.5176470588235295,
+      "trackCoreP90": 0.7764705882352941,
+      "pixels": [
+        1963,
+        1645,
+        334,
+        25
+      ]
+    },
+    {
+      "id": "v07-01-scratches-12",
+      "category": "scratch",
+      "visible": 325,
+      "core": 3,
+      "trackCoreMedian": 0.7254901960784313,
+      "trackCoreP90": 0.8784313725490196,
+      "pixels": [
+        2047,
+        1744,
+        335,
+        21
+      ]
+    },
+    {
+      "id": "v07-02-d1-01",
+      "category": "hair-fiber",
+      "visible": 121,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        3786,
+        740,
+        110,
+        131
+      ]
+    },
+    {
+      "id": "v07-02-d1-06",
+      "category": "hair-fiber",
+      "visible": 103,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        458,
+        1033,
+        90,
+        113
+      ]
+    },
+    {
+      "id": "v07-02-d1-12",
+      "category": "hair-fiber",
+      "visible": 150,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        319,
+        570,
+        99,
+        160
+      ]
+    },
+    {
+      "id": "v07-02-d2-01",
+      "category": "hair-fiber",
+      "visible": 157,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        3650,
+        325,
+        151,
+        167
+      ]
+    },
+    {
+      "id": "v07-02-d2-04",
+      "category": "hair-fiber",
+      "visible": 144,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        750,
+        740,
+        154,
+        143
+      ]
+    },
+    {
+      "id": "v07-02-d2-15",
+      "category": "hair-fiber",
+      "visible": 126,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        2169,
+        740,
+        102,
+        136
+      ]
+    },
+    {
+      "id": "v07-02-d3-01",
+      "category": "dust",
+      "visible": 42,
+      "core": 0,
+      "roundCore": 0.18595450001422792,
+      "coverageP90": 0.48627450980392156,
+      "pixels": [
+        3967,
+        1262,
+        49,
+        52
+      ]
+    },
+    {
+      "id": "v07-02-d3-03",
+      "category": "hair-fiber",
+      "visible": 89,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        383,
+        1156,
+        99,
+        98
+      ]
+    },
+    {
+      "id": "v07-02-d3-04",
+      "category": "dust",
+      "visible": 31,
+      "core": 0,
+      "roundCore": 0.12499410381943216,
+      "coverageP90": 0.6078431372549019,
+      "pixels": [
+        424,
+        1350,
+        35,
+        41
+      ]
+    },
+    {
+      "id": "v07-02-d3-08",
+      "category": "dust",
+      "visible": 29,
+      "core": 0,
+      "roundCore": 0.41136373682075955,
+      "coverageP90": 0.7019607843137254,
+      "pixels": [
+        1767,
+        1403,
+        39,
+        38
+      ]
+    },
+    {
+      "id": "v07-02-d3-11",
+      "category": "dust",
+      "visible": 24,
+      "core": 0,
+      "roundCore": 0.11942559265072096,
+      "coverageP90": 0.3607843137254902,
+      "pixels": [
+        344,
+        1534,
+        34,
+        31
+      ]
+    },
+    {
+      "id": "v07-02-d3-15",
+      "category": "dust",
+      "visible": 23,
+      "core": 0,
+      "roundCore": 0.2050383859827923,
+      "coverageP90": 0.5494117647058824,
+      "pixels": [
+        1104,
+        1493,
+        33,
+        33
+      ]
+    },
+    {
+      "id": "v07-02-d3-16",
+      "category": "dust",
+      "visible": 22,
+      "core": 0,
+      "roundCore": 0.27855113778637197,
+      "coverageP90": 0.6713725490196079,
+      "pixels": [
+        3135,
+        1534,
+        32,
+        29
+      ]
+    },
+    {
+      "id": "v07-02-d4-05",
+      "category": "hair-fiber",
+      "visible": 137,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        3855,
+        570,
+        94,
+        147
+      ]
+    },
+    {
+      "id": "v07-02-d4-10",
+      "category": "hair-fiber",
+      "visible": 130,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        3504,
+        740,
+        140,
+        132
+      ]
+    },
+    {
+      "id": "v07-02-d4-13",
+      "category": "hair-fiber",
+      "visible": 124,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        1008,
+        1033,
+        134,
+        109
+      ]
+    },
+    {
+      "id": "v07-02-f1-01",
+      "category": "hair-fiber",
+      "visible": 282,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        573,
+        4,
+        232,
+        292
+      ]
+    },
+    {
+      "id": "v07-02-f1-02",
+      "category": "hair-fiber",
+      "visible": 274,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        1352,
+        4,
+        260,
+        284
+      ]
+    },
+    {
+      "id": "v07-02-f1-03",
+      "category": "hair-fiber",
+      "visible": 276,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        1067,
+        4,
+        277,
+        286
+      ]
+    },
+    {
+      "id": "v07-02-f1-07",
+      "category": "hair-fiber",
+      "visible": 268,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        1831,
+        4,
+        272,
+        278
+      ]
+    },
+    {
+      "id": "v07-02-f1-08",
+      "category": "hair-fiber",
+      "visible": 246,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        2968,
+        4,
+        245,
+        256
+      ]
+    },
+    {
+      "id": "v07-02-f1-09",
+      "category": "hair-fiber",
+      "visible": 274,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        1620,
+        4,
+        203,
+        284
+      ]
+    },
+    {
+      "id": "v07-02-f1-10",
+      "category": "hair-fiber",
+      "visible": 284,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        582,
+        570,
+        294,
+        159
+      ]
+    },
+    {
+      "id": "v07-02-f1-12",
+      "category": "hair-fiber",
+      "visible": 259,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        2426,
+        4,
+        259,
+        269
+      ]
+    },
+    {
+      "id": "v07-02-f1-14",
+      "category": "hair-fiber",
+      "visible": 257,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        2693,
+        4,
+        267,
+        263
+      ]
+    },
+    {
+      "id": "v07-02-f1-15",
+      "category": "hair-fiber",
+      "visible": 296,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        2713,
+        325,
+        306,
+        178
+      ]
+    },
+    {
+      "id": "v07-02-f2-01",
+      "category": "hair-fiber",
+      "visible": 245,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        3221,
+        4,
+        225,
+        255
+      ]
+    },
+    {
+      "id": "v07-02-f2-02",
+      "category": "hair-fiber",
+      "visible": 226,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        264,
+        325,
+        216,
+        236
+      ]
+    },
+    {
+      "id": "v07-02-f2-03",
+      "category": "hair-fiber",
+      "visible": 276,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        2419,
+        325,
+        286,
+        179
+      ]
+    },
+    {
+      "id": "v07-02-f2-05",
+      "category": "hair-fiber",
+      "visible": 222,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        488,
+        325,
+        222,
+        232
+      ]
+    },
+    {
+      "id": "v07-02-f2-10",
+      "category": "hair-fiber",
+      "visible": 265,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        1718,
+        325,
+        275,
+        184
+      ]
+    },
+    {
+      "id": "v07-02-f2-11",
+      "category": "hair-fiber",
+      "visible": 242,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        4,
+        325,
+        252,
+        237
+      ]
+    },
+    {
+      "id": "v07-02-f2-12",
+      "category": "hair-fiber",
+      "visible": 240,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        718,
+        325,
+        250,
+        231
+      ]
+    },
+    {
+      "id": "v07-02-f2-14",
+      "category": "hair-fiber",
+      "visible": 254,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        2001,
+        325,
+        264,
+        183
+      ]
+    },
+    {
+      "id": "v07-02-f2-16",
+      "category": "hair-fiber",
+      "visible": 266,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        2218,
+        570,
+        276,
+        152
+      ]
+    },
+    {
+      "id": "v07-02-f3-01",
+      "category": "hair-fiber",
+      "visible": 278,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        813,
+        4,
+        246,
+        288
+      ]
+    },
+    {
+      "id": "v07-02-f3-03",
+      "category": "hair-fiber",
+      "visible": 265,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        3454,
+        4,
+        275,
+        250
+      ]
+    },
+    {
+      "id": "v07-02-f3-07",
+      "category": "hair-fiber",
+      "visible": 252,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        3007,
+        1033,
+        262,
+        102
+      ]
+    },
+    {
+      "id": "v07-02-f3-09",
+      "category": "hair-fiber",
+      "visible": 235,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        1214,
+        570,
+        245,
+        156
+      ]
+    },
+    {
+      "id": "v07-02-f3-11",
+      "category": "hair-fiber",
+      "visible": 307,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        4,
+        4,
+        249,
+        313
+      ]
+    },
+    {
+      "id": "v07-02-f3-13",
+      "category": "hair-fiber",
+      "visible": 233,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        3737,
+        4,
+        243,
+        239
+      ]
+    },
+    {
+      "id": "v07-02-f3-16",
+      "category": "hair-fiber",
+      "visible": 294,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        2807,
+        570,
+        304,
+        151
+      ]
+    },
+    {
+      "id": "v07-02-f4-07",
+      "category": "hair-fiber",
+      "visible": 302,
+      "core": 0,
+      "opticalCorePixels": 2.0,
+      "pixels": [
+        261,
+        4,
+        304,
+        309
+      ]
+    },
+    {
+      "id": "v07-02-s2-06",
+      "category": "scratch",
+      "visible": 666,
+      "core": 3,
+      "trackCoreMedian": 0.7862745098039216,
+      "trackCoreP90": 0.9333333333333333,
+      "pixels": [
+        3175,
+        1534,
+        676,
+        29
+      ]
+    },
+    {
+      "id": "v07-03-d2-11",
+      "category": "dust",
+      "visible": 146,
+      "core": 0,
+      "roundCore": 0.22401845265533205,
+      "coverageP90": 0.5725490196078431,
+      "pixels": [
+        1590,
+        740,
+        156,
+        138
+      ]
+    },
+    {
+      "id": "v07-03-d2-19",
+      "category": "dust",
+      "visible": 139,
+      "core": 0,
+      "roundCore": 0.17061366028900413,
+      "coverageP90": 0.5882352941176471,
+      "pixels": [
+        2272,
+        895,
+        149,
+        122
+      ]
+    },
+    {
+      "id": "v07-03-d5-01",
+      "category": "dust",
+      "visible": 141,
+      "core": 0,
+      "roundCore": 0.0816123530834171,
+      "coverageP90": 0.5333333333333333,
+      "pixels": [
+        257,
+        895,
+        151,
+        129
+      ]
+    },
+    {
+      "id": "v07-03-d5-02",
+      "category": "dust",
+      "visible": 79,
+      "core": 0,
+      "roundCore": 0.3706778864272534,
+      "coverageP90": 0.5803921568627451,
+      "pixels": [
+        341,
+        1262,
+        89,
+        80
+      ]
+    },
+    {
+      "id": "v07-03-d5-13",
+      "category": "dust",
+      "visible": 148,
+      "core": 0,
+      "roundCore": 0.014302630824983953,
+      "coverageP90": 0.3607843137254902,
+      "pixels": [
+        1754,
+        740,
+        158,
+        138
+      ]
+    },
+    {
+      "id": "v07-03-d5-22",
+      "category": "dust",
+      "visible": 89,
+      "core": 0,
+      "roundCore": 0.21616093461208488,
+      "coverageP90": 0.4392156862745098,
+      "pixels": [
+        2354,
+        1156,
+        99,
+        86
+      ]
+    },
+    {
+      "id": "v07-03-s4-01",
+      "category": "scratch",
+      "visible": 1760,
+      "core": 9,
+      "trackCoreMedian": 0.8666666666666667,
+      "trackCoreP90": 0.9764705882352941,
+      "pixels": [
+        581,
+        1350,
+        1770,
+        39
+      ]
+    },
+    {
+      "id": "v07-03-s4-02",
+      "category": "scratch",
+      "visible": 1745,
+      "core": 9,
+      "trackCoreMedian": 0.8745098039215686,
+      "trackCoreP90": 0.9725490196078431,
+      "pixels": [
+        4,
+        1403,
+        1755,
+        39
+      ]
+    },
+    {
+      "id": "v07-04-d3-11",
+      "category": "dust",
+      "visible": 51,
+      "core": 0,
+      "roundCore": 0.21662921901211343,
+      "coverageP90": 0.5647058823529412,
+      "pixels": [
+        3898,
+        1262,
+        61,
+        55
+      ]
+    },
+    {
+      "id": "v07-04-d5-08",
+      "category": "dust",
+      "visible": 31,
+      "core": 0,
+      "pixels": [
+        2619,
+        1403,
+        41,
+        37
+      ],
+      "roundCore": 0.4112325198785142,
+      "coverageP90": 0.547450980392157
+    },
+    {
+      "id": "v07-04-d5-10",
+      "category": "dust",
+      "visible": 31,
+      "core": 0,
+      "pixels": [
+        532,
+        1350,
+        41,
+        40
+      ],
+      "roundCore": 0.2788165077359603,
+      "coverageP90": 0.4627450980392157
+    },
+    {
+      "id": "v07-04-s10-02",
+      "category": "scratch",
+      "visible": 1834,
+      "core": 12,
+      "trackCoreMedian": 0.792156862745098,
+      "trackCoreP90": 0.9176470588235294,
+      "pixels": [
+        184,
+        1573,
+        1844,
+        28
+      ]
+    },
+    {
+      "id": "v07-04-s2-01",
+      "category": "scratch",
+      "visible": 2040,
+      "core": 9,
+      "trackCoreMedian": 0.7372549019607844,
+      "trackCoreP90": 0.8313725490196079,
+      "pixels": [
+        4,
+        1712,
+        2050,
+        24
+      ]
+    },
+    {
+      "id": "v07-04-s2-02",
+      "category": "scratch",
+      "visible": 1995,
+      "core": 7,
+      "trackCoreMedian": 0.6862745098039216,
+      "trackCoreP90": 0.8588235294117647,
+      "pixels": [
+        4,
+        1744,
+        2005,
+        23
+      ]
+    },
+    {
+      "id": "v07-04-s6-01",
+      "category": "scratch",
+      "visible": 2003,
+      "core": 7,
+      "trackCoreMedian": 0.792156862745098,
+      "trackCoreP90": 0.9254901960784314,
+      "pixels": [
+        4,
+        1679,
+        2013,
+        25
+      ]
+    },
+    {
+      "id": "v07-04-s7-01",
+      "category": "scratch",
+      "visible": 1941,
+      "core": 12,
+      "trackCoreMedian": 0.7450980392156863,
+      "trackCoreP90": 0.8941176470588236,
+      "pixels": [
+        4,
+        1645,
+        1951,
+        26
+      ]
+    },
+    {
+      "id": "v07-04-s7-02",
+      "category": "scratch",
+      "visible": 2017,
+      "core": 7,
+      "trackCoreMedian": 0.7529411764705882,
+      "trackCoreP90": 0.9058823529411765,
+      "pixels": [
+        2025,
+        1679,
+        2027,
+        25
+      ]
+    },
+    {
+      "id": "v07-04-s8-01",
+      "category": "scratch",
+      "visible": 1969,
+      "core": 12,
+      "trackCoreMedian": 0.7294117647058823,
+      "trackCoreP90": 0.9176470588235294,
+      "pixels": [
+        1955,
+        1609,
+        1979,
+        27
+      ]
+    },
+    {
+      "id": "v07-04-s8-02",
+      "category": "scratch",
+      "visible": 1947,
+      "core": 8,
+      "trackCoreMedian": 0.6941176470588235,
+      "trackCoreP90": 0.8784313725490196,
+      "pixels": [
+        4,
+        1775,
+        1957,
+        21
+      ]
+    },
+    {
+      "id": "v07-04-s9-01",
+      "category": "scratch",
+      "visible": 1934,
+      "core": 6,
+      "trackCoreMedian": 0.615686274509804,
+      "trackCoreP90": 0.8235294117647058,
+      "pixels": [
+        2036,
+        1573,
+        1944,
+        28
+      ]
+    },
+    {
+      "id": "v07-04-s9-02",
+      "category": "scratch",
+      "visible": 1933,
+      "core": 6,
+      "trackCoreMedian": 0.6078431372549019,
+      "trackCoreP90": 0.788235294117647,
+      "pixels": [
+        4,
+        1609,
+        1943,
+        28
+      ]
+    },
+    {
+      "id": "v07-05-d1-09",
+      "category": "dust",
+      "visible": 41,
+      "core": 0,
+      "pixels": [
+        365,
+        1350,
+        51,
+        43
+      ],
+      "roundCore": 0.010689334301997528,
+      "coverageP90": 0.29725490196078436
+    },
+    {
+      "id": "v07-05-d1-11",
+      "category": "dust",
+      "visible": 15,
+      "core": 0,
+      "pixels": [
+        2062,
+        1712,
+        25,
+        24
+      ],
+      "roundCore": 0.1857137821936894,
+      "coverageP90": 0.3400000000000001
+    },
+    {
+      "id": "v07-05-d1-23",
+      "category": "dust",
+      "visible": 22,
+      "core": 0,
+      "pixels": [
+        2188,
+        1534,
+        32,
+        30
+      ],
+      "roundCore": 0.15051995971627477,
+      "coverageP90": 0.5145098039215686
+    },
+    {
+      "id": "v07-05-d2-22",
+      "category": "dust",
+      "visible": 23,
+      "core": 0,
+      "pixels": [
+        2487,
+        1493,
+        33,
+        32
+      ],
+      "roundCore": 0.43738373958503135,
+      "coverageP90": 0.5870588235294119
+    },
+    {
+      "id": "v07-05-d3-08",
+      "category": "dust",
+      "visible": 12,
+      "core": 0,
+      "pixels": [
+        2017,
+        1744,
+        22,
+        22
+      ],
+      "roundCore": 0.37295903004262076,
+      "coverageP90": 0.5796078431372549
+    },
+    {
+      "id": "v07-05-d3-25",
+      "category": "dust",
+      "visible": 13,
+      "core": 0,
+      "pixels": [
+        1969,
+        1775,
+        23,
+        21
+      ],
+      "roundCore": 0.2520524133662406,
+      "coverageP90": 0.5309803921568629
+    },
+    {
+      "id": "v07-06-d1-01",
+      "category": "dust",
+      "visible": 68,
+      "core": 0,
+      "pixels": [
+        1707,
+        1262,
+        78,
+        72
+      ],
+      "roundCore": 0.06570697222728149,
+      "coverageP90": 0.26666666666666666
+    },
+    {
+      "id": "v07-06-d1-02",
+      "category": "dust",
+      "visible": 62,
+      "core": 0,
+      "pixels": [
+        3682,
+        1262,
+        72,
+        62
+      ],
+      "roundCore": 0.6425099156111155,
+      "coverageP90": 0.7490196078431373
+    },
+    {
+      "id": "v07-06-d1-05",
+      "category": "dust",
+      "visible": 47,
+      "core": 0,
+      "pixels": [
+        1814,
+        1403,
+        57,
+        38
+      ],
+      "roundCore": 0.37245218270006336,
+      "coverageP90": 0.5372549019607843
+    },
+    {
+      "id": "v07-06-d1-06",
+      "category": "dust",
+      "visible": 28,
+      "core": 0,
+      "pixels": [
+        1879,
+        1403,
+        37,
+        38
+      ],
+      "roundCore": 0.5908113408211927,
+      "coverageP90": 0.5058823529411764
+    },
+    {
+      "id": "v07-06-d1-07",
+      "category": "dust",
+      "visible": 49,
+      "core": 0,
+      "pixels": [
+        3762,
+        1262,
+        59,
+        58
+      ],
+      "roundCore": 0.1301014133247269,
+      "coverageP90": 0.29411764705882354
+    },
+    {
+      "id": "v07-06-d1-10",
+      "category": "dust",
+      "visible": 55,
+      "core": 0,
+      "pixels": [
+        4024,
+        1262,
+        65,
+        50
+      ],
+      "roundCore": 0.006866312006828199,
+      "coverageP90": 0.41568627450980394
+    },
+    {
+      "id": "v07-06-d1-14",
+      "category": "dust",
+      "visible": 29,
+      "core": 0,
+      "pixels": [
+        2528,
+        1493,
+        39,
+        32
+      ],
+      "roundCore": 0.511729237189461,
+      "coverageP90": 0.5411764705882353
+    },
+    {
+      "id": "v07-06-d1-19",
+      "category": "dust",
+      "visible": 51,
+      "core": 0,
+      "pixels": [
+        3829,
+        1262,
+        61,
+        57
+      ],
+      "roundCore": 0.1040126604131061,
+      "coverageP90": 0.2901960784313726
+    },
+    {
+      "id": "v07-06-d1-21",
+      "category": "dust",
+      "visible": 83,
+      "core": 0,
+      "pixels": [
+        995,
+        1156,
+        84,
+        93
+      ],
+      "roundCore": 0.1673333364688394,
+      "coverageP90": 0.3843137254901961
+    },
+    {
+      "id": "v07-07-d01-06",
+      "category": "dust",
+      "visible": 138,
+      "core": 0,
+      "pixels": [
+        4,
+        740,
+        148,
+        147
+      ],
+      "roundCore": 0.10785621179168169,
+      "coverageP90": 0.5176470588235295
+    },
+    {
+      "id": "v07-07-d01-14",
+      "category": "dust",
+      "core": 0,
+      "visible": 130,
+      "roundCore": 0.23271051635104253,
+      "coverageP90": 0.5098039215686274,
+      "pixels": [
+        2703,
+        740,
+        140,
+        134
+      ]
+    },
+    {
+      "id": "v07-07-d02-12",
+      "category": "dust",
+      "visible": 121,
+      "core": 0,
+      "pixels": [
+        3904,
+        740,
+        128,
+        131
+      ],
+      "roundCore": 0.34789151056052253,
+      "coverageP90": 0.4666666666666667
+    },
+    {
+      "id": "v07-07-d03-05",
+      "category": "dust",
+      "visible": 153,
+      "core": 0,
+      "pixels": [
+        884,
+        570,
+        163,
+        159
+      ],
+      "roundCore": 0.028957972485784148,
+      "coverageP90": 0.4588235294117647
+    },
+    {
+      "id": "v07-07-d03-07",
+      "category": "dust",
+      "visible": 162,
+      "core": 0,
+      "pixels": [
+        1877,
+        570,
+        172,
+        154
+      ],
+      "roundCore": 0.08063701307422637,
+      "coverageP90": 0.5215686274509804
+    },
+    {
+      "id": "v07-07-d03-21",
+      "category": "dust",
+      "core": 0,
+      "visible": 148,
+      "roundCore": 0.04368894770597561,
+      "coverageP90": 0.45098039215686275,
+      "pixels": [
+        3520,
+        570,
+        158,
+        148
+      ]
+    },
+    {
+      "id": "v07-07-d07-01",
+      "category": "dust",
+      "visible": 151,
+      "core": 0,
+      "pixels": [
+        3686,
+        570,
+        161,
+        148
+      ],
+      "roundCore": 0.029211477451447473,
+      "coverageP90": 0.49019607843137253
+    },
+    {
+      "id": "v07-07-d08-03",
+      "category": "dust",
+      "visible": 119,
+      "core": 0,
+      "pixels": [
+        2910,
+        895,
+        129,
+        119
+      ],
+      "roundCore": 0.36944840084672603,
+      "coverageP90": 0.4745098039215686
+    }
+  ]
+}
