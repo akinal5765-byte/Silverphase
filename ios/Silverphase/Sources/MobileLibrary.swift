@@ -288,7 +288,11 @@ struct MobileLibrary: View {
             Button(T("Cancel", "取消", "取消"), role: .cancel) { deleting = [] }
             Button(T("Delete", "删除", "刪除"), role: .destructive) { document.removePhotos(ids); deleting = [] }
         } message: { ids in
-            Text(T("This deletes the in-app originals and edit records for \(ids.count) photos. It cannot be undone; Photos and the sources you imported from are not affected.", "将删除 \(ids.count) 张照片的应用内原文件和编辑记录。此操作无法撤销，系统相册和导入来源不受影响。", "將刪除 \(ids.count) 張照片的應用內原檔案和編輯記錄。此操作無法還原，系統相簿和導入來源不受影響。"))
+            let plan = document.deletionPlan(for: ids)
+            let count = plan.deletable.count
+            Text(plan.locked == 0
+                 ? T("This deletes the in-app originals and edit records for \(count) photos. It cannot be undone; Photos and the sources you imported from are not affected.", "将删除 \(count) 张照片的应用内原文件和编辑记录。此操作无法撤销，系统相册和导入来源不受影响。", "將刪除 \(count) 張相片的應用內原檔案和編輯記錄。此操作無法還原，系統相簿和匯入來源不受影響。")
+                 : T("Delete \(count) from the library and keep \(plan.locked) locked. Deletion cannot be undone.", "将删除图库中的 \(count) 张照片，保留 \(plan.locked) 张锁定照片。删除无法撤销。", "將刪除圖庫中的 \(count) 張相片，保留 \(plan.locked) 張鎖定相片。刪除無法還原。"))
         }
         .overlay {
             if !showingWiFiCameraLibrary {
@@ -387,8 +391,7 @@ struct MobileLibrary: View {
             Button(T("Cancel", "取消", "取消"), role: .cancel) { detailDelete = nil }
             Button(T("Delete", "删除", "刪除"), role: .destructive) {
                 detailDelete = nil
-                document.removePhotos([photo.id])
-                dismissDetail()
+                if document.removePhotos([photo.id]) > 0 { dismissDetail() }
             }
         } message: { _ in
             Text(T("This deletes the in-app original and edits, not the source you imported from.",
@@ -582,7 +585,7 @@ struct MobileLibrary: View {
             tileMenu: { index in galleryTileMenu(snapshot.photos[index]) },
             badges: { index in
                 let photo = snapshot.photos[index]
-                return .init(format: photo.isRAWSource ? "RAW" : nil, rating: photo.rating, flag: photo.flag)
+                return .init(format: photo.isRAWSource ? "RAW" : nil, rating: photo.rating, flag: photo.flag, locked: photo.isProtectedFromDeletion)
             },
             onMoving: { setGridMoving($0) },
             onRest: { viewport, id in
@@ -612,6 +615,7 @@ struct MobileLibrary: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(photo.name)
+        .accessibilityHint(photo.isProtectedFromDeletion ? T("Locked", "已锁定", "已鎖定") : "")
         .accessibilityValue(document.selectedPhotoIDs.contains(photo.id) ? T("Selected", "已选择", "已選擇") : T("Not selected", "未选择", "未選擇"))
         .accessibilityIdentifier("library.photo." + photo.name)
     }
@@ -638,8 +642,18 @@ struct MobileLibrary: View {
             action(T("Pick", "保留", "保留"), "flag.fill") { document.markPhotos([photo.id], flag: "pick") },
             action(T("Reject", "淘汰", "淘汰"), "flag.slash") { document.markPhotos([photo.id], flag: "reject") },
             action(T("Clear flag", "清除旗标", "清除旗標")) { document.markPhotos([photo.id], flag: "none") },
-            action(T("Remove from Library", "从图库删除", "從圖庫刪除"), "trash", attributes: [.destructive]) { deleting = [photo.id] }
+            action(photo.isProtectedFromDeletion ? T("Unlock Photo", "解锁照片", "解鎖相片") : T("Lock Photo", "锁定照片", "鎖定相片"),
+                   "key.fill") { document.setPhotoProtection(!photo.isProtectedFromDeletion, for: [photo.id]) },
+            action(T("Remove from Library", "从图库删除", "從圖庫刪除"), "trash",
+                   attributes: photo.isProtectedFromDeletion ? [.destructive, .disabled] : [.destructive]) { requestDeletion([photo.id]) }
         ])
+    }
+
+    private func requestDeletion(_ ids: Set<UUID>) {
+        let plan = document.deletionPlan(for: ids)
+        if !plan.deletable.isEmpty { deleting = ids }
+        // All locked: ask the guarded mutation to announce why nothing changes.
+        else if plan.locked > 0 { document.removePhotos(ids) }
     }
 
     private var usesProminentCamera: Bool {
@@ -813,7 +827,7 @@ struct MobileLibrary: View {
             Button(T("Paste to \(selected.count) selected", "粘贴到所选 \(selected.count) 张", "貼到所選 \(selected.count) 張"), systemImage: "doc.on.doc") { document.pasteSettings() }
                 .disabled(document.settingsClipboard == nil)
             ratingMenu(ids: document.selectedPhotoIDs)
-            Button(T("Remove from Library", "从图库删除", "從圖庫刪除"), systemImage: "trash", role: .destructive) { deleting = document.selectedPhotoIDs }
+            Button(T("Remove from Library", "从图库删除", "從圖庫刪除"), systemImage: "trash", role: .destructive) { requestDeletion(document.selectedPhotoIDs) }
         } label: {
             Label(T("More batch actions", "更多批量操作", "更多批量操作"), systemImage: "ellipsis")
         }
@@ -1649,6 +1663,7 @@ struct NativeLibraryGrid: UIViewControllerRepresentable {
         var format: String? = nil
         var rating = 0
         var flag = "none"
+        var locked = false
     }
     let onMoving: (Bool) -> Void
     let onRest: (LibraryMasonryViewport, UUID?) -> Void
@@ -1705,14 +1720,7 @@ struct NativeLibraryGrid: UIViewControllerRepresentable {
         fileprivate var key: CellKey?
         fileprivate var menuProvider: (() -> UIMenu?)?
         private let rasterView = UIImageView()
-        private let badges = UIStackView()
-        private let rawBadge = UIStackView()
-        private let rawLabel = UILabel()
-        private let ratingBadge = UIStackView()
-        private let ratingLabel = UILabel()
-        private let flagBadge = UIStackView()
-        private let flagGlyph = UIImageView()
-        private var badgeLayoutWidth: CGFloat?
+        private let markBadges = MobileLibraryMarkBadges()
         private var rasterEntry: LibraryThumbnailEntry?
         private var loadingRaster: Task<Void, Never>?
 
@@ -1726,7 +1734,7 @@ struct NativeLibraryGrid: UIViewControllerRepresentable {
             rasterView.isUserInteractionEnabled = false
             rasterView.accessibilityElementsHidden = true
             backgroundView = rasterView
-            configureBadges()
+            rasterView.addSubview(markBadges)
             addInteraction(UIContextMenuInteraction(delegate: self))
         }
 
@@ -1737,84 +1745,11 @@ struct NativeLibraryGrid: UIViewControllerRepresentable {
             // The actual UICollectionView frame is the only owner of image
             // edges. SwiftUI owns controls, never raster position or scale.
             rasterView.frame = bounds
-            layoutBadgeSpacing()
-        }
-
-        private func configureBadges() {
-            let spacing = EditorDesign.unit
-            let font = UIFont.systemFont(ofSize: 10, weight: .semibold)
-            let symbol = UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
-            let accent = UIColor(MobileStyle.accent)
-            rawLabel.text = "RAW"
-            rawLabel.font = font
-            rawLabel.textColor = .white
-            rawBadge.addArrangedSubview(rawLabel)
-            ratingLabel.font = font
-            ratingLabel.textColor = accent
-            let star = UIImageView(image: UIImage(systemName: "star.fill", withConfiguration: symbol))
-            star.tintColor = accent
-            ratingBadge.spacing = spacing / 2
-            ratingBadge.addArrangedSubview(star)
-            ratingBadge.addArrangedSubview(ratingLabel)
-            flagGlyph.preferredSymbolConfiguration = symbol
-            flagGlyph.tintColor = .white
-            flagBadge.addArrangedSubview(flagGlyph)
-            // Keep each status on its own backplate. The rating's glyph and
-            // count are a single value, not two peers of the flag.
-            badges.spacing = spacing
-            badges.alignment = .fill
-            badges.accessibilityElementsHidden = true
-            for badge in [rawBadge, ratingBadge, flagBadge] {
-                badge.alignment = .center
-                badge.isLayoutMarginsRelativeArrangement = true
-                badge.insetsLayoutMarginsFromSafeArea = false
-                badge.backgroundColor = UIColor.black.withAlphaComponent(0.7)
-                badge.layer.cornerRadius = spacing
-                badge.layer.cornerCurve = .continuous
-                badges.addArrangedSubview(badge)
-            }
-            badges.translatesAutoresizingMaskIntoConstraints = false
-            rasterView.addSubview(badges)
-            // The badge moves with the image as one tile. In particular, do
-            // not let the hosting view's window safe area pin it during scroll.
-            NSLayoutConstraint.activate([
-                badges.leftAnchor.constraint(equalTo: rasterView.leftAnchor, constant: spacing),
-                badges.bottomAnchor.constraint(equalTo: rasterView.bottomAnchor, constant: -spacing)
-            ])
-            badges.isHidden = true
+            markBadges.frame = rasterView.bounds
         }
 
         func bindBadges(_ values: TileBadges) {
-            let rating = values.rating, flag = values.flag
-            rawLabel.text = values.format
-            rawBadge.isHidden = values.format == nil
-            ratingBadge.isHidden = rating <= 0
-            ratingLabel.text = rating > 0 ? String(rating) : nil
-            flagBadge.isHidden = flag == "none"
-            flagGlyph.image = flag == "none" ? nil : UIImage(systemName: flag == "pick" ? "flag.fill" : "flag.slash")
-            badges.isHidden = values.format == nil && rating <= 0 && flag == "none"
-            badgeLayoutWidth = nil
-            layoutBadgeSpacing()
-        }
-
-        /// Small phone tiles can be only 72 pt wide. Give the actual glyphs
-        /// priority over decorative padding without shrinking text or artwork.
-        private func layoutBadgeSpacing() {
-            guard bounds.width > 0, badgeLayoutWidth != bounds.width else { return }
-            badgeLayoutWidth = bounds.width
-            let chips = [rawBadge, ratingBadge, flagBadge].filter { !$0.isHidden }
-            guard !chips.isEmpty else { return }
-            let unit = EditorDesign.unit
-            let ink = chips.reduce(CGFloat.zero) { total, chip in
-                total + chip.arrangedSubviews.reduce(CGFloat.zero) { $0 + $1.intrinsicContentSize.width }
-                    + CGFloat(max(0, chip.arrangedSubviews.count - 1)) * chip.spacing
-            }
-            let available = bounds.width - 2 * unit - CGFloat(chips.count - 1) * badges.spacing - ink
-            let inset = min(5, max(0, available / CGFloat(2 * chips.count)))
-            let margins = NSDirectionalEdgeInsets(top: 3, leading: inset, bottom: 3, trailing: inset)
-            for chip in chips where chip.directionalLayoutMargins != margins {
-                chip.directionalLayoutMargins = margins
-            }
+            markBadges.bind(format: values.format, rating: values.rating, flag: values.flag, locked: values.locked)
         }
 
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
@@ -1896,7 +1831,7 @@ struct NativeLibraryGrid: UIViewControllerRepresentable {
             loadingRaster = nil
             rasterEntry = nil
             rasterView.image = nil
-            badges.isHidden = true
+            markBadges.clear()
             contentConfiguration = nil
         }
     }

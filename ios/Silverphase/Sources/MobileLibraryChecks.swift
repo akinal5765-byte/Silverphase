@@ -223,6 +223,38 @@ import UniformTypeIdentifiers
             && LibraryThumbnailSizePolicy.pixelEdge(size: CGSize(width: 500, height: 300), scale: 3, squareAspect: nil) == 768
     }
 
+    private static func checkProtectedDeletion(_ directory: URL, require: (Bool, String) throws -> Void) throws {
+        let doc = MobileDocument(directory: directory); doc.active = false; doc.editorVisible = false
+        let legacy = MobilePhoto(name: "Legacy", filename: "legacy.jpg")
+        let local = MobilePhoto(name: "Local lock", filename: "local.jpg")
+        var imported = MobilePhoto(name: "Imported lock", filename: "imported.jpg", rating: 4, flag: "pick")
+        imported.protectedFromDeletion = true
+        let originals = Data([1, 2, 3, 4])
+        doc.photos = [legacy, local, imported]
+        for photo in doc.photos { try originals.write(to: doc.url(for: photo)) }
+        doc.setPhotoProtection(true, for: [local.id])
+        let reopened = MobileDocument(directory: directory); reopened.active = false; reopened.editorVisible = false
+        try require(reopened.photos.first?.protectedFromDeletion == nil &&
+                    reopened.photos.filter(\.isProtectedFromDeletion).count == 2, "old records default unlocked and two locked photos survive reopen")
+        reopened.beginPhotoSelection()
+        reopened.selectAllPhotos(reopened.photos.map(\.id))
+        let plan = reopened.deletionPlan(for: reopened.selectedPhotoIDs)
+        try require(plan.deletable == [legacy.id] && plan.locked == 2, "select-all confirmation counts unlocked and locked separately")
+        let removed = reopened.removePhotos(reopened.selectedPhotoIDs)
+        try require(removed == 1 && reopened.selectedPhotoIDs == [local.id, imported.id] && reopened.photos.count == 2 &&
+                    !FileManager.default.fileExists(atPath: reopened.url(for: legacy).path), "select-all deletes only unlocked and keeps locked selection")
+        let beforeSingle = reopened.removePhotos([imported.id])
+        let beforeBulk = reopened.removePhotos(reopened.selectedPhotoIDs)
+        try require(beforeSingle == 0 && beforeBulk == 0 && reopened.photos.count == 2, "single and all-locked deletion never remove protected originals")
+        let lockedBytes = try Data(contentsOf: reopened.url(for: imported))
+        try require(lockedBytes == originals && reopened.photos.last?.rating == 4 && reopened.photos.last?.flag == "pick", "protection is independent of ratings and flags and does not modify originals")
+        reopened.setPhotoProtection(false, for: [imported.id])
+        let again = MobileDocument(directory: directory); again.active = false; again.editorVisible = false
+        try require(again.deletionPlan(for: [local.id, imported.id]).deletable == [imported.id], "an explicit unlock persists and enables deletion")
+        try require(again.removePhotos([local.id, imported.id]) == 1 && again.photos.map(\.id) == [local.id] &&
+                    FileManager.default.fileExists(atPath: again.url(for: local).path), "only the explicitly unlocked photo is removed after reopening")
+    }
+
     static func run() {
         let directory = URL.temporaryDirectory.appendingPathComponent("Library-Checks-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -239,6 +271,7 @@ import UniformTypeIdentifiers
             try require(photoPreviewAlphaEdgesAreRepaired(), "preview raster repairs only outer partial-alpha samples before film inversion")
             try require(scaledRAWPreviewReplicatesOnlyTheGuardBand(), "scaled RAW preview preserves extent and interior without brightness thresholds")
             let doc = MobileDocument(directory: directory); doc.active = false; doc.editorVisible = false
+            try checkProtectedDeletion(directory.appendingPathComponent("Protected"), require: require)
             try require(largeGridSnapshotIsCached(doc),
                         "8,000-photo grid reuses order and format work across 200 layout updates and reuses order when filtering")
             var portrait = MobilePhoto(name: "Portrait", filename: "portrait.jpg")
@@ -397,6 +430,7 @@ import UniformTypeIdentifiers
                 photo.sourceTypeIdentifier = UTType.rawImage.identifier
             }
             photo.sourceAspect = size.width / size.height * (mismatchedThumbnailSize ? 0.82 : 1)
+            if index == 0, ProcessInfo.processInfo.arguments.contains("--library-protection-fixture") { photo.protectedFromDeletion = true }
             photo.sourceMegapixels = size.width * size.height / 1_000_000
             do {
                 let source = document.url(for: photo)
