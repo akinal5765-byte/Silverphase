@@ -125,7 +125,7 @@ import UniformTypeIdentifiers
         let records = (0..<8_000).map { index in
             let ext = index.isMultiple(of: 2) ? "dng" : "jpg"
             return MobilePhoto(name: "Frame \(index)", filename: "frame-\(index).\(ext)",
-                               rating: index % 6, protectedFromDeletion: index.isMultiple(of: 3), libraryDate: Date(timeIntervalSince1970: Double(index / 3)))
+                               rating: index % 6, protectedFromDeletion: index.isMultiple(of: 5), libraryDate: Date(timeIntervalSince1970: Double(index / 3)))
         }
         func key(_ revision: UInt64 = 0, dateRevision: UInt64 = 0, newestFirst: Bool = false,
                  rawOnly: Bool = false, rating: Int = 0, protection: LibraryPhotoProtectionFilter = .all) -> LibraryGridCache.Key {
@@ -146,7 +146,8 @@ import UniformTypeIdentifiers
         guard filtered.ids == records.filter({ $0.filename.hasSuffix(".dng") && $0.rating >= 3 }).map(\.id),
               dateReads == records.count, formatReads == records.count else { return false }
         let locked = resolve(key(rawOnly: true, rating: 3, protection: .locked))
-        guard locked.ids == filtered.photos.filter(\.isProtectedFromDeletion).map(\.id),
+        guard !locked.ids.isEmpty, locked.ids.count < filtered.ids.count,
+              locked.ids == filtered.photos.filter(\.isProtectedFromDeletion).map(\.id),
               resolve(key(protection: .unlocked)).ids == records.filter({ !$0.isProtectedFromDeletion }).map(\.id),
               dateReads == records.count, formatReads == records.count else { return false }
         let descending = resolve(key(newestFirst: true))
