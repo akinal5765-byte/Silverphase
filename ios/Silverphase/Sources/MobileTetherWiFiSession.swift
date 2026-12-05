@@ -13,6 +13,7 @@ struct MobileTetherWiFiPhoto: Sendable, Identifiable {
     var cameraProtectRaw: UInt32? = nil
     var pixelWidth: Int = 0
     var pixelHeight: Int = 0
+    var companion: MobileSonyCardCatalog.Companion? = nil
 
     var importMarks: MobileImportedPhotoMarks { .init(ratingRaw: cameraRatingRaw, protectRaw: cameraProtectRaw) }
 
@@ -222,12 +223,13 @@ actor MobileTetherWiFiSession {
             if sonyDateIndex, !(day..<dayEnd).contains(entry.localCreated) { return nil }
             guard sonyFiles[entry.id] != nil || sonyFiles.count < 100_000 else { throw Failure.limit }
             sonyFiles[entry.id] = entry
+            if entry.isCompanion { return nil }
             let date = entry.created > 0 ? Date(timeIntervalSince1970: Double(entry.created) / 1000) : nil
             let cameraDay = entry.localCreated > 0 ? cameraCalendar.dateComponents([.year, .month, .day],
                 from: Date(timeIntervalSince1970: Double(entry.localCreated) / 1000)) : nil
             return .init(id: entry.id, name: entry.name, byteCount: entry.size, capturedAt: date,
                          cameraDay: cameraDay, cameraRatingRaw: entry.ratingRaw, cameraProtectRaw: entry.protectRaw,
-                         pixelWidth: entry.pixelWidth, pixelHeight: entry.pixelHeight)
+                         pixelWidth: entry.pixelWidth, pixelHeight: entry.pixelHeight, companion: entry.companion)
         }
     }
 

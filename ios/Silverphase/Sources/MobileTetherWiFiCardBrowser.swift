@@ -52,6 +52,49 @@ struct MobileCameraImportButton: View {
     }
 }
 
+/// The grid and detail use the same confirmation and batch snapshot.
+private struct MobileCameraImportChoice: ViewModifier {
+    let card: MobileTetherWiFiCardState
+    @Binding var plan: MobileCameraImportPlan?
+    let save: @MainActor (URL, String, MobileImportedPhotoMarks) async -> Bool
+
+    func body(content: Content) -> some View {
+        content.alert(T("Choose Import Format", "选择导入格式", "選擇匯入格式"),
+            isPresented: Binding(get: { plan != nil }, set: { if !$0 { plan = nil } }), presenting: plan
+        ) { batch in
+            Button(T("RAW Preferred", "RAW 优先", "RAW 優先")) { card.importSelection(batch, preference: .raw, save) }
+                .keyboardShortcut(.defaultAction)
+            Button(T("Camera JPEG or HEIF Preferred", "相机直出优先", "相機直出優先")) {
+                card.importSelection(batch, preference: .cameraRendered, save)
+            }
+            Button(T("Cancel", "取消", "取消"), role: .cancel) {}
+        } message: { batch in
+            let raw = counts(batch, .raw), rendered = counts(batch, .cameraRendered)
+            let rawLine = T("RAW preferred: \(raw)", "RAW 优先：\(raw)", "RAW 優先：\(raw)")
+            let renderedLine = T("Camera original preferred: \(rendered)", "相机直出优先：\(rendered)", "相機直出優先：\(rendered)")
+            let note = T("Single-format photos keep their original format.", "单格式照片按原格式导入。", "單格式相片依原格式匯入。")
+            Text([rawLine, renderedLine, note].joined(separator: "\n"))
+        }
+    }
+
+    private func counts(_ batch: MobileCameraImportPlan, _ preference: MobileCameraImportPreference) -> String {
+        let formats = batch.targets(preference).map { MobileTetherPhotoFormat.fromFilename($0.photo.name) }
+        return [MobileTetherPhotoFormat.raw, .jpeg, .heif, .other].compactMap { format in
+            let count = formats.count { $0 == format }
+            guard count > 0 else { return nil }
+            let label = format.badge ?? T("Other", "其他", "其他")
+            return "\(count.formatted()) \(label)"
+        }.joined(separator: " · ")
+    }
+}
+
+extension View {
+    @MainActor func cameraImportChoice(card: MobileTetherWiFiCardState, plan: Binding<MobileCameraImportPlan?>,
+                            save: @escaping @MainActor (URL, String, MobileImportedPhotoMarks) async -> Bool) -> some View {
+        modifier(MobileCameraImportChoice(card: card, plan: plan, save: save))
+    }
+}
+
 /// Debug-only camera catalogue. The Sony lab uses explicit system accessory authorization.
 @MainActor
 struct MobileTetherWiFiCardBrowser: View {
@@ -63,6 +106,7 @@ struct MobileTetherWiFiCardBrowser: View {
     @AppStorage("mobile.cameraLibrary.thumbnailSize") private var thumbnailSize = LibraryThumbnailSize.medium
     @State private var filterDate = Date()
     @State private var choosingDate = false
+    @State private var importPlan: MobileCameraImportPlan?
     @Environment(\.displayScale) private var displayScale
     @State private var nativeGrid = NativeLibraryGridStore()
     @State private var unusedLocalCache = LibraryThumbnailCache()
@@ -188,14 +232,13 @@ struct MobileTetherWiFiCardBrowser: View {
                     LibraryTransferToolbarItem(id: "camera.native-import", vertical: usesSideToolbar) {
                         MobileCameraImportButton(card: card, canImport: canImport,
                                                  identifier: "tether.wifi-card-import") {
-                            let pickedFilm = film
-                            card.importSelection { url, name, marks in await onFile(url, name, pickedFilm, marks) }
+                            card.prepareImport(choose: { importPlan = $0 }, save: saveSelection)
                         }
                     }
                 }
             }
         .overlay {
-            if detail == nil { MobileCameraTransferNotice(card: card, isCovered: choosingDate) }
+            if detail == nil { MobileCameraTransferNotice(card: card, isCovered: choosingDate || importPlan != nil) }
         }
         // Same presentation choreography as MobileLibrary: suppress the
         // system's cover animation and let the shared detail canvas do it.
@@ -222,9 +265,10 @@ struct MobileTetherWiFiCardBrowser: View {
         }
 #endif
         .onChange(of: card.connected) { _, connected in
-            if !connected { filter = .init(); closeDetail(); selecting = false }
+            if !connected { importPlan = nil; filter = .init(); closeDetail(); selecting = false }
         }
         .sheet(isPresented: $choosingDate) { datePicker }
+        .cameraImportChoice(card: card, plan: $importPlan, save: saveSelection)
         .onChange(of: filter.day) { _, day in card.selectDate(day) }
         .onChange(of: filter) {
             card.cancelPageSearch(unless: filter)
@@ -235,6 +279,10 @@ struct MobileTetherWiFiCardBrowser: View {
             if phase == .background { card.enterBackground() }
             else if phase == .active { card.enterForeground() }
         }
+    }
+
+    private func saveSelection(_ url: URL, _ name: String, _ marks: MobileImportedPhotoMarks) async -> Bool {
+        await onFile(url, name, film, marks)
     }
 
     private var usesSideToolbar: Bool {
@@ -342,7 +390,7 @@ struct MobileTetherWiFiCardBrowser: View {
             tileMenu: { _ in nil },
             badges: { index in
                 let photo = items[index], marks = photo.importMarks
-                return .init(format: MobileTetherPhotoFormat.fromFilename(photo.name).badge,
+                return .init(format: photo.formatBadge,
                              rating: marks.rating ?? 0, locked: marks.isProtected == true)
             },
             remoteRaster: { card.thumbnails[items[$0].id] },
@@ -445,7 +493,10 @@ struct MobileTetherWiFiCardBrowser: View {
         switch option {
         case .all: T("All Formats", "所有格式", "所有格式")
         case .other: T("Other", "其他", "其他")
-        case .raw, .jpeg, .heif: option.badge ?? ""
+        case .paired: T("Dual Format", "双格式", "雙格式")
+        case .raw: T("Includes RAW", "含 RAW", "含 RAW")
+        case .jpeg: T("Includes JPEG", "含 JPEG", "含 JPEG")
+        case .heif: T("Includes HEIF", "含 HEIF", "含 HEIF")
         }
     }
 
@@ -479,7 +530,10 @@ struct MobileTetherWiFiCardBrowser: View {
         .buttonStyle(.plain)
         .disabled((selecting && imported) || card.importing)
         .accessibilityLabel(photo.name)
-        .accessibilityHint(photo.importMarks.isProtected == true ? T("Locked on camera", "相机内已锁定", "相機上已鎖定") : "")
+        .accessibilityHint([
+            photo.companion == nil ? nil : photo.formatBadge,
+            photo.importMarks.isProtected == true ? T("Locked on camera", "相机内已锁定", "相機上已鎖定") : nil
+        ].compactMap { $0 }.joined(separator: " · "))
         .accessibilityValue(imported ? T("Imported", "已导入", "已匯入") :
                             (selected ? T("Selected", "已选择", "已選擇") : T("Not selected", "未选择", "未選擇")))
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -598,7 +652,7 @@ final class MobileTetherWiFiCardState {
         batchProgress = nil
     }
     private struct Batch {
-        let photos: [MobileTetherWiFiPhoto]
+        let targets: [MobileCameraImportTarget]
         let save: @MainActor (URL, String, MobileImportedPhotoMarks) async -> Bool
     }
 
@@ -650,6 +704,10 @@ final class MobileTetherWiFiCardState {
                 photos[index].cameraRatingRaw = UInt32(index % 6)
                 photos[index].cameraProtectRaw = index.isMultiple(of: 2) ? 1 : 0
             }
+        }
+        if ProcessInfo.processInfo.arguments.contains("--camera-paired-format-fixture") {
+            photos[0].companion = .init(id: 101, name: "Fixture-1.JPG", size: 8, pixelWidth: 9504, pixelHeight: 6336)
+            photos[1].companion = .init(id: 102, name: "Fixture-2.HIF", size: 8, pixelWidth: 9504, pixelHeight: 6336)
         }
         known = Set(photos.map(\.id))
         listedIDs = known
@@ -816,11 +874,26 @@ final class MobileTetherWiFiCardState {
         selected.formIntersection(visible)
     }
 
-    func importSelection(_ save: @escaping @MainActor (URL, String, MobileImportedPhotoMarks) async -> Bool) {
-        guard connected, !importing, !backgrounded else { return }
+    func prepareImport(choose: (MobileCameraImportPlan) -> Void,
+                       save: @escaping @MainActor (URL, String, MobileImportedPhotoMarks) async -> Bool) {
+        guard let plan = selectionPlan() else { return }
+        if plan.requiresChoice { choose(plan) }
+        else { importSelection(plan, preference: .raw, save) }
+    }
+
+    func selectionPlan() -> MobileCameraImportPlan? {
+        guard connected, !importing, !backgrounded else { return nil }
         var targets = photos.filter { selected.contains($0.id) }
         let listed = Set(targets.map(\.id))
         targets += selected.subtracting(listed).sorted().compactMap { extraPhotos[$0] }
+        guard !targets.isEmpty else { return nil }
+        return .init(photos: targets)
+    }
+
+    func importSelection(_ plan: MobileCameraImportPlan, preference: MobileCameraImportPreference,
+                         _ save: @escaping @MainActor (URL, String, MobileImportedPhotoMarks) async -> Bool) {
+        guard connected, !importing, !backgrounded, Set(plan.photos.map(\.id)) == selected else { return }
+        let targets = plan.targets(preference)
         guard !targets.isEmpty else { return }
         error = nil; importing = true
         batchProgress = BatchProgress(total: targets.count)
@@ -835,7 +908,7 @@ final class MobileTetherWiFiCardState {
             guard let self, self.generation == id, self.importing else { return }
             self.stopImportForBackground()
         }
-        let batch = Batch(photos: targets, save: save)
+        let batch = Batch(targets: targets, save: save)
 #if targetEnvironment(simulator)
         if simulatorFixture, session == nil {
             worker = Task { [weak self] in
@@ -974,8 +1047,9 @@ final class MobileTetherWiFiCardState {
 
     private func run(_ batch: Batch, id: UUID,
                      transfer: @MainActor (MobileTetherWiFiPhoto, String) async -> Bool) async {
-        for photo in batch.photos {
+        for target in batch.targets {
             guard isCurrent(id) else { return }
+            let photo = target.photo
             let name = URL(fileURLWithPath: photo.name).lastPathComponent
             batchProgress?.filename = name
             let succeeded = await transfer(photo, name)
@@ -984,8 +1058,8 @@ final class MobileTetherWiFiCardState {
             if MobileSonyCameraLink.enabled { MobileSonyCameraTrace.record(succeeded ? "selected original imported" : "selected original import failed") }
             if succeeded {
                 batchProgress?.succeeded += 1
-                selected.remove(photo.id)
-                imported.insert(photo.id)
+                selected.remove(target.selectionID)
+                imported.insert(target.selectionID)
             }
             if let progress = batchProgress {
                 importLease.update(units: Int64(progress.finished) * 1000, saved: progress.succeeded)
@@ -996,7 +1070,7 @@ final class MobileTetherWiFiCardState {
         }
         batchProgress?.completed = true
         importing = false
-        importLease.finish(success: batchProgress?.succeeded == batch.photos.count)
+        importLease.finish(success: batchProgress?.succeeded == batch.targets.count)
         if backgrounded {
             let result = batchProgress
             disconnect()
