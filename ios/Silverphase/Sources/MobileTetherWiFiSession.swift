@@ -3,14 +3,14 @@ import Foundation
 import Network
 
 struct MobileTetherWiFiPhoto: Sendable, Identifiable {
-    let id: UInt32
+    let id: UInt64
     let name: String
     let byteCount: Int
 }
 
-/// Experimental standards-only PTP/IP, bound to Wi-Fi and an explicit private IPv4
-/// camera address. No discovery, vendor commands, or changes to camera state.
-/// Hardware/firmware compatibility must be verified separately.
+/// Debug-only PTP/IP transport. Standard sessions remain available to the old
+/// manual diagnostic; the Sony lab uses the verified direct Wi-Fi gateway
+/// and a capability-gated, read-only firmware v4 catalogue path.
 actor MobileTetherWiFiSession {
     enum Failure: LocalizedError {
         case invalidAddress, timedOut, disconnected, malformed, limit, busy
@@ -33,6 +33,9 @@ actor MobileTetherWiFiSession {
     }
 
     private enum Operation: UInt16 {
+        case deviceInfo = 0x1001, sonySession = 0x9210, sonyConnect = 0x9201, sonyExtended = 0x9202
+        case sonyVersion = 0x9216, sonyDescription = 0x923a, sonyDates = 0x923b, sonyList = 0x923c
+        case sonyRead = 0x923d, sonyThumb = 0x923e
         case openSession = 0x1002, closeSession = 0x1003, getStorageIDs = 0x1004, getObjectHandles = 0x1007
         case getObjectInfo = 0x1008, getObject = 0x1009, getThumb = 0x100A
     }
@@ -52,6 +55,15 @@ actor MobileTetherWiFiSession {
     private var busy = false
     private var closed = false
 
+    private var modernSony = false
+    private var sessionOpen = false
+    private var responseParameters: [UInt32] = []
+    private var sonyDays: [UInt64]?
+    private var sonyPending: [MobileTetherWiFiPhoto] = []
+    private var sonyFiles: [UInt64: MobileSonyCardCatalog.Entry] = [:]
+    private var sonyIdentity: Data?
+    private var sonyDateIndex = false
+
     private var storageIDs: [UInt32]?
     private var storageCursor = 0
     private var handles: [UInt32] = []
@@ -64,13 +76,21 @@ actor MobileTetherWiFiSession {
     }
 
     static func connect(host: String) async throws -> MobileTetherWiFiSession {
+        try await openTransport(host: host, clientID: UUID(), sony: false)
+    }
+
+    static func connectSony(host: String, clientID: UUID) async throws -> MobileTetherWiFiSession {
+        try await openTransport(host: host, clientID: clientID, sony: true)
+    }
+
+    private static func openTransport(host: String, clientID: UUID, sony: Bool) async throws -> MobileTetherWiFiSession {
         let address = try privateIPv4(host)
         let command = MobileTetherWiFiWire(address)
         let event = MobileTetherWiFiWire(address)
         let deadline = DispatchTime.now() + .seconds(16)
         do {
             try await command.start(deadline)
-            var uuid = UUID().uuid
+            var uuid = clientID.uuid
             var hello = withUnsafeBytes(of: &uuid) { Data($0) }
             for codeUnit in "Silverphase".utf16 { hello.appendInteger(codeUnit) }
             hello.appendInteger(UInt16(0))
@@ -89,7 +109,7 @@ actor MobileTetherWiFiSession {
             guard eventAck.kind == 4, eventAck.body.isEmpty else { throw Failure.malformed }
 
             let session = MobileTetherWiFiSession(command: command, event: event)
-            try await session.activate(deadline)
+            try await session.activate(deadline, sony: sony)
             return session
         } catch {
             command.cancel()
@@ -98,7 +118,7 @@ actor MobileTetherWiFiSession {
         }
     }
 
-    private func activate(_ deadline: DispatchTime) async throws {
+    private func activate(_ deadline: DispatchTime, sony: Bool) async throws {
         eventPump = Task.detached {
             [event, command] in
             do {
@@ -119,13 +139,95 @@ actor MobileTetherWiFiSession {
                 command.cancel()
             }
         }
-        _ = try await request(.openSession, parameters: [1], limit: 0, deadline: deadline)
+        if sony {
+            do {
+                try await initializeSony()
+            } catch {
+                await close()
+                throw error
+            }
+        } else {
+            _ = try await request(.openSession, parameters: [1], limit: 0, deadline: deadline)
+            sessionOpen = true
+        }
+    }
+
+    private func initializeSony() async throws {
+        let limit = 65_536
+        let deadline = DispatchTime.now() + .seconds(25)
+        let info = try await request(.deviceInfo, limit: limit, deadline: deadline)
+        let ops = try MobileSonyCardCatalog.operations(info)
+        guard Set<UInt16>([0x9201, 0x9202, 0x9210, 0x923a, 0x923c, 0x923d]).isSubset(of: ops) else {
+            throw Failure.operationRejected(0x2005)
+        }
+        _ = try await request(.sonyDescription, parameters: [1], limit: limit, deadline: deadline)
+        let did = try await request(.sonyDescription, parameters: [2], limit: limit, deadline: deadline)
+        guard let version = MobileSonyCardCatalog.serverMajor(did), version >= 4 else {
+            throw Failure.operationRejected(0x2005)
+        }
+        _ = try await request(.sonySession, parameters: [1, 2], limit: 0, deadline: deadline)
+        sessionOpen = true
+        for step: UInt32 in [1, 2] {
+            _ = try await request(.sonyConnect, parameters: [step, 0, 0], limit: limit, deadline: deadline)
+        }
+        var vendorVersion: UInt32 = 0
+        if ops.contains(0x9216) {
+            _ = try await request(.sonyVersion, limit: 0, deadline: deadline)
+            vendorVersion = responseParameters.first ?? 0
+        }
+        _ = try await request(.sonyExtended, parameters: vendorVersion >= 310 ? [300, 1] : [300],
+                              limit: limit, deadline: deadline)
+        _ = try await request(.sonyConnect, parameters: [3, 0, 0], limit: limit, deadline: deadline)
+        modernSony = true
+        sonyDateIndex = ops.contains(0x923b)
+    }
+
+    private func sonyFetch(_ time: UInt64, count: UInt32, deadline: DispatchTime) async throws -> MobileSonyCardCatalog.Batch {
+        let data = try await request(.sonyList, parameters: Self.parts(time) + [count, 1, sonyDateIndex ? 1 : 0],
+                                     limit: 2 * 1024 * 1024, deadline: deadline)
+        let batch = try MobileSonyCardCatalog.parse(data, localTime: sonyDateIndex)
+        guard sonyIdentity == nil || sonyIdentity == batch.identity else { throw Failure.changed }
+        sonyIdentity = batch.identity
+        return batch
+    }
+
+    private static func parts(_ v: UInt64) -> [UInt32] {
+        [UInt32(truncatingIfNeeded: v), UInt32(v >> 32)]
+    }
+
+    private func nextSonyPage() async throws -> [MobileTetherWiFiPhoto] {
+        let deadline = DispatchTime.now() + .seconds(35)
+        if sonyDays == nil {
+            if sonyDateIndex {
+                let dates = try await request(.sonyDates, parameters: [1], limit: 800_004, deadline: deadline)
+                sonyDays = try MobileSonyCardCatalog.dates(dates)
+            } else { sonyDays = [0] }
+        }
+        while sonyPending.count < Self.pageSize, let day = sonyDays?.first {
+            let batch = try await sonyFetch(day, count: 1000, deadline: deadline)
+            // Do not silently hide frames after the prototype's per-day safety limit.
+            if batch.records == 1000, !sonyDateIndex || (batch.lastTimestamp ?? 0) < day + 86_400_000 {
+                throw Failure.limit
+            }
+            sonyDays?.removeFirst()
+            for entry in batch.entries.sorted(by: { $0.created > $1.created }) {
+                if sonyDateIndex, entry.localCreated < day || entry.localCreated >= day + 86_400_000 { continue }
+                guard sonyFiles[entry.id] == nil else { continue }
+                guard sonyFiles.count < 100_000 else { throw Failure.limit }
+                sonyFiles[entry.id] = entry
+                sonyPending.append(.init(id: entry.id, name: entry.name, byteCount: entry.size))
+            }
+        }
+        let result = Array(sonyPending.prefix(Self.pageSize))
+        sonyPending.removeFirst(result.count)
+        return result
     }
 
     func nextPage() async throws -> [MobileTetherWiFiPhoto] {
         try await reserve()
         defer { busy = false }
         do {
+            if modernSony { return try await nextSonyPage() }
             let deadline = DispatchTime.now() + .seconds(35)
             if storageIDs == nil {
                 let data = try await request(.getStorageIDs, limit: 4 + 4 * 64, deadline: deadline)
@@ -164,7 +266,8 @@ actor MobileTetherWiFiSession {
         try await reserve()
         defer { busy = false }
         do {
-            let data = try await request(.getThumb, parameters: [photo.id],
+            let data = try await request(modernSony ? .sonyThumb : .getThumb,
+                                         parameters: modernSony ? Self.parts(photo.id) + [1] : [UInt32(photo.id)],
                                          limit: Self.metaLimit, deadline: .now() + .seconds(12))
             guard !data.isEmpty else { throw Failure.malformed }
             return data
@@ -186,11 +289,17 @@ actor MobileTetherWiFiSession {
         guard !fm.fileExists(atPath: destination.path) else { throw Failure.destinationExists }
 
         do {
-            let data = try await request(.getObjectInfo, parameters: [photo.id],
-                                         limit: 65_536, deadline: .now() + .seconds(12))
-            guard let current = try Self.decodeObjectInfo(data, id: photo.id),
-                  current.name == photo.name, current.byteCount == photo.byteCount else {
-                throw Failure.changed
+            if modernSony {
+                guard let expected = sonyFiles[photo.id] else { throw Failure.changed }
+                let batch = try await sonyFetch(sonyDateIndex ? expected.localCreated : expected.created, count: 1000,
+                                                deadline: .now() + .seconds(15))
+                guard batch.entries.contains(expected) else { throw Failure.changed }
+            } else {
+                let handle = UInt32(photo.id)
+                let data = try await request(.getObjectInfo, parameters: [handle], limit: 65_536,
+                                             deadline: .now() + .seconds(12))
+                guard let current = try Self.decodeObjectInfo(data, id: handle),
+                      current.name == photo.name, current.byteCount == photo.byteCount else { throw Failure.changed }
             }
             let staging = destination.deletingLastPathComponent()
                 .appendingPathComponent(".silverphase-\(UUID().uuidString).part")
@@ -200,9 +309,25 @@ actor MobileTetherWiFiSession {
             defer { try? fm.removeItem(at: staging) }
             let file = try FileHandle(forUpdating: staging)
             defer { try? file.close() }
-            _ = try await request(.getObject, parameters: [photo.id], limit: photo.byteCount,
-                                  expectedLength: photo.byteCount, file: file,
-                                  deadline: .now() + .seconds(180))
+            let deadline = DispatchTime.now() + .seconds(180)
+            if modernSony {
+                guard let expected = sonyFiles[photo.id] else { throw Failure.changed }
+                var offset = 0
+                while offset < photo.byteCount {
+                    let count = min(2 * 1024 * 1024, photo.byteCount - offset)
+                    let chunk = try await request(.sonyRead, parameters: Self.parts(photo.id) + Self.parts(UInt64(offset)) + [UInt32(count)],
+                                                  limit: count, expectedLength: count, deadline: deadline)
+                    if responseParameters.count >= 2 {
+                        let timestamp = UInt64(responseParameters[0]) | UInt64(responseParameters[1]) << 32
+                        guard timestamp <= expected.modified else { throw Failure.changed }
+                    }
+                    try file.write(contentsOf: chunk)
+                    offset += chunk.count
+                }
+            } else {
+                _ = try await request(.getObject, parameters: [UInt32(photo.id)], limit: photo.byteCount,
+                                      expectedLength: photo.byteCount, file: file, deadline: deadline)
+            }
             let ext = (photo.name as NSString).pathExtension.lowercased()
             if ext == "arw" {
                 try file.seek(toOffset: 0)
@@ -223,7 +348,7 @@ actor MobileTetherWiFiSession {
     func close() async {
         // Close a quiet session cleanly so cameras can accept the next client.
         // An in-flight operation must instead retire both channels immediately.
-        if !closed, !busy {
+        if !closed, !busy, sessionOpen {
             busy = true
             _ = try? await request(.closeSession, limit: 0, deadline: .now() + .seconds(1))
         }
@@ -264,7 +389,8 @@ actor MobileTetherWiFiSession {
         body.appendInteger(id)
         for p in parameters { body.appendInteger(p) }
         try await command.sendPacket(kind: 6, body: body, deadline: deadline)
-        let expectsData = op != .openSession && op != .closeSession
+        let expectsData = limit > 0
+        responseParameters = []
         var total: Int?
         var transferred = 0
         var ended = false
@@ -287,6 +413,9 @@ actor MobileTetherWiFiSession {
                     guard ended, total == transferred else { throw Failure.malformed }
                 } else {
                     guard total == nil else { throw Failure.malformed }
+                }
+                for offset in stride(from: 6, to: response.count, by: 4) {
+                    responseParameters.append(try response.integer(at: offset, as: UInt32.self))
                 }
                 return result
             case 9:
@@ -352,7 +481,7 @@ actor MobileTetherWiFiSession {
         }), knownExtensions.contains(stem.pathExtension.lowercased()) else { return nil }
         let bytes = Int(try data.integer(at: 8, as: UInt32.self))
         guard (1...originalLimit).contains(bytes) else { return nil }
-        return .init(id: id, name: name, byteCount: bytes)
+        return .init(id: UInt64(id), name: name, byteCount: bytes)
     }
 }
 

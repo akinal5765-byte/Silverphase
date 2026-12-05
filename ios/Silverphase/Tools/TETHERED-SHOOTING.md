@@ -176,3 +176,37 @@ handoff, not automatic background ingest or direct Wi-Fi pairing.
 
 [Apple ImageCaptureCore](https://developer.apple.com/documentation/imagecapturecore) ·
 [Apple 的有线照片导入说明](https://support.apple.com/guide/iphone/iph480caa1f3/ios)
+
+### Sony automatic connection lab (PR #34)
+
+The Sony lab is opt-in **Debug only** (`SILVERPHASE_CAMERA_LAB_FLAGS=SILVERPHASE_SONY_CAMERA_LAB`).
+It uses iOS AccessorySetupKit to authorize the selected Sony device, asks that
+device to start its Wi-Fi, reads the credentials over that Bluetooth session,
+then joins via the iOS Wi-Fi dialog. Credentials are neither persisted nor
+logged. Only the verified Wi-Fi gateway is contacted; the lab has no IP input.
+The Sony DID and supported-operation list must advertise the combined mode and
+version-4 catalogue before the lab proceeds. Slot 1, foreground, selected
+still-image originals only. No shutter, ratings, deletion or remote settings.
+
+Build a Debug device app with the flag above and `CODE_SIGNING_ALLOWED=NO`,
+then use `stage-sony-camera-lab.sh` with an existing dedicated development
+profile (`com.silverphase.editor.sonycameralab`) and the two Wi-Fi capabilities
+listed in `SonyCameraLab.entitlements`. The output is separately installed,
+with its own library and no production camera extensions. Do not replace the
+public app or put this build on TestFlight. The script refuses a production or
+wildcard profile and does not make Apple account changes.
+
+First test: on the α7R V open Smartphone Connection, then in the lab use the
+camera-import menu → Wi-Fi Camera Card → Add Sony Camera. Report the first
+stage that stalls. On success check the catalogue, import one selected ARW,
+compare it with the same card file, disconnect, and test explicit reconnect.
+Neither synthetic data nor a successful iPhone build establishes camera support.
+Without verified real-camera support, do not broaden the feature to other
+firmware, slot 2, or background use.
+
+Interoperability reference and credit: [Saschl and Alpha GPS contributors,
+commit 69155325](https://github.com/Saschl/Alpha-GPS/tree/69155325a2665e560dcf8f9352d7b26c7aa8d797),
+GPL-3.0, specifically SonyWifiBootstrap, IosAccessoryPickerItems,
+SonyPtpInitializer, and SonyContentCatalog. The Swift implementation uses
+Apple frameworks and Silverphase's transport, not Alpha GPS's application or
+closed-source ImageBridge code. [Apple Hotspot Configuration](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.networking.hotspotconfiguration).

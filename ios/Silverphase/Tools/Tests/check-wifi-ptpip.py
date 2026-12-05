@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix="silverphase-wifi-fixtures-") as work:
     subprocess.run(
         ["xcrun", "swiftc", "-module-cache-path", str(work / "cache"),
          "-swift-version", "6", "-D", "SILVERPHASE_APP", "-D", "DEBUG",
-         "FixtureSession.swift", str(fixtures / "Fixtures.swift"), "-o", "fixtures"],
+         "FixtureSession.swift", str((test_dir / "../../Sources/MobileSonyCardCatalog.swift").resolve()), str(fixtures / "Fixtures.swift"), "-o", "fixtures"],
         cwd=work, check=True,
     )
     subprocess.run(["./fixtures"], cwd=work, check=True)

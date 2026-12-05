@@ -25,6 +25,38 @@ func check(_ cond: Bool, _ msg: String) { precondition(cond,msg) }
 @MainActor func fails(_ f: () async throws -> Void) async {
     do { try await f(); preconditionFailure("expected error") } catch {}
 }
+func sonyCapabilities() -> Data {
+    let operations: [UInt16] = [0x9201, 0x9202, 0x9210, 0x9216, 0x923a, 0x923b, 0x923c, 0x923d, 0x923e]
+    var result = Data(repeating: 0, count: 11)
+    result += data(UInt32(operations.count))
+    for op in operations { result += data(op) }
+    return result
+}
+func sonyList(identity: UInt8 = 1, slot: UInt32 = 1, size: UInt64 = 4) -> Data {
+    var result = Data(repeating: 0, count: 12)
+    result += Data(repeating: identity, count: 128)
+    result += data(slot)
+    result += data(UInt32(1)) // record count
+    result += data(UInt32(0))
+    result += data(UInt32(42))
+    result += Data(repeating: 0, count: 20)
+    result += data(UInt64(10)) + data(UInt64(11)) + data(UInt64(10))
+    result += Data(repeating: 0, count: 24) // reserved timestamp, status, dummy, marks
+    result += data(UInt32(2))
+    for (id, n, format): (UInt16, String, UInt32) in [(1, "DCIM/A.ARW", 0xb101), (2, "DCIM/A.HIF", 0xb110)] {
+        let path = Data(n.utf8)
+        result += data(id) + data(UInt16(0)) + data(UInt32(path.count)) + path
+        result += data(format) + data(size) + Data(repeating: 0, count: 44)
+    }
+    return result
+}
+func sonyHandshake(version: String = "4.0") -> Data {
+    let did = Data("<x:X_ServerVersion>\(version)</x:X_ServerVersion>".utf8)
+    let vendor = packet(7, data(UInt16(0x2001)) + data(UInt32(6)) + data(UInt32(310)))
+    return transfer(0, sonyCapabilities()) + transfer(1, Data("dd".utf8)) + transfer(2, did)
+        + result(3) + transfer(4, Data([1])) + transfer(5, Data([2])) + vendor
+        + transfer(7, Data([3])) + transfer(8, Data([4]))
+}
 @main struct Fixtures {
     static func main() async throws {
         for ip in ["10.15.0.7"," 172.16.1.1 ","172.31.255.255","192.168.1.8","169.254.2.3"] {
@@ -47,6 +79,7 @@ func check(_ cond: Bool, _ msg: String) { precondition(cond,msg) }
         let ops=await s.fixtureCommands()
         check(ops == [0x1004,0x1007,0x1008,0x1008,0x1008,0x1007,0x1008],"read allowlist")
         let quiet = MobileTetherWiFiSession.fixture(result(0))
+        await quiet.fixtureMarkOpen()
         await quiet.close()
         let closedOps = await quiet.fixtureCommands()
         check(closedOps == [0x1003], "quiet session closes without data phase")
@@ -81,6 +114,48 @@ func check(_ cond: Bool, _ msg: String) { precondition(cond,msg) }
         await fails { _ = try await recover.thumbnail(selected) }
         let retry = try await recover.thumbnail(selected)
         check(retry == thumb,"completed rejected response doesn't poison connection")
+        let idx = data(UInt32(1)) + data(UInt64(0))
+        let sony = MobileTetherWiFiSession.fixture(sonyHandshake() + transfer(9, idx) +
+                         transfer(10, sonyList()) + transfer(11, thumb) + transfer(12, sonyList()) + transfer(13, raw) + result(14))
+        try await sony.fixtureInitializeSony()
+        let page = try await sony.nextPage()
+        check(page.map(\.name) == ["A.ARW", "A.HIF"] && page[0].id > UInt32.max, "Sony 64-bit catalogue")
+        let thumbFromSony = try await sony.thumbnail(page[0])
+        check(thumbFromSony == thumb, "Sony thumbnail")
+        let sonyOut = dir.appendingPathComponent("selected.ARW")
+        try await sony.download(page[0], to: sonyOut)
+        let exact = try Data(contentsOf: sonyOut)
+        check(exact == raw, "Sony original bytes")
+        await sony.close()
+        let sonyOps = await sony.fixtureCommands()
+        check(sonyOps == [0x1001, 0x923a, 0x923a, 0x9210, 0x9201, 0x9201, 0x9216, 0x9202, 0x9201,
+                          0x923b, 0x923c, 0x923e, 0x923c, 0x923d, 0x1003], "Sony read-only request sequence")
+        let oldSony = MobileTetherWiFiSession.fixture(sonyHandshake(version: "3.0"))
+        await fails { try await oldSony.fixtureInitializeSony() }
+        let oldOps = await oldSony.fixtureCommands()
+        check(oldOps == [0x1001,0x923a,0x923a], "unsupported firmware does not open a vendor session")
+        for changed in [sonyList(identity: 2), sonyList(slot: 2), Data(sonyList().dropLast())] {
+            let changing = MobileTetherWiFiSession.fixture(sonyHandshake() + transfer(9, idx) + transfer(10, sonyList()) + transfer(11, changed))
+            try await changing.fixtureInitializeSony()
+            let selection = try await changing.nextPage()[0]
+            let noFile = dir.appendingPathComponent("sony-rejected.ARW")
+            await fails { try await changing.download(selection, to: noFile) }
+            check(!FileManager.default.fileExists(atPath: noFile.path), "Sony refuses stale, wrong or truncated card")
+        }
+        let chunk = raw + Data(repeating: 0x4a, count: 2 * 1024 * 1024 - raw.count)
+        let tail = Data([0xcb, 0xd9])
+        let catalog = sonyList(size: UInt64(chunk.count + tail.count))
+        let streaming = MobileTetherWiFiSession.fixture(sonyHandshake() + transfer(9, idx) +
+                           transfer(10, catalog) + transfer(11, catalog) + transfer(12, chunk) + transfer(13, tail))
+        try await streaming.fixtureInitializeSony()
+        let large = try await streaming.nextPage()[0]
+        let largeOut = dir.appendingPathComponent("multi-chunk.ARW")
+        try await streaming.download(large, to: largeOut)
+        let largeBytes = try Data(contentsOf: largeOut)
+        check(largeBytes == chunk + tail, "Sony multi-chunk offsets preserve original bytes")
+        let streamOps = await streaming.fixtureCommands()
+        check(Array(streamOps.suffix(2)) == [0x923d, 0x923d], "only the selected original is read in chunks")
+        print("Sony initialization, 64-bit catalogue, thumbnail, selected ARW and identity guards passed.")
         print("Passed Swift network-free fixtures: IPv4 boundaries, filtered catalogue, original & thumbnail, six failed transfer cases (no partial file), compatible rejected-thumbnail recovery.")
     }
 }

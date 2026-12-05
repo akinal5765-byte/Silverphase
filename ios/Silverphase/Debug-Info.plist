@@ -50,5 +50,21 @@
 	<array>
 		<string>_ftp._tcp.</string>
 	</array>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Connect to a Sony camera you choose to import photos.</string>
+	<key>NSAccessorySetupKitSupports</key>
+	<array>
+		<string>Bluetooth</string>
+	</array>
+	<key>SilverphaseCameraLabMode</key>
+	<string>$(SILVERPHASE_CAMERA_LAB_FLAGS)</string>
+	<key>NSAccessorySetupBluetoothCompanyIdentifiers</key>
+	<array>
+		<string>012D</string>
+	</array>
+	<key>NSAccessorySetupBluetoothServices</key>
+	<array>
+		<string>8000CC00-CC00-FFFF-FFFF-FFFFFFFFFFFF</string>
+	</array>
 </dict>
 </plist>

@@ -35,6 +35,8 @@ extension MobileTetherWiFiSession {
     static func fixture(_ packets: Data) -> MobileTetherWiFiSession {
         .init(command: .init(packets), event: .init(Data()))
     }
+    func fixtureMarkOpen() { sessionOpen = true }
+    func fixtureInitializeSony() async throws { try await initializeSony() }
     func fixtureCommands() -> [UInt16] {
         command.lock.withLock { command.sent.compactMap {
             guard $0.kind == 6 else { return nil }

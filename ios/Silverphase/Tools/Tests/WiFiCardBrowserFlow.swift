@@ -1,6 +1,6 @@
 import Foundation
 func T(_ en: String, _ zh: String, _ zhHant: String) -> String { en }
-struct MobileTetherWiFiPhoto: Sendable, Identifiable { let id: UInt32; let name: String; let byteCount: Int }
+struct MobileTetherWiFiPhoto: Sendable, Identifiable { let id: UInt64; let name: String; let byteCount: Int }
 actor MobileTetherWiFiSession {
     var page = 0
     var failedOnSecond = false
@@ -18,6 +18,14 @@ actor MobileTetherWiFiSession {
         } else { try Data([1, 2, 3]).write(to: destination) }
     }
     func close() async {}
+}
+@MainActor final class MobileSonyCameraLink {
+    static var enabled: Bool { false }
+    func connect(reuse: Bool, progress: (String) -> Void, onLoss: @escaping @MainActor () -> Void) async throws -> MobileTetherWiFiSession {
+        progress("Test connection")
+        return MobileTetherWiFiSession()
+    }
+    func disconnect() {}
 }
 @main struct Flow {
     @MainActor static func spinUntil(_ condition: () -> Bool) async {

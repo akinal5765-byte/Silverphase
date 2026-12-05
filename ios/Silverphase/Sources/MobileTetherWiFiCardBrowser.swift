@@ -4,8 +4,7 @@ import Network
 import Observation
 import SwiftUI
 
-/// Experimental read-only browser. The phone must already have joined the
-/// camera's network in Settings; this screen does not discover devices.
+/// Debug-only camera catalogue. The Sony lab uses explicit system accessory authorization.
 @MainActor
 struct MobileTetherWiFiCardBrowser: View {
     @Environment(\.dismiss) private var dismiss
@@ -28,6 +27,14 @@ struct MobileTetherWiFiCardBrowser: View {
                 if !card.connected {
                     Form {
                         Section {
+                            if MobileSonyCameraLink.enabled {
+                                Button(T("Add Sony Camera", "添加索尼相机", "加入 Sony 相機")) { card.connectSony(reuse: false) }
+                                    .disabled(card.connecting || scenePhase != .active)
+                                    .accessibilityIdentifier("tether.sony-add")
+                                Button(T("Reconnect Sony Camera", "重连索尼相机", "重新連線 Sony 相機")) { card.connectSony(reuse: true) }
+                                    .disabled(card.connecting || scenePhase != .active)
+                                    .accessibilityIdentifier("tether.sony-reconnect")
+                            } else {
                             TextField(T("Camera IPv4 address", "相机 IPv4 地址", "相機 IPv4 位址"), text: $host)
                                 .keyboardType(.numbersAndPunctuation)
                                 .textInputAutocapitalization(.never)
@@ -37,13 +44,22 @@ struct MobileTetherWiFiCardBrowser: View {
                             Button(T("Connect", "连接", "連線")) { card.connect(host) }
                                 .disabled(card.connecting || scenePhase != .active || host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                                 .accessibilityIdentifier("tether.wifi-connect")
-                            if card.connecting { ProgressView(T("Connecting…", "正在连接…", "正在連線…")) }
+                            }
+                            if card.connecting {
+                                ProgressView(card.connectionStage ?? T("Connecting…", "正在连接…", "正在連線…"))
+                            }
                         } header: {
                             Text(T("Experimental Wi-Fi Direct", "试验性 Wi-Fi 直连", "實驗性 Wi-Fi 直連"))
                         } footer: {
+                            if MobileSonyCameraLink.enabled {
+                                Text(T("On the camera, open Smartphone Connection. Choose your camera in the iOS picker, then allow Wi-Fi and Local Network access. This reads photos from slot 1 and does not change or delete any files.",
+                                       "在相机上打开「智能手机连接」。在 iOS 弹窗选择相机，然后允许加入 Wi-Fi 和访问本地网络。只读取卡槽 1 的照片，不修改或删除文件。",
+                                       "在相機開啟「智慧型手機連線」，在 iOS 視窗選擇相機，再允許加入 Wi-Fi 與存取區域網路。只讀取插槽 1 的相片，不修改或刪除檔案。"))
+                            } else {
                             Text(T("Join the camera’s Wi-Fi in iOS Settings, then enter its IP address. Allow Local Network access when asked. This reads photos only; it does not change the camera or its card.",
                                    "先在 iOS 设置中加入相机的 Wi-Fi，再输入相机 IP。出现提示时允许「本地网络」权限。此功能只读取照片，不修改相机或存储卡。",
                                    "先在 iOS 設定中加入相機的 Wi-Fi，再輸入相機 IP。出現提示時允許「區域網路」權限。這項功能只讀取照片，不修改相機或記憶卡。"))
+                            }
                         }
                         if let error = card.error { Text(error).foregroundStyle(.red) }
                     }
@@ -156,15 +172,17 @@ struct MobileTetherWiFiCardBrowser: View {
 @Observable
 private final class MobileTetherWiFiCardState {
     private(set) var connecting = false
+    private(set) var connectionStage: String?
+    @ObservationIgnored private lazy var sony = MobileSonyCameraLink()
     private(set) var connected = false
     private(set) var loadingPage = false
     private(set) var hasMore = true
     private(set) var importing = false
     private(set) var savingCurrentFile = false
     private(set) var photos: [MobileTetherWiFiPhoto] = []
-    private(set) var thumbnails: [UInt32: CGImage] = [:]
-    private(set) var selected: Set<UInt32> = []
-    private(set) var imported: Set<UInt32> = []
+    private(set) var thumbnails: [UInt64: CGImage] = [:]
+    private(set) var selected: Set<UInt64> = []
+    private(set) var imported: Set<UInt64> = []
     private(set) var error: String?
     private(set) var batchProgress: BatchProgress?
     struct BatchProgress { var finished = 0; var succeeded = 0; var total: Int }
@@ -176,12 +194,47 @@ private final class MobileTetherWiFiCardState {
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var session: MobileTetherWiFiSession?
     @ObservationIgnored private var worker: Task<Void, Never>?
-    @ObservationIgnored private var known: Set<UInt32> = []
+    @ObservationIgnored private var known: Set<UInt64> = []
     @ObservationIgnored private var visible: [MobileTetherWiFiPhoto] = []
-    @ObservationIgnored private var thumbnailOrder: [UInt32] = []
-    @ObservationIgnored private var unavailableThumbnails: Set<UInt32> = []
+    @ObservationIgnored private var thumbnailOrder: [UInt64] = []
+    @ObservationIgnored private var unavailableThumbnails: Set<UInt64> = []
     @ObservationIgnored private var wantsPage = false
     @ObservationIgnored private var pendingBatch: Batch?
+
+    func connectSony(reuse: Bool) {
+        guard !connecting, !connected, !savingCurrentFile else { return }
+        connecting = true
+        error = nil
+        let id = generation
+        worker = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let link = self.sony
+                let candidate = try await link.connect(reuse: reuse, progress: { stage in
+                    if self.isCurrent(id) { self.connectionStage = stage }
+                }, onLoss: { [weak self] in
+                    guard let self, self.isCurrent(id) else { return }
+                    self.disconnect()
+                    self.error = T("The camera disconnected.", "相机连接已断开。", "相機已中斷連線。")
+                })
+                guard self.isCurrent(id) else { await candidate.close(); return }
+                self.session = candidate
+                self.connecting = false
+                self.connected = true
+                self.connectionStage = nil
+                self.loadingPage = true
+                self.wantsPage = true
+                self.worker = nil
+                self.pump()
+            } catch {
+                guard self.isCurrent(id) else { return }
+                self.connecting = false
+                self.worker = nil
+                self.error = [self.connectionStage, error.localizedDescription].compactMap { $0 }.joined(separator: "\n")
+                self.connectionStage = nil
+            }
+        }
+    }
 
     func connect(_ input: String) {
         guard !connecting, !connected, !savingCurrentFile else { return }
@@ -222,7 +275,9 @@ private final class MobileTetherWiFiCardState {
         generation = UUID()
         worker?.cancel()
         worker = nil
-        if let session { Task { await session.close() } }
+        if MobileSonyCameraLink.enabled { sony.disconnect() }
+        else if let session { Task { await session.close() } }
+        connectionStage = nil
         session = nil
         connected = false; connecting = false; importing = false; loadingPage = false
         pendingBatch = nil; wantsPage = false; hasMore = true; batchProgress = nil
@@ -238,7 +293,7 @@ private final class MobileTetherWiFiCardState {
         pump()
     }
 
-    func toggle(_ id: UInt32) {
+    func toggle(_ id: UInt64) {
         guard connected, !importing, known.contains(id), !imported.contains(id) else { return }
         if selected.remove(id) == nil { selected.insert(id) }
     }
@@ -259,7 +314,7 @@ private final class MobileTetherWiFiCardState {
         pump()
     }
 
-    func hideThumbnail(_ id: UInt32) {
+    func hideThumbnail(_ id: UInt64) {
         visible.removeAll { $0.id == id }
         trimThumbnails()
     }
