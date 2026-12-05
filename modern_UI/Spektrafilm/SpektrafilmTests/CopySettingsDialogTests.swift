@@ -98,6 +98,8 @@ final class CopySettingsDialogTests: XCTestCase {
         reopened.confirmCopySettings(requestID: third.id,
                                      items: third.items.union(scanItems.intersection(third.offered)))
         XCTAssertEqual(reopened.clipboard?.items, scanItems)
+        XCTAssertEqual(reopened.clipboard?.groups, [.output, .filmDamage], "model ownership stays separate")
+        XCTAssertEqual(reopened.clipboard?.displayedGroups, [.output], "the status counts one visible Scan group")
         XCTAssertFalse(scanItems.contains(.dateBack))
     }
 #endif

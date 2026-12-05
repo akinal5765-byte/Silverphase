@@ -4350,9 +4350,11 @@ final class Session: CanvasHost {
         let selected = items.intersection(request.offered)
         guard !selected.isEmpty else { return }
         clipboardItems = selected.union(clipboardItems.subtracting(request.offered))
-        clipboard = SettingsClip(items: selected, settings: request.settings, sourceName: request.sourceName, sourceSize: request.sourceSize)
-        let selectedGroups = Set(selected.map(\.group))
-        status = T("Copied \(selectedGroups.count) groups from \(request.sourceName).", "已从 \(request.sourceName) 复制 \(selectedGroups.count) 组设置。", "已從 \(request.sourceName) 拷貝 \(selectedGroups.count) 組設定。")
+        let clip = SettingsClip(items: selected, settings: request.settings,
+                                sourceName: request.sourceName, sourceSize: request.sourceSize)
+        clipboard = clip
+        let count = clip.displayedGroups.count
+        status = T("Copied \(count) groups from \(request.sourceName).", "已从 \(request.sourceName) 复制 \(count) 组设置。", "已從 \(request.sourceName) 拷貝 \(count) 組設定。")
         copySettingsRequest = nil
     }
 
@@ -4371,9 +4373,12 @@ final class Session: CanvasHost {
         guard canCopySettings, let url = selection else { return }
         let request = makeSettingsCopyRequest(for: url, readCropSize: clipboardItems.contains(.cropRatio))
         guard !request.items.isEmpty else { return }
-        clipboard = SettingsClip(items: request.items, settings: request.settings,
-                                 sourceName: request.sourceName, sourceSize: request.sourceSize)
-        status = T("Copied \(clipboardGroups.count) of \(ClipboardGroup.allCases.count) groups from \(url.lastPathComponent).", "已从 \(url.lastPathComponent) 复制 \(clipboardGroups.count)/\(ClipboardGroup.allCases.count) 组设置。", "已從 \(url.lastPathComponent) 拷貝 \(clipboardGroups.count)/\(ClipboardGroup.allCases.count) 組設定。")
+        let clip = SettingsClip(items: request.items, settings: request.settings,
+                                sourceName: request.sourceName, sourceSize: request.sourceSize)
+        clipboard = clip
+        let count = clip.displayedGroups.count
+        let total = ClipboardGroup.topLevel.count
+        status = T("Copied \(count) of \(total) groups from \(url.lastPathComponent).", "已从 \(url.lastPathComponent) 复制 \(count)/\(total) 组设置。", "已從 \(url.lastPathComponent) 拷貝 \(count)/\(total) 組設定。")
     }
 
     /// Write what the clipboard holds onto every paste target (RFC-027 §4).
@@ -4389,9 +4394,10 @@ final class Session: CanvasHost {
             if pasteOffline(clip, to: url, placements: &placements) { written += 1 }
         }
         if let open, targets.contains(open), pasteLive(clip, placements: &placements) { written += 1 }
+        let count = clip.displayedGroups.count
         status = written == 0
             ? T("Nothing to paste — the frames already have these settings.", "无需粘贴：照片已使用这些设置。", "無需貼上：照片已使用這些設定。")
-            : T("Pasted groups: \(clip.groups.count) · frames: \(written).", "已粘贴设置：\(clip.groups.count) 组 · \(written) 张照片。", "已貼上設定：\(clip.groups.count) 組 · \(written) 張照片。")
+            : T("Pasted groups: \(count) · frames: \(written).", "已粘贴设置：\(count) 组 · \(written) 张照片。", "已貼上設定：\(count) 組 · \(written) 張照片。")
     }
 
     /// The paste on the frame on the canvas: one undo step, then each side

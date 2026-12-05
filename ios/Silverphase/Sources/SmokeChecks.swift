@@ -431,6 +431,9 @@ enum MobileSmokeChecks {
             && !MobileClipboardGroup.filmDamage.keys.contains(Damage.seed)
             && !MobileClipboardGroup.filmDamage.keys.contains(Damage.atlasVersion),
             "film damage offers four editor controls, not seed or atlas")
+        let scanAndDamage = MobileSettingsClip(source: source, items: Set(MobileClipboardGroup.output.pickerItems))
+        try require(scanAndDamage.summary == MobileClipboardGroup.output.title,
+            "clipboard notifications summarize Scan and its damage children as one group")
         document.copySettings(request, items: selected)
         document.beginPhotoSelection(first.id)
         document.togglePhotoSelection(second.id)

@@ -340,6 +340,9 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
 struct SettingsClip: Equatable, Sendable {
     let items: Set<ClipboardItem>
     var groups: Set<ClipboardGroup> { Set(items.map(\.group)) }
+    var displayedGroups: [ClipboardGroup] {
+        ClipboardGroup.topLevel.filter { !items.isDisjoint(with: $0.selectionItems) }
+    }
 
     let cropRatio: Double?
 

@@ -328,7 +328,7 @@ struct MobileSettingsClip {
     @MainActor var summary: String {
         // The enumeration comma is a word, not punctuation: English joins with
         // ", " and both Chinese columns with "、".
-        MobileClipboardGroup.allCases.filter { groups.contains($0) }
+        MobileClipboardGroup.pickerRoots.filter { !items.isDisjoint(with: $0.pickerItems) }
             .map(\.title)
             .joined(separator: T(", ", "、", "、"))
     }
