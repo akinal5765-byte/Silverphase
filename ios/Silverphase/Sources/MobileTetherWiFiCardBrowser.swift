@@ -123,11 +123,11 @@ struct MobileTetherWiFiCardBrowser: View {
                         .accessibilityIdentifier("tether.wifi-select-visible")
 
                         Spacer()
-                        Button(T("Import (\(card.selected.count))", "导入（\(card.selected.count)）", "匯入（\(card.selected.count)）"),
-                               systemImage: "square.and.arrow.down") {
+                        Button(T("Import (\(card.selected.count))", "导入（\(card.selected.count)）", "匯入（\(card.selected.count)）")) {
                             card.importSelection(onFile)
                         }
                         .disabled(!canImport || card.selected.isEmpty || card.importing)
+                        .tint(MobileStyle.accent)
                         .accessibilityIdentifier("tether.wifi-card-import")
                     }
                 }
@@ -148,9 +148,14 @@ struct MobileTetherWiFiCardBrowser: View {
             LazyVStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(T("Select Photos", "选照片", "選擇相片")).font(.headline)
-                    if MobileSonyCameraLink.enabled {
-                        Text(T("Slot 1", "卡槽 1", "插槽 1")).font(.footnote).foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        if MobileSonyCameraLink.enabled { Text(T("Slot 1", "卡槽 1", "插槽 1")) }
+                        if format != .all {
+                            if MobileSonyCameraLink.enabled { Text("·") }
+                            Text(formatTitle(format))
+                        }
                     }
+                    .font(.footnote).foregroundStyle(.secondary)
                     if hiddenSelectionCount > 0 {
                         Text(T("\(hiddenSelectionCount) selected outside this filter. Import includes them.",
                                "另有 \(hiddenSelectionCount) 项选中内容不在当前筛选里，导入时也会包含。",
@@ -228,6 +233,7 @@ struct MobileTetherWiFiCardBrowser: View {
             Label(format == .all ? T("Format", "格式", "格式") : formatTitle(format),
                   systemImage: format == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
         }
+        .tint(format == .all ? .primary : MobileStyle.accent)
         .accessibilityLabel(T("Format filter", "格式筛选", "格式篩選"))
         .accessibilityValue(formatTitle(format))
         .accessibilityIdentifier("tether.wifi-format")
