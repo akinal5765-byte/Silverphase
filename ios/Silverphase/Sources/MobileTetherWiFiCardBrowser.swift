@@ -4,18 +4,6 @@ import Network
 import Observation
 import SwiftUI
 
-struct MobileTetherCatalogueFilter: Equatable {
-    var format = MobileTetherPhotoFormat.all
-    var day: Date?
-    var isActive: Bool { format != .all || day != nil }
-
-    func includes(_ photo: MobileTetherWiFiPhoto) -> Bool {
-        guard format.matches(photo.name) else { return false }
-        guard let day else { return true }
-        return photo.filterDate.map { Calendar.current.isDate($0, inSameDayAs: day) } ?? false
-    }
-}
-
 /// One shared notification surface for the card grid and its photo viewer.
 struct MobileCameraTransferNotice: View {
     let card: MobileTetherWiFiCardState
@@ -239,6 +227,7 @@ struct MobileTetherWiFiCardBrowser: View {
         .sheet(isPresented: $choosingDate) { datePicker }
         .onChange(of: filter.day) { _, day in card.selectDate(day) }
         .onChange(of: filter) {
+            card.cancelPageSearch(unless: filter)
             Task { @MainActor in nativeGrid.reveal(0) }
         }
         .onDisappear { if detail == nil { card.disconnect() } }
@@ -286,13 +275,13 @@ struct MobileTetherWiFiCardBrowser: View {
                 }
             } else if let error = card.error, items.isEmpty {
                 ContentUnavailableView(error, systemImage: "wifi.exclamationmark")
-            } else if items.isEmpty, waitingForShape || card.hasMore(for: filter.day) || card.loadingPage {
+            } else if items.isEmpty, waitingForShape || card.hasMore(for: filter.day) {
                 ProgressView(waitingForShape
                     ? T("Preparing original ratios…", "正在读取照片比例…", "正在讀取相片比例…")
                     : T("Reading Camera Card…", "正在读取相机卡…", "正在讀取相機記憶卡…"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .task(id: card.pageRevision) {
-                        if !waitingForShape && detail == nil { card.loadMore() }
+                        if !waitingForShape && detail == nil { card.loadMore(matching: filter) }
                     }
             } else if items.isEmpty {
                 ContentUnavailableView(
@@ -364,7 +353,7 @@ struct MobileTetherWiFiCardBrowser: View {
             onRest: { viewport, _ in
                 guard detail == nil, !waitingForShape, card.hasMore(for: filter.day) else { return }
                 if let height = nativeGrid.view?.contentSize.height, viewport.top + viewport.height + 600 >= height {
-                    card.loadMore()
+                    card.loadMore(matching: filter)
                 }
             },
             commitSelection: { card.replaceSelection(Set($0.map(Self.recordID))) })
@@ -395,6 +384,7 @@ struct MobileTetherWiFiCardBrowser: View {
                     .accessibilityIdentifier("tether.wifi-choose-date")
                 }
                 .accessibilityIdentifier("tether.wifi-date")
+                LibraryMarkFilterMenus(rating: $filter.rating, protection: $filter.protection, prefix: "tether.wifi")
                 if filter.isActive {
                     Button(T("Clear filters", "清除筛选", "清除篩選"), systemImage: "arrow.counterclockwise") {
                         filter = .init()
@@ -624,6 +614,7 @@ final class MobileTetherWiFiCardState {
     private static let diagnoseThumbnails = ProcessInfo.processInfo.arguments.contains("--camera-thumbnail-diagnostics")
     private var unavailableThumbnails: Set<UInt64> = []
     @ObservationIgnored private var geometryRequests: [MobileTetherWiFiPhoto] = []
+    @ObservationIgnored private var pageSearch: MobileTetherCatalogueFilter?
     @ObservationIgnored private var wantsPage = false
     @ObservationIgnored private var pendingBatch: Batch?
 
@@ -651,6 +642,14 @@ final class MobileTetherWiFiCardState {
         photos = (1...36).map { number in
             .init(id: UInt64(number), name: "Fixture-\(number).\(number.isMultiple(of: 3) ? "JPG" : "ARW")", byteCount: 23_456,
                   capturedAt: Date(timeIntervalSince1970: number < 13 ? 1_750_000_000 : 1_749_700_000))
+        }
+        if ProcessInfo.processInfo.arguments.contains("--camera-mark-filter-fixture") {
+            for index in photos.indices {
+                // Item 1 deliberately has unknown marks (not an explicit zero).
+                guard index > 0 else { continue }
+                photos[index].cameraRatingRaw = UInt32(index % 6)
+                photos[index].cameraProtectRaw = index.isMultiple(of: 2) ? 1 : 0
+            }
         }
         known = Set(photos.map(\.id))
         listedIDs = known
@@ -750,7 +749,7 @@ final class MobileTetherWiFiCardState {
         pageRevision = 0
         session = nil
         connected = false; connecting = false; importing = false; loadingPage = false
-        pendingBatch = nil; wantsPage = false; hasMore = true; batchProgress = nil
+        pendingBatch = nil; pageSearch = nil; wantsPage = false; hasMore = true; batchProgress = nil
         error = nil; photos = []; known = []; listedIDs = []; selected = []; imported = []
         selectedDate = nil; wantedDate = nil; dateResult = nil; dateError = nil
         dateLoading = false; extraPhotos = [:]
@@ -762,8 +761,16 @@ final class MobileTetherWiFiCardState {
         // and prevents reconnect until the non-cancelable import returns.
     }
 
-    func loadMore() {
-        guard connected, hasMore, !loadingPage, !importing else { return }
+    func cancelPageSearch(unless filter: MobileTetherCatalogueFilter) {
+        if pageSearch != filter { pageSearch = nil }
+    }
+
+    /// A sparse filter must not require a new scroll gesture after each
+    /// nonmatching page. Stop at the first new match, EOF, or a changed query.
+    func loadMore(matching filter: MobileTetherCatalogueFilter? = nil) {
+        guard connected, hasMore(for: filter?.day), !importing, !backgrounded else { return }
+        pageSearch = filter?.isActive == true ? filter : nil
+        guard !loadingPage else { return }
         error = nil; loadingPage = true; wantsPage = true
         pump()
     }
@@ -915,13 +922,18 @@ final class MobileTetherWiFiCardState {
                         guard self.isCurrent(id) else { return }
                         self.hasMore = !page.isEmpty
                         self.known.formUnion(page.map(\.id))
-                        self.photos += page.filter { self.listedIDs.insert($0.id).inserted }
+                        let appended = page.filter { self.listedIDs.insert($0.id).inserted }
+                        self.photos += appended
+                        if self.hasMore, let query = self.pageSearch, !appended.contains(where: query.includes) {
+                            self.wantsPage = true
+                        } else { self.pageSearch = nil }
                         for photo in page { self.extraPhotos[photo.id] = nil }
                         if MobileSonyCameraLink.enabled {
                             MobileSonyCameraTrace.record("card page read; images=\(page.count)")
                         }
                     } catch {
                         guard self.isCurrent(id) else { return }
+                        self.hasMore = false; self.pageSearch = nil
                         if MobileSonyCameraLink.enabled {
                             MobileSonyCameraTrace.record("card read failed", error: error)
                             self.disconnect() // This transport has already closed; a page retry cannot succeed.
@@ -930,7 +942,7 @@ final class MobileTetherWiFiCardState {
                                        "无法读取相机卡。请重新连接。",
                                        "無法讀取相機記憶卡。請重新連線。") + "\n" + error.localizedDescription
                     }
-                    self.loadingPage = false
+                    self.loadingPage = self.wantsPage
                     self.pageRevision += 1
                 } else if let photo = (self.detailThumbnailRequests + self.visible + self.geometryRequests).first(where: {
                     self.thumbnails[$0.id] == nil && !self.unavailableThumbnails.contains($0.id)

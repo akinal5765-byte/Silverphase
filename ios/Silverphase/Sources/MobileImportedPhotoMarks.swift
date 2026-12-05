@@ -13,3 +13,29 @@ struct MobileImportedPhotoMarks: Equatable, Sendable {
         }
     }
 }
+
+/// Common still-photo mark filters. An absent camera field is not a zero value.
+enum LibraryPhotoRatingFilter: Hashable {
+    case all, unrated, atLeast(Int)
+
+    static let choices: [Self] = [.all, .unrated] + (1...5).map(Self.atLeast)
+    func matches(_ rating: Int?) -> Bool {
+        switch self {
+        case .all: true
+        case .unrated: rating == 0
+        case .atLeast(let minimum): rating.map { $0 >= minimum } ?? false
+        }
+    }
+}
+
+enum LibraryPhotoProtectionFilter: CaseIterable, Hashable {
+    case all, locked, unlocked
+
+    func matches(_ value: Bool?) -> Bool {
+        switch self {
+        case .all: true
+        case .locked: value == true
+        case .unlocked: value == false
+        }
+    }
+}

@@ -108,6 +108,84 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertFalse(first.exists)
     }
 
+    @MainActor func testMainLibraryFiltersByLockWithoutLosingPickFilter() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-mobile.language", "english"]
+        app.launch()
+        let first = app.buttons["library.photo.来源"]
+        let other = app.buttons["library.photo.目标 A"]
+        XCTAssertTrue(first.waitForExistence(timeout: 18))
+        first.press(forDuration: 0.75)
+        app.buttons["Lock Photo"].tap()
+        first.press(forDuration: 0.75)
+        app.buttons["Pick"].tap()
+        func choose(_ menu: String, _ value: String) {
+            app.buttons["library.menu"].tap()
+            let submenu = app.buttons[menu]
+            XCTAssertTrue(submenu.waitForExistence(timeout: 5))
+            submenu.coordinate(withNormalizedOffset: .init(dx: 0.83, dy: 0.5)).tap()
+            let item = app.buttons[value]
+            XCTAssertTrue(item.waitForExistence(timeout: 5)); item.tap()
+        }
+        choose("Lock status", "Locked")
+        XCTAssertTrue(first.waitForExistence(timeout: 5)); XCTAssertFalse(other.exists)
+        choose("Flag", "Pick")
+        choose("Lock status", "Unlocked")
+        XCTAssertTrue(first.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(other.exists, "The existing pick filter remains active")
+        choose("Flag", "All flags")
+        XCTAssertTrue(other.waitForExistence(timeout: 5)); XCTAssertFalse(first.exists)
+        app.buttons["library.menu"].tap(); app.buttons["Clear filters"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 5)); XCTAssertTrue(other.exists)
+    }
+
+    @MainActor func testCameraMarkFiltersShareSelectionAndDetailScope() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
+                               "--camera-shared-gallery-fixture", "--camera-mark-filter-fixture",
+                               "-mobile.language", "english"]
+        app.launch()
+        let options = app.buttons["tether.wifi-options"]
+        let first = app.buttons["Fixture-1.ARW"]
+        XCTAssertTrue(first.waitForExistence(timeout: 25))
+        first.tap()
+        let check = app.buttons["tether.detail-select"]
+        XCTAssertTrue(check.waitForExistence(timeout: 8))
+        check.tap()
+        app.buttons["tether.detail-back"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        func choose(_ menu: String, _ value: String) {
+            options.tap()
+            let submenu = app.buttons[menu]
+            XCTAssertTrue(submenu.waitForExistence(timeout: 5))
+            submenu.coordinate(withNormalizedOffset: .init(dx: 0.83, dy: 0.5)).tap()
+            let item = app.buttons[value]
+            XCTAssertTrue(item.waitForExistence(timeout: 5)); item.tap()
+        }
+        choose("Lock status", "Locked")
+        choose("Rating", "At least 3 stars")
+        let match = app.buttons["Fixture-5.ARW"]
+        XCTAssertTrue(match.waitForExistence(timeout: 6)); XCTAssertFalse(first.exists)
+        match.tap()
+        XCTAssertTrue(check.waitForExistence(timeout: 8))
+        let strip = app.collectionViews["photo-detail.filmstrip"]
+        XCTAssertTrue(strip.exists)
+        XCTAssertFalse(strip.buttons["Fixture-1.ARW"].exists)
+        XCTAssertTrue(app.buttons["tether.detail-import-selection"].isEnabled,
+                      "The item checked before filtering still belongs to this import")
+        app.buttons["tether.detail-back"].tap()
+        XCTAssertTrue(match.waitForExistence(timeout: 6))
+        choose("Rating", "Unrated")
+        XCTAssertTrue(app.buttons["Fixture-7.ARW"].waitForExistence(timeout: 6))
+        XCTAssertFalse(first.exists)
+        choose("Lock status", "Unlocked")
+        XCTAssertTrue(app.staticTexts["No Matching Photos"].waitForExistence(timeout: 5))
+        options.tap(); app.buttons["Clear filters"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        XCTAssertEqual(first.value as? String, "Selected")
+    }
+
     @MainActor private func assertCameraThumbnailFillsTile(_ tile: XCUIElement, in app: XCUIApplication, layout: String) {
         let appFrame = app.frame
         let frame = tile.frame.offsetBy(dx: -appFrame.minX, dy: -appFrame.minY)

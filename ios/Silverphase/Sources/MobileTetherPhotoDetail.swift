@@ -119,7 +119,7 @@ struct MobileTetherPhotoDetail: View {
             onBrowse(current)
             card.requestPreview(photo)
             if card.hasMore(for: filter.day), let index = photos.firstIndex(where: { $0.id == current }),
-               index >= photos.count - 4 { card.loadMore() }
+               index >= photos.count - 4 { card.loadMore(matching: filter) }
         }
         .onChange(of: card.pageRevision) { _, _ in advancePending() }
         .onChange(of: card.loadingPage) { _, loading in if !loading { advancePending() } }
@@ -280,7 +280,7 @@ struct MobileTetherPhotoDetail: View {
         guard let anchor = pendingForward, anchor == current,
               let index = photos.firstIndex(where: { $0.id == anchor }) else { return }
         if photos.indices.contains(index + 1) { choose(photos[index + 1].id) }
-        else if card.hasMore(for: filter.day) { card.loadMore() }
+        else if card.hasMore(for: filter.day) { card.loadMore(matching: filter) }
         else { pendingForward = nil }
     }
 }

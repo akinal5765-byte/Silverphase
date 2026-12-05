@@ -125,12 +125,12 @@ import UniformTypeIdentifiers
         let records = (0..<8_000).map { index in
             let ext = index.isMultiple(of: 2) ? "dng" : "jpg"
             return MobilePhoto(name: "Frame \(index)", filename: "frame-\(index).\(ext)",
-                               rating: index % 6, libraryDate: Date(timeIntervalSince1970: Double(index / 3)))
+                               rating: index % 6, protectedFromDeletion: index.isMultiple(of: 5), libraryDate: Date(timeIntervalSince1970: Double(index / 3)))
         }
         func key(_ revision: UInt64 = 0, dateRevision: UInt64 = 0, newestFirst: Bool = false,
-                 rawOnly: Bool = false, rating: Int = 0) -> LibraryGridCache.Key {
+                 rawOnly: Bool = false, rating: Int = 0, protection: LibraryPhotoProtectionFilter = .all) -> LibraryGridCache.Key {
             .init(documentID: ObjectIdentifier(doc), photosRevision: revision, dateRevision: dateRevision,
-                  newestFirst: newestFirst, minimumRating: rating, flag: "all", rawOnly: rawOnly, format: nil, search: "")
+                  newestFirst: newestFirst, rating: rating == 0 ? .all : .atLeast(rating), protection: protection, flag: "all", rawOnly: rawOnly, format: nil, search: "")
         }
         var dateReads = 0, formatReads = 0
         func resolve(_ key: LibraryGridCache.Key, records changedRecords: [MobilePhoto]? = nil) -> LibraryGridCache.Snapshot {
@@ -144,6 +144,11 @@ import UniformTypeIdentifiers
         for _ in 0..<200 { guard resolve(key()).ids.count == records.count else { return false } }
         let filtered = resolve(key(rawOnly: true, rating: 3))
         guard filtered.ids == records.filter({ $0.filename.hasSuffix(".dng") && $0.rating >= 3 }).map(\.id),
+              dateReads == records.count, formatReads == records.count else { return false }
+        let locked = resolve(key(rawOnly: true, rating: 3, protection: .locked))
+        guard !locked.ids.isEmpty, locked.ids.count < filtered.ids.count,
+              locked.ids == filtered.photos.filter(\.isProtectedFromDeletion).map(\.id),
+              resolve(key(protection: .unlocked)).ids == records.filter({ !$0.isProtectedFromDeletion }).map(\.id),
               dateReads == records.count, formatReads == records.count else { return false }
         let descending = resolve(key(newestFirst: true))
         guard descending.ids == records.sorted(by: { $0.libraryDate! > $1.libraryDate! }).map(\.id) else { return false }

@@ -2,20 +2,44 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 func T(_ en: String, _ zh: String, _ zhHant: String) -> String { en }
-struct MobileTetherWiFiPhoto: Sendable, Identifiable { let id: UInt64; let name: String; let byteCount: Int; var cameraRatingRaw: UInt32? = nil; var cameraProtectRaw: UInt32? = nil; var pixelWidth = 0; var pixelHeight = 0 }
+struct MobileTetherWiFiPhoto: Sendable, Identifiable {
+    let id: UInt64
+    let name: String
+    let byteCount: Int
+    var cameraRatingRaw: UInt32?
+    var cameraProtectRaw: UInt32?
+    var pixelWidth = 0, pixelHeight = 0
+    var filterDate: Date?
+    var importMarks: MobileImportedPhotoMarks { .init(ratingRaw: cameraRatingRaw, protectRaw: cameraProtectRaw) }
+}
+
 actor MobileTetherWiFiSession {
     var page = 0
     var closed = false
+    var sparseMarks = false
     var loseNetwork = false
     var failedOnSecond = false
     static func connect(host: String) async throws -> MobileTetherWiFiSession {
         let session = Self()
         if host == "192.168.1.42" { await session.useDisconnectFixture() }
+        if host == "192.168.1.43" { await session.useMarkFixture() }
         return session
     }
+    private func useMarkFixture() { sparseMarks = true }
     private func useDisconnectFixture() { loseNetwork = true }
     func nextPage() async throws -> [MobileTetherWiFiPhoto] {
         defer { page += 1 }
+        if sparseMarks {
+            switch page {
+            case 0: return [.init(id: 11, name: "A.ARW", byteCount: 3, cameraRatingRaw: 5, cameraProtectRaw: 1)]
+            case 1: return [.init(id: 12, name: "B.ARW", byteCount: 3)]
+            case 2: return [.init(id: 13, name: "C.ARW", byteCount: 3, cameraRatingRaw: 5, cameraProtectRaw: UInt32.max)]
+            case 3: return [.init(id: 14, name: "D.JPG", byteCount: 3, cameraRatingRaw: 5, cameraProtectRaw: 1)]
+            case 4: return [.init(id: 15, name: "E.ARW", byteCount: 3, cameraRatingRaw: 3, cameraProtectRaw: 1)]
+            case 5: return [.init(id: 16, name: "F.ARW", byteCount: 3, cameraRatingRaw: 0, cameraProtectRaw: 0)]
+            default: return []
+            }
+        }
         if page == 0 { return [.init(id: 1, name: "A.ARW", byteCount: 3), .init(id: 2, name: "B.ARW", byteCount: 3), .init(id: 3, name: "C.ARW", byteCount: 3)] }
         return []
     }
@@ -216,6 +240,44 @@ actor MobileTetherWiFiSession {
         precondition(lost.outcomes == [false] && disconnected.error?.contains("connection lost") == true)
     }
 
+    @MainActor static func checkGalleryMarkFilters() async {
+        let state = MobileTetherWiFiCardState(importLease: TestLease())
+        let query = MobileTetherCatalogueFilter(format: .raw, rating: .atLeast(3), protection: .locked)
+        state.connect("192.168.1.43")
+        await spinUntil { state.photos.count == 1 && !state.loadingPage }
+        state.toggle(11)
+        state.loadMore(matching: query)
+        await spinUntil { !state.loadingPage }
+        precondition(state.pageRevision == 5 && state.hasMore)
+        precondition(state.catalogue(for: nil).filter(query.includes).map(\.id) == [11, 15])
+        // A user can keep a checked result while scrolling/filtering to another.
+        let unmarked = MobileTetherCatalogueFilter(rating: .unrated, protection: .unlocked)
+        state.loadMore(matching: unmarked)
+        await spinUntil { !state.loadingPage }
+        precondition(state.catalogue(for: nil).filter(unmarked.includes).map(\.id) == [16])
+        state.toggleVisibleSelection([16])
+        state.loadMore(matching: query)
+        await spinUntil { !state.hasMore && !state.loadingPage }
+        precondition(state.selected == [11, 16])
+        var saved = [String]()
+        state.importSelection { _, name, _ in saved.append(name); return true }
+        await spinUntil { !state.importing }
+        precondition(saved == ["A.ARW","F.ARW"])
+        let today = Calendar.current.startOfDay(for: Date())
+        let previous = Calendar.current.date(byAdding: .day, value: -1, to: today)!
+        var dates = query
+        dates.day = today
+        var candidate = state.photos[0]
+        candidate.filterDate = today; precondition(dates.includes(candidate))
+        candidate.filterDate = previous; precondition(!dates.includes(candidate))
+        candidate.filterDate = nil; precondition(!dates.includes(candidate))
+        candidate.cameraRatingRaw = UInt32.max; candidate.cameraProtectRaw = UInt32.max
+        precondition(!unmarked.includes(candidate) && MobileTetherCatalogueFilter().includes(candidate))
+        precondition(!LibraryPhotoProtectionFilter.locked.matches(nil) && !LibraryPhotoProtectionFilter.unlocked.matches(nil))
+        precondition(!LibraryPhotoRatingFilter.unrated.matches(nil) && !LibraryPhotoRatingFilter.atLeast(1).matches(nil))
+        state.disconnect()
+    }
+
     @MainActor static func main() async {
         checkSonyGridRaster()
         precondition(MobileTetherPhotoFormat.raw.matches("A.ArW"))
@@ -280,6 +342,7 @@ actor MobileTetherWiFiSession {
         await spinUntil { !state.hasMore && !state.loadingPage && state.pageRevision == 3 }
         state.disconnect()
         precondition(!state.connected && state.photos.isEmpty && state.imported.isEmpty)
+        await checkGalleryMarkFilters()
         await checkBackgroundBatch()
         print("Wi-Fi browser flow assertions passed (including background admission, transfer, expiration and fallback)")
     }
