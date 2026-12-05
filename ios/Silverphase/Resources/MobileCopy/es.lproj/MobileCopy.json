@@ -537,6 +537,7 @@
   "MobilePhotoInfo|Shutter": "Velocidad de obturación",
   "MobileSettingsClipboard|, ": ", ",
   "MobileSettingsClipboard|Copies the aspect ratio only, following the target's orientation; the target's crop centre, straightening, rotation and flip are kept.": "Solo se copian las proporciones según la orientación de la foto de destino. Se conservan su centro de recorte, enderezado, rotación y volteo.",
+  "MobileSettingsClipboard|Copies the selected settings with a new pattern for each photo.": "Copia los ajustes seleccionados y genera un patrón distinto para cada foto.",
   "MobileSettingsClipboard|Crop ratio": "Proporciones del recorte",
   "MobileSettingsClipboard|Development contrast and the DIR effect.": "Contraste del revelado y efecto DIR.",
   "MobileSettingsClipboard|Film stock, metering, film exposure, physical frame, grain, halation and scatter.": "Emulsión, medición, exposición de la película, formato físico, grano, halo y dispersión.",

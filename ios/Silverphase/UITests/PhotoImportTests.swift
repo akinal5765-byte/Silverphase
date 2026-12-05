@@ -2341,6 +2341,45 @@ final class PhotoImportTests: XCTestCase {
         screenshot.name = "Copy overview with long DNG filename"; screenshot.lifetime = .keepAlways; add(screenshot)
     }
 
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    @MainActor func testFilmDamageCopyOptions() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--clipboard-ui-regression"]
+        app.launch()
+        let copy = app.buttons["clipboard.copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 10))
+        copy.tap()
+        XCTAssertTrue(app.buttons["clipboard.confirm-copy"].waitForExistence(timeout: 3))
+        app.buttons["清除"].tap()
+        let disclosure = app.buttons["clipboard.expand.filmDamage"]
+        for _ in 0..<5 {
+            if disclosure.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(disclosure.isHittable)
+        disclosure.tap()
+        let group = app.buttons["clipboard.group.filmDamage"]
+        let children = [("damageDust", "灰尘与毛发"), ("damageCleanliness", "扫描洁净度"),
+                        ("damageScratches", "划痕"), ("damageAdvance", "过片方向")]
+        for (id, label) in children {
+            let button = app.buttons["clipboard.item." + id]
+            for _ in 0..<5 {
+                if button.isHittable { break }
+                app.swipeUp()
+            }
+            XCTAssertTrue(button.isHittable)
+            XCTAssertEqual(button.label, label)
+            XCTAssertEqual(button.value as? String, "未选择")
+        }
+        XCTAssertFalse(app.buttons["clipboard.item.damageSeed"].exists)
+        app.buttons["clipboard.item.damageAdvance"].tap()
+        XCTAssertEqual(group.value as? String, "部分选中")
+        XCTAssertTrue(app.buttons["clipboard.confirm-copy"].isEnabled)
+        app.buttons["clipboard.confirm-copy"].tap()
+        XCTAssertTrue(app.buttons["clipboard.confirm-copy"].waitForNonExistence(timeout: 3))
+    }
+#endif
+
     @MainActor func testSelectiveCopyAndMultiPhotoPaste() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--clipboard-ui-regression"]

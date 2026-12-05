@@ -525,6 +525,7 @@
   "MobilePhotoInfo|Shutter": "셔터 속도",
   "MobileSettingsClipboard|, ": ", ",
   "MobileSettingsClipboard|Copies the aspect ratio only, following the target's orientation; the target's crop centre, straightening, rotation and flip are kept.": "적용 대상 사진의 방향에 맞춰 가로세로 비율만 복사합니다. 대상의 자르기 중심, 수평, 회전 및 반전은 유지됩니다.",
+  "MobileSettingsClipboard|Copies the selected settings with a new pattern for each photo.": "선택한 설정을 복사하고 사진마다 다른 패턴을 생성합니다.",
   "MobileSettingsClipboard|Crop ratio": "자르기 비율",
   "MobileSettingsClipboard|Development contrast and the DIR effect.": "현상 대비 및 DIR 효과",
   "MobileSettingsClipboard|Film stock, metering, film exposure, physical frame, grain, halation and scatter.": "필름 종류, 측광, 필름 노출, 프레임 규격, 입자, 할레이션 및 산란",

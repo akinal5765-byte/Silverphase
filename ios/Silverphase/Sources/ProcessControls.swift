@@ -49,6 +49,13 @@ struct ProcessControls: View {
         static var scannerSharpening: String { T("Scan Sharpening", "扫描锐化", "掃描銳化") }
         static var paperGlare: String { T("Paper Glare", "相纸眩光", "相紙眩光") }
         static var highlightExpansion: String { T("Highlight Expansion", "高光层次展开", "高光層次展開") }
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        static var filmDamage: String { T("Film Damage", "胶片瑕疵", "膠片瑕疵") }
+        static var damageDust: String { T("Dust & Fibres", "灰尘与毛发", "灰塵與毛髮") }
+        static var damageCleanliness: String { T("Scan Cleanliness", "扫描洁净度", "掃描潔淨度") }
+        static var damageScratches: String { T("Scratches", "划痕", "刮痕") }
+        static var damageAdvance: String { T("Film Advance", "过片方向", "過片方向") }
+#endif
         static var filmEdge: String { T("Show Film Edge", "显示片边", "顯示片邊") }
         static var dateBack: String { T("Date Back", "日期背", "日期背") }
     }
@@ -211,20 +218,20 @@ struct ProcessControls: View {
         let controlsEnabled = supplied && (try? MobileProcessContract.wire(recipe, aspect: 1))
             .map { MobileFilmDamageRecipe.eligible(recipe: recipe, wire: $0, stock: frame) } == true
         return VStack(alignment: .leading, spacing: 0) {
-            ToolSectionTitle(title: T("Film Damage", "胶片瑕疵", "膠片瑕疵"),
+            ToolSectionTitle(title: Copy.filmDamage,
                              status: T("Experimental", "实验", "實驗"))
             Group {
-                flag(T("Dust & Fibres", "灰尘与毛发", "灰塵與毛髮"), MobileFilmDamageRecipe.dust)
+                flag(Copy.damageDust, MobileFilmDamageRecipe.dust)
                     .accessibilityIdentifier("filmDamageDust")
                 if settings.dust {
-                    choice(T("Scan Cleanliness", "扫描洁净度", "掃描潔淨度"), MobileFilmDamageRecipe.cleanliness,
+                    choice(Copy.damageCleanliness, MobileFilmDamageRecipe.cleanliness,
                         [("clean", T("Clean", "洁净", "潔淨")), ("standard", T("Standard", "标准", "標準")),
                          ("moreTraces", T("More Traces", "保留更多痕迹", "保留更多痕跡"))], identifier: "filmDamageCleanliness")
                 }
-                flag(T("Scratches", "划痕", "刮痕"), MobileFilmDamageRecipe.scratches)
+                flag(Copy.damageScratches, MobileFilmDamageRecipe.scratches)
                     .accessibilityIdentifier("filmDamageScratches")
                 if settings.scratches {
-                    choice(T("Film Advance", "过片方向", "過片方向"), MobileFilmDamageRecipe.transport,
+                    choice(Copy.damageAdvance, MobileFilmDamageRecipe.transport,
                         [("automatic", T("Automatic", "自动", "自動")), ("horizontal", T("Horizontal", "横向", "橫向")),
                          ("vertical", T("Vertical", "纵向", "縱向"))], identifier: "filmDamageTransport")
                 }

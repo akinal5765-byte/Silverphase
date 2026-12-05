@@ -84,6 +84,75 @@ final class SettingsClipboardTests: XCTestCase {
         XCTAssertEqual(out.params.glareActive, t.params.glareActive)
     }
 
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    @MainActor func testDamageOfferedAsSeparateGroupUsingInspectorLabels() {
+        let choices: [ClipboardItem] = [.damageDust, .damageCleanliness, .damageScratches, .damageAdvance]
+        let labels = [FilmDamageSection.Copy.dust, FilmDamageSection.Copy.cleanliness,
+                      FilmDamageSection.Copy.scratches, FilmDamageSection.Copy.advance]
+        let request = SettingsCopyRequest(settings: Sidecar(), sourceName: "src", items: Set(choices),
+                                          sourceSize: nil, supportsCameraMatch: false, isPair: false)
+        XCTAssertEqual(ClipboardGroup.filmDamage.items, choices)
+        XCTAssertEqual(ClipboardGroup.filmDamage.title, FilmDamageSection.Copy.damage)
+        XCTAssertEqual(choices.map(\.title), labels)
+        XCTAssertTrue(Set(choices).isSubset(of: request.offered))
+        XCTAssertEqual(ClipboardItem.fromStored(["item.damageDust", "item.damageAdvance"]),
+                       [.damageDust, .damageAdvance])
+        XCTAssertTrue(ClipboardItem.fromStored(["output"]).isDisjoint(with: choices))
+    }
+
+    func testDamagePlacementPreservesUnselectedLayersAndLegacyRecipes() {
+        var src = source()
+        src.params.filmDamage.seed = 42
+        src.params.filmDamage.atlasVersion = .legacy
+        src.params.filmDamage.densityTrial = 1
+        src.params.filmDamage.scanCleanliness = nil // old recipe with no current setting
+        src.params.filmDamage.scratches = false
+
+        var target = target()
+        target.params.filmDamage.seed = 43
+        target.params.filmDamage.atlasVersion = .screened
+        target.params.filmDamage.densityTrial = 2
+        target.params.filmDamage.scratches = true
+        target.params.filmDamage.scanCleanliness = .clean
+        target.params.filmDamage.direction = 1
+
+        func paste(_ items: Set<ClipboardItem>, onto target: Sidecar) -> FilmDamageSettings {
+            let clip = SettingsClip(items: items, settings: src, sourceName: "src")
+            var result = clip.applied(to: target)
+            var placements = SettingsClip.PastePlacements(clip: clip)
+            placements.update(&result, previous: target, items: clip.items)
+            return result.params.filmDamage
+        }
+        let original = target.params.filmDamage
+        XCTAssertEqual(paste([.scannerSharpening], onto: target), original)
+
+        var expected = original
+        expected.scratches = false
+        XCTAssertEqual(paste([.damageScratches], onto: target), expected,
+                       "pasting only off does not move dust or discard a recorded placement")
+
+        expected = original
+        expected.scanCleanliness = .standard
+        XCTAssertEqual(paste([.damageCleanliness], onto: target), expected,
+                       "when dust is off, copy the setting without moving active scratches")
+
+        let on = paste([.damageDust], onto: target)
+        XCTAssertTrue(on.dust)
+        XCTAssertTrue(on.scratches)
+        XCTAssertEqual(on.direction, original.direction)
+        XCTAssertEqual(on.scanCleanliness, original.scanCleanliness)
+        XCTAssertEqual(on.densityTrial, original.densityTrial)
+        XCTAssertEqual(on.effectiveAtlasVersion, .unified)
+        XCTAssertNotEqual(on.seed, original.seed)
+        XCTAssertNotEqual(on.seed, src.params.filmDamage.seed)
+
+        let straight = paste([.damageAdvance], onto: target)
+        XCTAssertTrue(straight.scratches)
+        XCTAssertEqual(straight.direction, src.params.filmDamage.direction)
+        XCTAssertNotEqual(straight.seed, original.seed)
+    }
+#endif
+
     // MARK: - the model, walked
 
     /// Every stored leaf of a value, by its model name, as text. A struct is
@@ -167,6 +236,12 @@ final class SettingsClipboardTests: XCTestCase {
         p.glareActive = false
         p.scannerSharpeningActive = false
         p.scannerSharpeningStrength = 1.6
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        p.filmDamage.dust = true
+        p.filmDamage.scratches = true
+        p.filmDamage.scanCleanliness = .moreTraces
+        p.filmDamage.direction = 2
+#endif
         p.developmentContrast = 1.2
         p.colorSeparation = 0.8
         p.effects.couplersActive = false

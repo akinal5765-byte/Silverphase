@@ -4272,10 +4272,10 @@ final class Session: CanvasHost {
         }
     }
 
-    func pushUndo() {
+    func pushUndo(force: Bool = false) {
         guard !parameterInteractionActive else { return }
         let now = Date()
-        guard now.timeIntervalSince(lastUndoAt) > 0.5 else { return }
+        guard force || now.timeIntervalSince(lastUndoAt) > 0.5 else { return }
         lastUndoAt = now
         undoPairs.append(halfFramePair)
         undoStack.append(editSnapshot)
@@ -4301,6 +4301,9 @@ final class Session: CanvasHost {
         renderer.geometry = params.filmPresentationActive ? .default : previous.geometry
         selectedMaskID = previous.masks.first { $0.id == selectedMaskID }?.id ?? previous.masks.last?.id
         syncMasks()
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        if previous.params.filmDamage != current.params.filmDamage { renderer.needsDraw?() }
+#endif
         if current.decode != previous.decode || changedPair || current.params.filmImageLongEdge != previous.params.filmImageLongEdge ||
             (previous.params.filmImageLongEdge != nil &&
              (current.geometry.crop.width != previous.geometry.crop.width ||
@@ -4381,10 +4384,11 @@ final class Session: CanvasHost {
         let open = selection
         let targets = pasteTargets
         var written = 0
+        var placements = SettingsClip.PastePlacements(clip: clip)
         for url in targets where url != open {
-            if pasteOffline(clip, to: url) { written += 1 }
+            if pasteOffline(clip, to: url, placements: &placements) { written += 1 }
         }
-        if let open, targets.contains(open), pasteLive(clip) { written += 1 }
+        if let open, targets.contains(open), pasteLive(clip, placements: &placements) { written += 1 }
         status = written == 0
             ? T("Nothing to paste — the frames already have these settings.", "无需粘贴：照片已使用这些设置。", "無需貼上：照片已使用這些設定。")
             : T("Pasted groups: \(clip.groups.count) · frames: \(written).", "已粘贴设置：\(clip.groups.count) 组 · \(written) 张照片。", "已貼上設定：\(clip.groups.count) 組 · \(written) 張照片。")
@@ -4393,12 +4397,27 @@ final class Session: CanvasHost {
     /// The paste on the frame on the canvas: one undo step, then each side
     /// effect the individual setters would have had.
     @discardableResult
-    private func pasteLive(_ clip: SettingsClip) -> Bool {
+    private func pasteLive(_ clip: SettingsClip, placements: inout SettingsClip.PastePlacements) -> Bool {
         let previous = sidecar
         let size = clip.cropRatio != nil ? selection.flatMap { clipboardSize(for: $0) } : nil
-        let next = pastedSidecar(clip, to: previous, sourceSize: size, url: selection)
+        var next = pastedSidecar(clip, to: previous, sourceSize: size, url: selection)
+        placements.update(&next, previous: previous, items: clip.items)
         guard next != previous else { return false }
-        pushUndo()
+        // A paste is an explicit command even inside the slider coalescing window.
+        pushUndo(force: true)
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        if next.params.filmDamage != previous.params.filmDamage {
+            var withoutDamage = next
+            withoutDamage.params.filmDamage = previous.params.filmDamage
+            if withoutDamage == previous {
+                // Film damage overlays the canvas; nothing changed in the native print.
+                sidecar = next
+                renderer.needsDraw?()
+                scheduleSave()
+                return true
+            }
+        }
+#endif
         let cropChanged = next.geometry != previous.geometry
         let resized = next.params.filmImageLongEdge != nil &&
             (next.geometry.crop.width != previous.geometry.crop.width ||
@@ -4453,12 +4472,13 @@ final class Session: CanvasHost {
     /// The paste on a frame that is not on the canvas: written to its sidecar
     /// now, rendered when it is next opened. Its resident print is the old
     /// look and `select` would show it first, so it goes (PRD R2).
-    private func pasteOffline(_ clip: SettingsClip, to url: URL) -> Bool {
+    private func pasteOffline(_ clip: SettingsClip, to url: URL, placements: inout SettingsClip.PastePlacements) -> Bool {
         let size = clip.cropRatio != nil ? clipboardSize(for: url) : nil
         var current = Sidecar()
         if let saved = Sidecar.load(for: url) { current = saved }
         else if size != nil, let seed = ImageDecoder.initialHasselbladGeometry(url) { current.geometry = seed }
         var next = pastedSidecar(clip, to: current, sourceSize: size, url: url)
+        placements.update(&next, previous: current, items: clip.items)
         guard next != current else { return false }
         next.state = .stale
         do {
