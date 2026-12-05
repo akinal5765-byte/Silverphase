@@ -23,7 +23,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>拍摄照片或在联机拍摄时接收外接相机原片，以所选胶片显影。</string>
+	<string>Take photos and develop them with your selected film in Silverphase.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Geotag photos taken in Silverphase when you turn on Record Capture Location.</string>
 	<key>NSMotionUsageDescription</key>
@@ -48,10 +48,6 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Silverphase browses and imports original photos from your camera on your local network.</string>
-	<key>NSBonjourServices</key>
-	<array>
-		<string>_ftp._tcp.</string>
-	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Connect to a Sony camera you choose to import photos.</string>
 	<key>NSAccessorySetupKitSupports</key>

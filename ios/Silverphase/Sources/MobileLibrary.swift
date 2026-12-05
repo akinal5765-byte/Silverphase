@@ -38,11 +38,8 @@ struct MobileLibrary: View {
     @State private var importing = false
     @State private var showingCamera = false
 #if DEBUG
-    @State private var showingTether = false
     @State private var showingWiFiCameraLibrary = false
-    @State private var tetherEditPhoto: MobilePhoto?
 #else
-    private let showingTether = false
     private let showingWiFiCameraLibrary = false
 #endif
     @State private var cameraDetail: LibraryPhotoDetailRequest?
@@ -83,7 +80,7 @@ struct MobileLibrary: View {
     private var canHandleCameraShortcut: Bool {
         MobileCameraLaunch.shared.pending && scenePhase == .active && !document.isInteractionLocked &&
             document.libraryReadError == nil && (editor != nil || !document.editorVisible) &&
-            !showingTether && !pickingPhotos && !importing && settings == nil && about == nil && exportRequest == nil &&
+            !pickingPhotos && !importing && settings == nil && about == nil && exportRequest == nil &&
             copyRequest == nil && photoInfo == nil && detail == nil && deleting.isEmpty
     }
     private var newestPhoto: MobilePhoto? { gridSnapshot.newestPhoto }
@@ -229,16 +226,6 @@ struct MobileLibrary: View {
                 detailPage(request, fromCamera: true).interactiveDismissDisabled()
             }
         }
-#if DEBUG
-        .fullScreenCover(isPresented: $showingTether, onDismiss: {
-            if let photo = tetherEditPhoto {
-                tetherEditPhoto = nil
-                open([photo])
-            }
-        }) {
-            MobileTetherCaptureView(document: document, openEditor: { tetherEditPhoto = $0 })
-        }
-#endif
         .fullScreenCover(item: $editor, onDismiss: { document.closeEditor() }) { request in
             MobileEditor(document: document, batchIDs: request.ids, returnToLibrary: { editor = nil })
                 .task {
@@ -291,7 +278,7 @@ struct MobileLibrary: View {
         }
         .overlay {
             if !showingWiFiCameraLibrary {
-                notification(covered: showingCamera || showingTether || detail != nil || editor != nil || exportRequest != nil || pickingPhotos || importing || settings != nil || about != nil || copyRequest != nil || photoInfo != nil)
+                notification(covered: showingCamera || detail != nil || editor != nil || exportRequest != nil || pickingPhotos || importing || settings != nil || about != nil || copyRequest != nil || photoInfo != nil)
             }
         }
     }
@@ -745,13 +732,6 @@ struct MobileLibrary: View {
                             }
                         }
                     }
-#if DEBUG
-#if SILVERPHASE_APP
-                    if !MobileSonyCameraLink.enabled { Section { debugTetherEntry } }
-#else
-                    Section { debugTetherEntry }
-#endif
-#endif
                     Section {
                         Button(T("Settings", "设置", "設定"), systemImage: "gearshape") { settings = .init(folded: phoneHingeClosed == true) }
                         Button(T("About Silverphase", "关于 Silverphase", "關於 Silverphase"), systemImage: "info.circle") { about = .init(folded: phoneHingeClosed == true) }
@@ -777,16 +757,6 @@ struct MobileLibrary: View {
             }
         }
     }
-
-#if DEBUG
-    private var debugTetherEntry: some View {
-        Button(T("Camera Import", "从相机导入", "從相機匯入"), systemImage: "camera.on.rectangle") {
-            showingTether = true
-        }
-        .disabled(document.isInteractionLocked)
-        .accessibilityIdentifier("library.tether")
-    }
-#endif
 
     private func filterOption(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
