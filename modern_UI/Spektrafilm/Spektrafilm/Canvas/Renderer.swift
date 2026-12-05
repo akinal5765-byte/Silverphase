@@ -96,6 +96,98 @@ final class Renderer: NSObject {
     let store: TextureStore
     let arena: MemoryArena
     let scratchPool: Bool
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    var filmDamagePlan: (() -> FilmDamagePlan?)?
+    var filmDamageResourcesAvailable: Bool { stampAtlas != nil }
+    private lazy var damagePipeline: MTLComputePipelineState? = {
+        guard let lib=try? device.makeDefaultLibrary(bundle:Bundle(for:Renderer.self)),
+              let fn=lib.makeFunction(name:"filmDamageOutput") else { return nil }
+        return try? device.makeComputePipelineState(function:fn)
+    }()
+    private struct DamageBuffers {
+        let plan: FilmDamagePlan
+        let aspect: Double
+        let spec: FilmDamagePlan.Spec
+        let marks: MTLBuffer
+        let cells: MTLBuffer
+    }
+    private var damageCache: DamageBuffers?
+
+    private lazy var stampAtlas: (DamageAtlasCatalog, MTLTexture)? = {
+        guard let dir=Bundle.main.resourceURL?.appendingPathComponent("FilmDamageV06"),
+              let manifest=try? Data(contentsOf:dir.appendingPathComponent("atlas.json")),
+              let catalog=try? JSONDecoder().decode(DamageAtlasCatalog.self,from:manifest),
+              catalog.valid(),
+              let data=try? Data(contentsOf:dir.appendingPathComponent("atlas.u8")),
+              data.count==catalog.width*catalog.height else { return nil }
+        let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.r8Unorm,width:catalog.width,height:catalog.height,mipmapped:false)
+        desc.usage = .shaderRead
+        desc.storageMode = .shared
+        guard let tex=device.makeTexture(descriptor:desc) else { return nil }
+        data.withUnsafeBytes { raw in
+            tex.replace(region:MTLRegionMake2D(0,0,catalog.width,catalog.height),mipmapLevel:0,
+                        withBytes:raw.baseAddress!,bytesPerRow:catalog.width)
+        }
+        return (catalog,tex)
+    }()
+
+    private lazy var blankDamageAtlas: MTLTexture? = {
+        let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.r8Unorm,width:1,height:1,mipmapped:false)
+        desc.usage = .shaderRead
+        return device.makeTexture(descriptor:desc)
+    }()
+
+    private func damageBuffers(for plan: FilmDamagePlan, aspect: Double) -> DamageBuffers? {
+        if let cached=damageCache, cached.plan==plan, cached.aspect==aspect { return cached }
+        guard let catalog=stampAtlas?.0 else { return nil }
+        let grid=plan.grid(aspect:aspect,atlas:catalog)
+        var records=grid.marks
+        if records.isEmpty { records.append(.init(shape:.zero,optics:.zero)) }
+        guard let marks=records.withUnsafeBytes({ bytes in
+            device.makeBuffer(bytes:bytes.baseAddress!,length:bytes.count,options:.storageModeShared)
+        }), let cells=grid.cells.withUnsafeBytes({ bytes in
+            device.makeBuffer(bytes:bytes.baseAddress!,length:bytes.count,options:.storageModeShared)
+        }) else { return nil }
+        let buffers=DamageBuffers(plan:plan,aspect:aspect,spec:grid.spec,marks:marks,cells:cells)
+        damageCache=buffers
+        return buffers
+    }
+
+    private func encodeDamageInputs(_ enc: MTLRenderCommandEncoder, shown: MTLTexture) {
+        if !showOriginal, let plan=filmDamagePlan?(),
+           let b=damageBuffers(for:plan,aspect:Double(shown.width)/Double(shown.height)) {
+            enc.setFragmentTexture(stampAtlas?.1 ?? blankDamageAtlas,index:2)
+            var spec=b.spec
+            enc.setFragmentBytes(&spec,length:MemoryLayout<FilmDamagePlan.Spec>.stride,index:1)
+            enc.setFragmentBuffer(b.marks,offset:0,index:2)
+            enc.setFragmentBuffer(b.cells,offset:0,index:3)
+        } else {
+            enc.setFragmentTexture(blankDamageAtlas,index:2)
+            var spec=FilmDamagePlan.Spec(), mark=FilmDamagePlan.Mark(shape:.zero,optics:.zero)
+            var cell=SIMD2<UInt32>.zero
+            enc.setFragmentBytes(&spec,length:MemoryLayout<FilmDamagePlan.Spec>.stride,index:1)
+            enc.setFragmentBytes(&mark,length:MemoryLayout<FilmDamagePlan.Mark>.stride,index:2)
+            enc.setFragmentBytes(&cell,length:MemoryLayout<SIMD2<UInt32>>.stride,index:3)
+        }
+    }
+
+    func applyFilmDamage(_ plan: FilmDamagePlan, to source: MTLTexture,
+                         originalSize: CGSize, geometry: Geometry, into output: MTLTexture) -> Bool {
+        guard let b=damageBuffers(for:plan,aspect:Double(originalSize.width/originalSize.height)),
+              let texture=stampAtlas?.1, let pipeline=damagePipeline, let cb=queue.makeCommandBuffer(),
+              let enc=cb.makeComputeCommandEncoder() else { return false }
+        var g=geometry.uniform(for:originalSize), spec=b.spec
+        enc.setComputePipelineState(pipeline)
+        enc.setTexture(source,index:0); enc.setTexture(output,index:1); enc.setTexture(texture,index:2)
+        enc.setBytes(&g,length:MemoryLayout<Geometry.Uniform>.stride,index:0)
+        enc.setBytes(&spec,length:MemoryLayout<FilmDamagePlan.Spec>.stride,index:1)
+        enc.setBuffer(b.marks,offset:0,index:2); enc.setBuffer(b.cells,offset:0,index:3)
+        enc.dispatchThreads(.init(width:output.width,height:output.height,depth:1),threadsPerThreadgroup:.init(width:16,height:8,depth:1))
+        enc.endEncoding();cb.commit();cb.waitUntilCompleted()
+        return cb.status == .completed
+    }
+#endif
+
     private let layer2Pipeline: MTLComputePipelineState
     private let transformPipeline: MTLComputePipelineState
     private let histogramPipeline: MTLComputePipelineState
@@ -976,6 +1068,9 @@ final class Renderer: NSObject {
             // not a guarantee the GPU makes.
             enc.setFragmentTexture(before, index: 1)
             enc.setFragmentBytes(&u, length: MemoryLayout<CanvasUniforms>.stride, index: 0)
+#if SILVERPHASE_FILM_DAMAGE_LAB
+            encodeDamageInputs(enc,shown:shown)
+#endif
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
         }
         enc.endEncoding()
@@ -1092,6 +1187,9 @@ final class Renderer: NSObject {
             enc.setFragmentTexture(shown, index: 0)
             enc.setFragmentTexture(before, index: 1)
             enc.setFragmentBytes(&u, length: MemoryLayout<CanvasUniforms>.stride, index: 0)
+#if SILVERPHASE_FILM_DAMAGE_LAB
+            encodeDamageInputs(enc,shown:shown)
+#endif
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
         }
         enc.endEncoding()

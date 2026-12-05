@@ -340,15 +340,17 @@ enum Exporter {
     ///
     /// Throws `CancellationError` if the task is cancelled — a superseded
     /// proof is not a stale picture, it is no picture.
-    static func filePixels(session: Session, recipe: ExportRecipe, sessionID: String) async throws -> Rendered {
+    static func filePixels(session: Session, recipe: ExportRecipe, sessionID: String,
+                           fixedTestInput: RenderOutcome? = nil) async throws -> Rendered {
         let stageStart = Date()
         // A frame on the Digital Intermediate comes out of the engine as Cineon
         // codes; the Layer 2 pass below reads them through the DI view first
         // (`Renderer.layer2DecodesCineon`), so from there on it is ProPhoto
         // like any print.
         let (target, _, _, _) = resolveTarget(recipe)
-        let outcome = try await session.client.render(
-            .export, RenderRequest(sessionID: sessionID, tier: "full"))
+        let outcome: RenderOutcome
+        if let fixedTestInput { outcome = fixedTestInput }
+        else { outcome = try await session.client.render(.export, RenderRequest(sessionID: sessionID, tier: "full")) }
         let renderMs = Date().timeIntervalSince(stageStart) * 1000
         try Task.checkCancellation()
         guard let full = outcome.texture else { throw ExportError.noPixels }
@@ -414,6 +416,16 @@ enum Exporter {
                 currentScratch = resizedScratch
             }
         }
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        if let plan=session.filmDamagePlan {
+            let (damageDestination, damageScratch) = try destination(width:current.width,height:current.height)
+            guard session.renderer.applyFilmDamage(plan,to:current,
+                originalSize:CGSize(width:full.width,height:full.height),
+                geometry:session.geometry,into:damageDestination) else { throw ExportError.noPixels }
+            currentScratch?.giveBack()
+            current=damageDestination; currentScratch=damageScratch
+        }
+#endif
         // The one conversion, at the end, out of the working space and into
         // the destination — the same kernel the canvas and the soft proof run.
         let (setup, problem) = await ColourManagement.setup(client: session.client,

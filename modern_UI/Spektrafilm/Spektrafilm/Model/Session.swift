@@ -108,6 +108,53 @@ final class Session: CanvasHost {
             status = T("Could not back up the legacy grade: \(error.localizedDescription)", "无法备份旧版调色：\(error.localizedDescription)", "無法備份舊版調色：\(error.localizedDescription)")
         }
     }
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    var canApplyFilmDamage: Bool {
+        !digitalIntermediateActive && (!params.scanFilm || filmIsPositive)
+            && !params.filmPresentationActive && workingSpaceName == Self.defaultWorkingSpace
+            && renderer.filmDamageResourcesAvailable
+    }
+
+    var filmDamagePlan: FilmDamagePlan? {
+        let damage = params.filmDamage
+        guard canApplyFilmDamage, damage.dust || damage.scratches else { return nil }
+        let size = decoded?.pixelSize ?? displaySourceSize ?? .zero
+        let aspect: Double = min(size.width, size.height) > 0
+            ? Double(max(size.width, size.height) / min(size.width, size.height)) : 1.5
+        let long = Self.filmFormatMM(side: FilmSide(rawValue: params.filmSide) ?? .short,
+                                    sideLengthMM: params.sideLengthMM, aspect: aspect)
+        let uprightAspect: Double? = min(size.width, size.height) > 0
+            ? Double(size.width/size.height) : nil
+        let matchesScan = !CommandLine.arguments.contains("--film-damage-proof-legacy-optics")
+        let knownStock = catalog.stock(params.filmStock) != nil
+        let canUse135 = matchesScan && params.filmFrame == "135" && params.filmColourActive
+            && knownStock && !filmIsMonochrome
+        let args = CommandLine.arguments
+        let dustLook = args.firstIndex(of: "--film-damage-proof-super8-look")
+            .flatMap { args.indices.contains($0+1) ? FilmDamagePlan.Super8DustLook(rawValue: args[$0+1]) : nil }
+        let s8Shoulder = args.firstIndex(of: "--film-damage-proof-s8-bright-shoulder")
+            .flatMap { args.indices.contains($0+1) ? Float(args[$0+1]) : nil }
+            .flatMap { $0.isFinite ? max(0,min(0.45,$0)) : nil }
+        let shadowDebris = args.firstIndex(of: "--film-damage-proof-s8-shadow-debris")
+            .flatMap { args.indices.contains($0+1) ? Float(args[$0+1]) : nil }
+            .flatMap { $0.isFinite ? max(0,min(0.85,$0)) : nil }
+        let s8ReversalBright = args.firstIndex(of: "--film-damage-proof-s8-reversal-bright")
+            .flatMap { args.indices.contains($0+1) ? Float(args[$0+1]) : nil }
+            .flatMap { $0.isFinite ? max(0, min(0.74, $0)) : nil }
+        let canUseSuper8Reversal = matchesScan && params.filmFrame == "Super 8"
+            && params.filmColourActive && knownStock && filmIsPositive && !filmIsMonochrome
+        return .init(settings: damage, format: params.filmFrame, longMM: long, uprightAspect: uprightAspect,
+                     restrained135: !CommandLine.arguments.contains("--film-damage-proof-keep-135-highlights"),
+                     scanned135: canUse135 ? (filmIsPositive ? .colorReversal : .colorNegative) : nil,
+                     observedSuper8Fibers: matchesScan && params.filmFrame == "Super 8",
+                     revisedDustCalibration: !args.contains("--film-damage-proof-previous-dust"),
+                     super8DustLook: dustLook ?? .shapeAndOptics,
+                     selectModulatedBrightTracks: !args.contains("--film-damage-proof-original-scratch-masks"),
+                     super8BrightTrackShoulder: s8Shoulder ?? 0.12,
+                     super8ShadowDebrisMix: shadowDebris ?? 0.68,
+                     super8ReversalBrightDustFraction: canUseSuper8Reversal ? (s8ReversalBright ?? 0.34) : nil)
+    }
+#endif
     var halfFramePair: HalfFramePair?
     var params: FilmParams {
         get { sidecar.params }
@@ -126,6 +173,14 @@ final class Session: CanvasHost {
                   renderer.cancelFilmDevelopment()
               }
               sidecar.params = p
+#if SILVERPHASE_FILM_DAMAGE_LAB
+              if p.filmDamage != old.filmDamage {
+                  renderer.needsDraw?()
+                  var withoutDamage = p
+                  withoutDamage.filmDamage = old.filmDamage
+                  if withoutDamage == old { scheduleSave(); return }
+              }
+#endif
               if p.filmPresentationActive { comparing = false; toggledOriginal(false) }
               renderer.geometry = p.filmPresentationActive ? .default : sidecar.geometry
               if inputChanged {
@@ -1202,6 +1257,9 @@ final class Session: CanvasHost {
         // view (`CineonLUT`); only the Digital Intermediate export writes the
         // codes themselves.
         renderer.layer2DecodesCineon = { [weak self] in self?.digitalIntermediateActive ?? false }
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        renderer.filmDamagePlan = { [weak self] in self?.filmDamagePlan }
+#endif
         renderer.layer2 = sidecar.adjustments.uniforms
         renderer.legacyGradeActive = usesLegacyGrade
         Session.removeLegacyLinearCache()

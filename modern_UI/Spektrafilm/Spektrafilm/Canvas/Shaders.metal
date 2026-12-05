@@ -501,10 +501,145 @@ float3 developPaper(float3 printed, float t) {
     return mix(encoded, printed, smoothstep(0.84, 1.0, t));
 }
 
+#if SILVERPHASE_FILM_DAMAGE_LAB
+struct DamageMark { float4 shape; float4 optics; float4 atlas; float4 scan; };
+struct DamageSpec { float2 gate; uint enabled; uint pad; };
+
+static inline float3 damageLinear(float3 x) {
+    float3 a=abs(x);
+    return select(float3(-1.0f),float3(1.0f),x>=0.0f)*select(a/16.0f,pow(a,1.8f),a>=0.03125f);
+}
+static inline float3 damageEncoded(float3 x) {
+    float3 a=abs(x);
+    return select(float3(-1.0f),float3(1.0f),x>=0.0f)*select(a*16.0f,pow(a,1.0f/1.8f),a>=1.0f/512.0f);
+}
+static inline float maskSample(texture2d<float> atlas,const DamageMark m,float2 p) {
+    const float2 t=0.5f+0.5f*p/m.shape.zw;
+    if(any(t<0)||any(t>=1)) return 0;
+    constexpr sampler filt(coord::normalized,address::clamp_to_edge,filter::linear);
+    return atlas.sample(filt,m.atlas.xy+t*m.atlas.zw,level(0)).r;
+}
+static inline float filmScanMask(texture2d<float> atlas, const DamageMark m, float2 p) {
+    const float core=maskSample(atlas,m,p);
+    float r=m.scan.x;
+    if(r<=0) return core;
+    // An optional local focus gradient for a small subset of Super 8 dust.
+    // It keeps the softer side within the original footprint bound and
+    // preserves the sharper core on the other side, without a screen-pixel scale.
+    if(m.scan.y != 0) {
+        const float side=clamp(.5f + .52f*(p.x+.31f*p.y)/m.shape.z,0.0f,1.0f);
+        r *= 1.0f - abs(m.scan.y)*.79f*(m.scan.y>0 ? side : 1.0f-side);
+    }
+    // Keep a direct core; scan radius is in source-mm, not display pixels.
+    const float2 dx=float2(r,0), dy=float2(0,r);
+    return .30f*core + .175f*(maskSample(atlas,m,p-dx)+maskSample(atlas,m,p+dx)+
+                             maskSample(atlas,m,p-dy)+maskSample(atlas,m,p+dy));
+}
+static inline float3 filmDamageRGB(float3 color,float2 uv,float2 sx,float2 sy,
+                                   constant DamageSpec& spec,device const DamageMark* marks,
+                                   device const uint2* cells,texture2d<float> atlas) {
+    if (!spec.enabled || any(uv < 0) || any(uv >= 1)) return color;
+    const uint2 bin = uint2(clamp(uv*16,0.0f,15.0f));
+    const uint2 range = cells[bin.y * 16 + bin.x];
+    if (!range.y) return color;
+    const float2 mm=uv*spec.gate, px=sx*spec.gate, py=sy*spec.gate;
+    float3 c=0; bool entered=false;
+    for(uint i=0;i<range.y;++i) {
+        const DamageMark m=marks[range.x+i];
+        const float2 p=mm-m.shape.xy;
+        const float radius=max(m.shape.z,m.shape.w);
+        const float2 halfPixel=.5f*(abs(px)+abs(py));
+        if(any(abs(p)>1.42f*radius+halfPixel+m.scan.x)) continue;
+        const float2 u=float2(cos(m.optics.w),sin(m.optics.w)), v=float2(-u.y,u.x);
+        const float2 local=float2(dot(p,u),dot(p,v));
+        const float2 ax=float2(dot(px,u),dot(px,v)), ay=float2(dot(py,u),dot(py,v));
+        if(any(abs(local)>m.shape.zw+.5f*(abs(ax)+abs(ay))+m.scan.x)) continue;
+        // Fine masks, including scratch edges, sample the physical pixel
+        // footprint independently at the actual resolution.
+        constexpr float4 offsets=float4(-.375f,-.125f,.125f,.375f);
+        float aa=0;
+        for(uint iy=0;iy<4;++iy)for(uint ix=0;ix<4;++ix)
+            aa+=filmScanMask(atlas,m,local+offsets[ix]*ax+offsets[iy]*ay);
+        aa/=16.0f;
+        if(aa<=0.00001f)continue;
+        if(!entered){c=damageLinear(color);entered=true;}
+        const float3 scene=c;
+        float brightScatter = 1.0f;
+        if (m.scan.w > 0) {
+            const float luma = dot(scene,float3(.288f,.712f,0.0f));
+            const float encoded = damageEncoded(float3(luma)).x;
+            brightScatter *= 1.0f - m.scan.w * (1.0f - smoothstep(.11f,.46f,encoded));
+        }
+        if(m.scan.z > 0) {
+            // Preserve low-contrast parts of the mask and smoothly compress
+            // only strong positive scatter. Compute the shoulder in encoded
+            // working luma, then use its inverse to recover a linear mix.
+            // The scan material, grain and all negative marks stay intact.
+            const float y=dot(scene,float3(.288f,.712f,0.0f));
+            const float rise=(m.optics.x-y)*aa*m.optics.y;
+            if(rise>1e-6f) {
+                const float bg=damageEncoded(float3(y)).x;
+                const float delta=damageEncoded(float3(y+rise)).x-bg;
+                const float knee=.33f*m.scan.z, span=m.scan.z-knee;
+                if(delta>knee) {
+                    const float excess=delta-knee;
+                    const float soft=knee+span*excess/(span+excess);
+                    const float outY=damageLinear(float3(bg+soft)).x;
+                    brightScatter=clamp((outY-y)/rise,0.0f,1.0f);
+                }
+            }
+        }
+        c=mix(c,float3(m.optics.x),aa*m.optics.y*brightScatter);
+        const float2 radial=m.shape.xy/spec.gate-.5f;
+        const float f=length(radial);
+        if(m.optics.z!=0 && f>.17f && aa<.80f) {
+            const float2 q=radial/max(f,1e-5f);
+            const float nominal=.30f*(spec.gate.x/1920.0f)*min(1.0f,.42f+1.1f*f);
+            const float2 shift=nominal*float2(dot(q,u),dot(q,v));
+            const float rim=.5f*(filmScanMask(atlas,m,local-shift)-filmScanMask(atlas,m,local+shift));
+            const float edge=clamp((abs(rim)-.002f)*90.0f,0.0f,1.0f)*clamp((.84f-aa)/.54f,0.0f,1.0f);
+            const float y=dot(scene,float3(.288f,.712f,0.0f));
+            // ProPhoto chroma vector: neutral luma, modest blue-purple edge
+            // with a warmer opposite side. Preserve HDR and negative values.
+            const float r=m.optics.z>0 ? .017f : -.103f;
+            const float3 chroma=float3(r,-r*.404494f,.79f);
+            const float gain=clamp(rim*edge*m.optics.y*brightScatter*(m.optics.x-y)*1.65f,-.018f,.018f);
+            c+=gain*chroma;
+        }
+    }
+    return entered ? damageEncoded(c) : color;
+}
+
+kernel void filmDamageOutput(texture2d<float,access::read> source [[texture(0)]],
+                     texture2d<float,access::write> output [[texture(1)]],
+                     texture2d<float> atlas [[texture(2)]],
+                     constant GeometryUniform &geo [[buffer(0)]],
+                     constant DamageSpec &spec [[buffer(1)]],
+                     device const DamageMark *marks [[buffer(2)]],
+                     device const uint2 *cells [[buffer(3)]],
+                     uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x>=output.get_width() || gid.y>=output.get_height()) return;
+    const float2 inv=1.0f/float2(output.get_width(),output.get_height());
+    const float2 outUV=(float2(gid)+.5f)*inv;
+    const float2 uv=geometryMap(outUV,geo);
+    const float2 sx=geometryMap(outUV+float2(inv.x,0),geo)-uv;
+    const float2 sy=geometryMap(outUV+float2(0,inv.y),geo)-uv;
+    const float4 c=source.read(gid);
+    output.write(float4(filmDamageRGB(c.rgb,uv,sx,sy,spec,marks,cells,atlas),c.a),gid);
+}
+#endif
+
 fragment float4 canvasFragment(QuadOut in [[stage_in]],
                                texture2d<float> image [[texture(0)]],
                                texture2d<float> before [[texture(1)]],
-                               constant CanvasUniforms &u [[buffer(0)]])
+                               constant CanvasUniforms &u [[buffer(0)]]
+#if SILVERPHASE_FILM_DAMAGE_LAB
+                               , texture2d<float> atlas [[texture(2)]]
+                               , constant DamageSpec &damage [[buffer(1)]]
+                               , device const DamageMark *marks [[buffer(2)]]
+                               , device const uint2 *cells [[buffer(3)]]
+#endif
+                               )
 {
     // Below 100 % the image is minified: linear. At or above 100 % every
     // image pixel covers whole device pixels: nearest, so a 400 % view shows
@@ -560,6 +695,12 @@ fragment float4 canvasFragment(QuadOut in [[stage_in]],
     } else {
         c = (u.magnification >= 1.0) ? image.sample(near, suv).rgb : image.sample(lin, suv).rgb;
     }
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    float2 sx=dfdx(suv), sy=dfdy(suv);
+    if (!useBefore && damage.enabled != 0) {
+        c=filmDamageRGB(c,suv,sx,sy,damage,marks,cells,atlas);
+    }
+#endif
     // A held negative is exact at zero; at one the original print is exact.
     // Compare/Space takes precedence over the presentation animation.
     if (u.develop >= 0.0 && u.compare == 0u) {
