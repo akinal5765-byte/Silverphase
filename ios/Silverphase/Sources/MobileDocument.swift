@@ -670,7 +670,7 @@ struct MobilePhoto: Codable, Identifiable {
     @discardableResult func importFiles(_ urls: [URL], displayNames: [URL: String] = [:], removeSourcesAfterImport: Bool = false,
                                         continuingPhotoSelection: Bool = false, capturedFilm: Stock? = nil,
                                         capturedRecipes: [URL: MobileCameraRecipe] = [:],
-                                        announceSuccess: Bool = true) -> Task<Void, Never> {
+                                        announceSuccess: Bool = true, requireLibraryCommit: Bool = false) -> Task<Void, Never> {
         let adoptingPicker = continuingPhotoSelection && isImporting && operation?.stage == .receiving
         guard libraryWritable, !delivering, !isInteractionLocked || adoptingPicker else { return Task {} }
         if !adoptingPicker { beginImport(stage: .copying, total: urls.count) }
@@ -729,7 +729,21 @@ struct MobilePhoto: Codable, Identifiable {
                 }
                 if removeSourcesAfterImport { try? FileManager.default.removeItem(at: source) }
             }
-            photos += imported; save()
+            photos += imported
+            let committed = save()
+#if SILVERPHASE_SONY_CAMERA_LAB && DEBUG
+            // In this opt-in transfer path, a completed download isn't a successful
+            // import until the library's atomic manifest write has also succeeded.
+            if requireLibraryCommit && !committed {
+                let newIDs = Set(imported.map(\.id))
+                photos.removeAll { newIDs.contains($0.id) }
+                for item in imported { try? FileManager.default.removeItem(at: url(for: item)) }
+                finishImport(id: importID, resumePrevious: true)
+                return
+            }
+#else
+            _ = committed
+#endif
             if !failures.isEmpty { error = failures.joined(separator: "\n") }
             if let first = imported.first {
                 // Keep the same operation through the first usable preview.
