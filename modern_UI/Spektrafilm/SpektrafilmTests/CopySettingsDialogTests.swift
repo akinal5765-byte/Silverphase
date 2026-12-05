@@ -62,6 +62,35 @@ final class CopySettingsDialogTests: XCTestCase {
         XCTAssertEqual(reopened.clipboard?.items, [.grain, .scannerSharpening])
     }
 
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    func testDamageAndScanOutputSelectionsAreIndependentAndRemembered() throws {
+        let session = Session()
+        session.selection = URL(fileURLWithPath: "/tmp/source.tif")
+        session.clipboardGroups = [.output]
+        session.requestCopySettings()
+        let first = try XCTUnwrap(session.copySettingsRequest)
+        XCTAssertTrue(Set(ClipboardGroup.filmDamage.items).isSubset(of: first.offered))
+        XCTAssertTrue(first.items.isDisjoint(with: ClipboardGroup.filmDamage.items),
+                      "a previously remembered Scan Output group must not select Film Damage")
+
+        session.confirmCopySettings(requestID: first.id, items: [.scannerSharpening, .damageDust, .damageAdvance])
+        let reopened = Session()
+        reopened.selection = session.selection
+        reopened.requestCopySettings()
+        let second = try XCTUnwrap(reopened.copySettingsRequest)
+        XCTAssertEqual(second.items, [.scannerSharpening, .damageDust, .damageAdvance])
+        XCTAssertFalse(second.items.contains(.damageScratches))
+        XCTAssertFalse(second.items.contains(.damageCleanliness))
+
+        // Clearing the Film Damage group must not clear a separate scan item.
+        reopened.confirmCopySettings(requestID: second.id,
+                                     items: second.items.subtracting(ClipboardGroup.filmDamage.items))
+        reopened.copySettings()
+        XCTAssertEqual(reopened.clipboard?.items, [.scannerSharpening])
+        XCTAssertEqual(reopened.clipboard?.groups, [.output])
+    }
+#endif
+
     func testEmptyRememberedSelectionCanReopenDialogAndEmptyConfirmationDoesNothing() throws {
         let s = Session()
         s.selection = URL(fileURLWithPath: "/tmp/source.tif")

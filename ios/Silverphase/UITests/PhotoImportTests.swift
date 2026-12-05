@@ -2346,40 +2346,96 @@ final class PhotoImportTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--clipboard-ui-regression"]
         app.launch()
+        func reveal(_ element: XCUIElement) {
+            for _ in 0..<5 where !element.isHittable { app.swipeUp() }
+            if !element.isHittable {
+                for _ in 0..<5 where !element.isHittable { app.swipeDown() }
+            }
+            XCTAssertTrue(element.isHittable)
+        }
         let copy = app.buttons["clipboard.copy"]
         XCTAssertTrue(copy.waitForExistence(timeout: 10))
         copy.tap()
-        XCTAssertTrue(app.buttons["clipboard.confirm-copy"].waitForExistence(timeout: 3))
-        app.buttons["清除"].tap()
+        let confirm = app.buttons["clipboard.confirm-copy"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        let selectAll = app.buttons["全选"], clear = app.buttons["清除"]
+        clear.tap()
+        XCTAssertFalse(confirm.isEnabled)
         let disclosure = app.buttons["clipboard.expand.filmDamage"]
-        for _ in 0..<5 {
-            if disclosure.isHittable { break }
-            app.swipeUp()
-        }
-        XCTAssertTrue(disclosure.isHittable)
-        disclosure.tap()
         let group = app.buttons["clipboard.group.filmDamage"]
+        let scanDisclosure = app.buttons["clipboard.expand.output"]
+        let scan = app.buttons["clipboard.group.output"]
+        reveal(disclosure)
+        XCTAssertEqual(group.label, "胶片瑕疵")
+        XCTAssertEqual(scan.frame.minX, group.frame.minX, accuracy: 1, "Both are top-level groups")
+        XCTAssertEqual(scanDisclosure.frame.minX, disclosure.frame.minX, accuracy: 1)
+        XCTAssertLessThan(scan.frame.midY, group.frame.midY)
+        XCTAssertEqual(group.value as? String, "未选择")
+        XCTAssertFalse(app.buttons["clipboard.item.damageDust"].exists)
+        let collapsed = XCTAttachment(screenshot: app.screenshot())
+        collapsed.name = "Copy groups with Film Damage collapsed"
+        collapsed.lifetime = .keepAlways
+        add(collapsed)
+
+        // Check that the previous group opens only its own rows. Film Damage
+        // remains visible and unindented without opening the output disclosure.
+        scanDisclosure.tap()
+        XCTAssertTrue(app.buttons["clipboard.item.scannerSharpening"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["clipboard.item.damageDust"].exists)
+        scanDisclosure.tap()
+        XCTAssertTrue(app.buttons["clipboard.item.scannerSharpening"].waitForNonExistence(timeout: 3))
+        reveal(disclosure)
+        disclosure.tap()
         let children = [("damageDust", "灰尘与毛发"), ("damageCleanliness", "扫描洁净度"),
                         ("damageScratches", "划痕"), ("damageAdvance", "过片方向")]
         for (id, label) in children {
             let button = app.buttons["clipboard.item." + id]
-            for _ in 0..<5 {
-                if button.isHittable { break }
-                app.swipeUp()
-            }
-            XCTAssertTrue(button.isHittable)
+            reveal(button)
             XCTAssertEqual(button.label, label)
             XCTAssertEqual(button.value as? String, "未选择")
+            XCTAssertGreaterThan(button.frame.midY, group.frame.midY)
         }
         XCTAssertFalse(app.buttons["clipboard.item.damageSeed"].exists)
+        XCTAssertFalse(app.buttons["clipboard.item.scannerSharpening"].exists)
         // Match the real trailing checkbox hit target (the row centre does not select).
         let advance = app.buttons["clipboard.item.damageAdvance"]
         advance.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).tap()
         XCTAssertEqual(advance.value as? String, "已选择")
         XCTAssertEqual(group.value as? String, "部分选中")
-        XCTAssertTrue(app.buttons["clipboard.confirm-copy"].isEnabled)
-        app.buttons["clipboard.confirm-copy"].tap()
-        XCTAssertTrue(app.buttons["clipboard.confirm-copy"].waitForNonExistence(timeout: 3))
+        XCTAssertEqual(scan.value as? String, "未选择")
+        XCTAssertTrue(confirm.isEnabled)
+        let partial = XCTAttachment(screenshot: app.screenshot())
+        partial.name = "Film Damage expanded with independent partial selection"
+        partial.lifetime = .keepAlways
+        add(partial)
+
+        reveal(group)
+        group.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).tap()
+        XCTAssertEqual(group.value as? String, "已选择")
+        XCTAssertEqual(advance.value as? String, "已选择")
+        XCTAssertEqual(scan.value as? String, "未选择")
+        group.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).tap()
+        XCTAssertEqual(group.value as? String, "未选择")
+        XCTAssertEqual(advance.value as? String, "未选择")
+        XCTAssertFalse(confirm.isEnabled)
+        disclosure.tap()
+        XCTAssertTrue(advance.waitForNonExistence(timeout: 3))
+
+        reveal(selectAll)
+        selectAll.tap()
+        reveal(disclosure)
+        XCTAssertEqual(group.value as? String, "已选择")
+        XCTAssertEqual(scan.value as? String, "已选择")
+        XCTAssertFalse(advance.exists, "Select All does not change the disclosure state")
+        reveal(clear)
+        clear.tap()
+        reveal(disclosure)
+        XCTAssertEqual(group.value as? String, "未选择")
+        XCTAssertEqual(scan.value as? String, "未选择")
+        XCTAssertFalse(confirm.isEnabled)
+        group.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).tap()
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 3))
     }
 #endif
 
