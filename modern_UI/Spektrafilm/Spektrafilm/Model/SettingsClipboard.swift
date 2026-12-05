@@ -121,7 +121,8 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         case .print: T("Paper/output mode, print exposure, filter pack, preflash and enlarger diffusion.", "相纸与输出模式、印相曝光、滤色、预闪及柔光放大。", "相紙與輸出模式、印相曝光、濾色、預閃及柔光放大。")
         case .output: T("Scan sharpening, print glare and highlight expansion.", "扫描锐化、印相眩光与高光层次保留。", "掃描銳化、印相眩光與高光層次保留。")
 #if SILVERPHASE_FILM_DAMAGE_LAB
-        case .filmDamage: FilmDamageSection.Copy.damage
+        case .filmDamage:
+            T("Copies the selected settings with a new pattern for each photo.", "复制所选设置，每张照片上的痕迹会重新生成。", "複製所選設定，每張照片上的痕跡會重新產生。")
 #endif
         case .filmEdge: InspectorStage.filmEdge.title
         case .crop: T("Copies only the aspect ratio and follows the target’s orientation. Keeps the target’s crop centre, straightening, rotation and flips.", "只复制宽高比，横竖跟随目标照片，保留目标的裁切中心、校直、旋转与翻转。", "只複製長寬比，橫豎跟隨目標照片，保留目標的裁切中心、校直、旋轉與翻轉。")

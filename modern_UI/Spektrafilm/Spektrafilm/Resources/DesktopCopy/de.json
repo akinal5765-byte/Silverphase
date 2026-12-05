@@ -484,6 +484,7 @@
   "Session|{1} frames · pick one in the filmstrip to develop.": "Anzahl der Bilder: {1} · Wähle im Filmstreifen ein Bild zum Entwickeln.",
   "Session|{1} from the baked print LUT in {2} ms — no glare, and not your print grade; the real print is rendering.": "{1}: Vorschau aus der vorberechneten Abzugs-LUT in {2} ms, ohne Papierreflexe und Abzugskorrekturen. Der vollständige Abzug wird noch berechnet.",
   "SettingsClipboard|Copies only the aspect ratio and follows the target’s orientation. Keeps the target’s crop centre, straightening, rotation and flips.": "Kopiert nur das Seitenverhältnis und übernimmt die Ausrichtung des Zielfotos. Ausschnittmitte, Begradigung, Drehung und Spiegelung bleiben erhalten.",
+  "SettingsClipboard|Copies the selected settings with a new pattern for each photo.": "Kopiert die ausgewählten Einstellungen. Die Filmspuren werden für jedes Foto neu verteilt.",
   "SettingsClipboard|Crop Ratio": "Seitenverhältnis des Zuschnitts",
   "SettingsClipboard|Development contrast and colour separation.": "Entwicklungskontrast und Farbtrennung.",
   "SettingsClipboard|Film Stock": "Filmmaterial",
