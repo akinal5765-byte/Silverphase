@@ -372,3 +372,6 @@ com.apple.DeveloperTools/
 
 # Local assistant workspace state (session notes and scratch), never published.
 /.workbuddy/
+
+# Generated, distinct-ID iOS lab project; regular production project stays tracked.
+/ios/Silverphase/SilverphaseFilmDamageLab.xcodeproj/

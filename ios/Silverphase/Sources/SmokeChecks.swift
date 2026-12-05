@@ -408,9 +408,17 @@ enum MobileSmokeChecks {
 
     @MainActor static func prepareIPadChromeUI(_ document: MobileDocument) {
         document.active = false
-        let color = CIImage(color: CIColor(red: 1, green: 0.25, blue: 0.05)).cropped(to: CGRect(x: 0, y: 0, width: 128, height: 128))
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        let damageInspector = ProcessInfo.processInfo.arguments.contains("--film-damage-inspector-ui")
+#else
+        let damageInspector = false
+#endif
+        let color = CIImage(color: damageInspector
+            ? CIColor(red: 0.25, green: 0.25, blue: 0.25)
+            : CIColor(red: 1, green: 0.25, blue: 0.05)).cropped(to: CGRect(x: 0, y: 0, width: 128, height: 128))
         guard let image = CIContext().createCGImage(color, from: color.extent) else { return }
-        var photo = MobilePhoto(name: "Chrome boundary fixture", filename: "chrome-fixture.tif")
+        var photo = MobilePhoto(name: damageInspector ? "Film damage inspector fixture" : "Chrome boundary fixture",
+                                filename: "chrome-fixture.tif")
         photo.sourceMegapixels = 0.016384; photo.sourceAspect = 1
         if ProcessInfo.processInfo.arguments.contains("--parameter-label-regression") {
             document.resolved = MobileProcessContract.defaults

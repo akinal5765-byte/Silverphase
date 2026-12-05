@@ -569,7 +569,7 @@ struct MobilePhoto: Codable, Identifiable {
                 if mode == "editor-reference" {
                     let result = try await engine.render(url: url, recipe: recipe, megapixels: mp,
                                                          geometry: photo.geometry, galleryTrace: trace)
-                    let working = try MobileFilmGate.presents(recipe) ? result.image : photo.geometry.apply(to: result.image)
+                    let working = try await engine.presentationImage(result, recipe: recipe, geometry: photo.geometry)
                     let before = try MobileFilmGate.presents(recipe) ? result.original : photo.geometry.apply(to: result.original)
                     image = try await engine.canvasImage(working)
                     _ = try await engine.canvasImage(before)
@@ -855,6 +855,11 @@ struct MobilePhoto: Codable, Identifiable {
             return .string(raw(prefix + "_diffusion_active")?.boolValue == true ? raw(prefix + "_diffusion_family")?.stringValue ?? "black_pro_mist" : "off")
         }
         if key == "_scannerActive" { return .bool(MobileProcessContract.scanSharpeningEnabled(current?.recipe ?? [:])) }
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        if let fallback = MobileFilmDamageRecipe.defaults[key] {
+            return current?.recipe[key] ?? fallback
+        }
+#endif
         return raw(key)
     }
     func set(_ key: String, _ value: WireValue) {
@@ -999,7 +1004,14 @@ struct MobilePhoto: Codable, Identifiable {
             for key in keys { photo.recipe.removeValue(forKey: key) }
             // Desktop's explicit output-section Reset turns highlight expansion
             // off; creating/resetting the whole photo still defaults to on.
-            if stage == .output { photo.recipe["extended_dynamic_range"] = .bool(false) }
+            if stage == .output {
+                photo.recipe["extended_dynamic_range"] = .bool(false)
+#if SILVERPHASE_FILM_DAMAGE_LAB
+                // Reset the effect switches without changing their saved setup.
+                photo.recipe.removeValue(forKey: MobileFilmDamageRecipe.dust)
+                photo.recipe.removeValue(forKey: MobileFilmDamageRecipe.scratches)
+#endif
+            }
         }
     }
     func reset() { edit { $0.recipe = [:]; $0.geometry = MobileGeometry() } }
@@ -1227,7 +1239,7 @@ struct MobilePhoto: Codable, Identifiable {
                     let began = ContinuousClock.now
                     let result = try await engine.render(url: url(for: photo), recipe: settings,
                         megapixels: inputMP, geometry: photo.geometry)
-                    let working = try MobileFilmGate.presents(photo.recipe) ? result.image : photo.geometry.apply(to: result.image)
+                    let working = try await engine.presentationImage(result, recipe: photo.recipe, geometry: photo.geometry)
                     let display = try await engine.canvasImage(working)
                     try Task.checkCancellation()
                     guard active, token == interactionGeneration, selection == photo.id else { return }
@@ -1458,7 +1470,7 @@ struct MobilePhoto: Codable, Identifiable {
                 let previewKey = libraryPreviewURL(photo)
                 let result = try await engine.render(url: url, recipe: settings, megapixels: targetMP, geometry: photo.geometry)
                 guard !Task.isCancelled, generation == revision, active else { return }
-                let working = try MobileFilmGate.presents(photo.recipe) ? result.image : photo.geometry.apply(to: result.image)
+                let working = try await engine.presentationImage(result, recipe: photo.recipe, geometry: photo.geometry)
                 let before = try MobileFilmGate.presents(photo.recipe) ? result.original : photo.geometry.apply(to: result.original)
                 let display = try await engine.canvasImage(working)
                 let displayOriginal = try await engine.canvasImage(before)

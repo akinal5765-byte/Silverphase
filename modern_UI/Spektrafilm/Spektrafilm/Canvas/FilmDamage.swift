@@ -114,6 +114,11 @@ struct FilmDamagePlan: Equatable {
     var super8ShadowDebrisMix: Float = 0
     // Optional only for a known colour-positive scan. Geometry is sampled first.
     var super8ReversalBrightDustFraction: Float? = nil
+    // Shared accepted scan response. The desktop proof harness can still
+    // override these knobs for comparisons; ordinary lab renders share them.
+    static let calibratedSuper8TrackShoulder: Float = 0.12
+    static let calibratedSuper8ShadowDebrisMix: Float = 0.68
+    static let calibratedSuper8ReversalBrightDustFraction: Float = 0.34
     enum Super8DustLook: String { case baseline, shape, shapeAndOptics }
 
     enum ScanPolarity: Equatable { case colorNegative, colorReversal }

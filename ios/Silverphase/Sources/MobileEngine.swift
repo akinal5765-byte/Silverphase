@@ -96,6 +96,10 @@ enum MobileInputColor {
 }
 
 actor MobileEngine {
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    private var damageRenderer: MobileFilmDamageRenderer?
+#endif
+
     nonisolated let workGate = MobileWorkGate()
     private var engine: OpaquePointer?
     private var session: OpaquePointer?
@@ -233,7 +237,12 @@ actor MobileEngine {
             delta["output_cctf_encoding"] = .bool(true)
             // Removing an override (reset/undo) must restore profile defaults;
             // merely sending a smaller delta would leave the old value live.
-            let removedOverride = appliedRecipe.keys.contains { !["_interactivePreview", "_interactiveEdge"].contains($0) && recipe[$0] == nil }
+            let removedOverride = appliedRecipe.keys.contains { key in
+#if SILVERPHASE_FILM_DAMAGE_LAB
+                if MobileFilmDamageRecipe.defaults[key] != nil { return false }
+#endif
+                return !["_interactivePreview", "_interactiveEdge"].contains(key) && recipe[key] == nil
+            }
             let filmChanged = appliedRecipe["film_stock"] != recipe["film_stock"]
             let decodeChanged = [MobileInputColor.rawDecodeSharpeningKey, "_temperature", "_tint", "_lens", "overscan_active", "overscan_format", "date_imprint_active", MobileSimulationSize.key].contains { appliedRecipe[$0] != recipe[$0] } || (decodeInfo["_draft"]?.boolValue == true && recipe["_interactivePreview"]?.boolValue != true)
             if sourceURL != url || openedMP != megapixels || session == nil || removedOverride || filmChanged || decodeChanged || ((presentation || recipe[MobileSimulationSize.key] != nil) && appliedGeometry != geometry) {
@@ -417,6 +426,51 @@ actor MobileEngine {
     func canvasImage(_ working: CGImage) throws -> CGImage {
         try colorPipeline().convert(working, engine: engine, target: .p3)
     }
+
+    /// Presentation only: compare/original taps and camera brightness analysis
+    /// must keep the unaltered pixels. Export calls the same effect *after* its
+    /// final resize instead of shrinking a baked effect.
+    func presentationImage(_ rendered: MobileRender, recipe: [String: WireValue], geometry: MobileGeometry) throws -> CGImage {
+        let cropped = try MobileFilmGate.presents(recipe) ? rendered.image : geometry.apply(to: rendered.image)
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        let size = CGSize(width: rendered.image.width, height: rendered.image.height)
+        return try finishFilmDamage(cropped, recipe: recipe, wire: rendered.resolved, sourceSize: size, geometry: geometry)
+#else
+        return cropped
+#endif
+    }
+
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    private func finishFilmDamage(_ input: CGImage, recipe: [String: WireValue], wire: [String: WireValue],
+                                  sourceSize: CGSize, geometry: MobileGeometry, stripRows: Int = 256) throws -> CGImage {
+        let stock = wire["film_stock"]?.stringValue.flatMap { StockCatalog.shared.stock($0) }
+        let aspect = wire["_filmDamageUprightAspect"]?.doubleValue ?? Double(sourceSize.width / sourceSize.height)
+        guard let source = MobileFilmDamageSource.bundled,
+              let plan = MobileFilmDamageRecipe.plan(recipe: recipe, wire: wire, uprightAspect: aspect, stock: stock) else { return input }
+        if damageRenderer == nil {
+            guard let device, let url = Bundle.main.url(forResource: "SilverphaseUI", withExtension: "metallib",
+                                                       subdirectory: StockCatalog.resourceDirectory) else { throw failure() }
+            let library = try device.makeLibrary(URL: url)
+            damageRenderer = try MobileFilmDamageRenderer(device: device, library: library, source: source)
+        }
+        guard let damageRenderer else { throw failure() }
+        try workGate.check()
+        let image = try damageRenderer.apply(plan, to: input, originalSize: sourceSize, geometry: geometry, maximumStripRows: stripRows)
+        try workGate.check()
+        return image
+    }
+
+#if DEBUG
+    /// Test the same resolved recipe and GPU strips as previews and exports,
+    /// without requiring a simulator to pass a real phone's export memory gate.
+    func filmDamageForChecks(_ input: CGImage, recipe: [String: WireValue], wire: [String: WireValue],
+                             originalSize: CGSize, geometry: MobileGeometry, stripRows: Int) throws -> CGImage {
+        try finishFilmDamage(input, recipe: recipe, wire: wire, sourceSize: originalSize,
+                             geometry: geometry, stripRows: stripRows)
+    }
+#endif
+#endif
+
     /// Gallery frames reuse engine and color-transform setup, but never
     /// retain a previous photo's decoded RAW or working session.
     func renderGalleryFrame(url: URL, recipe: [String: WireValue], geometry: MobileGeometry,
@@ -431,7 +485,7 @@ actor MobileEngine {
         let result = try render(url: url, recipe: settings, megapixels: megapixels, geometry: geometry, galleryTrace: trace)
         try Task.checkCancellation()
         trace?.mark("crop and display color start")
-        let working = try MobileFilmGate.presents(recipe) ? result.image : geometry.apply(to: result.image)
+        let working = try presentationImage(result, recipe: recipe, geometry: geometry)
         let display = try canvasImage(working)
         trace?.mark("crop and display color end \(display.width)x\(display.height)")
         try Task.checkCancellation()
@@ -445,7 +499,7 @@ actor MobileEngine {
         settings["_repairPhotoPreviewEdges"] = .bool(true)
         let result = try render(url: url, recipe: settings, megapixels: megapixels, geometry: geometry)
         let framed = MobileFilmGate.presents(recipe)
-        let print = try framed ? result.image : geometry.apply(to: result.image)
+        let print = try presentationImage(result, recipe: settings, geometry: geometry)
         let display = try canvasImage(print)
         let animation = animate && result.resolved["scan_film"]?.boolValue != true
             ? try? developmentAssets(print: print, geometry: geometry, framed: framed, scanStyle: false)
@@ -566,7 +620,19 @@ actor MobileEngine {
         // decoder now drains before film rendering; retaining its old peak
         // estimate would reject every later batch frame despite ample room.
         let bytesPerPixel = options.format == .jpeg ? 70.0 : options.format == .di ? 140.0 : 90.0
-        let allowance = (mp * bytesPerPixel + 600) * 1_000_000
+        var additionalBytes = 0.0
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        // The strip textures are bounded, but the host keeps one additional
+        // packed 16-bit output. Reserve for its provider at phone export scale.
+        let damageSettings = MobileFilmDamageRecipe.settings(recipe)
+        if options.format != .di, MobileFilmDamageSource.bundled != nil, damageSettings.dust || damageSettings.scratches,
+           let wire = try? MobileProcessContract.wire(recipe, aspect: metadata.aspect),
+           MobileFilmDamageRecipe.eligible(recipe: recipe, wire: wire,
+               stock: wire["film_stock"]?.stringValue.flatMap { StockCatalog.shared.stock($0) }) {
+            additionalBytes = 16 * mp * 1_000_000 + 16 * 1_024 * 1_024
+        }
+#endif
+        let allowance = (mp * bytesPerPixel + 600) * 1_000_000 + additionalBytes
         guard Double(os_proc_available_memory()) > allowance else {
             if simulationSize != nil {
                 throw MobileFailure.message(TDetached("There is not enough memory for this simulation size. Restore the original simulation size from the Film stage menu.", "当前可用内存不足，请在胶片菜单中恢复原始模拟尺寸。", "目前可用記憶體不足，請在膠片選單中恢復原始模擬尺寸。"))
@@ -608,28 +674,12 @@ actor MobileEngine {
                 return files
             }
             guard let renderedImage = rendered?.image else { throw MobileFailure.message(TDetached("No image was exported", "没有导出图像", "沒有匯出影像")) }
-            var cropped = try MobileFilmGate.presents(recipe) ? renderedImage : geometry.apply(to: renderedImage)
+            let cropped = try MobileFilmGate.presents(recipe) ? renderedImage : geometry.apply(to: renderedImage)
+            let wire = rendered?.resolved ?? [:]
+            let sourceSize = CGSize(width: renderedImage.width, height: renderedImage.height)
             rendered = nil
-            let resize: Double
-            if options.sizeMode == "longEdge" { resize = min(1, Double(options.longEdge) / Double(max(cropped.width, cropped.height))) }
-            else if options.sizeMode == "megapixels" { resize = min(1, sqrt(options.maximumMegapixels * 1_000_000 / Double(cropped.width * cropped.height))) }
-            else { resize = 1 }
-            if resize < 1 {
-                let resized = CIImage(cgImage: cropped).transformed(by: .init(scaleX: resize, y: resize))
-                guard let image = CIContext(options: [.cacheIntermediates: false]).createCGImage(resized, from: resized.extent.integral, format: .RGBA16, colorSpace: cropped.colorSpace) else { throw MobileFailure.message(TDetached("The output size could not be scaled", "无法缩放输出尺寸", "無法縮放輸出尺寸")) }
-                cropped = image
-            }
-            let colors = try colorPipeline()
-            // Fetch/copy the desktop transform's setup, then release the large
-            // engine arena before allocating conversion and encoding buffers.
-            if let engine, let probe = cropped.cropping(to: CGRect(x: 0, y: 0, width: 1, height: 1)) { _ = try colors.convert(probe, engine: engine, target: options.colorSpace) }
-            close()
-            traceExport("before-output-conversion")
-            let converted = try colors.convert(cropped, engine: nil, target: options.colorSpace)
-            traceExport("after-output-conversion")
-            traceExport("before-jpeg-write")
-            try writeExport(converted, source: url, output: output, options: options, rating: rating)
-            traceExport("file-ready")
+            try writeStandardOutput(cropped, source: url, output: output, options: options, rating: rating,
+                                    recipe: recipe, wire: wire, sourceSize: sourceSize, geometry: geometry)
             return [output]
         } catch {
             try? FileManager.default.removeItem(at: folder)
@@ -637,6 +687,71 @@ actor MobileEngine {
         }
         }
     }
+
+    private func writeStandardOutput(
+        _ input: CGImage, source url: URL, output: URL, options: MobileExportRecipe, rating: Int?,
+        recipe: [String: WireValue], wire: [String: WireValue], sourceSize: CGSize, geometry: MobileGeometry
+    ) throws {
+        var cropped = input
+        let resize: Double
+        if options.sizeMode == "longEdge" { resize = min(1, Double(options.longEdge) / Double(max(cropped.width, cropped.height))) }
+        else if options.sizeMode == "megapixels" { resize = min(1, sqrt(options.maximumMegapixels * 1_000_000 / Double(cropped.width * cropped.height))) }
+        else { resize = 1 }
+        if resize < 1 {
+            let ci = CIImage(cgImage: cropped)
+#if SILVERPHASE_FILM_DAMAGE_LAB
+            // Match the desktop output raster: round both sides, then
+            // resample to those whole pixels. Taking .integral on a scaled
+            // extent always rounds the partial edge outwards.
+            let outputSize = CGSize(width: max(1, (Double(cropped.width) * resize).rounded()),
+                                    height: max(1, (Double(cropped.height) * resize).rounded()))
+            let resized = ci.transformed(by: .init(scaleX: outputSize.width / ci.extent.width,
+                                                   y: outputSize.height / ci.extent.height))
+            let bounds = CGRect(origin: .zero, size: outputSize)
+#else
+            let resized = ci.transformed(by: .init(scaleX: resize, y: resize))
+            let bounds = resized.extent.integral
+#endif
+            guard let image = CIContext(options: [.cacheIntermediates: false]).createCGImage(resized, from: bounds, format: .RGBA16, colorSpace: cropped.colorSpace) else { throw MobileFailure.message(TDetached("The output size could not be scaled", "无法缩放输出尺寸", "無法縮放輸出尺寸")) }
+            cropped = image
+        }
+        let colors = try colorPipeline()
+        // Fetch/copy the desktop transform's setup, then release the large
+        // engine arena before allocating conversion and encoding buffers.
+        if let engine, let probe = cropped.cropping(to: CGRect(x: 0, y: 0, width: 1, height: 1)) { _ = try colors.convert(probe, engine: engine, target: options.colorSpace) }
+        close()
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        cropped = try finishFilmDamage(cropped, recipe: recipe, wire: wire,
+                                       sourceSize: sourceSize, geometry: geometry)
+#endif
+        traceExport("before-output-conversion")
+        let converted = try colors.convert(cropped, engine: nil, target: options.colorSpace)
+        traceExport("after-output-conversion")
+        traceExport("before-jpeg-write")
+        try writeExport(converted, source: url, output: output, options: options, rating: rating)
+        traceExport("file-ready")
+    }
+
+#if DEBUG && SILVERPHASE_FILM_DAMAGE_LAB
+    // Simulator memory reporting is often unavailable. Exercise the same
+    // final-size rendering and writing on bounded diagnostics without
+    // overriding the device's actual request and memory checks.
+    func writeFilmDamageFixture(url: URL, recipe: [String: WireValue], geometry: MobileGeometry,
+                                options: MobileExportRecipe, output: URL) throws {
+        let metadata = MobileImageMetadata.read(url)
+        let orientedRAWFixture = metadata.isRaw && metadata.megapixels <= 16
+            && url == URL.documentsDirectory.appendingPathComponent("FilmDamagePortraitFixture.dng")
+        guard (metadata.megapixels <= 1 || orientedRAWFixture), options.format != .di,
+              options.sizeMode == "longEdge", (1...640).contains(options.longEdge) else {
+            throw MobileFailure.message("Lab export fixture exceeds its diagnostic limit.")
+        }
+        let rendered = try render(url: url, recipe: recipe, megapixels: 1, geometry: geometry, inputMetadata: metadata)
+        let cropped = try geometry.apply(to: rendered.image)
+        try writeStandardOutput(cropped, source: url, output: output, options: options, rating: nil,
+                                recipe: recipe, wire: rendered.resolved,
+                                sourceSize: CGSize(width: rendered.image.width, height: rendered.image.height), geometry: geometry)
+    }
+#endif
 
 #if DEBUG
     // Exercise the real encoder/metadata boundary on an already rendered tiny
@@ -843,6 +958,13 @@ actor MobileEngine {
         }
         if !gallery { comparison = prepared(comparison ?? image) }
         image = prepared(image)
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        if !MobileFilmGate.presents(recipe),
+           let upright = MobileFilmDamageRecipe.uprightAspect(raster: image.extent.size,
+                        metadata: inputMetadata.aspect, sensor: decodeInfo["_sourceAspect"]?.doubleValue) {
+            decodeInfo["_filmDamageUprightAspect"] = .double(upright)
+        }
+#endif
         galleryTrace?.mark("input geometry ready")
         let extent = image.extent.integral
         let width = Int(extent.width), height = Int(extent.height)

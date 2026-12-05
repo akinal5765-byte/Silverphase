@@ -1380,6 +1380,81 @@ final class PhotoImportTests: XCTestCase {
         app.terminate()
     }
 
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    @MainActor func testFilmDamageInspector() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        for language in ["simplifiedChinese", "english"] {
+            let chinese = language == "simplifiedChinese"
+            app.launchArguments = ["--ipad-chrome-regression", "--parameter-label-regression", "--film-damage-inspector-ui",
+                                   "-mobile.language", language]
+            app.launch()
+            defer { app.terminate() }
+            let stage = app.processStage("output")
+            XCTAssertTrue(stage.waitForExistence(timeout: 15)); stage.tap()
+            let panel = app.descendants(matching: .any).matching(identifier: "editor.parameters").firstMatch
+            XCTAssertTrue(panel.waitForExistence(timeout: 4))
+            let handle = app.descendants(matching: .any).matching(identifier: "editor.panel-resize").firstMatch
+            if UIDevice.current.userInterfaceIdiom == .phone && handle.isHittable {
+                let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: -350)))
+            }
+            let dust = app.buttons["filmDamageDust"]
+            let scratches = app.buttons["filmDamageScratches"]
+            let clean = app.buttons["filmDamageCleanliness"]
+            let direction = app.buttons["filmDamageTransport"]
+            let regenerate = app.buttons["filmDamageRegenerate"]
+            let heading = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@",
+                chinese ? "胶片瑕疵" : "Film Damage", chinese ? "实验" : "Experimental")).firstMatch
+            func reveal(_ element: XCUIElement) {
+                for _ in 0..<6 {
+                    if element.isHittable { return }
+                    panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.76))
+                        .press(forDuration: 0.05, thenDragTo: panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.36)))
+                }
+            }
+            func capture(_ name: String) {
+                let shot = XCTAttachment(screenshot: app.screenshot())
+                shot.name = "Film damage - " + language + " - " + name
+                shot.lifetime = .keepAlways; add(shot)
+            }
+            reveal(dust)
+            XCTAssertTrue(dust.isHittable)
+            XCTAssertTrue(heading.exists, "Experimental belongs on the whole heading")
+            XCTAssertEqual(dust.value as? String, chinese ? "已关闭" : "Off")
+            XCTAssertFalse(clean.exists); XCTAssertFalse(direction.exists)
+            XCTAssertFalse(regenerate.isEnabled)
+            capture("off")
+            dust.tap()
+            XCTAssertTrue(clean.waitForExistence(timeout: 3)); XCTAssertFalse(direction.exists)
+            XCTAssertEqual(dust.value as? String, chinese ? "已开启" : "On")
+            reveal(clean); clean.tap()
+            let more = app.buttons[chinese ? "保留更多痕迹" : "More Traces"]
+            XCTAssertTrue(more.waitForExistence(timeout: 3)); more.tap()
+            reveal(scratches); scratches.tap()
+            XCTAssertTrue(direction.waitForExistence(timeout: 3))
+            reveal(direction); direction.tap()
+            let vertical = app.buttons[chinese ? "纵向" : "Vertical"]
+            XCTAssertTrue(vertical.waitForExistence(timeout: 3)); vertical.tap()
+            XCTAssertEqual(clean.frame.minX, direction.frame.minX, accuracy: 1)
+            XCTAssertEqual(clean.frame.maxX, direction.frame.maxX, accuracy: 1)
+            XCTAssertLessThan(dust.frame.minY, clean.frame.minY)
+            XCTAssertLessThan(clean.frame.minY, scratches.frame.minY)
+            XCTAssertLessThan(scratches.frame.minY, direction.frame.minY)
+            reveal(regenerate); XCTAssertTrue(regenerate.isHittable && regenerate.isEnabled)
+            capture("on")
+            regenerate.tap()
+            scratches.tap()
+            XCTAssertTrue(direction.waitForNonExistence(timeout: 3))
+            XCTAssertTrue(clean.exists && regenerate.isEnabled)
+            dust.tap()
+            XCTAssertTrue(clean.waitForNonExistence(timeout: 3))
+            XCTAssertFalse(regenerate.isEnabled)
+            app.terminate()
+        }
+    }
+#endif
+
     @MainActor func testCaptureCompactPhoneDocumentation() throws {
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }

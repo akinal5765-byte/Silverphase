@@ -63,9 +63,26 @@ python3 "$repo/tools/stage-local-materials.py" "$resources"
 
 cp "$here/Resources/DesktopControlDefaults.json" "$resources/DesktopControlDefaults.json"
 # The desktop output transform is compiled unchanged for iOS as a UI library.
-ui_stamp="$(shasum -a 256 "$repo/modern_UI/Spektrafilm/Spektrafilm/Canvas/Shaders.metal" "$here/Shaders/MobileView.metal") $sdk"
+damage_flags=()
+damage_identity=com.silverphase.editor.filmdamagelab
+damage_target="$resources/FilmDamageV06"
+if [[ "${CONFIGURATION:-}" == Debug && "${PRODUCT_BUNDLE_IDENTIFIER:-}" == "$damage_identity" && " ${SWIFT_ACTIVE_COMPILATION_CONDITIONS:-} " == *" SILVERPHASE_FILM_DAMAGE_LAB "* ]]; then
+    atlas="${SILVERPHASE_FILM_DAMAGE_ATLAS_DIR:?Supply the local packed atlas directory for the film damage lab.}"
+    if [[ ! -s "$atlas/atlas.json" || ! -s "$atlas/atlas.u8" ]]; then
+        echo "Film damage lab requires a packed local atlas.json and atlas.u8." >&2; exit 1
+    fi
+    mkdir -p "$damage_target"
+    cp "$atlas/atlas.json" "$atlas/atlas.u8" "$damage_target/"
+    damage_flags=(-DSILVERPHASE_FILM_DAMAGE_LAB=1 -DSILVERPHASE_IOS_FILM_DAMAGE_LAB=1)
+else
+    # No private atlas or experimental shader code in normal builds, even
+    # when reusing an existing build directory.
+    rm -f "$damage_target/atlas.json" "$damage_target/atlas.u8"
+    if [[ -d "$damage_target" ]]; then rmdir "$damage_target" || { echo "Unexpected lab assets in the build." >&2; exit 1; }; fi
+fi
+ui_stamp="$(shasum -a 256 "$repo/modern_UI/Spektrafilm/Spektrafilm/Canvas/Shaders.metal" "$here/Shaders/MobileView.metal") $sdk ${damage_flags[*]:-none}"
 if [[ ! -f "$out/ui-stamp" || "$(cat "$out/ui-stamp")" != "$ui_stamp" ]]; then
-    xcrun --sdk "$sdk" metal -fmodules-cache-path="$out/module-cache" -fmetal-math-mode=safe -fmetal-math-fp32-functions=precise "$metal_min" -c "$repo/modern_UI/Spektrafilm/Spektrafilm/Canvas/Shaders.metal" -o "$out/ui.air"
+    xcrun --sdk "$sdk" metal -fmodules-cache-path="$out/module-cache" -fmetal-math-mode=safe -fmetal-math-fp32-functions=precise "$metal_min" ${damage_flags[@]+"${damage_flags[@]}"} -c "$repo/modern_UI/Spektrafilm/Spektrafilm/Canvas/Shaders.metal" -o "$out/ui.air"
     xcrun --sdk "$sdk" metal -fmodules-cache-path="$out/module-cache" -fmetal-math-mode=safe -fmetal-math-fp32-functions=precise "$metal_min" -c "$here/Shaders/MobileView.metal" -o "$out/mobile-view.air"
     xcrun --sdk "$sdk" metallib "$out/ui.air" "$out/mobile-view.air" -o "$out/SilverphaseUI.metallib"
     echo "$ui_stamp" > "$out/ui-stamp"

@@ -627,6 +627,30 @@ kernel void filmDamageOutput(texture2d<float,access::read> source [[texture(0)]]
     const float4 c=source.read(gid);
     output.write(float4(filmDamageRGB(c.rgb,uv,sx,sy,spec,marks,cells,atlas),c.a),gid);
 }
+
+#if defined(SILVERPHASE_IOS_FILM_DAMAGE_LAB)
+// Bounded-row presentation for iOS. The image is already cropped and sized;
+// evaluating the common optics at its absolute pixel coordinates means a
+// strip breakpoint never translates, resizes, or resamples the damage.
+kernel void mobileFilmDamageStrip(texture2d<float,access::read> source [[texture(0)]],
+                     texture2d<float,access::write> output [[texture(1)]],
+                     texture2d<float> atlas [[texture(2)]],
+                     constant GeometryUniform &geo [[buffer(0)]],
+                     constant DamageSpec &spec [[buffer(1)]],
+                     device const DamageMark *marks [[buffer(2)]],
+                     device const uint2 *cells [[buffer(3)]],
+                     constant uint4 &fullAndStrip [[buffer(4)]],
+                     uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x>=fullAndStrip.x || gid.y>=fullAndStrip.w) return;
+    const float2 inv=1.0f/float2(fullAndStrip.xy);
+    const float2 outUV=(float2(gid.x,gid.y+fullAndStrip.z)+.5f)*inv;
+    const float2 uv=geometryMap(outUV,geo);
+    const float2 sx=geometryMap(outUV+float2(inv.x,0),geo)-uv;
+    const float2 sy=geometryMap(outUV+float2(0,inv.y),geo)-uv;
+    const float4 c=source.read(gid);
+    output.write(float4(filmDamageRGB(c.rgb,uv,sx,sy,spec,marks,cells,atlas),c.a),gid);
+}
+#endif
 #endif
 
 fragment float4 canvasFragment(QuadOut in [[stage_in]],

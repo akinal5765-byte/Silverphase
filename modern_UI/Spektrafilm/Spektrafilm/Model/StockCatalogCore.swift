@@ -6,6 +6,72 @@
 
 import Foundation
 
+/// The physical frame a photograph is recorded on, as **both** of its sides.
+///
+/// The engine's `film_format_mm` is a single number and means the frame's
+/// **long edge** (it derives pixel pitch as `film_format_mm * 1000 / max(w, h)`,
+/// which is what sets the scale of grain, halation and DIR diffusion). One
+/// number cannot say whether 56 mm is 645 or 6×6, which is the gap the PRD
+/// closes: a Film Type, a **Side**, and the length of that side.
+///
+/// So a preset carries a short side and a long side, the user picks which one
+/// the length refers to, and the wire's long edge is derived from the *photo's
+/// own aspect* — `Session.filmFormatMM(for:)`. With Side = Short at 56 mm a
+/// square frame derives 56 and a 6×7 derives 70, from the same preset, without
+/// a menu of every medium-format back ever made.
+///
+/// `long` is the classic frame for the type, and it is what Side = Long shows.
+/// It is **not** what gets sent: the derivation always goes through the photo.
+struct FilmFrame: Identifiable, Hashable, Sendable {
+    let id: String
+    /// Millimetres.
+    let short: Double
+    let long: Double
+    let isCine: Bool
+
+    /// The custom entry. Its two sides are the user's `sideLengthMM`, so the
+    /// numbers here are only the value a fresh Custom starts at.
+    static let custom = FilmFrame(id: "Custom", short: 24, long: 36, isCine: false)
+
+    /// Cine first, as the drawing lists them, each with the orange `CINE`
+    /// pill. Camera-negative frames (what the film is exposed at), not
+    /// projection apertures.
+    static let cine: [FilmFrame] = [
+        .init(id: "Super 8", short: 4.01, long: 5.79, isCine: true),
+        .init(id: "16mm", short: 7.49, long: 10.26, isCine: true),
+        .init(id: "Super 16", short: 7.41, long: 12.52, isCine: true),
+        .init(id: "Super 35", short: 14.00, long: 24.89, isCine: true),
+        .init(id: "65mm", short: 23.01, long: 52.63, isCine: true),
+    ]
+
+    /// The still formats the PRD names: "110, APS, 135, 120, custom".
+    ///
+    /// 120 is a film *width*, not a frame, which is exactly why the short side
+    /// is the useful number: every 120 back exposes the same 56 mm across the
+    /// film and differs only in how far along it. Side = Short at 56 therefore
+    /// covers 645, 6×6, 6×7 and 6×9 with one entry, and gets each of them
+    /// right from the photo's aspect.
+    static let still: [FilmFrame] = [
+        .init(id: "110", short: 13, long: 17, isCine: false),
+        .init(id: "APS", short: 16.7, long: 30.2, isCine: false),
+        .init(id: "135", short: 24, long: 36, isCine: false),
+        .init(id: "120", short: 56, long: 56, isCine: false),
+        custom,
+    ]
+
+    static var all: [FilmFrame] { cine + still }
+    static func named(_ id: String) -> FilmFrame { all.first { $0.id == id } ?? custom }
+
+    func side(_ s: FilmSide) -> Double { s == .short ? short : long }
+}
+
+/// Which side of the photograph the Side Length refers to.
+enum FilmSide: String, CaseIterable, Identifiable, Sendable {
+    case short, long
+    var id: String { rawValue }
+    var title: String { self == .short ? "Short" : "Long" }
+}
+
 struct Stock: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let name: String

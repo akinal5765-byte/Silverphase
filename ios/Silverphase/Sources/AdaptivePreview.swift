@@ -161,7 +161,7 @@ actor MobileDetailRenderer {
             renders += 1
 #endif
             try Task.checkCancellation()
-            source = try MobileFilmGate.presents(recipe) ? result.image : geometry.apply(to: result.image)
+            source = try await engine.presentationImage(result, recipe: settings, geometry: geometry)
             sourceURL = url; self.recipe = recipe; self.geometry = geometry; sourceMP = mp; self.metadata = metadata
         }
         try Task.checkCancellation()

@@ -150,9 +150,9 @@ final class Session: CanvasHost {
                      revisedDustCalibration: !args.contains("--film-damage-proof-previous-dust"),
                      super8DustLook: dustLook ?? .shapeAndOptics,
                      selectModulatedBrightTracks: !args.contains("--film-damage-proof-original-scratch-masks"),
-                     super8BrightTrackShoulder: s8Shoulder ?? 0.12,
-                     super8ShadowDebrisMix: shadowDebris ?? 0.68,
-                     super8ReversalBrightDustFraction: canUseSuper8Reversal ? (s8ReversalBright ?? 0.34) : nil)
+                     super8BrightTrackShoulder: s8Shoulder ?? FilmDamagePlan.calibratedSuper8TrackShoulder,
+                     super8ShadowDebrisMix: shadowDebris ?? FilmDamagePlan.calibratedSuper8ShadowDebrisMix,
+                     super8ReversalBrightDustFraction: canUseSuper8Reversal ? (s8ReversalBright ?? FilmDamagePlan.calibratedSuper8ReversalBrightDustFraction) : nil)
     }
 #endif
     var halfFramePair: HalfFramePair?

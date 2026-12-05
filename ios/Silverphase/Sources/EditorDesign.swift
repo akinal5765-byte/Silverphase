@@ -194,10 +194,20 @@ struct BrowserCard<Artwork: View>: View {
 /// Shared heading rhythm for process and export inspectors.
 struct ToolSectionTitle: View {
     let title: String
+    var status: String? = nil
+
     var body: some View {
-        Text(title).font(EditorDesign.sectionTitle).foregroundStyle(.primary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 24).padding(.bottom, 10)
-            .accessibilityAddTraits(.isHeader)
+        HStack(spacing: 8) {
+            Text(title).font(EditorDesign.sectionTitle).foregroundStyle(.primary)
+            if let status {
+                Text(status).font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(.white.opacity(0.10), in: Capsule())
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 24).padding(.bottom, 10)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
