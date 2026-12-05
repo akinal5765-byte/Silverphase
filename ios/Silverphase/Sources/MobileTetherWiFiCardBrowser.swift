@@ -378,7 +378,7 @@ struct MobileTetherWiFiCardBrowser: View {
         return NativeLibraryGrid(ids: ids, layoutKey: AnyHashable(ids), square: squareThumbnails,
             contentBounds: bounds, minimumWidth: thumbnailSize.minimumWidth(regular: horizontalSizeClass == .regular),
             store: nativeGrid, thumbnails: unusedLocalCache, previewRevision: display, previewRendering: nil,
-            selectionEnabled: selecting && !card.importing && detail == nil,
+            selectionEnabled: selecting && !card.importing && detail == nil, selectionControlsVisible: selecting,
             selected: Set(card.selected.map(Self.tileID)), displayScale: displayScale,
             headerBottom: nil, bottomControls: 0, onVisibleDay: { _ in },
             plan: { width, minimum in
@@ -396,7 +396,7 @@ struct MobileTetherWiFiCardBrowser: View {
             remoteRaster: { card.thumbnails[items[$0].id] },
             remoteWindow: { ids in card.setGridThumbnailWindow(ids.map(Self.recordID)) },
             rangeSelectionIDs: selecting ? ids.filter { !card.imported.contains(Self.recordID($0)) } : nil,
-            allowAppendedItems: true, isImported: { card.imported.contains(items[$0].id) },
+            allowAppendedItems: true, isImported: { card.imported.contains(items[$0].id) }, showsKeptSelection: true,
             onMoving: { _ in },
             onRest: { viewport, _ in
                 guard detail == nil, !waitingForShape, card.hasMore(for: filter.day) else { return }
@@ -515,17 +515,7 @@ struct MobileTetherWiFiCardBrowser: View {
                 withTransaction(transaction) { detail = route }
             }
         } label: {
-            Color.clear
-                .overlay(alignment: .topTrailing) {
-                    if selecting || imported || selected {
-                        Image(systemName: imported || selected ? "checkmark.circle.fill" : "circle")
-                            .font(.title3)
-                            .foregroundStyle(selected ? MobileStyle.accent : .white)
-                            .background(.black.opacity(0.65), in: Circle())
-                            .padding(6)
-                    }
-                }
-                .contentShape(Rectangle())
+            Color.clear.contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled((selecting && imported) || card.importing)

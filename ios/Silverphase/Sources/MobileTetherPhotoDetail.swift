@@ -177,12 +177,11 @@ struct MobileTetherPhotoDetail: View {
             Button {
                 card.toggle(photo.id)
             } label: {
-                Image(systemName: checked || imported ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(checked ? MobileStyle.accent : .white)
-                    .frame(width: 44, height: 44)
-                    .background(.black.opacity(0.68), in: Circle())
-                    .contentShape(Circle())
+                LibraryPhotoSelectionGlyph(state: imported ? .imported : checked ? .selected : .unselected)
+                    .id(photo.id)
+                    .frame(width: LibraryPhotoSelectionIndicator.diameter, height: LibraryPhotoSelectionIndicator.diameter)
+                    .frame(width: 44, height: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(T("Select Photo", "勾选照片", "勾選相片"))
