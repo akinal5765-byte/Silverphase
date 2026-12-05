@@ -380,6 +380,7 @@ import UniformTypeIdentifiers
         }
         guard encoded.count == sizes.count else { return }
         let mismatchedThumbnailSize = ProcessInfo.processInfo.arguments.contains("--gallery-raster-mismatch")
+        let testMarks = ProcessInfo.processInfo.arguments.contains("--gallery-mark-badge-fixture")
         let testRenderingPreference = ProcessInfo.processInfo.arguments.contains("--gallery-rendering-pref-fixture")
         if testRenderingPreference {
             document.preferences.values.rawDecodeSharpening = false
@@ -395,6 +396,13 @@ import UniformTypeIdentifiers
             // Test the RAW metadata badge with a reproducible, solid-color raster.
             if testRenderingPreference || ProcessInfo.processInfo.arguments.contains("--gallery-raw-badge-fixture") {
                 photo.sourceTypeIdentifier = UTType.rawImage.identifier
+            }
+            if testMarks {
+                // All eight combinations recur through reuse. Alternate pick
+                // and reject so their different symbol widths are exercised.
+                if index & 1 != 0 { photo.sourceTypeIdentifier = UTType.rawImage.identifier }
+                photo.rating = index & 2 != 0 ? index % 5 + 1 : 0
+                photo.flag = index & 4 == 0 ? "none" : (index.isMultiple(of: 2) ? "pick" : "reject")
             }
             photo.sourceAspect = size.width / size.height * (mismatchedThumbnailSize ? 0.82 : 1)
             photo.sourceMegapixels = size.width * size.height / 1_000_000

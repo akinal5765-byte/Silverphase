@@ -2034,6 +2034,60 @@ final class PhotoImportTests: XCTestCase {
         waitForRed { $0 > 115 }
     }
 
+    @MainActor func testGalleryDisplaysSeparateMarkBadges() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "--gallery-mark-badge-fixture", "-mobile.library.squareThumbnails", "YES",
+                               "-mobile.library.thumbnailSize", "小", "-mobile.library.newestFirst", "NO"]
+        app.launch()
+        defer { app.terminate() }
+        let grid = app.collectionViews["library.native-grid"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 20))
+        for index in 0..<8 {
+            let id = String(format: "library.photo.Frame %03d", index)
+            let cell = grid.cells.containing(.button, identifier: id).firstMatch
+            XCTAssertTrue(cell.waitForExistence(timeout: 5))
+            // Read actual painted plates just inside their lower padding, below
+            // text and symbols; counting AX views alone can't catch stuck pills.
+            let screenshot = cell.screenshot()
+            let cg = try XCTUnwrap(screenshot.image.cgImage)
+            let w = cg.width, h = cg.height, scale = CGFloat(w) / cell.frame.width
+            var pixels = [UInt8](repeating: 0, count: w * h * 4)
+            try pixels.withUnsafeMutableBytes { data in
+                let ctx = try XCTUnwrap(CGContext(data: data.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                    bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+            func luminance(_ x: Int, _ y: Int) -> Int {
+                let i = (y * w + x) * 4
+                return Int(pixels[i]) + Int(pixels[i+1]) + Int(pixels[i+2])
+            }
+            let base = luminance(w / 2, h / 2)
+            XCTAssertGreaterThan(base, 110, "Solid-color thumbnail must actually have loaded")
+            let row = h - Int(5.5 * scale)
+            var runs: [Range<Int>] = []
+            var start: Int?
+            for x in 0...w {
+                if x < w && luminance(x, row) < base / 2 {
+                    if start == nil { start = x }
+                } else if let left = start {
+                    if x - left > Int(4 * scale) { runs.append(left..<x) }
+                    start = nil
+                }
+            }
+            XCTAssertEqual(runs.count, index.nonzeroBitCount, "Unexpected joined, empty or missing plate: frame \(index)")
+            for pair in zip(runs, runs.dropFirst()) {
+                XCTAssertGreaterThanOrEqual(CGFloat(pair.1.lowerBound - pair.0.upperBound) / scale, 2)
+            }
+            if let right = runs.last?.upperBound { XCTAssertGreaterThanOrEqual(CGFloat(w - right) / scale, 3) }
+        }
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Gallery corner marks — smallest square tiles"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     @MainActor func testGalleryRasterEdgesAreStableWithDifferentPreviewAspect() {
         for square in ["NO", "YES"] {
             let app = XCUIApplication()
