@@ -231,3 +231,11 @@ incoming page contains no matching item, it continues when the footer is
 visible; an empty result is shown only at the actual end of the card.
 Format changes keep earlier selections; the UI calls out hidden selections
 and offers to clear them before import. The photo transfer remains unchanged.
+
+The Sony lab's main-library Camera Import command pushes a full-screen Camera
+Library rather than presenting a sheet. Tap a photo to open its own page with
+zoom, adjacent photos, filmstrip, file information, and explicit original
+import. Viewing asks for the camera's preview rendition only. Use Select to
+activate the same range gesture as the local library: start horizontally,
+then drag across rows or near an edge. Appending a camera page preserves the
+gesture's anchor; a reorder does not.

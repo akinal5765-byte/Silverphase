@@ -280,6 +280,24 @@ actor MobileTetherWiFiSession {
         }
     }
 
+    // Camera-provided viewing rendition only. Swiping must not download
+    // originals or add anything to the local library.
+    func preview(_ photo: MobileTetherWiFiPhoto) async throws -> Data {
+        guard modernSony else { return try await thumbnail(photo) }
+        try await reserve()
+        defer { busy = false }
+        do {
+            return try await request(.sonyThumb, parameters: Self.parts(photo.id) + [2],
+                                     limit: 8 * 1024 * 1024, deadline: .now() + .seconds(9))
+        } catch let Failure.operationRejected(code) {
+            if code == 0x2003 || code == 0x2004 || code == 0x201e { stop() }
+            throw Failure.operationRejected(code)
+        } catch {
+            stop()
+            throw error
+        }
+    }
+
     func download(_ photo: MobileTetherWiFiPhoto, to destination: URL) async throws {
         try await reserve()
         defer { busy = false }

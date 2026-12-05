@@ -35,6 +35,7 @@ struct MobileLibrary: View {
     @State private var showingCamera = false
 #if DEBUG
     @State private var showingTether = false
+    @State private var showingWiFiCameraLibrary = false
     @State private var tetherEditPhoto: MobilePhoto?
 #else
     private let showingTether = false
@@ -139,6 +140,17 @@ struct MobileLibrary: View {
             }
             .toolbar { libraryToolbar }
             .disabled(document.isInteractionLocked)
+#if DEBUG && SILVERPHASE_APP
+            .navigationDestination(isPresented: $showingWiFiCameraLibrary) {
+                MobileTetherWiFiCardBrowser(canImport: !document.isInteractionLocked) { url, name, film in
+                    guard !document.isInteractionLocked, let stock = StockCatalog.shared.stock(film), stock.isFilm else { return false }
+                    let previous = document.photos.count
+                    await document.importFiles([url], displayNames: [url: name],
+                                               capturedFilm: stock, announceSuccess: false).value
+                    return document.photos.count > previous
+                }
+            }
+#endif
         }
         .background {
             if UIDevice.current.userInterfaceIdiom == .phone {
@@ -680,9 +692,23 @@ struct MobileLibrary: View {
                     }
 #if DEBUG
                     Section {
-                        Button(T("Camera Import", "从相机导入", "從相機匯入"), systemImage: "camera.on.rectangle") { showingTether = true }
-                            .disabled(document.isInteractionLocked)
-                            .accessibilityIdentifier("library.tether")
+                        Button(T("Camera Import", "从相机导入", "從相機匯入"), systemImage: "camera.on.rectangle") {
+#if SILVERPHASE_APP
+                            if MobileSonyCameraLink.enabled { showingWiFiCameraLibrary = true }
+                            else { showingTether = true }
+#else
+                            showingTether = true
+#endif
+                        }
+                        .disabled(document.isInteractionLocked)
+                        .accessibilityIdentifier("library.tether")
+#if SILVERPHASE_APP
+                        if MobileSonyCameraLink.enabled {
+                            Button(T("Camera Transfer Tools", "相机传输工具", "相機傳輸工具"), systemImage: "cable.connector") {
+                                showingTether = true
+                            }.disabled(document.isInteractionLocked)
+                        }
+#endif
                     }
 #endif
                     Section {

@@ -138,6 +138,12 @@ struct MobileTetherCaptureView: View {
                 if let error { Text(error).foregroundStyle(.red) }
             }
             .navigationTitle(T("Camera Import", "从相机导入", "從相機匯入"))
+            .navigationDestination(isPresented: $browsingWiFi) {
+                MobileTetherWiFiCardBrowser(canImport: !document.isInteractionLocked, initialFilm: filmID) { url, name, film in
+                    guard scenePhase != .background else { return false }
+                    return await receive([url], names: [url: name], film: film)
+                }
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -177,13 +183,6 @@ struct MobileTetherCaptureView: View {
                 receiver.start(mode: .browse) { url, name in
                     await receive([url], names: [url: name], film: film)
                 }
-            }
-        }
-        .sheet(isPresented: $browsingWiFi) {
-            let film = filmID
-            MobileTetherWiFiCardBrowser(canImport: !document.isInteractionLocked) { url, name in
-                guard scenePhase != .background else { return false }
-                return await receive([url], names: [url: name], film: film)
             }
         }
         .sheet(isPresented: $choosingPhotos) {

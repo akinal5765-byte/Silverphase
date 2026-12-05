@@ -122,6 +122,14 @@ func sonyHandshake(version: String = "4.0") -> Data {
         check(page.map(\.name) == ["A.ARW", "A.HIF"] && page[0].id > UInt32.max, "Sony 64-bit catalogue")
         let thumbFromSony = try await sony.thumbnail(page[0])
         check(thumbFromSony == thumb, "Sony thumbnail")
+        let browsing = MobileTetherWiFiSession.fixture(sonyHandshake() + transfer(9, idx) + transfer(10, sonyList()) + transfer(11, thumb))
+        try await browsing.fixtureInitializeSony()
+        let browsePage = try await browsing.nextPage()
+        let rendition = try await browsing.preview(browsePage[0])
+        let browseOps = await browsing.fixtureCommands()
+        check(rendition == thumb && browseOps.last == 0x923e && !browseOps.contains(0x923d),
+              "detail preview never downloads the original")
+
         let sonyOut = dir.appendingPathComponent("selected.ARW")
         try await sony.download(page[0], to: sonyOut)
         let exact = try Data(contentsOf: sonyOut)

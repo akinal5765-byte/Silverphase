@@ -10,6 +10,7 @@ actor MobileTetherWiFiSession {
         if page == 0 { return [.init(id: 1, name: "A.ARW", byteCount: 3), .init(id: 2, name: "B.ARW", byteCount: 3), .init(id: 3, name: "C.ARW", byteCount: 3)] }
         return []
     }
+    func preview(_ photo: MobileTetherWiFiPhoto) async throws -> Data { Data() }
     func thumbnail(_ photo: MobileTetherWiFiPhoto) async throws -> Data { Data() }
     func download(_ photo: MobileTetherWiFiPhoto, to destination: URL) async throws {
         if photo.id == 2, !failedOnSecond {
