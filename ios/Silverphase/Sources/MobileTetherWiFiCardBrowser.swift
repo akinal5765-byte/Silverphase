@@ -330,8 +330,8 @@ struct MobileTetherWiFiCardBrowser: View {
     }
 
     @ViewBuilder private var browserStatus: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: EditorDesign.unit) {
+            HStack(spacing: EditorDesign.gutter) {
                 if MobileSonyCameraLink.enabled { Text(T("Slot 1", "卡槽 1", "插槽 1")) }
                 if filter.format != .all { Text(formatTitle(filter.format)) }
                 if let day = filter.day { Text(day.formatted(date: .abbreviated, time: .omitted)) }
@@ -344,7 +344,7 @@ struct MobileTetherWiFiCardBrowser: View {
             if let error = card.error { Text(error).foregroundStyle(.red) }
         }
         .font(.footnote).foregroundStyle(.secondary)
-        .padding(.horizontal, 12).padding(.vertical, 6)
+        .padding(.horizontal, EditorDesign.contentInset).padding(.vertical, EditorDesign.unit)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
