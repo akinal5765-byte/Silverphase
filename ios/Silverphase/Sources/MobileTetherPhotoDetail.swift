@@ -61,6 +61,8 @@ struct MobileTetherPhotoDetail: View {
                         Spacer(minLength: 0)
                         if showsChrome { filmstrip.frame(height: 58).transition(.opacity) }
                     }
+                    .padding(.bottom, usesSideToolbar ? EditorDesign.contentInset : 0)
+                    .ignoresSafeArea(.container, edges: usesSideToolbar ? .bottom : [])
                     .allowsHitTesting(showsChrome)
                     .accessibilityHidden(!showsChrome)
                     if entryCurtain, let gridBackdrop {
@@ -246,6 +248,7 @@ struct MobileTetherPhotoDetail: View {
             onSelect: { id, _ in if let item = lookup[id] { choose(item.id) } },
             remoteItem: { id in lookup[id].map { ($0.name, card.thumbnails[$0.id]) } },
             remoteWindow: { ids in card.setDetailThumbnailWindow(ids.map(MobileTetherWiFiCardBrowser.recordID)) })
+            .modifier(LibraryDetailFilmstripChrome())
             .allowsHitTesting(!card.importing)
     }
 

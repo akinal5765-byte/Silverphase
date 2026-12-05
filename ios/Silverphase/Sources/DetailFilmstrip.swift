@@ -543,3 +543,26 @@ struct DetailFilmstrip: UIViewRepresentable {
         }
     }
 }
+
+
+struct LibraryDetailFilmstripChrome: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        content
+            .frame(height: 56)
+            .frame(maxWidth: 560)
+            .mask {
+                if reduceTransparency {
+                    Rectangle()
+                } else {
+                    HStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 12)
+                        Rectangle()
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 12)
+                    }
+                }
+            }
+            .padding(.horizontal, EditorDesign.gutter)
+    }
+}

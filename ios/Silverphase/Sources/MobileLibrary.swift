@@ -563,7 +563,7 @@ struct MobileLibrary: View {
     }
 
     private func nativeGridView(_ snapshot: LibraryGridCache.Snapshot, contentBounds: CGRect) -> some View {
-        NativeLibraryGrid(snapshot: snapshot, square: squareThumbnails, contentBounds: contentBounds,
+        NativeLibraryGrid(ids: snapshot.ids, layoutKey: AnyHashable(snapshot.key), square: squareThumbnails, contentBounds: contentBounds,
             minimumWidth: thumbnailSize.minimumWidth(regular: horizontalSizeClass == .regular),
             store: nativeGrid, thumbnails: thumbnails, previewRevision: document.libraryPreviewRevision,
             previewRendering: document.libraryPreviewRendering,
@@ -572,14 +572,18 @@ struct MobileLibrary: View {
             headerBottom: document.isSelectingPhotos ? nil : nativeHeaderBottom,
             bottomControls: usesProminentCamera && !document.isSelectingPhotos && !searchFocused
                 ? 64 + 2 * EditorDesign.gutter : (document.isSelectingPhotos && !document.selectedPhotoIDs.isEmpty && !verticalToolbar ? 50 : 0),
-            onVisibleDay: { photo in
-                let day = libraryDay(photo)
+            onVisibleDay: { index in
+                let day = libraryDay(snapshot.photos[index])
                 if liveHeading.day != day { liveHeading.day = day }
             },
             plan: { width, minimum in masonryCache.plan(snapshot: snapshot, width: width, minimumWidth: minimum, square: squareThumbnails) },
-            request: { photo, size in thumbnailRequest(photo, size: size, square: squareThumbnails) },
-            tileContent: { photo in AnyView(photoCell(photo)) },
-            tileMenu: { photo in galleryTileMenu(photo) },
+            request: { index, size in thumbnailRequest(snapshot.photos[index], size: size, square: squareThumbnails) },
+            tileContent: { index in AnyView(photoCell(snapshot.photos[index])) },
+            tileMenu: { index in galleryTileMenu(snapshot.photos[index]) },
+            badges: { index in
+                let photo = snapshot.photos[index]
+                return .init(format: photo.isRAWSource ? "RAW" : nil, rating: photo.rating, flag: photo.flag)
+            },
             onMoving: { setGridMoving($0) },
             onRest: { viewport, id in
                 if gridViewport != viewport { gridViewport = viewport }
@@ -669,6 +673,14 @@ struct MobileLibrary: View {
                 Menu {
                     Button(T("Import from Photos", "从照片导入", "從照片導入"), systemImage: "photo.on.rectangle") { pickingPhotos = true }
                     Button(T("Import from Files", "从文件导入", "從檔案導入"), systemImage: "folder") { importing = true }
+#if DEBUG && SILVERPHASE_APP
+                    if MobileSonyCameraLink.enabled {
+                        Button(T("Import from Camera (Wi‑Fi)", "从相机导入（Wi‑Fi）", "從相機匯入（Wi‑Fi）"),
+                               systemImage: "wifi") { showingWiFiCameraLibrary = true }
+                            .disabled(document.isInteractionLocked)
+                            .accessibilityIdentifier("library.tether")
+                    }
+#endif
                 } label: {
                     Label(T("Import", "导入", "導入"), systemImage: "plus")
                 }
@@ -739,22 +751,11 @@ struct MobileLibrary: View {
                         }
                     }
 #if DEBUG
-                    Section {
 #if SILVERPHASE_APP
-                        if MobileSonyCameraLink.enabled {
-                            Button(T("Import from Camera (Wi‑Fi)", "从相机导入（Wi‑Fi）", "從相機匯入（Wi‑Fi）"),
-                                   systemImage: "wifi") {
-                                showingWiFiCameraLibrary = true
-                            }
-                            .disabled(document.isInteractionLocked)
-                            .accessibilityIdentifier("library.tether")
-                        } else {
-                            debugTetherEntry
-                        }
+                    if !MobileSonyCameraLink.enabled { Section { debugTetherEntry } }
 #else
-                        debugTetherEntry
+                    Section { debugTetherEntry }
 #endif
-                    }
 #endif
                     Section {
                         Button(T("Settings", "设置", "設定"), systemImage: "gearshape") { settings = .init(folded: phoneHingeClosed == true) }
@@ -1036,7 +1037,7 @@ private struct LibraryFormatBadge: View {
 /// Stores collection work outside SwiftUI's layout updates. A new filter can
 /// reuse the chronological ordering, while a frame/selection change needs neither.
 @MainActor final class LibraryGridCache {
-    struct Key: Equatable {
+    struct Key: Hashable {
         let documentID: ObjectIdentifier
         let photosRevision: UInt64
         let dateRevision: UInt64
@@ -1518,9 +1519,9 @@ enum LibraryEntryTilePolicy {
 }
 
 /// Access to live UIKit coordinates without publishing a SwiftUI update per frame.
-@MainActor private final class NativeLibraryGridStore {
+@MainActor final class NativeLibraryGridStore {
     weak var view: UICollectionView?
-    var layout: NativeLibraryLayout? { view?.collectionViewLayout as? NativeLibraryLayout }
+    fileprivate var layout: NativeLibraryLayout? { view?.collectionViewLayout as? NativeLibraryLayout }
 
     func visibleFrames() -> [UUID: CGRect] {
         guard let view, let window = view.window, let plan = layout?.plan else { return [:] }
@@ -1617,25 +1618,38 @@ enum LibraryEntryTilePolicy {
 
 /// UIKit owns vertical momentum, viewport and cell reuse. SwiftUI is used only
 /// inside a visible cell and for the existing surrounding toolbar.
-private struct NativeLibraryGrid: UIViewControllerRepresentable {
-    let snapshot: LibraryGridCache.Snapshot
+struct NativeLibraryGrid: UIViewControllerRepresentable {
+    let ids: [UUID]
+    let layoutKey: AnyHashable
     let square: Bool
     let contentBounds: CGRect
     let minimumWidth: CGFloat
     let store: NativeLibraryGridStore
     let thumbnails: LibraryThumbnailCache
     let previewRevision: UInt64
-    let previewRendering: MobileDocument.LibraryPreviewRendering
+    let previewRendering: MobileDocument.LibraryPreviewRendering?
     let selectionEnabled: Bool
     let selected: Set<UUID>
     let displayScale: CGFloat
     let headerBottom: CGFloat?
     let bottomControls: CGFloat
-    let onVisibleDay: (MobilePhoto) -> Void
+    let onVisibleDay: (Int) -> Void
     let plan: (CGFloat, CGFloat) -> LibraryMasonryPlan
-    let request: (MobilePhoto, CGSize) -> LibraryThumbnailRequest
-    let tileContent: (MobilePhoto) -> AnyView
-    let tileMenu: (MobilePhoto) -> UIMenu
+    let request: (Int, CGSize) -> LibraryThumbnailRequest?
+    let tileContent: (Int) -> AnyView
+    let tileMenu: (Int) -> UIMenu?
+    let badges: (Int) -> TileBadges
+    var remoteRaster: ((Int) -> CGImage?)? = nil
+    var remoteWindow: (([UUID]) -> Void)? = nil
+    var rangeSelectionIDs: [UUID]? = nil
+    var allowAppendedItems = false
+    var isImported: (Int) -> Bool = { _ in false }
+
+    struct TileBadges: Equatable {
+        var format: String? = nil
+        var rating = 0
+        var flag = "none"
+    }
     let onMoving: (Bool) -> Void
     let onRest: (LibraryMasonryViewport, UUID?) -> Void
     let commitSelection: (Set<UUID>) -> Void
@@ -1678,12 +1692,12 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
     }
 
     private struct CellKey: Equatable {
-        let request: LibraryThumbnailRequest
+        let id: UUID
+        let request: LibraryThumbnailRequest?
         let selectionEnabled: Bool
         let selected: Bool
-        let raw: Bool
-        let rating: Int
-        let flag: String
+        let imported: Bool
+        let badges: TileBadges
         let size: CGSize
         let square: Bool
     }
@@ -1762,25 +1776,27 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
             badges.isHidden = true
         }
 
-        func bindBadges(raw: Bool, rating: Int, flag: String) {
-            rawBadge.isHidden = !raw
+        func bindBadges(_ values: TileBadges) {
+            let rating = values.rating, flag = values.flag
+            rawBadge.text = values.format
+            rawBadge.isHidden = values.format == nil
             ratingBadge.isHidden = rating <= 0
             ratingLabel.text = rating > 0 ? String(rating) : nil
             flagBadge.isHidden = flag == "none"
             flagBadge.image = flag == "none" ? nil : UIImage(systemName: flag == "pick" ? "flag.fill" : "flag.slash")
-            badges.isHidden = !raw && rating <= 0 && flag == "none"
+            badges.isHidden = values.format == nil && rating <= 0 && flag == "none"
         }
 
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                     configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
             guard let key, let menu = menuProvider?() else { return nil }
-            return UIContextMenuConfiguration(identifier: key.request.original.absoluteString as NSString,
+            return UIContextMenuConfiguration(identifier: key.id.uuidString as NSString,
                                               previewProvider: nil) { _ in menu }
         }
 
         private func cardPreview(for configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
             guard let key, let id = configuration.identifier as? String,
-                  id == key.request.original.absoluteString, rasterView.window != nil else { return nil }
+                  id == key.id.uuidString, rasterView.window != nil else { return nil }
             let parameters = UIPreviewParameters()
             parameters.backgroundColor = .clear
             parameters.visiblePath = UIBezierPath(roundedRect: rasterView.bounds, cornerRadius: rasterView.layer.cornerRadius)
@@ -1809,6 +1825,14 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
             }
         }
 
+        func bindRemoteRaster(_ raster: CGImage?, cornerRadius: CGFloat) {
+            loadingRaster?.cancel()
+            loadingRaster = nil
+            rasterEntry = nil
+            rasterView.layer.cornerRadius = cornerRadius
+            setRaster(raster)
+        }
+
         private func observeRaster(_ entry: LibraryThumbnailEntry) {
             let raster = withObservationTracking { entry.image } onChange: { [weak self, weak entry] in
                 Task { @MainActor in
@@ -1816,6 +1840,10 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
                     self.observeRaster(entry)
                 }
             }
+            setRaster(raster)
+        }
+
+        private func setRaster(_ raster: CGImage?) {
             guard rasterView.image?.cgImage !== raster else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -1871,13 +1899,14 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
             guard let view, let layout = view.collectionViewLayout as? NativeLibraryLayout else { return }
             let shapeChanged = initialized && next.square != parent.square
             let anchor = shapeChanged ? layout.plan.flatMap { $0.firstVisibleIndex(at: viewport(view).top) } : nil
-            let change = !initialized || next.snapshot.key != parent.snapshot.key ||
+            let change = !initialized || next.layoutKey != parent.layoutKey ||
                 next.minimumWidth != parent.minimumWidth || shapeChanged
-            let orderChanged = !initialized || next.snapshot.ids != parent.snapshot.ids
+            let orderChanged = !initialized || next.ids != parent.ids
             let widthChanged = view.bounds.width != lastBoundWidth || next.contentBounds.width != parent.contentBounds.width
             lastBoundWidth = view.bounds.width
             let refresh = change || widthChanged || next.previewRevision != parent.previewRevision || next.selected != parent.selected
                 || next.selectionEnabled != parent.selectionEnabled || next.displayScale != parent.displayScale
+                || next.rangeSelectionIDs != parent.rangeSelectionIDs
                 || next.previewRendering != parent.previewRendering
             parent = next; initialized = true
             if change {
@@ -1898,14 +1927,14 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
                 warmAroundViewport()
                 scheduleRest()
             }
-            selectionProbe.configuration = LibrarySelectionGesture(enabled: parent.selectionEnabled, ids: parent.snapshot.ids,
+            selectionProbe.configuration = LibrarySelectionGesture(enabled: parent.selectionEnabled, ids: parent.rangeSelectionIDs ?? parent.ids,
                 frames: [:], framesProvider: { [weak self] in self?.selectionFrames() ?? [:] },
-                selection: parent.selected, commit: parent.commitSelection)
+                selection: parent.selected, commit: parent.commitSelection, allowAppendedItems: parent.allowAppendedItems)
             selectionProbe.attach()
         }
 
         func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-            parent.snapshot.photos.count
+            parent.ids.count
         }
 
         func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
@@ -1921,25 +1950,29 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
         }
 
         private func configure(_ cell: UICollectionViewCell?, at indexPath: IndexPath) {
+            let index = indexPath.item
             guard let cell = cell as? TileCell, let plan = parent.store.layout?.plan,
-                  plan.tiles.indices.contains(indexPath.item), parent.snapshot.photos.indices.contains(indexPath.item) else { return }
-            let frame = plan.tiles[indexPath.item].frame
-            let photo = parent.snapshot.photos[indexPath.item]
-            let request = parent.request(photo, frame.size)
-            cell.bindRaster(request, cache: parent.thumbnails, cornerRadius: parent.square ? 0 : LibraryMasonryPlan.radius)
-            let id = photo.id
-            cell.menuProvider = { [weak self] in
-                guard let self, self.parent.snapshot.photos.indices.contains(indexPath.item) else { return nil }
-                let current = self.parent.snapshot.photos[indexPath.item]
-                return current.id == id ? self.parent.tileMenu(current) : nil
+                  plan.tiles.indices.contains(index), parent.ids.indices.contains(index) else { return }
+            let frame = plan.tiles[index].frame
+            let id = parent.ids[index]
+            let request = parent.request(index, frame.size)
+            let radius = parent.square ? 0 : LibraryMasonryPlan.radius
+            if let request {
+                cell.bindRaster(request, cache: parent.thumbnails, cornerRadius: radius)
+            } else {
+                cell.bindRemoteRaster(parent.remoteRaster?(index), cornerRadius: radius)
             }
-            let key = CellKey(request: request, selectionEnabled: parent.selectionEnabled,
-                selected: parent.selected.contains(photo.id), raw: photo.isRAWSource,
-                rating: photo.rating, flag: photo.flag, size: frame.size, square: parent.square)
+            cell.menuProvider = { [weak self] in
+                guard let self, self.parent.ids.indices.contains(index), self.parent.ids[index] == id else { return nil }
+                return self.parent.tileMenu(index)
+            }
+            let key = CellKey(id: id, request: request, selectionEnabled: parent.selectionEnabled,
+                selected: parent.selected.contains(id), imported: parent.isImported(index),
+                badges: parent.badges(index), size: frame.size, square: parent.square)
             guard key != cell.key else { return }
             cell.key = key
-            cell.bindBadges(raw: key.raw, rating: key.rating, flag: key.flag)
-            let tileContent = parent.tileContent(photo)
+            cell.bindBadges(key.badges)
+            let tileContent = parent.tileContent(index)
             UIView.performWithoutAnimation {
                 cell.contentConfiguration = UIHostingConfiguration { tileContent }.margins(.all, 0)
             }
@@ -1970,16 +2003,17 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
             lastDateSample = time
             guard let view, let plan = parent.store.layout?.plan,
                   let index = plan.firstVisibleIndex(at: viewport(view).top),
-                  parent.snapshot.photos.indices.contains(index) else { return }
-            let photo = parent.snapshot.photos[index]
-            guard force || lastDateID != photo.id else { return }
-            lastDateID = photo.id
+                  parent.ids.indices.contains(index) else { return }
+            let id = parent.ids[index]
+            guard force || lastDateID != id else { return }
+            lastDateID = id
             headingTask?.cancel()
             // Programmatic offsets can call this during UIKit layout. Do not
             // invalidate the SwiftUI header while that layout is on the stack.
             headingTask = Task { [weak self] in
                 guard let self, !Task.isCancelled else { return }
-                parent.onVisibleDay(photo)
+                guard parent.ids.indices.contains(index), parent.ids[index] == id else { return }
+                parent.onVisibleDay(index)
             }
         }
 
@@ -2018,12 +2052,15 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
                 // UIScrollViewDelegate while UIKit commits a frame.
                 await Task.yield()
                 guard !Task.isCancelled else { return }
-                let requests = plan.prioritizedTiles(near: window).compactMap { tile in
-                    guard parent.snapshot.photos.indices.contains(tile.index),
-                          parent.snapshot.photos[tile.index].id == tile.id else { return nil }
-                    return parent.request(parent.snapshot.photos[tile.index], tile.frame.size)
-                } as [LibraryThumbnailRequest]
-                await parent.thumbnails.prepare(requests)
+                let tiles = plan.prioritizedTiles(near: window).filter { tile in
+                    parent.ids.indices.contains(tile.index) && parent.ids[tile.index] == tile.id
+                }
+                if let remoteWindow = parent.remoteWindow {
+                    remoteWindow(tiles.map(\.id))
+                } else {
+                    let requests = tiles.compactMap { parent.request($0.index, $0.frame.size) }
+                    await parent.thumbnails.prepare(requests)
+                }
             }
         }
 
@@ -2079,7 +2116,7 @@ private struct LibraryHeaderTitle: View {
 
 /// The collection owns scrolling; the original SwiftUI safeAreaBar owns
 /// the heading and its system scroll-edge treatment in both layout modes.
-@MainActor private final class NativeLibraryGridController: UIViewController {
+@MainActor final class NativeLibraryGridController: UIViewController {
     let collection: UICollectionView
     private var contentBounds = CGRect.zero
     private var headerBottom: CGFloat?

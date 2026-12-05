@@ -61,17 +61,25 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 18))
         func choose(_ menu: String, _ option: String) {
             options.tap()
-            app.buttons[menu].tap()
-            app.buttons[option].tap()
+            let submenu = app.buttons[menu]
+            let choice = app.buttons[option]
+            for _ in 0..<3 {
+                guard submenu.waitForExistence(timeout: 3) else { break }
+                submenu.coordinate(withNormalizedOffset: CGVector(dx: 0.83, dy: 0.5)).tap()
+                if choice.waitForExistence(timeout: 2) { choice.tap(); return }
+            }
+            XCTFail("Missing \(option) in \(menu)")
         }
         choose("Photo shape", "Square")
         choose("Thumbnail size", "Small")
         XCTAssertEqual(first.frame.width, first.frame.height, accuracy: 2)
+        assertCameraThumbnailFillsTile(first, in: app)
         let smallWidth = first.frame.width
         choose("Thumbnail size", "Large")
         XCTAssertGreaterThan(first.frame.width, smallWidth + 20)
         choose("Photo shape", "Original ratio")
         XCTAssertEqual(first.frame.width / first.frame.height, 1.5, accuracy: 0.03)
+        assertCameraThumbnailFillsTile(first, in: app)
         choose("Thumbnail size", "Small")
         XCTAssertTrue(app.buttons["Fixture-13.ARW"].exists)
 
@@ -100,13 +108,33 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertFalse(first.exists)
     }
 
+    @MainActor private func assertCameraThumbnailFillsTile(_ tile: XCUIElement, in app: XCUIApplication) {
+        guard let image = UIImage(data: app.screenshot().pngRepresentation)?.cgImage else {
+            return XCTFail("Camera raster screenshot unavailable")
+        }
+        let frame = tile.frame.offsetBy(dx: -app.frame.minX, dy: -app.frame.minY)
+        let sx = CGFloat(image.width) / app.frame.width, sy = CGFloat(image.height) / app.frame.height
+        for x in [frame.minX + 6, frame.maxX - 6] {
+            let point = CGRect(x: floor(x * sx), y: floor((frame.minY + frame.height * 0.19) * sy), width: 1, height: 1)
+            guard let pixel = image.cropping(to: point) else { return XCTFail("Tile edge outside screenshot") }
+            var rgba = [UInt8](repeating: 0, count: 4)
+            rgba.withUnsafeMutableBytes { buffer in
+                let context = CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                        bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                context?.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            XCTAssertGreaterThan(Int(rgba[2]) - Int(rgba[0]), 25, "Camera raster must fill both horizontal edges")
+        }
+    }
+
     @MainActor func testCameraImportRunsInSharedTopNotification() {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
                                "--camera-shared-gallery-fixture", "--camera-shared-gallery-manual-entry",
                                "-mobile.language", "english"]
         app.launch()
-        let menu = app.buttons["library.menu"]
+        let menu = app.buttons["library.import"]
         XCTAssertTrue(menu.waitForExistence(timeout: 18))
         menu.tap()
         let entry = app.buttons["library.tether"]
@@ -2280,12 +2308,19 @@ final class PhotoImportTests: XCTestCase {
         let initialFrame = grid.frame
         XCTAssertEqual(initialFrame.maxX, app.frame.maxX, accuracy: 2,
                        "The native indicator is at the window edge, outside the side rail")
+        func scrollGrid() {
+            let start = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.76))
+            let end = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.3))
+            start.press(forDuration: 0.05, thenDragTo: end)
+        }
         let modes: [(mode: String, label: String)] = [("original", "Original ratio"), ("square", "Square"),
                                                     ("original", "Original ratio"), ("square", "Square")]
         for (mode, label) in modes {
-            grid.swipeUp(velocity: .fast)
+            scrollGrid()
             selectShape(mode, label)
-            XCTAssertTrue(grid.isHittable)
+            // The native collection is an accessibility container, not
+            // the painted cards' touch target. Gesture + date prove scrolling.
+            XCTAssertTrue(grid.exists)
             let frame = grid.frame
             XCTAssertEqual(frame.minX, initialFrame.minX, accuracy: 0.5)
             XCTAssertEqual(frame.maxX, initialFrame.maxX, accuracy: 0.5)
@@ -2293,8 +2328,10 @@ final class PhotoImportTests: XCTestCase {
             XCTAssertEqual(frame.maxY, initialFrame.maxY, accuracy: 0.5)
             XCTAssertTrue(day.exists)
             let before = day.label
-            grid.swipeUp(velocity: .fast)
-            XCTAssertNotEqual(day.label, before, "Scrolling responds after a shape change")
+            scrollGrid()
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label != %@", before), object: day)], timeout: 5),
+                           .completed, "Scrolling responds after a shape change")
             let shot = XCTAttachment(screenshot: app.screenshot())
             shot.name = "Shared gallery layout - " + mode
             shot.lifetime = .keepAlways

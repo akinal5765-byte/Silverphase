@@ -200,7 +200,7 @@ public app or put this build on TestFlight. The script refuses a production or
 wildcard profile and does not make Apple account changes.
 
 First test: on the α7R V open Smartphone Connection, then in the lab use the
-Library → ⋯ → Import from Camera (Wi‑Fi) → Add Sony Camera. Report the first
+Library → + → Import from Camera (Wi‑Fi) → Add Sony Camera. Report the first
 stage that stalls. On success check the catalogue, import one selected ARW,
 compare it with the same card file, disconnect, and test explicit reconnect.
 Neither synthetic data nor a successful iPhone build establishes camera support.
@@ -227,14 +227,16 @@ from the Camera Lab app data container with `devicectl device copy from`.
 The bounded trace contains stages, counts, and error domain/code only.
 It contains no camera or network identifiers, file names, or image data.
 
-The Camera Library's options reuse the local library's photo shape and
-thumbnail size controls, and both grids use the same layout calculations.
+The Camera Library shares the local library's native UICollectionView,
+raster cells, selection gesture, photo shape and thumbnail size controls.
 Original-ratio tiles use the oriented camera thumbnail without downloading
-the original; unknown ratios temporarily use a square. Size and shape are
+the original. An original-ratio tile enters the grid only once its ratio is
+known (or its thumbnail has failed), so cells don't resize during scrolling. Size and shape are
 saved separately from the local library. Format (RAW, JPEG, HEIF or Other)
 and capture date filters combine, and the detail filmstrip follows the same
-results. A date filter excludes records without a capture date. When no
-loaded page matches, loading continues until a match or the end of the card.
+results. A date filter excludes records without a capture date. The Sony v4 date index reads a selected camera-local day directly. Older
+transports without a date index fall back to catalogue paging. An empty day
+ends as an empty result, and a date-read failure offers retry.
 Filters keep earlier selections; the UI reports hidden selections and
 offers to clear them before import. The photo transfer remains unchanged.
 
@@ -258,3 +260,7 @@ The separate import toolbar icon imports that selection, never an implicit
 current image. Both screens present batch counts and the result using the
 standard top notification; the progress bar counts completed files, not bytes. A forward swipe at
 a filtered page boundary keeps loading catalogue pages until a match or EOF.
+
+Sony v4 catalogue rating/protection candidate values are read without writing
+back. Verify their interpretation on known rated, protected and unmarked
+photos before showing badges. No still-photo flag mapping is assumed.

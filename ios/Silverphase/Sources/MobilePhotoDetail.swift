@@ -996,20 +996,7 @@ struct MobilePhotoDetail: View {
             }
             photoID = id
         }
-        .frame(height: 56)
-        .frame(maxWidth: 560)
-        .mask {
-            if reduceTransparency {
-                Rectangle()
-            } else {
-                HStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 12)
-                    Rectangle()
-                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 12)
-                }
-            }
-        }
-        .padding(.horizontal, EditorDesign.gutter)
+        .modifier(LibraryDetailFilmstripChrome())
     }
 
     private func deleteTool(_ photo: MobilePhoto) -> some View {

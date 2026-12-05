@@ -72,20 +72,14 @@ struct MobileTetherWiFiCardBrowser: View {
     @AppStorage("mobile.cameraLibrary.thumbnailSize") private var thumbnailSize = LibraryThumbnailSize.medium
     @State private var filterDate = Date()
     @State private var choosingDate = false
-    @State private var scroll = ScrollPosition(edge: .top)
-    @State private var gridTop: CGFloat = 0
-    @State private var gridGlobalViewport: CGRect = .zero
-    @State private var headerHeight: CGFloat = 0
-    @State private var viewportWidth: CGFloat = 0
+    @Environment(\.displayScale) private var displayScale
+    @State private var nativeGrid = NativeLibraryGridStore()
+    @State private var unusedLocalCache = LibraryThumbnailCache()
     @State private var phoneWindowSize: CGSize = .zero
     @State private var hingeClosed: Bool?
-    @State private var scrolling = false
-    @State private var settledAspects: [UInt64: CGFloat] = [:]
     @State private var film: String
     @State private var selecting = false
     @State private var detail: CameraCardDetailRoute?
-    @State private var cellFrames: [UUID: CGRect] = [:]
-    @State private var detailFrames: [UInt64: CGRect] = [:]
     @State private var detailReturnID: UInt64?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -107,28 +101,15 @@ struct MobileTetherWiFiCardBrowser: View {
         self.onFile = onFile
     }
 
-    private let gap = LibraryMasonryPlan.gap
     private var displayed: [MobileTetherWiFiPhoto] { card.catalogue(for: filter.day).filter(filter.includes) }
     private var displayedSelection: Set<UInt64> { Set(displayed.map(\.id)).intersection(card.selected) }
     private var hiddenSelectionCount: Int { card.selected.count - displayedSelection.count }
     private var selectableDisplayedIDs: Set<UInt64> {
         Set(displayed.lazy.map(\.id)).subtracting(card.imported)
     }
-    private struct PageTrigger: Equatable {
-        let revision: Int
-        let filter: MobileTetherCatalogueFilter
-        let importing: Bool
-    }
 
     private var visibleDetailFrames: [UInt64: CGRect] {
-        detailFrames.filter { $0.value.intersects(gridGlobalViewport) }
-    }
-
-    private func gridPlan(_ items: [MobileTetherWiFiPhoto]) -> LibraryMasonryPlan {
-        LibraryMasonryPlan(width: viewportWidth,
-            minimumWidth: thumbnailSize.minimumWidth(regular: horizontalSizeClass == .regular),
-            photos: items.map { (Self.tileID($0.id), settledAspects[$0.id] ?? 1) },
-            square: squareThumbnails)
+        Dictionary(uniqueKeysWithValues: nativeGrid.visibleFrames().map { (Self.recordID($0.key), $0.value) })
     }
 
     var body: some View {
@@ -228,14 +209,9 @@ struct MobileTetherWiFiCardBrowser: View {
         // Same presentation choreography as MobileLibrary: suppress the
         // system's cover animation and let the shared detail canvas do it.
         .fullScreenCover(item: $detail, onDismiss: {
-            if let id = detailReturnID, visibleDetailFrames[id] == nil {
-                let items = displayed
-                if let index = items.firstIndex(where: { $0.id == id }), viewportWidth > 12 {
-                    let plan = gridPlan(items)
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
-                        scroll.scrollTo(y: headerHeight + 10 + plan.tiles[index].frame.minY)
-                    }
-                }
+            if let id = detailReturnID,
+               let index = gridItems(displayed).firstIndex(where: { $0.id == id }) {
+                nativeGrid.revealIfOutsideViewport(index, animated: !reduceMotion)
             }
         }) { route in
             MobileTetherPhotoDetail(card: card, initialID: route.id, filter: filter,
@@ -255,12 +231,12 @@ struct MobileTetherWiFiCardBrowser: View {
         }
 #endif
         .onChange(of: card.connected) { _, connected in
-            if !connected { filter = .init(); closeDetail(); selecting = false; settledAspects = [:] }
+            if !connected { filter = .init(); closeDetail(); selecting = false }
         }
         .sheet(isPresented: $choosingDate) { datePicker }
         .onChange(of: filter.day) { _, day in card.selectDate(day) }
         .onChange(of: filter) {
-            scroll.scrollTo(edge: .top)
+            Task { @MainActor in nativeGrid.reveal(0) }
         }
         .onDisappear { if detail == nil { card.disconnect() } }
         .onChange(of: scenePhase) { _, phase in
@@ -284,129 +260,106 @@ struct MobileTetherWiFiCardBrowser: View {
     }
 
     private var photoBrowser: some View {
-        let items = displayed
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    if selecting { Text(T("Select Photos", "选照片", "選擇相片")).font(.headline) }
-                    HStack(spacing: 6) {
-                        if MobileSonyCameraLink.enabled { Text(T("Slot 1", "卡槽 1", "插槽 1")) }
-                        if filter.format != .all {
-                            if MobileSonyCameraLink.enabled { Text("·") }
-                            Text(formatTitle(filter.format))
-                        }
-                    }
-                    .font(.footnote).foregroundStyle(.secondary)
-                    if let day = filter.day {
-                        Text(day.formatted(date: .abbreviated, time: .omitted))
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if hiddenSelectionCount > 0 {
-                        Text(T("\(hiddenSelectionCount) selected outside this filter. Import includes them.",
-                               "另有 \(hiddenSelectionCount) 项选中内容不在当前筛选里，导入时也会包含。",
-                               "另有 \(hiddenSelectionCount) 個已選項目不在目前篩選內，匯入時也會包含。"))
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if let error = card.error {
-                        Text(error).font(.footnote).foregroundStyle(.red)
-                    }
-
+        let candidates = displayed
+        let items = gridItems(candidates)
+        let waitingForShape = items.count < candidates.count
+        let geometryWork = waitingForShape
+            ? candidates.dropFirst(items.count).prefix(24).map(\.id) : []
+        return VStack(spacing: 0) {
+            browserStatus
+            if let day = filter.day, card.dateLoading {
+                ProgressView(T("Reading photos for \(day.formatted(date: .abbreviated, time: .omitted))…",
+                               "正在读取 \(day.formatted(date: .abbreviated, time: .omitted)) 的照片…",
+                               "正在讀取 \(day.formatted(date: .abbreviated, time: .omitted)) 的相片…"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let day = filter.day, let failure = card.dateError {
+                ContentUnavailableView {
+                    Label(T("Couldn’t Read This Date", "无法读取该日期", "無法讀取該日期"), systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(failure)
+                } actions: {
+                    Button(T("Retry", "重试", "重試")) { card.selectDate(day) }
                 }
-                .padding(.horizontal, 12).padding(.top, 6)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
-
-                if let day = filter.day, card.dateLoading {
-                    ProgressView(T("Reading photos for \(day.formatted(date: .abbreviated, time: .omitted))…",
-                                   "正在读取 \(day.formatted(date: .abbreviated, time: .omitted)) 的照片…",
-                                   "正在讀取 \(day.formatted(date: .abbreviated, time: .omitted)) 的相片…"))
-                        .frame(maxWidth: .infinity).padding(.vertical, 14)
-                } else if let day = filter.day, let failure = card.dateError {
-                    ContentUnavailableView {
-                        Label(T("Couldn’t Read This Date", "无法读取该日期", "無法讀取該日期"), systemImage: "wifi.exclamationmark")
-                    } description: {
-                        Text(failure)
-                    } actions: {
-                        Button(T("Retry", "重试", "重試")) { card.selectDate(day) }
+            } else if let error = card.error, items.isEmpty {
+                ContentUnavailableView(error, systemImage: "wifi.exclamationmark")
+            } else if items.isEmpty, waitingForShape || card.hasMore(for: filter.day) || card.loadingPage {
+                ProgressView(waitingForShape
+                    ? T("Preparing original ratios…", "正在读取照片比例…", "正在讀取相片比例…")
+                    : T("Reading Camera Card…", "正在读取相机卡…", "正在讀取相機記憶卡…"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .task(id: card.pageRevision) {
+                        if !waitingForShape && detail == nil { card.loadMore() }
                     }
-                } else if items.isEmpty, !card.hasMore(for: filter.day), !card.loadingPage {
-                    ContentUnavailableView(
-                        filter.isActive ? T("No Matching Photos", "没有符合筛选的照片", "沒有符合篩選的相片") :
-                            T("No Supported Photos", "没有可导入的照片", "沒有可匯入的相片"),
-                        systemImage: "photo.on.rectangle.angled")
-                } else if viewportWidth > 12, !items.isEmpty {
-                    cameraGrid(items)
-                }
-
-                if card.hasMore(for: filter.day) || (filter.day == nil && card.loadingPage) {
-                    Group {
-                        if !card.importing {
-                            ProgressView(items.isEmpty && filter.isActive ?
-                                         T("Finding matching photos…", "正在查找符合筛选的照片…", "正在尋找符合篩選的相片…") :
-                                         T("Reading Camera Card…", "正在读取相机卡…", "正在讀取相機記憶卡…"))
-                                .font(.footnote)
-                        } else {
-                            Color.clear.frame(height: 1)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .task(id: PageTrigger(revision: card.pageRevision, filter: filter, importing: card.importing)) {
-                        // A lazy footer only requests the next page near the viewport.
-                        // If a filtered page adds no visible rows it stays in place and
-                        // keeps requesting pages until there is a match or real EOF.
-                        guard !Task.isCancelled else { return }
-                        card.loadMore()
-                    }
-                    .accessibilityIdentifier("tether.wifi-pagination")
+            } else if items.isEmpty {
+                ContentUnavailableView(
+                    filter.isActive ? T("No Matching Photos", "没有符合筛选的照片", "沒有符合篩選的相片") :
+                        T("No Supported Photos", "没有可导入的照片", "沒有可匯入的相片"),
+                    systemImage: "photo.on.rectangle.angled")
+            } else {
+                GeometryReader { proxy in
+                    cameraGrid(items, bounds: proxy.frame(in: .global), waitingForShape: waitingForShape)
                 }
             }
         }
-        .scrollPosition($scroll)
-        .onScrollGeometryChange(for: CGSize.self) { geometry in
-            geometry.containerSize
-        } action: { _, size in
-            viewportWidth = size.width
-            viewportHeight = size.height
-        }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { gridGlobalViewport = $0 }
-        .onScrollPhaseChange { _, phase in
-            scrolling = phase != .idle
-            if !scrolling { settledAspects = card.thumbnailAspects }
-        }
-        .onChange(of: card.thumbnailAspects, initial: true) {
-            if !scrolling { settledAspects = card.thumbnailAspects }
-        }
-        .onPreferenceChange(CameraCardTileFrames.self) { detailFrames = $0 }
+        .task(id: geometryWork) { card.prepareGridGeometry(geometryWork) }
         .accessibilityIdentifier("tether.wifi-card-grid")
     }
 
-    @State private var viewportHeight: CGFloat = 0
-
-    private func cameraGrid(_ items: [MobileTetherWiFiPhoto]) -> some View {
-        let plan = gridPlan(items)
-        let overscan: CGFloat = 360
-        let lower = max(0, gridTop - overscan)
-        let upper = max(lower, gridTop + viewportHeight + overscan)
-        return ZStack(alignment: .topLeading) {
-            Color.clear.allowsHitTesting(false)
-            ForEach(plan.tiles(in: lower...upper)) { placement in
-                tile(items[placement.index], size: placement.frame.size)
-                    .offset(x: placement.frame.minX, y: placement.frame.minY)
+    @ViewBuilder private var browserStatus: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                if MobileSonyCameraLink.enabled { Text(T("Slot 1", "卡槽 1", "插槽 1")) }
+                if filter.format != .all { Text(formatTitle(filter.format)) }
+                if let day = filter.day { Text(day.formatted(date: .abbreviated, time: .omitted)) }
             }
+            if hiddenSelectionCount > 0 {
+                Text(T("\(hiddenSelectionCount) selected outside this filter. Import includes them.",
+                       "另有 \(hiddenSelectionCount) 项选中内容不在当前筛选里，导入时也会包含。",
+                       "另有 \(hiddenSelectionCount) 個已選項目不在目前篩選內，匯入時也會包含。"))
+            }
+            if let error = card.error { Text(error).foregroundStyle(.red) }
         }
-        .frame(width: plan.width, height: plan.height, alignment: .topLeading)
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            // Coarse viewport buckets avoid rebuilding cells on every scroll tick.
-            floor(-proxy.frame(in: .scrollView).minY / 120) * 120
-        } action: { gridTop = $0 }
-        .coordinateSpace(name: "camera.library.grid")
-        .onPreferenceChange(LibraryCellFrames.self) { cellFrames = $0 }
-        .background {
-            LibrarySelectionGesture(enabled: selecting && !card.importing && detail == nil,
-                ids: items.filter { !card.imported.contains($0.id) }.map { Self.tileID($0.id) },
-                frames: cellFrames, selection: Set(card.selected.map(Self.tileID)),
-                commit: { card.replaceSelection(Set($0.map(Self.recordID))) }, allowAppendedItems: true)
-        }
+        .font(.footnote).foregroundStyle(.secondary)
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func gridItems(_ items: [MobileTetherWiFiPhoto]) -> [MobileTetherWiFiPhoto] {
+        // Do not insert tiles then give them a different geometry as their
+        // previews arrive. Newly discovered ratios unblock the next prefix;
+        // no previously laid-out tile changes size during thumbnail loading.
+        squareThumbnails ? items : Array(items.prefix { card.knowsGridAspect($0.id) })
+    }
+
+    private func cameraGrid(_ items: [MobileTetherWiFiPhoto], bounds: CGRect, waitingForShape: Bool) -> some View {
+        let ids = items.map { Self.tileID($0.id) }
+        let display = card.thumbnailRevision
+        return NativeLibraryGrid(ids: ids, layoutKey: AnyHashable(ids), square: squareThumbnails,
+            contentBounds: bounds, minimumWidth: thumbnailSize.minimumWidth(regular: horizontalSizeClass == .regular),
+            store: nativeGrid, thumbnails: unusedLocalCache, previewRevision: display, previewRendering: nil,
+            selectionEnabled: selecting && !card.importing && detail == nil,
+            selected: Set(card.selected.map(Self.tileID)), displayScale: displayScale,
+            headerBottom: nil, bottomControls: 0, onVisibleDay: { _ in },
+            plan: { width, minimum in
+                LibraryMasonryPlan(width: width, minimumWidth: minimum,
+                    photos: items.map { (Self.tileID($0.id), card.thumbnailAspects[$0.id] ?? 1) },
+                    square: squareThumbnails)
+            },
+            request: { _, _ in nil }, tileContent: { AnyView(tileControls(items[$0])) },
+            tileMenu: { _ in nil },
+            badges: { .init(format: MobileTetherPhotoFormat.fromFilename(items[$0].name).badge) },
+            remoteRaster: { card.thumbnails[items[$0].id] },
+            remoteWindow: { ids in card.setGridThumbnailWindow(ids.map(Self.recordID)) },
+            rangeSelectionIDs: selecting ? ids.filter { !card.imported.contains(Self.recordID($0)) } : nil,
+            allowAppendedItems: true, isImported: { card.imported.contains(items[$0].id) },
+            onMoving: { _ in },
+            onRest: { viewport, _ in
+                guard detail == nil, !waitingForShape, card.hasMore(for: filter.day) else { return }
+                if let height = nativeGrid.view?.contentSize.height, viewport.top + viewport.height + 600 >= height {
+                    card.loadMore()
+                }
+            },
+            commitSelection: { card.replaceSelection(Set($0.map(Self.recordID))) })
     }
 
     private var libraryMenu: some View {
@@ -498,10 +451,9 @@ struct MobileTetherWiFiCardBrowser: View {
         }
     }
 
-    private func tile(_ photo: MobileTetherWiFiPhoto, size: CGSize) -> some View {
+    private func tileControls(_ photo: MobileTetherWiFiPhoto) -> some View {
         let selected = card.selected.contains(photo.id)
         let imported = card.imported.contains(photo.id)
-        let badge = MobileTetherPhotoFormat.fromFilename(photo.name).badge
         return Button {
             if selecting { card.toggle(photo.id) }
             else {
@@ -514,29 +466,7 @@ struct MobileTetherWiFiCardBrowser: View {
                 withTransaction(transaction) { detail = route }
             }
         } label: {
-            Color(uiColor: .secondarySystemBackground)
-                .frame(width: size.width, height: size.height)
-                .overlay {
-                    if let thumbnail = card.thumbnails[photo.id] {
-                        Image(decorative: thumbnail, scale: 1)
-                            .resizable().scaledToFill()
-                            .frame(width: size.width, height: size.height)
-                            .clipped()
-                    } else {
-                        Image(systemName: "photo").foregroundStyle(.secondary)
-                    }
-                }
-                .clipped()
-                .overlay(alignment: .bottomLeading) {
-                    if let badge {
-                        Text(badge)
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5).padding(.vertical, 3)
-                            .background(.black.opacity(0.7), in: .rect(cornerRadius: 4))
-                            .padding(gap)
-                    }
-                }
+            Color.clear
                 .overlay(alignment: .topTrailing) {
                     if selecting || imported || selected {
                         Image(systemName: imported || selected ? "checkmark.circle.fill" : "circle")
@@ -546,32 +476,16 @@ struct MobileTetherWiFiCardBrowser: View {
                             .padding(6)
                     }
                 }
-                .clipShape(.rect(cornerRadius: squareThumbnails ? 0 : LibraryMasonryPlan.radius))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled((selecting && imported) || card.importing)
-        .id(photo.id)
-        .background {
-            if selecting && !imported {
-                GeometryReader { proxy in
-                    Color.clear.preference(key: LibraryCellFrames.self,
-                        value: [Self.tileID(photo.id): proxy.frame(in: .named("camera.library.grid"))])
-                }
-            }
-        }
         .accessibilityLabel(photo.name)
         .accessibilityValue(imported ? T("Imported", "已导入", "已匯入") :
                             (selected ? T("Selected", "已选择", "已選擇") : T("Not selected", "未选择", "未選擇")))
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .background {
-            GeometryReader { proxy in
-                Color.clear.preference(key: CameraCardTileFrames.self, value: [photo.id: proxy.frame(in: .global)])
-            }
-        }
-        .onAppear { card.showThumbnail(photo) }
-        .onDisappear { card.hideThumbnail(photo.id) }
     }
+
     private func closeDetail() {
         guard detail != nil else { return }
         var transaction = Transaction(animation: nil)
@@ -589,13 +503,6 @@ struct MobileTetherWiFiCardBrowser: View {
 
     nonisolated static func recordID(_ id: UUID) -> UInt64 {
         withUnsafeBytes(of: id.uuid) { $0.dropFirst(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) } }
-    }
-}
-
-private struct CameraCardTileFrames: PreferenceKey {
-    static let defaultValue: [UInt64: CGRect] = [:]
-    static func reduce(value: inout [UInt64: CGRect], nextValue: () -> [UInt64: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }
 
@@ -681,7 +588,8 @@ final class MobileTetherWiFiCardState {
     @ObservationIgnored private var listedIDs: Set<UInt64> = []
     @ObservationIgnored private var visible: [MobileTetherWiFiPhoto] = []
     @ObservationIgnored private var thumbnailOrder: [UInt64] = []
-    @ObservationIgnored private var unavailableThumbnails: Set<UInt64> = []
+    private var unavailableThumbnails: Set<UInt64> = []
+    @ObservationIgnored private var geometryRequests: [MobileTetherWiFiPhoto] = []
     @ObservationIgnored private var wantsPage = false
     @ObservationIgnored private var pendingBatch: Batch?
 
@@ -801,7 +709,7 @@ final class MobileTetherWiFiCardState {
         selectedDate = nil; wantedDate = nil; dateResult = nil; dateError = nil
         dateLoading = false; extraPhotos = [:]
         thumbnails = [:]; thumbnailAspects = [:]; visible = []; thumbnailOrder = []; unavailableThumbnails = []
-        wantedPreview = nil; preview = nil; previewFailed = nil; detailThumbnailRequests = []
+        wantedPreview = nil; preview = nil; previewFailed = nil; detailThumbnailRequests = []; geometryRequests = []
         thumbnailRevision &+= 1
         // A file already handed to the library retains its staging directory
         // and prevents reconnect until the non-cancelable import returns.
@@ -881,15 +789,21 @@ final class MobileTetherWiFiCardState {
         pump()
     }
 
-    func showThumbnail(_ photo: MobileTetherWiFiPhoto) {
-        guard connected, known.contains(photo.id), !visible.contains(where: { $0.id == photo.id }) else { return }
-        visible.append(photo)
+    func knowsGridAspect(_ id: UInt64) -> Bool {
+        thumbnailAspects[id] != nil || unavailableThumbnails.contains(id)
+    }
+
+    func prepareGridGeometry(_ ids: [UInt64]) {
+        let byID = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) })
+        geometryRequests = ids.compactMap { extraPhotos[$0] ?? byID[$0] }
         pump()
     }
 
-    func hideThumbnail(_ id: UInt64) {
-        visible.removeAll { $0.id == id }
+    func setGridThumbnailWindow(_ ids: [UInt64]) {
+        let byID = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) })
+        visible = ids.compactMap { extraPhotos[$0] ?? byID[$0] }
         trimThumbnails()
+        pump()
     }
 
     private func isCurrent(_ id: UUID) -> Bool { generation == id && !Task.isCancelled }
@@ -960,7 +874,7 @@ final class MobileTetherWiFiCardState {
                     }
                     self.loadingPage = false
                     self.pageRevision += 1
-                } else if let photo = (self.detailThumbnailRequests + self.visible).first(where: {
+                } else if let photo = (self.detailThumbnailRequests + self.visible + self.geometryRequests).first(where: {
                     self.thumbnails[$0.id] == nil && !self.unavailableThumbnails.contains($0.id)
                 }) {
                     let data = try? await session.thumbnail(photo)
@@ -970,7 +884,7 @@ final class MobileTetherWiFiCardState {
                         self.thumbnails[photo.id] = image
                         if self.thumbnailAspects[photo.id] == nil {
                             let ratio = CGFloat(image.width) / CGFloat(image.height)
-                            if (0.08...16).contains(ratio) { self.thumbnailAspects[photo.id] = ratio }
+                            self.thumbnailAspects[photo.id] = (0.08...16).contains(ratio) ? ratio : 1
                         }
                         self.thumbnailRevision &+= 1
                         self.thumbnailOrder.append(photo.id)
@@ -1027,7 +941,7 @@ final class MobileTetherWiFiCardState {
 
     private func trimThumbnails() {
         guard thumbnailOrder.count > 96 else { return }
-        let visibleIDs = Set((detailThumbnailRequests + visible).map(\.id))
+        let visibleIDs = Set((detailThumbnailRequests + visible + geometryRequests).map(\.id))
         while thumbnailOrder.count > 96,
               let index = thumbnailOrder.firstIndex(where: { !visibleIDs.contains($0) }) {
             thumbnails[thumbnailOrder.remove(at: index)] = nil
