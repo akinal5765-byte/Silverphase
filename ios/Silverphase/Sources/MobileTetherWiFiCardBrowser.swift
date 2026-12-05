@@ -588,6 +588,8 @@ final class MobileTetherWiFiCardState {
     @ObservationIgnored private var listedIDs: Set<UInt64> = []
     @ObservationIgnored private var visible: [MobileTetherWiFiPhoto] = []
     @ObservationIgnored private var thumbnailOrder: [UInt64] = []
+    @ObservationIgnored private var diagnosedPhotos = Set<UInt64>()
+    private static let diagnoseThumbnails = ProcessInfo.processInfo.arguments.contains("--camera-thumbnail-diagnostics")
     private var unavailableThumbnails: Set<UInt64> = []
     @ObservationIgnored private var geometryRequests: [MobileTetherWiFiPhoto] = []
     @ObservationIgnored private var wantsPage = false
@@ -598,13 +600,19 @@ final class MobileTetherWiFiCardState {
 
     func installSimulatorFixture() {
         guard !connected else { return }
-        let asset = UIGraphicsImageRenderer(size: CGSize(width: 216, height: 144)).image { context in
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 120), format: format).jpegData(withCompressionQuality: 0.95) { context in
+            UIColor.black.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 160, height: 120))
             UIColor.systemIndigo.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 216, height: 144))
+            context.fill(CGRect(x: 0, y: 7, width: 160, height: 106))
             UIColor.systemOrange.setFill()
-            context.fill(CGRect(x: 28, y: 35, width: 152, height: 74))
-        }.cgImage
-        guard let asset else { return }
+            context.fill(CGRect(x: 24, y: 28, width: 112, height: 64))
+        }
+        guard let small = Self.decodeThumbnail(jpeg) else { return }
+        let asset = MobileSonyGridRaster.normalize(small, width: 9504, height: 6336)
         photos = (1...36).map { number in
             .init(id: UInt64(number), name: "Fixture-\(number).\(number.isMultiple(of: 3) ? "JPG" : "ARW")", byteCount: 23_456,
                   capturedAt: Date(timeIntervalSince1970: number < 13 ? 1_750_000_000 : 1_749_700_000))
@@ -612,7 +620,7 @@ final class MobileTetherWiFiCardState {
         known = Set(photos.map(\.id))
         listedIDs = known
         thumbnails = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, asset) })
-        thumbnailAspects = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, 1.5) })
+        thumbnailAspects = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, CGFloat(asset.width) / CGFloat(asset.height)) })
         thumbnailRevision += 1
         hasMore = false
         simulatorFixture = true
@@ -708,6 +716,7 @@ final class MobileTetherWiFiCardState {
         error = nil; photos = []; known = []; listedIDs = []; selected = []; imported = []
         selectedDate = nil; wantedDate = nil; dateResult = nil; dateError = nil
         dateLoading = false; extraPhotos = [:]
+        diagnosedPhotos.removeAll()
         thumbnails = [:]; thumbnailAspects = [:]; visible = []; thumbnailOrder = []; unavailableThumbnails = []
         wantedPreview = nil; preview = nil; previewFailed = nil; detailThumbnailRequests = []; geometryRequests = []
         thumbnailRevision &+= 1
@@ -879,8 +888,13 @@ final class MobileTetherWiFiCardState {
                 }) {
                     let data = try? await session.thumbnail(photo)
                     guard self.isCurrent(id) else { return }
-                    let image = data.flatMap { Self.decodeThumbnail($0) }
-                    if let image {
+                    if let data, let raw = Self.decodeThumbnail(data) {
+                        let image = MobileSonyGridRaster.normalize(raw, width: photo.pixelWidth, height: photo.pixelHeight)
+                        if Self.diagnoseThumbnails, self.diagnosedPhotos.count < 24,
+                           self.diagnosedPhotos.insert(photo.id).inserted {
+                            // Only numeric dimensions and raw camera status. Never IDs, filenames or pixels.
+                            MobileSonyCameraTrace.record("grid geometry: source=\(photo.pixelWidth)x\(photo.pixelHeight) thumb=\(raw.width)x\(raw.height) shown=\(image.width)x\(image.height) rating=\(photo.cameraRatingRaw.map(String.init) ?? "-") protect=\(photo.cameraProtectRaw.map(String.init) ?? "-")")
+                        }
                         self.thumbnails[photo.id] = image
                         if self.thumbnailAspects[photo.id] == nil {
                             let ratio = CGFloat(image.width) / CGFloat(image.height)
@@ -961,6 +975,63 @@ final class MobileTetherWiFiCardState {
         let octets = Array(address.rawValue)
         return octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1]))
             || (octets[0] == 192 && octets[1] == 168) || (octets[0] == 169 && octets[1] == 254)
+    }
+}
+/// DCF small thumbnails can be a 160×120 carrier around a differently shaped photo.
+/// Normalize only the display raster, and only when independent camera geometry AND
+/// both black margins agree. Never infer the picture crop from darkness alone.
+nonisolated enum MobileSonyGridRaster {
+    static func normalize(_ image: CGImage, width: Int, height: Int) -> CGImage {
+        let w = image.width, h = image.height
+        guard (w == 160 && h == 120) || (w == 120 && h == 160),
+              width > 0, height > 0 else { return image }
+        let aspect = Double(width) / Double(height)
+        let carrier = Double(w) / Double(h)
+        guard aspect.isFinite, (0.08...16).contains(aspect) else { return image }
+        // A catalogue can report the sensor's unrotated dimensions. ImageIO has
+        // already honored any EXIF orientation. Consider both orientations, but
+        // only one may match the measured *opposing* margins.
+        let aspects = [aspect, 1/aspect]
+        // A real 4:3 photo stays untouched (even an intentional letterboxed composition).
+        guard !aspects.contains(where: { abs($0 / carrier - 1) < 0.02 }) else { return image }
+        var pixels = [UInt8](repeating: 0, count: w*h*4)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                        bytesPerRow: w*4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return image }
+        func matches(horizontal: Bool, depth: Int) -> Bool {
+            let n = horizontal ? h : w, span = horizontal ? w : h
+            guard depth >= 2, n - 2*depth >= 8 else { return false }
+            func darkCount(_ line: Int) -> Int {
+                var count = 0
+                for t in 0..<span {
+                    let i = 4 * (horizontal ? line*w + t : t*w + line)
+                    if max(pixels[i], max(pixels[i+1], pixels[i+2])) <= 16 { count += 1 }
+                }
+                return count
+            }
+            // Allow minor JPEG ringing at the junction. Check every outer row,
+            // not just corners; check for actual content on BOTH inner sides.
+            for i in 0..<max(depth-1, 1) {
+                guard darkCount(i)*100 >= span*97, darkCount(n-1-i)*100 >= span*97 else { return false }
+            }
+            return darkCount(depth+1)*100 < span*90 && darkCount(n-depth-2)*100 < span*90
+        }
+        for target in aspects {
+            let horizontal = target > carrier
+            let remaining = horizontal ? Double(w)/target : Double(h)*target
+            let extent = horizontal ? h : w
+            let depth = Int(((Double(extent)-remaining)/2).rounded())
+            guard matches(horizontal: horizontal, depth: depth) else { continue }
+            let crop = horizontal ? CGRect(x: 0, y: depth, width: w, height: h-2*depth)
+                                  : CGRect(x: depth, y: 0, width: w-2*depth, height: h)
+            return image.cropping(to: crop) ?? image
+        }
+        return image
     }
 }
 #endif

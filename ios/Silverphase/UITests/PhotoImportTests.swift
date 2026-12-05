@@ -114,8 +114,14 @@ final class PhotoImportTests: XCTestCase {
         }
         let frame = tile.frame.offsetBy(dx: -app.frame.minX, dy: -app.frame.minY)
         let sx = CGFloat(image.width) / app.frame.width, sy = CGFloat(image.height) / app.frame.height
-        for x in [frame.minX + 6, frame.maxX - 6] {
-            let point = CGRect(x: floor(x * sx), y: floor((frame.minY + frame.height * 0.19) * sy), width: 1, height: 1)
+        // Test top/bottom as well: a DCF letterbox spans the whole width and
+        // previously passed when only the two horizontal-edge pixels were sampled.
+        let probes = [CGPoint(x: frame.minX + 6, y: frame.minY + frame.height * 0.19),
+                      CGPoint(x: frame.maxX - 6, y: frame.minY + frame.height * 0.19),
+                      CGPoint(x: frame.midX, y: frame.minY + 2),
+                      CGPoint(x: frame.midX, y: frame.maxY - 2)]
+        for probe in probes {
+            let point = CGRect(x: floor(probe.x * sx), y: floor(probe.y * sy), width: 1, height: 1)
             guard let pixel = image.cropping(to: point) else { return XCTFail("Tile edge outside screenshot") }
             var rgba = [UInt8](repeating: 0, count: 4)
             rgba.withUnsafeMutableBytes { buffer in
@@ -124,7 +130,7 @@ final class PhotoImportTests: XCTestCase {
                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
                 context?.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
             }
-            XCTAssertGreaterThan(Int(rgba[2]) - Int(rgba[0]), 25, "Camera raster must fill both horizontal edges")
+            XCTAssertGreaterThan(Int(rgba[2]) - Int(rgba[0]), 25, "Camera raster must fill the card on all four sides")
         }
     }
 
