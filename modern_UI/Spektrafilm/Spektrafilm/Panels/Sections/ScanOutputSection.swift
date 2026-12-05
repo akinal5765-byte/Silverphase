@@ -112,7 +112,7 @@ struct FilmDamageSection: View {
     private var resetItem: some View {
         Button(T("Reset this section", "重置本节", "重設本節")) {
             var p = session.params
-            p.filmDamage = .init()
+            p.filmDamage = .init(atlasVersion: p.filmDamage.atlasVersion)
             session.params = p
         }
     }
@@ -128,7 +128,7 @@ struct FilmDamageSection: View {
     }
 
     private var damageUnavailable: String {
-        if !session.renderer.filmDamageResourcesAvailable {
+        if !session.renderer.filmDamageResourcesAvailable(for: session.params.filmDamage.effectiveAtlasVersion) {
             return T("Film damage resources are missing or invalid.", "缺少有效的胶片瑕疵素材。", "缺少有效的膠片瑕疵素材。")
         }
         return T("Requires a positive image without a film edge in the default working colour space.",

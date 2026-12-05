@@ -98,6 +98,7 @@ enum MobileInputColor {
 actor MobileEngine {
 #if SILVERPHASE_FILM_DAMAGE_LAB
     private var damageRenderer: MobileFilmDamageRenderer?
+    private var damageRendererVersion: FilmDamageAtlasVersion?
 #endif
 
     nonisolated let workGate = MobileWorkGate()
@@ -445,13 +446,15 @@ actor MobileEngine {
                                   sourceSize: CGSize, geometry: MobileGeometry, stripRows: Int = 256) throws -> CGImage {
         let stock = wire["film_stock"]?.stringValue.flatMap { StockCatalog.shared.stock($0) }
         let aspect = wire["_filmDamageUprightAspect"]?.doubleValue ?? Double(sourceSize.width / sourceSize.height)
-        guard let source = MobileFilmDamageSource.bundled,
-              let plan = MobileFilmDamageRecipe.plan(recipe: recipe, wire: wire, uprightAspect: aspect, stock: stock) else { return input }
-        if damageRenderer == nil {
+        guard let plan = MobileFilmDamageRecipe.plan(recipe: recipe, wire: wire, uprightAspect: aspect, stock: stock) else { return input }
+        let version = plan.settings.effectiveAtlasVersion
+        guard let source = MobileFilmDamageSource.source(for: version) else { return input }
+        if damageRenderer == nil || damageRendererVersion != version {
             guard let device, let url = Bundle.main.url(forResource: "SilverphaseUI", withExtension: "metallib",
                                                        subdirectory: StockCatalog.resourceDirectory) else { throw failure() }
             let library = try device.makeLibrary(URL: url)
             damageRenderer = try MobileFilmDamageRenderer(device: device, library: library, source: source)
+            damageRendererVersion = version
         }
         guard let damageRenderer else { throw failure() }
         try workGate.check()
@@ -625,7 +628,7 @@ actor MobileEngine {
         // The strip textures are bounded, but the host keeps one additional
         // packed 16-bit output. Reserve for its provider at phone export scale.
         let damageSettings = MobileFilmDamageRecipe.settings(recipe)
-        if options.format != .di, MobileFilmDamageSource.bundled != nil, damageSettings.dust || damageSettings.scratches,
+        if options.format != .di, MobileFilmDamageSource.source(for: damageSettings.effectiveAtlasVersion) != nil, damageSettings.dust || damageSettings.scratches,
            let wire = try? MobileProcessContract.wire(recipe, aspect: metadata.aspect),
            MobileFilmDamageRecipe.eligible(recipe: recipe, wire: wire,
                stock: wire["film_stock"]?.stringValue.flatMap { StockCatalog.shared.stock($0) }) {

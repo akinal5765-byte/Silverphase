@@ -2,6 +2,12 @@
 import Foundation
 import Metal
 
+enum FilmDamageAtlasVersion: String, Codable, Equatable, Sendable {
+    case legacy = "FilmDamageV06"
+    case screened = "FilmDamageScreened"
+    case unified = "FilmDamageUnified"
+}
+
 struct FilmDamageSettings: Equatable, Codable, Sendable {
     var dust = false
     var scratches = false
@@ -31,6 +37,8 @@ struct FilmDamageSettings: Equatable, Codable, Sendable {
     // Fresh edits use Standard, not the legacy full-density look.
     // A missing field in an older sidecar still decodes as nil.
     var scanCleanliness: Cleanliness? = .standard
+    var atlasVersion: FilmDamageAtlasVersion? = nil
+    var effectiveAtlasVersion: FilmDamageAtlasVersion { atlasVersion ?? .legacy }
     var effectiveDensityTrial: Int { min(2, max(0, densityTrial ?? 0)) }
 }
 
@@ -55,8 +63,14 @@ struct DamageAtlasCatalog: Decodable {
     let height: Int
     let stamps: [Stamp]
 
-    func valid() -> Bool {
-        (1...8192).contains(width) && (1...8192).contains(height) && stamps.count == 374
+    func valid(for version: FilmDamageAtlasVersion = .legacy) -> Bool {
+        let expected: [String: Int] = switch version {
+        case .legacy: ["dust": 168, "hair-fiber": 125, "scratch": 81]
+        case .screened: ["dust": 85, "hair-fiber": 142, "scratch": 66]
+        case .unified: ["dust": 90, "hair-fiber": 144, "scratch": 90]
+        }
+        return (1...8192).contains(width) && (1...8192).contains(height)
+        && Dictionary(grouping: stamps, by: \.category).mapValues { $0.count } == expected
         && Set(stamps.map(\.id)).count == stamps.count
         && Set(stamps.map(\.category)) == ["dust","hair-fiber","scratch"]
         && stamps.allSatisfy { s in
@@ -237,7 +251,10 @@ struct FilmDamagePlan: Equatable {
         // budget. The underlying RNG reservoir is unchanged, so each
         // retained particle keeps its original shape, position and strength.
         let dustBudget = format == "Custom" ? Self.customDustBudget(areaMM2: w*h, reservoir: density) : density
-        let candidateLimit = settings.scanCleanliness?.dustLimit(dustBudget) ??
+        let useScreened = settings.effectiveAtlasVersion != .legacy
+        // Expanding the library adds variety, not more dust per photograph.
+        let cappedBudget = useScreened ? min(dustBudget, 85, atlas.stamps.lazy.filter { $0.category == "dust" }.count) : dustBudget
+        let candidateLimit = settings.scanCleanliness?.dustLimit(cappedBudget) ??
             (format=="135" ? [density, density/5, density*2/5][settings.effectiveDensityTrial] : density)
         let fiberCount=s8 ? 4 : short < 10 ? 5 : short < 27 ? 6 : 7
         let fiberLimit = settings.scanCleanliness?.fiberLimit(fiberCount) ?? fiberCount
@@ -250,7 +267,7 @@ struct FilmDamagePlan: Equatable {
             }
             return Set(order.prefix(count))
         }
-        let visibleCandidates = selected(density, candidateLimit, salt: 0x3DE7B469)
+        let visibleCandidates = selected(density, useScreened ? min(candidateLimit, cappedBudget) : candidateLimit, salt: 0x3DE7B469)
         let visibleFibers = selected(fiberCount, fiberLimit, salt: 0x6A10EB59)
         var scanResponse = Random(n:settings.seed ^ key ^ 0x2B66E588)
         var fiberResponse = Random(n:settings.seed ^ key ^ 0x798DE157)
@@ -269,6 +286,11 @@ struct FilmDamagePlan: Equatable {
         if settings.dust {
             let specks=atlas.stamps.filter{$0.category=="dust"}
             var order=Array(specks.indices);dust.shuffle(&order)
+            var screenedAssignments: [Int: Int] = [:]
+            if useScreened {
+                let positions = selected(density, cappedBudget, salt: 0x3DE7B469).sorted()
+                screenedAssignments = Dictionary(uniqueKeysWithValues: zip(positions, order))
+            }
             // A small pool of compact but non-circular contours from the same
             // local atlas. Sort order is fixed; selection never consumes dust RNG.
             let irregular = s8 && super8DustLook != .baseline ? specks.filter {
@@ -308,7 +330,7 @@ struct FilmDamagePlan: Equatable {
                     // taper gently to at most 20% lower opacity.
                     opacity *= 1 - 0.20 * min(1, (dim - 0.035) / 0.026)
                 }
-                let stamp=specks[order[i%order.count]]
+                let stamp=specks[screenedAssignments[i] ?? order[i%order.count]]
                 var target: Float=bright ? 0.96 : 0
                 if format=="135", let observed=scanned135, let coverage=stamp.coverageP90 {
                     // New polarity/contrast draws are isolated. Existing positions,
@@ -334,7 +356,7 @@ struct FilmDamagePlan: Equatable {
                     opacity *= 1 - 0.46 * weight
                     fittedExtent *= 1 - 0.12 * weight
                     dustRadius = 0.0028 * weight
-                    if super8DustLook != .baseline, roundCore >= 0.49, dim >= 0.032,
+                    if !useScreened, super8DustLook != .baseline, roundCore >= 0.49, dim >= 0.032,
                        let coverage = stamp.coverageP90, !irregular.isEmpty {
                         // Match the response of the core before substituting
                         // its perimeter. Keep size, center, orientation, alpha

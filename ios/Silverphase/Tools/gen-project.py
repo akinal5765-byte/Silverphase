@@ -82,7 +82,7 @@ for name in ['Debug', 'Release']:
         'OTHER_LDFLAGS': '$(DERIVED_FILE_DIR)/libSilverphaseEngine.a -lc++ -framework Metal -framework Foundation -framework QuartzCore -framework Accelerate -framework CoreText -framework CoreGraphics',
         'CLANG_MODULE_CACHE_PATH': '$(DERIVED_FILE_DIR)/module-cache',
         'SWIFT_OPTIMIZATION_LEVEL': '-Onone' if name == 'Debug' else '-O',
-        'ALWAYS_SEARCH_USER_PATHS': 'NO', 'SWIFT_ACTIVE_COMPILATION_CONDITIONS': ('SILVERPHASE_APP DEBUG' + (' SILVERPHASE_FILM_DAMAGE_LAB' if damage_lab else '')) if name == 'Debug' else 'SILVERPHASE_APP',
+        'ALWAYS_SEARCH_USER_PATHS': 'NO', 'SWIFT_ACTIVE_COMPILATION_CONDITIONS': ('SILVERPHASE_APP DEBUG' + (' SILVERPHASE_FILM_DAMAGE_LAB' if damage_lab else '')) if name == 'Debug' else 'SILVERPHASE_APP SILVERPHASE_FILM_DAMAGE_LAB',
         'DEBUG_INFORMATION_FORMAT': 'dwarf' if name == 'Debug' else 'dwarf-with-dsym', 'GENERATE_INFOPLIST_FILE': 'NO',
     }
     configs.append(obj('config:' + name, 'isa = XCBuildConfiguration; name = ' + name + '; buildSettings = {' + ''.join(k + ' = ' + quote(v) + ';' for k,v in settings.items()) + '};'))

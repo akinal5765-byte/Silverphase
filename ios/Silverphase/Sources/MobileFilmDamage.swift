@@ -14,10 +14,17 @@ enum MobileFilmDamageRecipe {
     static let cleanliness = "_filmDamageCleanliness"
     static let transport = "_filmDamageTransport"
     static let seed = "_filmDamageSeed"
+    static let atlasVersion = "_filmDamageAtlasVersion"
+    static func version(_ recipe: [String: WireValue]) -> FilmDamageAtlasVersion {
+        if let raw = recipe[atlasVersion]?.stringValue,
+           let version = FilmDamageAtlasVersion(rawValue: raw) { return version }
+        return [dust, scratches, cleanliness, transport, seed].contains { recipe[$0] != nil } ? .legacy : .unified
+    }
 
     static let defaults: [String: WireValue] = [
         dust: .bool(false), scratches: .bool(false), cleanliness: .string("standard"),
         transport: .string("automatic"), seed: .double(125),
+        atlasVersion: .string(FilmDamageAtlasVersion.unified.rawValue),
     ]
 
     static func settings(_ recipe: [String: WireValue]) -> FilmDamageSettings {
@@ -38,7 +45,7 @@ enum MobileFilmDamageRecipe {
         }
         return FilmDamageSettings(dust: recipe[dust]?.boolValue == true,
                                   scratches: recipe[scratches]?.boolValue == true,
-                                  seed: safeSeed, direction: direction, scanCleanliness: tier)
+                                  seed: safeSeed, direction: direction, scanCleanliness: tier, atlasVersion: version(recipe))
     }
 
     static func eligible(recipe: [String: WireValue], wire: [String: WireValue],
@@ -101,21 +108,34 @@ enum MobileFilmDamageRecipe {
     }
 }
 
-/// The atlas is injected only into an opted-in local lab app. Validate the
-/// manifest and byte length before advertising controls. Load pixels lazily
+/// Validate the bundled atlas manifest and byte length before advertising
+/// controls. Load pixels lazily
 /// on the render actor, not while building the inspector's view hierarchy.
 struct MobileFilmDamageSource: Sendable {
-    static let bundled: MobileFilmDamageSource? = {
-        guard let root = Bundle.main.resourceURL?.appendingPathComponent(StockCatalog.resourceDirectory + "/FilmDamageV06") else { return nil }
-        return load(root)
-    }()
+    static let bundled = bundledSource(.unified)
+    private static let legacy = bundledSource(.legacy)
+    private static let screened = bundledSource(.screened)
+    static func source(for version: FilmDamageAtlasVersion) -> MobileFilmDamageSource? {
+        switch version {
+        case .legacy: legacy
+        case .screened: screened
+        case .unified: bundled
+        }
+    }
+
+    private static func bundledSource(_ version: FilmDamageAtlasVersion) -> MobileFilmDamageSource? {
+        guard let root = Bundle.main.resourceURL?
+            .appendingPathComponent(StockCatalog.resourceDirectory)
+            .appendingPathComponent(version.rawValue) else { return nil }
+        return load(root, version: version)
+    }
     let catalogData: Data
     let bytes: URL
-    static func load(_ root: URL) -> MobileFilmDamageSource? {
+    static func load(_ root: URL, version: FilmDamageAtlasVersion = .legacy) -> MobileFilmDamageSource? {
         let bytes = root.appendingPathComponent("atlas.u8")
         guard let data = try? Data(contentsOf: root.appendingPathComponent("atlas.json")),
               let catalog = try? JSONDecoder().decode(DamageAtlasCatalog.self, from: data),
-              catalog.valid(),
+              catalog.valid(for: version),
               let size = try? bytes.resourceValues(forKeys: [.fileSizeKey]).fileSize,
               size == catalog.width * catalog.height else { return nil }
         return .init(catalogData: data, bytes: bytes)
@@ -273,7 +293,12 @@ enum MobileFilmDamageChecks {
         var result: [String: Any] = ["passed": false]
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try require(MobileFilmDamageSource.bundled != nil, "The expected local lab atlas is missing.")
+            try require(MobileFilmDamageSource.bundled != nil && MobileFilmDamageSource.source(for: .legacy) != nil,
+                        "Both local lab atlases are required.")
+            try require(MobileFilmDamageRecipe.version([:]) == .unified &&
+                        MobileFilmDamageRecipe.version([MobileFilmDamageRecipe.atlasVersion: .string(FilmDamageAtlasVersion.screened.rawValue)]) == .screened &&
+                        MobileFilmDamageRecipe.version([MobileFilmDamageRecipe.dust: .bool(true)]) == .legacy,
+                        "Fresh and legacy recipe atlases must remain distinct.")
             let url = folder.appendingPathComponent("fixture.png")
             let baseWhite = CGColorSpace(name: CGColorSpace.rommrgb)!
             let portrait = CGSize(width: 960, height: 640)
@@ -299,6 +324,7 @@ enum MobileFilmDamageChecks {
                 "_sideLengthMM": .double(5.79), "film_stock": .string("kodak_ektachrome_100"),
                 "auto_exposure": .bool(false), "grain_active": .bool(true)]
             var on = initial
+            on[MobileFilmDamageRecipe.atlasVersion] = .string(FilmDamageAtlasVersion.unified.rawValue)
             on[MobileFilmDamageRecipe.dust] = .bool(true); on[MobileFilmDamageRecipe.scratches] = .bool(true)
             on[MobileFilmDamageRecipe.seed] = .double(172)
             let frames = FilmFrame.all

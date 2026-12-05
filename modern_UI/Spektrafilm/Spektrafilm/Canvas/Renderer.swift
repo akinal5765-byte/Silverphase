@@ -98,7 +98,9 @@ final class Renderer: NSObject {
     let scratchPool: Bool
 #if SILVERPHASE_FILM_DAMAGE_LAB
     var filmDamagePlan: (() -> FilmDamagePlan?)?
-    var filmDamageResourcesAvailable: Bool { stampAtlas != nil }
+    func filmDamageResourcesAvailable(for version: FilmDamageAtlasVersion) -> Bool {
+        stampAtlas(for: version) != nil
+    }
     private lazy var damagePipeline: MTLComputePipelineState? = {
         guard let lib=try? device.makeDefaultLibrary(bundle:Bundle(for:Renderer.self)),
               let fn=lib.makeFunction(name:"filmDamageOutput") else { return nil }
@@ -113,11 +115,26 @@ final class Renderer: NSObject {
     }
     private var damageCache: DamageBuffers?
 
-    private lazy var stampAtlas: (DamageAtlasCatalog, MTLTexture)? = {
-        guard let dir=Bundle.main.resourceURL?.appendingPathComponent("FilmDamageV06"),
-              let manifest=try? Data(contentsOf:dir.appendingPathComponent("atlas.json")),
+    private lazy var legacyDamageAtlas = loadDamageAtlas(.legacy)
+    private lazy var screenedDamageAtlas = loadDamageAtlas(.screened)
+    private lazy var unifiedDamageAtlas = loadDamageAtlas(.unified)
+
+    private func stampAtlas(for version: FilmDamageAtlasVersion) -> (DamageAtlasCatalog, MTLTexture)? {
+        switch version {
+        case .legacy: legacyDamageAtlas
+        case .screened: screenedDamageAtlas
+        case .unified: unifiedDamageAtlas
+        }
+    }
+
+    private func loadDamageAtlas(_ version: FilmDamageAtlasVersion) -> (DamageAtlasCatalog, MTLTexture)? {
+        guard let root=Bundle.main.resourceURL else { return nil }
+        let direct=root.appendingPathComponent(version.rawValue)
+        let nested=root.appendingPathComponent("Resources").appendingPathComponent(version.rawValue)
+        let dir=FileManager.default.fileExists(atPath: direct.appendingPathComponent("atlas.json").path) ? direct : nested
+        guard let manifest=try? Data(contentsOf:dir.appendingPathComponent("atlas.json")),
               let catalog=try? JSONDecoder().decode(DamageAtlasCatalog.self,from:manifest),
-              catalog.valid(),
+              catalog.valid(for: version),
               let data=try? Data(contentsOf:dir.appendingPathComponent("atlas.u8")),
               data.count==catalog.width*catalog.height else { return nil }
         let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.r8Unorm,width:catalog.width,height:catalog.height,mipmapped:false)
@@ -129,7 +146,7 @@ final class Renderer: NSObject {
                         withBytes:raw.baseAddress!,bytesPerRow:catalog.width)
         }
         return (catalog,tex)
-    }()
+    }
 
     private lazy var blankDamageAtlas: MTLTexture? = {
         let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.r8Unorm,width:1,height:1,mipmapped:false)
@@ -139,7 +156,7 @@ final class Renderer: NSObject {
 
     private func damageBuffers(for plan: FilmDamagePlan, aspect: Double) -> DamageBuffers? {
         if let cached=damageCache, cached.plan==plan, cached.aspect==aspect { return cached }
-        guard let catalog=stampAtlas?.0 else { return nil }
+        guard let catalog=stampAtlas(for: plan.settings.effectiveAtlasVersion)?.0 else { return nil }
         let grid=plan.grid(aspect:aspect,atlas:catalog)
         var records=grid.marks
         if records.isEmpty { records.append(.init(shape:.zero,optics:.zero)) }
@@ -156,7 +173,7 @@ final class Renderer: NSObject {
     private func encodeDamageInputs(_ enc: MTLRenderCommandEncoder, shown: MTLTexture) {
         if !showOriginal, let plan=filmDamagePlan?(),
            let b=damageBuffers(for:plan,aspect:Double(shown.width)/Double(shown.height)) {
-            enc.setFragmentTexture(stampAtlas?.1 ?? blankDamageAtlas,index:2)
+            enc.setFragmentTexture(stampAtlas(for: plan.settings.effectiveAtlasVersion)?.1 ?? blankDamageAtlas,index:2)
             var spec=b.spec
             enc.setFragmentBytes(&spec,length:MemoryLayout<FilmDamagePlan.Spec>.stride,index:1)
             enc.setFragmentBuffer(b.marks,offset:0,index:2)
@@ -174,7 +191,7 @@ final class Renderer: NSObject {
     func applyFilmDamage(_ plan: FilmDamagePlan, to source: MTLTexture,
                          originalSize: CGSize, geometry: Geometry, into output: MTLTexture) -> Bool {
         guard let b=damageBuffers(for:plan,aspect:Double(originalSize.width/originalSize.height)),
-              let texture=stampAtlas?.1, let pipeline=damagePipeline, let cb=queue.makeCommandBuffer(),
+              let texture=stampAtlas(for: plan.settings.effectiveAtlasVersion)?.1, let pipeline=damagePipeline, let cb=queue.makeCommandBuffer(),
               let enc=cb.makeComputeCommandEncoder() else { return false }
         var g=geometry.uniform(for:originalSize), spec=b.spec
         enc.setComputePipelineState(pipeline)
