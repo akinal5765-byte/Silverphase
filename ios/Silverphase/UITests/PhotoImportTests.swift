@@ -1891,7 +1891,8 @@ final class PhotoImportTests: XCTestCase {
     }
 
     private func assertGalleryPaintedGaps(_ image: UIImage, in app: CGRect, columns: [Int], top: CGFloat,
-                                         bottom: CGFloat, exact: Bool = false, expectBadges: Bool = false) {
+                                         bottom: CGFloat, exact: Bool = false, expectBadges: Bool = false,
+                                         occlusion: CGRect = .null) {
         guard let cgImage = image.cgImage else { return XCTFail("Gallery screenshot has no pixel data") }
         let width = cgImage.width, height = cgImage.height
         let scaleX = CGFloat(width) / app.width, scaleY = CGFloat(height) / app.height
@@ -1904,6 +1905,14 @@ final class PhotoImportTests: XCTestCase {
             return true
         }
         guard painted else { return XCTFail("Couldn't read gallery screenshot") }
+        // A floating control paints over the raster on compact phones. Never
+        // classify its coloured pixels as photo pixels or its glyph as a gap.
+        func lastSampleRow(in column: Int) -> Int {
+            let x = CGFloat(column)
+            let crossesButton = !occlusion.isNull && x >= occlusion.minX && x <= occlusion.maxX
+            let limit = crossesButton ? min(bottom, occlusion.minY) : bottom
+            return min(height, Int((limit - app.minY) * scaleY))
+        }
         if expectBadges {
             // A hosted button's accessibility frame is not its painted
             // rect (particularly near the lower safe area). Use the solid
@@ -1919,8 +1928,9 @@ final class PhotoImportTests: XCTestCase {
             }
             var checked = 0
             let first = max(0, Int((top - app.minY) * scaleY))
-            let last = min(height, Int((bottom - app.minY) * scaleY))
             for col in columns {
+                let last = lastSampleRow(in: col)
+                guard first < last else { continue }
                 let center = Int((CGFloat(col) - app.minX) * scaleX)
                 var runStart: Int?
                 for y in first..<last {
@@ -1959,7 +1969,9 @@ final class PhotoImportTests: XCTestCase {
             guard x >= 0, x < width else { continue }
             var previousTile = false
             var gapStart: Int?
-            for y in max(0, Int((top - app.minY) * scaleY))..<min(height, Int((bottom - app.minY) * scaleY)) {
+            let first = max(0, Int((top - app.minY) * scaleY)), last = lastSampleRow(in: column)
+            guard first < last else { continue }
+            for y in first..<last {
                 let i = (y * width + x) * 4
                 let r = Int(rgba[i]), g = Int(rgba[i + 1]), b = Int(rgba[i + 2])
                 let isTile = max(r, g, b) - min(r, g, b) > 22
@@ -2112,9 +2124,12 @@ final class PhotoImportTests: XCTestCase {
             attachment.name = "Raster fills visible gallery tiles (square " + square + ")"
             attachment.lifetime = .keepAlways
             add(attachment)
+            let camera = app.buttons["library.camera"]
+            let frame = camera.exists ? camera.frame : CGRect.null
+            let floating = frame.minY > app.frame.midY ? frame.insetBy(dx: -4, dy: -4) : .null
             assertGalleryPaintedGaps(screenshot.image, in: app.frame, columns: columns,
                                      top: date.frame.maxY + 25, bottom: grid.frame.maxY - 3, exact: true,
-                                     expectBadges: true)
+                                     expectBadges: true, occlusion: floating)
         }
     }
 
