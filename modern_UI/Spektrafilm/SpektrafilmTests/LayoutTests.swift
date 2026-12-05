@@ -482,3 +482,56 @@ final class LayoutTests: XCTestCase {
         XCTAssertLessThanOrEqual(needed, m.leftPanelWidth)
     }
 }
+
+#if SILVERPHASE_FILM_DAMAGE_LAB
+@MainActor
+final class FilmDamageInspectorTests: XCTestCase {
+    func testChildVisibilityAndRegenerateAcrossAvailableAndUnavailableRecipes() {
+        for canApply in [false, true] {
+            for dust in [false, true] {
+                for scratches in [false, true] {
+                    let settings = FilmDamageSettings(dust: dust, scratches: scratches,
+                                                     seed: 187, direction: 2, scanCleanliness: .moreTraces)
+                    let state = FilmDamageControlState(settings: settings, canApply: canApply)
+                    XCTAssertEqual(state.showsCleanliness, dust)
+                    XCTAssertEqual(state.showsDirection, scratches)
+                    XCTAssertEqual(state.canRegenerate, canApply && (dust || scratches))
+                }
+            }
+        }
+    }
+
+    func testRegenerateOnlyDrawsForAnAvailableActiveEffectAndChangesSeed() {
+        let effect = FilmDamageSettings(dust: false, scratches: true, seed: 217)
+        let inactive = FilmDamageControlState(settings: .init(), canApply: true)
+        let unavailable = FilmDamageControlState(settings: effect, canApply: false)
+        for state in [inactive, unavailable] {
+            XCTAssertNil(state.replacementSeed(for: effect.seed) {
+                XCTFail("A disabled action must not consume a random draw.")
+                return 218
+            })
+        }
+        let active = FilmDamageControlState(settings: effect, canApply: true)
+        var draws: [UInt32] = [217, 218]
+        XCTAssertEqual(active.replacementSeed(for: effect.seed) { draws.removeFirst() }, 218)
+        XCTAssertTrue(draws.isEmpty)
+    }
+
+    func testHidingChildControlsKeepsPersistedValuesAndDoesNotReseed() throws {
+        var recipe = FilmDamageSettings(dust: true, scratches: true,
+                                        seed: 217, direction: 2, scanCleanliness: nil)
+        recipe.dust = false
+        recipe.scratches = false
+        let hidden = FilmDamageControlState(settings: recipe, canApply: true)
+        XCTAssertFalse(hidden.showsCleanliness)
+        XCTAssertFalse(hidden.showsDirection)
+        XCTAssertFalse(hidden.canRegenerate)
+        let decoded = try JSONDecoder().decode(FilmDamageSettings.self, from: JSONEncoder().encode(recipe))
+        XCTAssertEqual(decoded, recipe)
+        XCTAssertNil(decoded.scanCleanliness)
+        XCTAssertEqual(decoded.direction, 2)
+        XCTAssertEqual(decoded.seed, 217)
+        XCTAssertEqual(FilmDamageSettings().scanCleanliness, .standard)
+    }
+}
+#endif

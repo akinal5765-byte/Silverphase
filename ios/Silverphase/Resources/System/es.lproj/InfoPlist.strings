@@ -1,0 +1,5 @@
+"NSCameraUsageDescription" = "Usa la cámara para hacer fotos y revelarlas con la película que elijas en Silverphase.";
+"NSLocationWhenInUseUsageDescription" = "Si activas la opción de guardar la ubicación de la toma, Silverphase incluirá la ubicación en las fotos que hagas con la app.";
+"NSMotionUsageDescription" = "La inclinación del dispositivo permite mostrar un nivel en el visor de la cámara.";
+"NSPhotoLibraryAddUsageDescription" = "Guarda tus fotos terminadas en Fotos.";
+"NSPhotoLibraryUsageDescription" = "Silverphase necesita leer los originales de las fotos que elijas para importar sus versiones RAW cuando estén disponibles.";

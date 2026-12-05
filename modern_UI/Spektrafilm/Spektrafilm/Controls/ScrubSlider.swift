@@ -435,15 +435,16 @@ private struct ValueBoxSurface: ViewModifier {
 /// accessibility tokens: 10 pt of visible state inside a 28 pt target.
 struct CheckBox: View {
     @Binding var isOn: Bool
+    var isMixed = false
     var body: some View {
         Button { isOn.toggle() } label: {
             ZStack {
                 RoundedRectangle(cornerRadius: Theme.Metric.checkboxRadius, style: .continuous)
-                    .fill(isOn ? Theme.accent : Theme.checkboxFill)
+                    .fill(isOn || isMixed ? Theme.accent : Theme.checkboxFill)
                 RoundedRectangle(cornerRadius: Theme.Metric.checkboxRadius, style: .continuous)
                     .strokeBorder(Theme.controlStroke, lineWidth: Theme.Metric.rule)
-                if isOn {
-                    Image(systemName: "checkmark")
+                if isOn || isMixed {
+                    Image(systemName: isMixed ? "minus" : "checkmark")
                         .font(.system(size: Theme.Metric.checkboxMark, weight: .bold))
                         .foregroundStyle(Theme.card)
                 }
@@ -463,7 +464,8 @@ struct CheckBox: View {
         .contentShape(Rectangle()
             .inset(by: -Theme.Metric.checkboxHitOutset))
         .buttonStyle(.plain)
-        .accessibilityValue(Text(isOn ? T("On", "开启", "開啟") : T("Off", "关闭", "關閉")))
+        .accessibilityValue(Text(isMixed ? T("Partially selected", "部分选中", "部分選取") :
+            (isOn ? T("On", "开启", "開啟") : T("Off", "关闭", "關閉"))))
         .accessibilityAddTraits(isOn ? [.isSelected] : [])
     }
 }

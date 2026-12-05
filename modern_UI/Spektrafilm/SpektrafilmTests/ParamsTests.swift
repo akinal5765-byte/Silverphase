@@ -153,6 +153,9 @@ final class ParamsTests: XCTestCase {
 
     func testScannerSharpeningRoutesToScanAndPreservesStrengthWhenOff() {
         var p = FilmParams.default
+        XCTAssertFalse(p.scannerSharpeningActive)
+        XCTAssertEqual(p.fullDelta["scanner_sharpening_amount"], .double(0))
+        p.scannerSharpeningActive = true
         XCTAssertEqual(p.fullDelta["scanner_sharpening_amount"], .double(0.7))
         p.scannerSharpeningStrength = 2
         XCTAssertEqual(p.delta(from: .default).layers, [.print])
@@ -176,10 +179,12 @@ final class ParamsTests: XCTestCase {
         params.removeValue(forKey: "scannerSharpeningStrength")
         root["params"] = params
         let legacy = try JSONDecoder().decode(Sidecar.self, from: JSONSerialization.data(withJSONObject: root))
-        XCTAssertEqual(legacy.params, original.params)
+        var legacyExpected = original.params
+        legacyExpected.scannerSharpeningActive = true
+        XCTAssertEqual(legacy.params, legacyExpected)
 
         var changed = original
-        changed.params.scannerSharpeningActive = false
+        changed.params.scannerSharpeningActive = true
         changed.params.scannerSharpeningStrength = 1.6
         let restored = try JSONDecoder().decode(Sidecar.self, from: JSONEncoder().encode(changed))
         XCTAssertEqual(restored.params, changed.params)
@@ -471,6 +476,7 @@ final class ParamsTests: XCTestCase {
         // The host's shipped subset of engine/src/core/params.cpp. A rename
         // must be mirrored here or the delta is rejected at runtime.
         let known: Set<String> = ["overscan_active", "date_imprint_active", "scene_latitude_split", "scene_latitude_b_active", "camera_filter", "film_stock", "print_stock", "exposure_compensation_ev", "film_format_mm",
+                                  "film_colour_active",
                                   "grain_active", "grain_sublayers_active", "grain_size_scale", "grain_softness",
                                   "camera_tone_highlights", "camera_tone_shadows", "camera_tone_whites", "camera_tone_blacks",
                                   "camera_local_tone_brights", "camera_local_tone_darks",

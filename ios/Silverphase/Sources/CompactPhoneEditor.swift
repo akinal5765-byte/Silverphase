@@ -1,12 +1,19 @@
 import SwiftUI
 import UIKit
 
-/// Floating tools never participate in the photograph's fit rectangle.
+/// Window fit reserves the floating tools; native-pixel zoom does not.
 struct CompactPhoneLayout {
     let inspector: CGRect
     let media: CGRect
     let tabs: CGRect
     let maximumPanelHeight: CGFloat
+    func imageInsets(size: CGSize, showInspector: Bool) -> EdgeInsets {
+        let firstTool = showInspector ? inspector : media.isEmpty ? tabs : media
+        let gap: CGFloat = 12
+        return EdgeInsets(top: gap, leading: gap,
+                          bottom: max(gap, size.height - firstTool.minY + gap), trailing: gap)
+    }
+
     init(size: CGSize, fraction: Double, showsPhotos: Bool) {
         let gap: CGFloat = 12
         let width = max(1, size.width - 2 * gap)
@@ -14,7 +21,10 @@ struct CompactPhoneLayout {
         let mediaHeight: CGFloat = showsPhotos ? (size.height < 480 ? 84 : EditorDesign.browserHeight) : 0
         media = showsPhotos ? CGRect(x: gap, y: tabs.minY - gap - mediaHeight, width: width, height: mediaHeight) : .zero
         let bottom = (showsPhotos ? media.minY : tabs.minY) - gap
-        let top = gap
+        // In short windows an open inspector must leave a real preview,
+        // not consume all the space above the strip and process controls.
+        let minimumPreview = min(120, max(56, size.height * 0.22))
+        let top = 2 * gap + minimumPreview
         maximumPanelHeight = max(1, min(520, size.height * 0.72, bottom - top))
         let height = min(maximumPanelHeight, max(min(176, maximumPanelHeight), size.height * min(0.72, max(0.25, fraction))))
         inspector = CGRect(x: gap, y: bottom - height, width: width, height: height)

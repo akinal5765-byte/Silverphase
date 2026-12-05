@@ -1,0 +1,18 @@
+{
+  "asset_id": "screened-20261205-a",
+  "format": "u8-mask-atlas-v1",
+  "width": 4096,
+  "height": 1800,
+  "counts": {
+    "dust": 85,
+    "hair-fiber": 142,
+    "scratch": 66
+  },
+  "total": 293,
+  "review_held": 62,
+  "sha256": {
+    "atlas.u8": "c30b3b835757dcbed28e39b46fa31356ffdaec056d6710753b11bceb7ca04dff",
+    "atlas.json": "5503fee98c419e5dfcb648e4a62fdb3706ea423b03fa406f34cb3d7dc00e3bc0"
+  },
+  "origin": "Procedurally packed from screened, project-generated film damage masks. Not extracted from film scan references."
+}

@@ -239,3 +239,11 @@ import. Viewing asks for the camera's preview rendition only. Use Select to
 activate the same range gesture as the local library: start horizontally,
 then drag across rows or near an edge. Appending a camera page preserves the
 gesture's anchor; a reorder does not.
+
+Camera details now use the same `DetailZoomCanvas`, `DetailFilmstrip` and
+`MobilePhotoInfoPage` as the local gallery. The camera supplies thumbnails and
+read-only catalogue metadata, not library file URLs. Opening and pulling the
+image closed use the same grid transition, with an in-memory backdrop only.
+The top-right checkmark uses the grid's selection; the import toolbar icon
+imports that selection, never an implicit current image. A forward swipe at
+a filtered page boundary keeps loading catalogue pages until a match or EOF.

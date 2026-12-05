@@ -1062,9 +1062,10 @@ bool negative_for(spk_session* session, const Tier& tier, Progress* progress, Im
     // Every tier's node applies the frame's one EV (RFC-015 P.1).
     const CameraParams& camera = session->params.camera;
     // No readback, sort or seven-method analysis when its result is unused.
-    if (camera.auto_exposure && !ensure_meter(session, error)) return false;
+    const bool meter = session->params.film_render.colour_active && camera.auto_exposure;
+    if (meter && !ensure_meter(session, error)) return false;
     session->pipeline->set_auto_exposure_ev(
-        camera.auto_exposure ? std::optional<double>(session->meter.evs.of(camera.auto_exposure_method))
+        meter ? std::optional<double>(session->meter.evs.of(camera.auto_exposure_method))
                              : std::nullopt);
     Image negative;
     if (!run_film_for(session, source, negative, progress, error)) return false;
@@ -1111,7 +1112,8 @@ bool negative_for(spk_session* session, const Tier& tier, Progress* progress, Im
 // anything changing hands. So each render allocates, and the texture's own
 // reference to the buffer is what keeps the pixels alive for exactly as long
 // as the caller is looking at them.
-bool materialise(spk_session* session, const Image& rgb, spk_result* out, std::string& error) {
+bool materialise(spk_session* session, const Image& rgb, spk_result* out, std::string& error,
+                 const Image* scanned_edge = nullptr, Pipeline* gate = nullptr) {
     gpu::Gpu* gpu = session->engine->gpu;
     const uint32_t align = gpu->texture_row_alignment_px();
     const uint32_t stride = ((rgb.w + align - 1) / align) * align;
@@ -1120,10 +1122,11 @@ bool materialise(spk_session* session, const Image& rgb, spk_result* out, std::s
     if (!buffer) return false;
 
     const uint32_t meta[3] = {uint32_t(rgb.pixels()), rgb.w, stride};
-    bool ok = gpu->dispatch("spk_to_rgba16",
-                            {gpu::Arg::buf(rgb.buf), gpu::Arg::inline_bytes(meta, 3),
-                             gpu::Arg::buf(buffer)},
-                            rgb.pixels(), error) && gpu->flush(error);
+    bool ok = (scanned_edge
+        ? gate->pack_film_edge_composite(rgb, *scanned_edge, stride, buffer, error)
+        : gpu->dispatch("spk_to_rgba16",
+                        {gpu::Arg::buf(rgb.buf), gpu::Arg::inline_bytes(meta, 3), gpu::Arg::buf(buffer)},
+                        rgb.pixels(), error)) && gpu->flush(error);
     if (ok) {
         out->rgba16 = static_cast<const uint16_t*>(gpu->contents(buffer.get()));
         out->width = rgb.w;
@@ -1135,6 +1138,37 @@ bool materialise(spk_session* session, const Image& rgb, spk_result* out, std::s
     // Drop the engine's reference either way. On success the texture still
     // holds one, so the buffer lives; on failure it dies here.
     return ok;
+}
+
+// Preserve the legacy print/scan for the ribbon outside the exposed gate.
+// The neutral and legacy results never share a cached intermediate: one is
+// RGB and the other film density. The extra pass is only for neutral + edge.
+bool render_neutral_film_edge(spk_session* session, const Image& source,
+                              Image& edge, std::string& error) {
+    auto* engine = session->engine;
+    Params params = session->params;
+    params.film_render.colour_active = true;
+    // The normal output is RGB; a Cineon density plane is not a film edge.
+    params.io.digital_intermediate = false;
+    Pipeline pipeline(engine->gpu, &engine->colour, &engine->blob, &engine->setup_cache);
+    if (!pipeline.build(params, error)) return false;
+    pipeline.set_source_long_edge(std::max(source.h, source.w),
+                                  std::max(session->source.h, session->source.w));
+    if (params.camera.auto_exposure) {
+        if (!ensure_meter(session, error)) return false;
+        pipeline.set_auto_exposure_ev(session->meter.evs.of(params.camera.auto_exposure_method));
+    }
+    Image negative;
+    // Use the legacy path's own stripe policy for full-resolution work.
+    // Forward cancellation across the pass at the existing node boundaries.
+    auto* progress = &session->progress;
+    bool ok = params.settings.striped
+        ? pipeline.run_film_striped(source, negative, progress, error)
+        : pipeline.run_film(source, negative, progress, error);
+    if (!ok) return false;
+    return params.settings.striped
+        ? pipeline.run_print_striped(negative, edge, progress, error)
+        : pipeline.run_print(negative, edge, progress, error);
 }
 
 spk_status render_tier(spk_session* session, const char* tier_name, bool use_reprint,
@@ -1184,7 +1218,15 @@ spk_status render_tier(spk_session* session, const char* tier_name, bool use_rep
                                                   std::max(session->source.h, session->source.w));
     if (ok) ok = negative_for(session, *tier, &session->progress, negative, error);
     if (ok) ok = run_print_for(session, negative, rgb, &session->progress, error);
-    if (ok) ok = materialise(session, rgb, out, error);
+    Image edge;
+    const bool preserve_edge = !session->params.film_render.colour_active && session->params.film_render.overscan.active;
+    if (ok && preserve_edge) {
+        negative = Image{};
+        session->progress.done = false;
+        ok = render_neutral_film_edge(session, tier_source, edge, error);
+    }
+    if (ok) ok = materialise(session, rgb, out, error,
+                             preserve_edge ? &edge : nullptr, session->pipeline.get());
     gpu->end_frame();
 
     if (!ok) {
@@ -1271,7 +1313,7 @@ spk_status spk_preview_scan(spk_session* session, const char* tier_name, spk_res
                   "'; expected live, preview or full";
         return SPK_ERR_INVALID_ARG;
     }
-    std::lock_guard<std::mutex> guard(session->lock);
+    std::unique_lock<std::mutex> guard(session->lock);
     g_error.clear();
     std::memset(out, 0, sizeof *out);
 
@@ -1280,6 +1322,11 @@ spk_status spk_preview_scan(spk_session* session, const char* tier_name, spk_res
     session->progress = Progress{};
     session->progress.progress_id = "p" + std::to_string(next_id());
     session->progress.detailed = std::getenv("SPEKTRAFILM_NODE_TIMINGS") != nullptr;
+
+    if (!session->params.film_render.colour_active) {
+        guard.unlock();
+        return render_tier(session, tier_name, /*use_reprint=*/true, out);
+    }
 
     // A **probe** copy: `io.scan_film` is a print-stage field, so the film side
     // is the session's own and the cached negative is reused as it stands.
@@ -1378,6 +1425,10 @@ Json film_mismatch_warning(const PrintLut& lut, const std::string& film) {
 // negative for `tier`, and leave the table on the device ready to index.
 const PrintLut* prepare_lut(spk_session* session, const char* print_stock, const Tier& tier,
                             Image& negative, gpu::BufferRef& table, std::string& error) {
+    if (!session->params.film_render.colour_active) {
+        error = "Print LUT rendering requires Film Colour";
+        return nullptr;
+    }
     spk_engine* engine = session->engine;
     const std::string stock = (print_stock && *print_stock) ? print_stock
                                                             : session->params.print_stock;
@@ -1716,6 +1767,10 @@ spk_status spk_render_digital_intermediate(spk_session* session, spk_result* out
     std::lock_guard<std::mutex> guard(session->lock);
     g_error.clear();
     std::memset(out, 0, sizeof *out);
+    if (!session->params.film_render.colour_active) {
+        g_error = "Digital Intermediate export requires Film Colour";
+        return SPK_ERR_USER;
+    }
     if (session->params.film.info.is_positive()) {
         g_error = "a slide film has no orange mask and no negative to reverse, so it has no "
                   "Digital Intermediate";

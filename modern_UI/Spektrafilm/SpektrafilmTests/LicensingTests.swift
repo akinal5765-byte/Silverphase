@@ -138,9 +138,24 @@ final class EngineMessageTests: XCTestCase {
 
     private struct Engine: Error, CustomStringConvertible { let description: String }
 
+    /// These assertions check exact English guidance; do not depend on the test Mac's language.
+    @MainActor
+    private func englishMessage(_ error: Engine) -> String {
+        let language = Localization.shared.language
+        let key = Session.uiKey + "language"
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer {
+            Localization.shared.language = language
+            if let previous { UserDefaults.standard.set(previous, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        Localization.shared.language = .english
+        return EngineMessage.userFacing(error)
+    }
+
     @MainActor
     func testAnIncompleteInstallDoesNotTellTheUserToRunABuildScript() {
-        let message = EngineMessage.userFacing(Engine(
+        let message = englishMessage(Engine(
             description: "the engine's resources are missing at /Applications/SpektraLab.app; "
                        + "run engine/build.sh bundle"))
         XCTAssertFalse(message.hasPrefix("the engine's resources"),
@@ -154,7 +169,7 @@ final class EngineMessageTests: XCTestCase {
 
     @MainActor
     func testTheFastMathRefusalSaysTheBuildIsWrongRatherThanTheApp() {
-        let message = EngineMessage.userFacing(Engine(
+        let message = englishMessage(Engine(
             description: "the Metal library was compiled with fast math: `a*b - a*b` came back "
                        + "exactly zero for all 64 probes."))
         XCTAssertTrue(message.contains("refused to start"))
@@ -163,7 +178,7 @@ final class EngineMessageTests: XCTestCase {
 
     @MainActor
     func testACancelledRenderDoesNotReadAsAFailure() {
-        let message = EngineMessage.userFacing(Engine(description: "render cancelled"))
+        let message = englishMessage(Engine(description: "render cancelled"))
         XCTAssertEqual(message, "The render was cancelled.")
     }
 

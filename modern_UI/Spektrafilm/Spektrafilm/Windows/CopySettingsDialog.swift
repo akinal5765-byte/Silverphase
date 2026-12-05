@@ -4,13 +4,14 @@ import SwiftUI
 struct CopySettingsDialog: View {
     @Bindable var session: Session
     let request: SettingsCopyRequest
-    @State private var groups: Set<ClipboardGroup>
+    @State private var items: Set<ClipboardItem>
+    @State private var expanded: ClipboardGroup?
     @Environment(\.dismiss) private var dismiss
 
     init(session: Session, request: SettingsCopyRequest) {
         self.session = session
         self.request = request
-        _groups = State(initialValue: request.groups)
+        _items = State(initialValue: request.items)
     }
 
     var body: some View {
@@ -28,53 +29,74 @@ struct CopySettingsDialog: View {
                     Text(T("Select Settings", "选择设置", "選擇設定"))
                         .font(Theme.Font.modernSectionTitle).foregroundStyle(Theme.Ink.primary)
                     Spacer()
-                    Button(T("Select All", "全选", "全選")) { groups = Set(ClipboardGroup.offered) }
+                    Button(T("Select All", "全选", "全選")) { items = request.offered }
                         .buttonStyle(.plain).font(Theme.Font.label).foregroundStyle(Theme.accent)
                     Rectangle().fill(Theme.ruleSoft)
                         .frame(width: Theme.Metric.rule, height: Theme.Metric.gridControl)
-                    Button(T("Clear", "清除", "清除")) { groups.removeAll() }
+                    Button(T("Clear", "清除", "清除")) { items.removeAll() }
                         .buttonStyle(.plain).font(Theme.Font.label).foregroundStyle(Theme.Ink.secondary)
                 }
                 Rectangle().fill(Theme.ruleSoft).frame(height: Theme.Metric.rule)
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: Theme.Metric.space20),
-                                    GridItem(.flexible())],
-                          alignment: .leading, spacing: Theme.Metric.space8) {
-                    ForEach(ClipboardGroup.offered) { group in
-                        option(group)
-                    }
+                HStack(alignment: .top, spacing: Theme.Metric.space20) {
+                    let groups = ClipboardGroup.offered.filter { !request.offered.isDisjoint(with: $0.items) }
+                    groupColumn(groups.indices.filter { $0.isMultiple(of: 2) }.map { groups[$0] })
+                    groupColumn(groups.indices.filter { !$0.isMultiple(of: 2) }.map { groups[$0] })
                 }
             }
             Rectangle().fill(Theme.ruleSoft).frame(height: Theme.Metric.rule)
             HStack(spacing: Theme.Metric.space12) {
-                Text(T("\(groups.count) selected", "已选 \(groups.count) 项", "已選 \(groups.count) 項"))
+                Text(T("\(items.count) selected", "已选 \(items.count) 项", "已選 \(items.count) 項"))
                     .font(Theme.Font.caption).foregroundStyle(Theme.Ink.tertiary)
                 Spacer()
                 Button(T("Cancel", "取消", "取消")) { dismiss() }
                     .buttonStyle(.surface)
                     .keyboardShortcut(.cancelAction)
                 Button(L(.clipCopy)) {
-                    session.confirmCopySettings(requestID: request.id, groups: groups)
+                    session.confirmCopySettings(requestID: request.id, items: items)
                 }
                 .buttonStyle(.primarySurface)
                 .keyboardShortcut(.defaultAction)
-                .disabled(groups.isEmpty || session.batchExporting)
+                .disabled(items.isEmpty || session.batchExporting)
             }
         }
         .padding(Theme.Metric.space20)
         .frame(width: Theme.Metric.copySettingsDialogWidth)
     }
 
-    private func option(_ group: ClipboardGroup) -> some View {
-        HStack(spacing: Theme.Metric.space8) {
-            CheckBox(isOn: Binding(
-                get: { groups.contains(group) },
-                set: { on in
-                    if on { groups.insert(group) } else { groups.remove(group) }
-                }))
-                .accessibilityLabel(group.title)
-                .accessibilityValue(groups.contains(group) ? T("Selected", "已选", "已選") : T("Not selected", "未选", "未選"))
+    private func groupColumn(_ groups: [ClipboardGroup]) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Metric.space8) {
+            ForEach(groups) { group in
+                VStack(alignment: .leading, spacing: Theme.Metric.space4) {
+                    let children = group.items.filter(request.offered.contains)
+                    option(group, children: children)
+                    if expanded == group {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: Theme.Metric.space4) {
+                                ForEach(children) { item in itemRow(item) }
+                            }
+                            .padding(.leading, Theme.Metric.space8)
+                        }
+                        .frame(height: min(CGFloat(children.count) *
+                            (Theme.Metric.rowHeight + Theme.Metric.space8), 220))
+                        .accessibilityLabel(group.title)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private func option(_ group: ClipboardGroup, children: [ClipboardItem]) -> some View {
+        let members = Set(children)
+        let checked = members.isSubset(of: items)
+        let mixed = !checked && !members.isDisjoint(with: items)
+        return HStack(spacing: Theme.Metric.space4) {
+            CheckBox(isOn: Binding(get: { checked }, set: { on in
+                if on { items.formUnion(members) } else { items.subtract(members) }
+            }), isMixed: mixed)
+            .accessibilityLabel(group.title)
             Button {
-                if groups.contains(group) { groups.remove(group) } else { groups.insert(group) }
+                if checked { items.subtract(members) } else { items.formUnion(members) }
             } label: {
                 Text(group.title).font(Theme.Font.label).foregroundStyle(Theme.Ink.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -82,8 +104,43 @@ struct CopySettingsDialog: View {
             }
             .buttonStyle(.plain)
             .accessibilityHidden(true)
+            if children.count > 1 {
+                Button {
+                    expanded = expanded == group ? nil : group
+                } label: {
+                    Image(systemName: expanded == group ? "chevron.down" : "chevron.right")
+                        .font(Theme.Font.caption)
+                        .frame(width: Theme.Metric.gridControl, height: Theme.Metric.gridControl)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.Ink.secondary)
+                .accessibilityLabel(Text(T("Options for \(group.title)", "\(group.title)的细项", "\(group.title)的細項")))
+            }
         }
         .frame(height: Theme.Metric.rowHeight)
         .help(group.help)
+    }
+
+    private func itemRow(_ item: ClipboardItem) -> some View {
+        let checked = items.contains(item)
+        return HStack(spacing: Theme.Metric.space8) {
+            CheckBox(isOn: Binding(get: { checked }, set: { on in
+                if on { items.insert(item) } else { items.remove(item) }
+            }))
+            .accessibilityLabel(item.title)
+            Button {
+                if checked { items.remove(item) } else { items.insert(item) }
+            } label: {
+                Text(item.title)
+                    .font(Theme.Font.label)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
+        }
+        .frame(minHeight: Theme.Metric.rowHeight)
     }
 }

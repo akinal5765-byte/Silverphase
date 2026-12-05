@@ -227,6 +227,13 @@
       "rights_scope": "Silverphase project demonstration only for photos. No RAW redistribution; third-party packaging is excluded from the project artwork grant."
     },
     {
+      "path": "docs/showcase/05-film-damage-material-study.webp",
+      "sha256": "1b9d7ae06fd7ce4bde4ace57e2bebb2cd874f3ef1fa4fa200778a25e11970f7b",
+      "kind": "experimental-mask-study",
+      "evidence": "docs/showcase/README.md#05--traces-on-film; selected mask previews from the current macOS lab atlas.",
+      "rights_scope": "Flattened project demonstration; no reusable atlas or source materials distributed."
+    },
+    {
       "path": "docs/site/covers/acros-ii.webp",
       "sha256": "5948620fe0bad52c6683024beba052e197fbbbdf708528728b7c1a027ea7865a",
       "kind": "generated-cover",
@@ -364,6 +371,55 @@
       "sha256": "b0c3fe3ec714628a3d4c1f953e3525a81390c032a9b4172f69fad556288f1d4f",
       "kind": "web-photo",
       "evidence": "docs/site/media-provenance.json: Sunset through clouds — rendered print. docs/site/study-en.html#case-06; docs/showcase/README.md; published as e6011ca47db2c851fba7a20f5cf6f3586d422388.",
+      "rights_scope": "Published Silverphase website demonstration only. No RAW redistribution or general photograph reuse grant."
+    },
+    {
+      "path": "docs/site/gallery/film-damage-black-compare.webp",
+      "sha256": "0a4deab0779ca49b33294e2c604784a693036f81958854f40262fbe371ed47da",
+      "kind": "web-diagnostic",
+      "evidence": "docs/site/media-provenance.json: 135 Portra 400 near-black fixture — two direct 1200 × 800 crops, dust and fibers left, scratch right. docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan; rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
+      "rights_scope": "Self-authored synthetic input and Silverphase-controlled render for project demonstration only; no third-party scan or photo embedded."
+    },
+    {
+      "path": "docs/site/gallery/film-damage-black-dust.webp",
+      "sha256": "cb64f2d7b2c0cac9c5e3a4949f8726aafae7a42cc4eb1db95bda83cfe83b7e92",
+      "kind": "web-diagnostic",
+      "evidence": "docs/site/media-provenance.json: 135 Portra 400 near-black fixture — dust and fibers only, 1200 × 800 native crop. docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan; rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
+      "rights_scope": "Self-authored synthetic input and Silverphase-controlled render for project demonstration only; no third-party scan or photo embedded."
+    },
+    {
+      "path": "docs/site/gallery/film-damage-black-effect.webp",
+      "sha256": "fc8740b0b67af87e5ef993c8bfcf96861ffde26aecf19e0a1671bfb02f3ce526",
+      "kind": "web-diagnostic",
+      "evidence": "docs/site/media-provenance.json: 135 Portra 400 near-black fixture — 6000 × 4000 full frame, both damage layers on. docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan; rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
+      "rights_scope": "Self-authored synthetic input and Silverphase-controlled render for project demonstration only; no third-party scan or photo embedded."
+    },
+    {
+      "path": "docs/site/gallery/film-damage-black-scratch.webp",
+      "sha256": "d1d3d3f1f1cf7b557cd128dbe0f233f4578c1524877dc90eac67ed099a17ce71",
+      "kind": "web-diagnostic",
+      "evidence": "docs/site/media-provenance.json: 135 Portra 400 near-black fixture — 1200 × 800 native crop with a longer horizontal scratch. docs/showcase/README.md#film-damage-preview; generated fixture, not a reference scan; rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
+      "rights_scope": "Self-authored synthetic input and Silverphase-controlled render for project demonstration only; no third-party scan or photo embedded."
+    },
+    {
+      "path": "docs/site/gallery/film-damage-photo-clean.webp",
+      "sha256": "dea255b03c313cb04aef556c6ad9b77cca1f819d4dcaeca6a7b09c6429628975",
+      "kind": "web-photo",
+      "evidence": "docs/site/media-provenance.json: Red eaves under clear blue sky — matched Super 8 render, damage disabled. docs/showcase/README.md#film-damage-preview; source: docs/site/gallery/02-raw.webp (approved Red eaves display decode); rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
+      "rights_scope": "Published Silverphase website demonstration only. No RAW redistribution or general photograph reuse grant."
+    },
+    {
+      "path": "docs/site/gallery/film-damage-photo-compare.webp",
+      "sha256": "5ef8b280162bb0bcd368c8cd53a9c90b9b1b3e6bc67029ff86125d8e0f545913",
+      "kind": "web-photo",
+      "evidence": "docs/site/media-provenance.json: Red eaves under clear blue sky — static, matched Super 8 comparison with damage off on the left and on on the right. docs/showcase/README.md#film-damage-preview; source: docs/site/gallery/02-raw.webp (approved Red eaves display decode); rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
+      "rights_scope": "Published Silverphase website demonstration only. No RAW redistribution or general photograph reuse grant."
+    },
+    {
+      "path": "docs/site/gallery/film-damage-photo-effect.webp",
+      "sha256": "93bf3f827383ce72d3662bda92942feceaa286b3f0a50d1cca371abf5e7d7f88",
+      "kind": "web-photo",
+      "evidence": "docs/site/media-provenance.json: Red eaves under clear blue sky — matched Super 8 render, dust, fibers and scratches enabled. docs/showcase/README.md#film-damage-preview; source: docs/site/gallery/02-raw.webp (approved Red eaves display decode); rendered from 8e7bf7a9221d0d079e7c08db1fcb0b60cf08976d.",
       "rights_scope": "Published Silverphase website demonstration only. No RAW redistribution or general photograph reuse grant."
     },
     {
@@ -596,6 +652,27 @@
       "kind": "icon-artwork",
       "evidence": "Reduced copy of the tracked screenshots/app-icon.png for the project website.",
       "rights_scope": "Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained."
+    },
+    {
+      "path": "docs/site/support/alipay.png",
+      "sha256": "c4fddc1f5aa2f2db1849f84b7c31eec1c9d5763f0e2bf377710bcc6737b671e0",
+      "kind": "maintainer-support-art",
+      "evidence": "Maintainer-provided support graphics already published on the project website; see the README Support section.",
+      "rights_scope": "Project support display only. The payment identifiers and service marks are not relicensed."
+    },
+    {
+      "path": "docs/site/support/coffee.png",
+      "sha256": "b22cf3d99ef0945550752ee4f8761bd77df0098ced8fbb0964337a268e14e097",
+      "kind": "maintainer-support-art",
+      "evidence": "Maintainer-provided support graphics already published on the project website; see the README Support section.",
+      "rights_scope": "Project support display only. The payment identifiers and service marks are not relicensed."
+    },
+    {
+      "path": "docs/site/support/wechat.png",
+      "sha256": "ada333e9b136e81008616d0268a1a35bb3656b199630a54d1952d55cc754a11a",
+      "kind": "maintainer-support-art",
+      "evidence": "Maintainer-provided support graphics already published on the project website; see the README Support section.",
+      "rights_scope": "Project support display only. The payment identifiers and service marks are not relicensed."
     },
     {
       "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/agfa_agfachrome_100_fotufilm.jpg",

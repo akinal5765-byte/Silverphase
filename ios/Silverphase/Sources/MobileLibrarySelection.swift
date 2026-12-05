@@ -12,6 +12,7 @@ struct LibrarySelectionGesture: UIViewRepresentable {
     var enabled: Bool
     var ids: [UUID]
     var frames: [UUID: CGRect]
+    var framesProvider: (() -> [UUID: CGRect])? = nil
     var selection: Set<UUID>
     var commit: (Set<UUID>) -> Void
     var allowAppendedItems = false
@@ -52,7 +53,7 @@ struct LibrarySelectionGesture: UIViewRepresentable {
             let velocity = pan.velocity(in: scroll)
             guard abs(velocity.x) > abs(velocity.y) else { return false }
             let start = pan.location(in: self) - pan.translation(in: self)
-            return configuration.frames.values.contains { $0.contains(start) }
+            return (configuration.framesProvider?() ?? configuration.frames).values.contains { $0.contains(start) }
         }
         @objc private func moved() {
             guard let configuration, configuration.enabled else { finish(); return }
@@ -61,7 +62,7 @@ struct LibrarySelectionGesture: UIViewRepresentable {
             case .began:
                 let start = pan.location(in: self) - pan.translation(in: self)
                 orderedIDs = configuration.ids
-                guard let id = configuration.frames.first(where: { $0.value.contains(start) })?.key,
+                guard let id = (configuration.framesProvider?() ?? configuration.frames).first(where: { $0.value.contains(start) })?.key,
                       let index = orderedIDs.firstIndex(of: id) else { return }
                 baseline = configuration.selection; anchor = index; adding = !baseline.contains(id)
                 displayLink = CADisplayLink(target: self, selector: #selector(tick))
@@ -82,7 +83,7 @@ struct LibrarySelectionGesture: UIViewRepresentable {
                 orderedIDs = configuration.ids
             }
             // Gaps between cards still map to their nearest visible neighbour.
-            guard let id = configuration.frames.min(by: { distance(point, $0.value) < distance(point, $1.value) })?.key,
+            guard let id = (configuration.framesProvider?() ?? configuration.frames).min(by: { distance(point, $0.value) < distance(point, $1.value) })?.key,
                   let index = orderedIDs.firstIndex(of: id) else { return }
             let range = Set(orderedIDs[min(anchor, index)...max(anchor, index)])
             let result = adding ? baseline.union(range) : baseline.subtracting(range)

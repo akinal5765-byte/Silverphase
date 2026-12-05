@@ -26,7 +26,7 @@ enum Library {
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.message = "Open a folder of negatives, or one or more image files."
+        panel.message = T("Choose a folder of photos or select one or more image files.", "打开存有照片的文件夹，或选择一个或多个图像文件。", "開啟存放照片的資料夾，或選擇一或多個影像檔案。")
         panel.allowedContentTypes = [.folder, .image, .rawImage, .tiff, .png, .jpeg, .heic, UTType(filenameExtension: HalfFramePair.fileExtension) ?? .json]
         return panel.runModal() == .OK ? panel.urls : []
     }

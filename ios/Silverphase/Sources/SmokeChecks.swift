@@ -49,6 +49,29 @@ enum MobileSmokeChecks {
         }
     }
 
+    @MainActor static func materialArtworkCacheRegression() async {
+        let catalog = StockCatalog.shared
+        let targets = [catalog.filmsForPicker, catalog.papers]
+        let cache = MobileMaterialArtworkCache()
+        var passed = true
+        for materials in targets {
+            guard let cover = materials.compactMap(\.packagingArtworkURL).first, cache.cached(cover) == nil else {
+                passed = false
+                continue
+            }
+            async let first = cache.load(cover)
+            async let concurrent = cache.load(cover)
+            let (a, b) = await (first, concurrent)
+            guard let a, let b, a === b, cache.cached(cover) === a,
+                  max(a.width, a.height) <= 512, await cache.load(cover) === a else {
+                passed = false
+                continue
+            }
+        }
+        let report = URL.documentsDirectory.appendingPathComponent("material-artwork-cache-report.txt")
+        try? (passed ? "PASS" : "FAIL").write(to: report, atomically: true, encoding: .utf8)
+    }
+
     @MainActor static func flatImportRegression() async {
         let report = URL.documentsDirectory.appendingPathComponent("flat-import-report.json")
         let workspace = URL.temporaryDirectory.appendingPathComponent("Flat-Regression-" + UUID().uuidString)
@@ -57,6 +80,18 @@ enum MobileSmokeChecks {
         var exportsValidated = true
         do {
             try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+            let scannerModes: [([String: WireValue], Double)] = [
+                ([:], 0), (["_scannerActive": .bool(true)], 0.7),
+                (["_scannerActive": .bool(false), "_scannerStrength": .double(2)], 0),
+                (["scanner_sharpening_amount": .double(0.35)], 0.35),
+            ]
+            for (recipe, amount) in scannerModes {
+                let wire = try MobileProcessContract.wire(recipe, aspect: 1.5)
+                guard wire["scanner_sharpening_amount"]?.doubleValue == amount else {
+                    throw MobileFailure.message("Unexpected scanner sharpening default or override")
+                }
+            }
+            checks.append("scanner sharpening: default off, enabled at 1×, explicit off, and legacy wire amount")
             let engine = MobileEngine()
             let base: [String: WireValue] = ["auto_exposure": .bool(false), "grain_active": .bool(false), "glare_active": .bool(false)]
             var cases: [(UTType, CFString, Int, Int)] = [(.jpeg, CGColorSpace.sRGB, 96, 64), (.jpeg, CGColorSpace.displayP3, 96, 64),
@@ -317,7 +352,7 @@ enum MobileSmokeChecks {
             let matchedClip = MobileSettingsClip(source: matchedSource, groups: [.camera, .film])
             let pending = matchedClip.applied(to: first)
             try require(MobileCameraPrep.enabled(pending.recipe) && pending.recipe[MobileCameraPrep.baseline] == nil
-                        && pending.recipe[MobileCameraPrep.exposure] == nil, "paste transfers the match switch and leaves the target to fit")
+                        && pending.recipe[MobileCameraPrep.exposure] == .double(0.5), "paste transfers explicit exposure and leaves the target to fit")
             try require(pending.recipe["camera_prep_detail"] == .double(20)
                         && pending.recipe[MobileSimulationSize.key] == .double(4200), "prep controls transfer and simulation stays photo-local")
             var matchedTarget = pending
@@ -325,10 +360,47 @@ enum MobileSmokeChecks {
             matchedTarget.recipe[MobileCameraPrep.exposure] = .double(0.25)
             let pasted = matchedClip.applied(to: matchedTarget)
             let wire = try MobileProcessContract.wire(pasted.recipe, aspect: 1.5)
-            try require(wire[MobileCameraPrep.exposure] == .double(-0.75)
+            try require(wire[MobileCameraPrep.exposure] == .double(-0.5)
                         && wire[MobileCameraPrep.baseline] == nil, "the target fit and offset reach the engine as one exposure")
             first.recipe[MobileSimulationSize.key] = nil
-            let allKeys = MobileClipboardGroup.allCases.flatMap { Array($0.keys) }
+            let detailOnly = MobileSettingsClip(source: matchedSource, items: [.midtones]).applied(to: matchedTarget)
+            try require(detailOnly.recipe["camera_prep_detail"] == .double(20)
+                        && detailOnly.recipe[MobileCameraPrep.exposure] == matchedTarget.recipe[MobileCameraPrep.exposure]
+                        && detailOnly.recipe[MobileCameraPrep.baseline] == matchedTarget.recipe[MobileCameraPrep.baseline],
+                        "individual detail selection leaves manual exposure and fitted baseline alone")
+            let matchOnly = MobileSettingsClip(source: matchedSource, items: [.matchCameraPreview]).applied(to: first)
+            try require(MobileCameraPrep.enabled(matchOnly.recipe) && matchOnly.recipe[MobileCameraPrep.baseline] == nil
+                        && matchOnly.recipe[MobileCameraPrep.exposure] == first.recipe[MobileCameraPrep.exposure],
+                        "match switch transfers without changing manual exposure or copying the fit")
+            let colourSource = MobilePhoto(name: "Colour Off", filename: "colour.tif",
+                                          recipe: ["film_colour_active": .bool(false), "film_stock": .string("kodak_gold_200")])
+            let colourOnly = MobileSettingsClip(source: colourSource, items: [.filmColour]).applied(to: second)
+            try require(colourOnly.recipe["film_colour_active"] == .bool(false)
+                        && colourOnly.recipe["film_stock"] == second.recipe["film_stock"]
+                        && colourOnly.geometry == second.geometry, "film colour is independent of stock and framing")
+            try require(!MobileClipboardItem.offered(for: second).contains(.whiteBalance)
+                        && !MobileClipboardItem.offered(for: second).contains(.matchCameraPreview),
+                        "flat sources do not show RAW-only choices")
+            var edgeSource = source
+            edgeSource.recipe = ["overscan_active": .bool(true), "overscan_gate": .string("rounded"),
+                                 "overscan_holes": .string("white"), "scanner_sharpening_amount": .double(0.7)]
+            var edgeTarget = first
+            edgeTarget.recipe = ["overscan_active": .bool(false), "overscan_gate": .string("square"),
+                                 "overscan_holes": .string("black"), "_scannerStrength": .double(0.4)]
+            let edgeOnly = MobileSettingsClip(source: edgeSource, items: [.filmEdge]).applied(to: edgeTarget)
+            try require(edgeOnly.recipe["overscan_active"] == .bool(true)
+                        && edgeOnly.recipe["overscan_gate"] == .string("square")
+                        && edgeOnly.recipe["overscan_holes"] == .string("black"),
+                        "edge visibility never copies gate or perforations")
+            let strengthOnly = MobileSettingsClip(source: edgeSource, items: [.scannerStrength]).applied(to: edgeTarget)
+            try require(strengthOnly.recipe["_scannerStrength"] == .double(1)
+                        && !MobileProcessContract.scanSharpeningEnabled(strengthOnly.recipe),
+                        "strength imports legacy value without enabling sharpen")
+            let switchOnly = MobileSettingsClip(source: edgeSource, items: [.scannerSharpening]).applied(to: edgeTarget)
+            try require(MobileProcessContract.scanSharpeningEnabled(switchOnly.recipe)
+                        && switchOnly.recipe["_scannerStrength"] == .double(0.4),
+                        "legacy sharpen enable never overwrites target strength")
+            let allKeys = MobileClipboardItem.allCases.flatMap { Array($0.keys) }
             try require(Set(allKeys).count == allKeys.count, "clipboard parameter groups have unique ownership")
             let lockedRecipe = document.photos[1].recipe
             _ = document.beginPhotoImport(total: 1)
@@ -375,9 +447,17 @@ enum MobileSmokeChecks {
 
     @MainActor static func prepareIPadChromeUI(_ document: MobileDocument) {
         document.active = false
-        let color = CIImage(color: CIColor(red: 1, green: 0.25, blue: 0.05)).cropped(to: CGRect(x: 0, y: 0, width: 128, height: 128))
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        let damageInspector = ProcessInfo.processInfo.arguments.contains("--film-damage-inspector-ui")
+#else
+        let damageInspector = false
+#endif
+        let color = CIImage(color: damageInspector
+            ? CIColor(red: 0.25, green: 0.25, blue: 0.25)
+            : CIColor(red: 1, green: 0.25, blue: 0.05)).cropped(to: CGRect(x: 0, y: 0, width: 128, height: 128))
         guard let image = CIContext().createCGImage(color, from: color.extent) else { return }
-        var photo = MobilePhoto(name: "Chrome boundary fixture", filename: "chrome-fixture.tif")
+        var photo = MobilePhoto(name: damageInspector ? "Film damage inspector fixture" : "Chrome boundary fixture",
+                                filename: "chrome-fixture.tif")
         photo.sourceMegapixels = 0.016384; photo.sourceAspect = 1
         if ProcessInfo.processInfo.arguments.contains("--parameter-label-regression") {
             document.resolved = MobileProcessContract.defaults
@@ -389,7 +469,9 @@ enum MobileSmokeChecks {
 
     @MainActor static func prepareClipboardUI(_ document: MobileDocument) {
         document.active = false
-        document.photos = ["来源", "目标 A", "目标 B"].enumerated().map { index, name in
+        let sourceName = ProcessInfo.processInfo.arguments.contains("--clipboard-long-filename")
+            ? "DSC09285_very_long_camera_original_filename_2026-11-30.DNG" : "来源"
+        document.photos = [sourceName, "目标 A", "目标 B"].enumerated().map { index, name in
             var photo = MobilePhoto(name: name, filename: "clipboard-ui-\(index).tif")
             photo.recipe["exposure_compensation_ev"] = .double(index == 0 ? 1 : -Double(index))
             return photo
@@ -398,6 +480,24 @@ enum MobileSmokeChecks {
     }
 
     @MainActor static func run() async throws -> URL {
+        let saved = MobilePreferences.Values()
+        let bytes = try JSONEncoder().encode(saved)
+        let restored = try JSONDecoder().decode(MobilePreferences.Values.self, from: bytes)
+        var enabled = saved
+        enabled.rawDecodeSharpening = true
+        let restoredEnabled = try JSONDecoder().decode(MobilePreferences.Values.self, from: JSONEncoder().encode(enabled))
+        let id = UUID()
+        let raw = MobilePhoto(id: id, name: "test.dng", filename: "test.dng")
+        let flat = MobilePhoto(id: id, name: "test.jpg", filename: "test.jpg")
+        func key(_ photo: MobilePhoto, _ enabled: Bool) -> URL {
+            MobileLibraryPreview.url(photo: photo, cropRemapsEffects: false, diBlueCompensation: false,
+                                     rawDecodeSharpening: enabled)
+        }
+        guard !restored.rawDecodeSharpening, restoredEnabled.rawDecodeSharpening,
+              key(raw, false) != key(raw, true), key(flat, false) == key(flat, true) else {
+            throw MobileFailure.message("RAW sharpening default or preview cache identity drifted")
+        }
+
         let previousIdle = UIApplication.shared.isIdleTimerDisabled
         UIApplication.shared.isIdleTimerDisabled = true
         defer { UIApplication.shared.isIdleTimerDisabled = previousIdle }
@@ -411,6 +511,49 @@ enum MobileSmokeChecks {
             func require(_ condition: Bool, _ message: String) throws {
                 guard condition else { throw MobileFailure.message(message) }
             }
+            let panLimits = MobilePhotoPan.limits(image: CGSize(width: 160, height: 120),
+                                                 viewport: CGSize(width: 200, height: 150), scale: 2)
+            try require(panLimits == CGSize(width: 60, height: 45)
+                        && MobilePhotoPan.limits(image: CGSize(width: 210, height: 150),
+                                                 viewport: CGSize(width: 200, height: 150), scale: 1) == .zero,
+                        "Editor pan clamps each oversized axis and does not move the fitted Duo crop")
+            let coast = MobilePhotoPan.Coast(start: .zero, velocity: CGSize(width: 1000, height: -100),
+                                             limits: panLimits, rate: MobilePhotoPan.decelerationRate.rawValue)
+            let firstFrame = coast.sample(1 / 120)
+            let laterFrame = coast.sample(1 / 60)
+            let stopFrame = coast.sample(10)
+            try require(!firstFrame.finished && firstFrame.offset.width > 0
+                        && laterFrame.offset.width > firstFrame.offset.width
+                        && stopFrame.finished && stopFrame.offset == CGSize(width: 60, height: -45),
+                        "Editor pan coasts from release velocity and settles at the image bounds")
+            let singleAxis = MobilePhotoPan.Coast(start: .zero, velocity: CGSize(width: 0, height: 55),
+                                                   limits: CGSize(width: 0, height: 200),
+                                                   rate: MobilePhotoPan.decelerationRate.rawValue)
+            try require(singleAxis.sample(0).offset == .zero && singleAxis.sample(10).finished
+                        && (25...30).contains(singleAxis.sample(10).offset.height),
+                        "An unclamped coast settles without a fixed-duration jump")
+            try require(MobilePhotoPan.Coast(start: .zero, velocity: .zero, limits: panLimits,
+                                             rate: MobilePhotoPan.decelerationRate.rawValue).sample(0).finished,
+                        "A drag that stops before release does not start momentum")
+            checks.append("shared-editor-pan-bounds-and-coast")
+            let dragOrigin = CGSize(width: 20, height: -10)
+            let dragEnd = MobilePhotoPan.dragOffset(origin: dragOrigin, translation: CGSize(width: 100, height: 25), limits: panLimits)
+            let lastDragFrame = MobilePhotoPan.dragOffset(origin: dragOrigin, translation: CGSize(width: 100, height: 25), limits: panLimits)
+            try require(dragEnd == lastDragFrame && dragEnd == CGSize(width: 60, height: 15),
+                        "Drag release and last live frame share the exact same clamped transform")
+            let reference = CGSize(width: 300, height: 400)
+            try require(MobilePhotoFit.comparisonPlane(original: CGSize(width: 3024, height: 4032), in: reference) == reference
+                        && MobilePhotoFit.comparisonPlane(original: CGSize(width: 400, height: 200), in: reference) == CGSize(width: 300, height: 150),
+                        "Original comparison preserves the editor transform and does not stretch a different crop")
+            let transitionTile = CGRect(x: 0, y: 0, width: 0.75, height: 1)
+            let covered = MobileViewport(rect: CGRect(x: 0.49, y: 0, width: 0.25, height: 1),
+                zoom: 2, pixelLongEdge: 2400, previewLongEdge: 1200)
+            var uncovered = covered
+            uncovered.rect.origin.x = 0.51
+            try require(covered.isCovered(by: transitionTile) && !uncovered.isCovered(by: transitionTile),
+                        "Editor chooses one whole raster and never displays a partial tile")
+            checks.append("editor-stable-drag-compare-and-overscan-handoff")
+
             let pickerSize = CGSize(width: 350, height: 56)
             let processPicker = ProcessSegmentsHost(size: pickerSize, vertical: false)
             var previousLabelPixels: Data?
@@ -566,6 +709,25 @@ enum MobileSmokeChecks {
                 MobilePreviewPolicy.nativeZoom(nativeLongEdge: 600, fitLongEdgePoints: 400, displayScale: 3) == 0.5,
                 "自动适屏/1:1未按实际屏幕像素计算")
             checks.append("viewport detail tiles preserve exact pixels and adaptive interaction policy respects bounds")
+
+            let fullCanvas = CGRect(x: 0, y: 0, width: 1_000, height: 700)
+            let inspectorFit = CGRect(x: 0, y: 50, width: 650, height: 550)
+            let zoomedPhoto = CGRect(x: -200, y: -300, width: 1_400, height: 1_400)
+            let clipped = MobileViewport.visibleRect(displayed: zoomedPhoto, clip: fullCanvas)
+            let previous = MobileViewport.visibleRect(displayed: zoomedPhoto, clip: inspectorFit)
+            let demand = MobileViewport(rect: clipped, zoom: 4, pixelLongEdge: 6_336, previewLongEdge: 1_600)
+            let formerTile = previous.insetBy(dx: -previous.width * 0.15, dy: -previous.height * 0.15)
+            try require(clipped.contains(previous) && clipped.width > previous.width && clipped.height > previous.height
+                        && !demand.isCovered(by: formerTile) && demand.isCovered(by: clipped),
+                        "detail covers the full bleed under the inspector; a stale fit-only tile cannot create a seam")
+            let padded = clipped.insetBy(dx: -clipped.width * 0.15, dy: -clipped.height * 0.15)
+            var panned = demand
+            panned.rect = MobileViewport.visibleRect(displayed: zoomedPhoto.offsetBy(dx: -20, dy: 0), clip: fullCanvas)
+            try require(panned.isCovered(by: padded), "short pans retain the native tile inside its overscan")
+            panned.rect = MobileViewport.visibleRect(displayed: zoomedPhoto.offsetBy(dx: -250, dy: 0), clip: fullCanvas)
+            try require(!panned.isCovered(by: padded), "long pans fall back to an entire fit image instead of showing both tiers")
+            let noPhoto = MobileViewport.visibleRect(displayed: zoomedPhoto.offsetBy(dx: -2_000, dy: 0), clip: fullCanvas)
+            try require(noPhoto == .zero, "no full-resolution tile is requested for an off-canvas image")
             let stripedEngine = MobileEngine()
             for grain in [false, true] {
                 var settings = base; settings["grain_active"] = .bool(grain)

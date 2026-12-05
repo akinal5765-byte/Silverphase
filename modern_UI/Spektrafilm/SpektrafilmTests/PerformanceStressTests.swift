@@ -175,3 +175,50 @@ final class PerformanceStressTests: XCTestCase {
         }
     }
 }
+
+extension PerformanceStressTests {
+    func testSyntheticLargeTIFFWithFilmColourOffAndEdgeOn() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "source.tif")
+        try PortTestFrame.write(to: source, width: 6_000, height: 4_000)
+        var sidecar = Sidecar()
+        sidecar.params.filmColourActive = false
+        sidecar.params.filmEdge.active = true
+        try sidecar.save(for: source)
+
+        let session = Session()
+        session.setPreviewLongEdge(1080)
+        session.beginBatchExport()
+        defer { session.endBatchExport() }
+        session.open(urls: [source])
+        let selection = await session.ensureDeveloped()
+        let sessionID = try XCTUnwrap(selection)
+        XCTAssertFalse(session.params.filmColourActive)
+        XCTAssertTrue(session.params.filmEdge.active)
+
+        var recipe = ExportRecipe()
+        recipe.format = .tiff
+        recipe.folder = .fixed(path: dir.path)
+        recipe.subfolder = ""
+        recipe.colorSpace = .displayP3
+        let context = NamingRule.Context(originalName: "neutral-edged",
+            filmStock: session.params.filmStock, printStock: session.params.printStock,
+            pixelSize: CGSize(width: 6_000, height: 4_000), counter: 1, date: Date())
+        let outcome = try await Exporter.export(session: session, recipe: recipe,
+                                                context: context, sessionID: sessionID)
+        guard case .wrote(let files, _, _) = outcome else { return XCTFail("No TIFF written") }
+        let output = try XCTUnwrap(files.first)
+        let image = try XCTUnwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
+        let props = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any])
+        XCTAssertGreaterThan(props[kCGImagePropertyPixelWidth] as? Int ?? 0, 6_000)
+        XCTAssertGreaterThan(props[kCGImagePropertyPixelHeight] as? Int ?? 0, 4_000)
+        XCTAssertEqual(props[kCGImagePropertyDepth] as? Int, 16)
+        XCTAssertNotNil(props[kCGImagePropertyProfileName])
+        XCTAssertNotNil(CGImageSourceCreateThumbnailAtIndex(image, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 128
+        ] as CFDictionary))
+    }
+}

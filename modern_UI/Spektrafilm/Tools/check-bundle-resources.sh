@@ -65,5 +65,24 @@ for stock in cinestill_800t kodak_tri_x_400 ilford_hp5_plus_400 kodak_tmax_100 f
   [ -s "$res/engine/profiles/$stock.json" ] || { echo "error: missing product profile: $stock; run engine/build.sh bundle" >&2; exit 1; }
 done
 
+# Candidate release resources: Xcode copies this versioned folder before signing.
+if [ "${CONFIGURATION:-}" = Release ]; then
+  atlas="$root/../../assets/film-damage/screened-20261205-a"
+  target="$res/FilmDamageScreened"
+  mkdir -p "$target"
+  cp "$atlas/atlas.json" "$atlas/atlas.u8" "$target/"
+  unified="$root/../../assets/film-damage/unified-20261205"
+  unified_target="$res/FilmDamageUnified"
+  mkdir -p "$unified_target"
+  cp "$unified/atlas.json" "$unified/atlas.u8" "$unified_target/"
+  if [ -n "${SILVERPHASE_FILM_DAMAGE_ATLAS_DIR:-}" ]; then
+    legacy="$res/FilmDamageV06"
+    mkdir -p "$legacy"
+    cp "$SILVERPHASE_FILM_DAMAGE_ATLAS_DIR/atlas.json" "$SILVERPHASE_FILM_DAMAGE_ATLAS_DIR/atlas.u8" "$legacy/"
+  else
+    rm -f "$res/FilmDamageV06/atlas.json" "$res/FilmDamageV06/atlas.u8"
+  fi
+fi
+
 # Optional ignored maintainer overlay, refreshed before Xcode copies Resources/.
 python3 "$root/../../tools/stage-local-materials.py" "$res"

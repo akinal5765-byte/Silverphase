@@ -51,8 +51,8 @@ struct CompareOverlay: View {
                     let left = max(v.offset.x, 0) + 34
                     let right = min(v.offset.x + v.image.width * v.scale, geo.size.width) - 34
                     let labelY = max(y0, 0) + 16
-                    if x - left > 24 { label("Before").position(x: left, y: labelY) }
-                    if right - x > 24 { label("After").position(x: right, y: afterY(labelY, right: right, width: geo.size.width)) }
+                    if x - left > 24 { label(T("Before", "之前", "之前")).position(x: left, y: labelY) }
+                    if right - x > 24 { label(T("After", "之后", "之後")).position(x: right, y: afterY(labelY, right: right, width: geo.size.width)) }
                 }
                 .contentShape(Rectangle())
                 .gesture(drag(in: v, width: geo.size.width))

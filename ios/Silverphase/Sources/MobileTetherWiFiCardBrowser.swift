@@ -16,9 +16,15 @@ struct MobileTetherWiFiCardBrowser: View {
     @State private var detail: CameraCardDetailRoute?
     @State private var visiblePhotoID: UInt64?
     @State private var cellFrames: [UUID: CGRect] = [:]
+    @State private var detailFrames: [UInt64: CGRect] = [:]
+    @State private var detailReturnID: UInt64?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    struct CameraCardDetailRoute: Hashable {
+    struct CameraCardDetailRoute: Identifiable {
         let id: UInt64
+        let frames: [UInt64: CGRect]
+        let backdrop: UIImage?
+        let seed: CGImage?
     }
     @State private var host = ""
     @State private var card = MobileTetherWiFiCardState()
@@ -146,14 +152,34 @@ struct MobileTetherWiFiCardBrowser: View {
                     }
                 }
             }
-        .navigationDestination(item: $detail) { route in
+        // Same presentation choreography as MobileLibrary: suppress the
+        // system's cover animation and let the shared detail canvas do it.
+        .fullScreenCover(item: $detail, onDismiss: {
+            // A selection that began in the viewer should remain visible and
+            // actionable in the grid, not be hidden behind another Select tap.
+            if card.connected, !card.selected.isEmpty { selecting = true }
+            if let id = detailReturnID, detailFrames[id] == nil {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { visiblePhotoID = id }
+            }
+        }) { route in
             MobileTetherPhotoDetail(card: card, initialID: route.id, format: format,
-                                    canImport: canImport, onBrowse: { visiblePhotoID = $0 }) { url, name in
+                                    canImport: canImport, gridFrames: route.frames,
+                                    gridBackdrop: route.backdrop, entryImage: route.seed,
+                                    onBrowse: { detailReturnID = $0 },
+                                    onDismiss: { closeDetail() }) { url, name in
                 await onFile(url, name, film)
             }
+            .interactiveDismissDisabled()
         }
+#if targetEnvironment(simulator)
+        .task {
+            if ProcessInfo.processInfo.arguments.contains("--camera-shared-gallery-fixture") {
+                card.installSimulatorFixture()
+            }
+        }
+#endif
         .onChange(of: card.connected) { _, connected in
-            if !connected { format = .all; detail = nil; selecting = false }
+            if !connected { format = .all; closeDetail(); selecting = false }
         }
         .onDisappear { if detail == nil { card.disconnect() } }
         .onChange(of: scenePhase) { _, phase in
@@ -239,6 +265,7 @@ struct MobileTetherWiFiCardBrowser: View {
             }
         }
         .scrollPosition(id: $visiblePhotoID, anchor: .top)
+        .onPreferenceChange(CameraCardTileFrames.self) { detailFrames = $0 }
         .accessibilityIdentifier("tether.wifi-card-grid")
     }
 
@@ -287,7 +314,15 @@ struct MobileTetherWiFiCardBrowser: View {
         let badge = MobileTetherPhotoFormat.fromFilename(photo.name).badge
         return Button {
             if selecting { card.toggle(photo.id) }
-            else { detail = .init(id: photo.id) }
+            else {
+                detailReturnID = photo.id
+                let route = CameraCardDetailRoute(id: photo.id, frames: detailFrames,
+                    backdrop: LibraryDetailTransition.captureBackdrop(reduceMotion: reduceMotion),
+                    seed: card.thumbnails[photo.id])
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { detail = route }
+            }
         } label: {
             Color(uiColor: .secondarySystemBackground)
                 .aspectRatio(1, contentMode: .fit)
@@ -337,9 +372,21 @@ struct MobileTetherWiFiCardBrowser: View {
         .accessibilityValue(imported ? T("Imported", "已导入", "已匯入") :
                             (selected ? T("Selected", "已选择", "已選擇") : T("Not selected", "未选择", "未選擇")))
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: CameraCardTileFrames.self, value: [photo.id: proxy.frame(in: .global)])
+            }
+        }
         .onAppear { card.showThumbnail(photo) }
         .onDisappear { card.hideThumbnail(photo.id) }
     }
+    private func closeDetail() {
+        guard detail != nil else { return }
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { detail = nil }
+    }
+
     // Reuse the library's range-selection gesture. Sony content IDs are
     // losslessly mapped into the UUID key space for this view only.
     nonisolated static func tileID(_ id: UInt64) -> UUID {
@@ -350,6 +397,13 @@ struct MobileTetherWiFiCardBrowser: View {
 
     nonisolated static func recordID(_ id: UUID) -> UInt64 {
         withUnsafeBytes(of: id.uuid) { $0.dropFirst(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) } }
+    }
+}
+
+private struct CameraCardTileFrames: PreferenceKey {
+    static let defaultValue: [UInt64: CGRect] = [:]
+    static func reduce(value: inout [UInt64: CGRect], nextValue: () -> [UInt64: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }
 
@@ -367,6 +421,8 @@ final class MobileTetherWiFiCardState {
     private(set) var savingCurrentFile = false
     private(set) var photos: [MobileTetherWiFiPhoto] = []
     private(set) var thumbnails: [UInt64: CGImage] = [:]
+    private(set) var thumbnailRevision: UInt64 = 0
+    @ObservationIgnored private var detailThumbnailRequests: [MobileTetherWiFiPhoto] = []
     private(set) var preview: (id: UInt64, image: CGImage)?
     private(set) var previewFailed: UInt64?
     @ObservationIgnored private var wantedPreview: MobileTetherWiFiPhoto?
@@ -390,6 +446,28 @@ final class MobileTetherWiFiCardState {
     @ObservationIgnored private var unavailableThumbnails: Set<UInt64> = []
     @ObservationIgnored private var wantsPage = false
     @ObservationIgnored private var pendingBatch: Batch?
+
+#if targetEnvironment(simulator)
+    func installSimulatorFixture() {
+        guard !connected else { return }
+        let asset = UIGraphicsImageRenderer(size: CGSize(width: 216, height: 144)).image { context in
+            UIColor.systemIndigo.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 216, height: 144))
+            UIColor.systemOrange.setFill()
+            context.fill(CGRect(x: 28, y: 35, width: 152, height: 74))
+        }.cgImage
+        guard let asset else { return }
+        photos = (1...36).map { number in
+            .init(id: UInt64(number), name: "Fixture-\(number).\(number.isMultiple(of: 3) ? "JPG" : "ARW")", byteCount: 23_456,
+                  capturedAt: Date(timeIntervalSince1970: 1_750_000_000))
+        }
+        known = Set(photos.map(\.id))
+        thumbnails = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, asset) })
+        thumbnailRevision += 1
+        hasMore = false
+        connected = true
+    }
+#endif
 
     func connectSony(reuse: Bool) {
         guard !connecting, !connected, !savingCurrentFile else { return }
@@ -475,7 +553,8 @@ final class MobileTetherWiFiCardState {
         pendingBatch = nil; wantsPage = false; hasMore = true; batchProgress = nil
         error = nil; photos = []; known = []; selected = []; imported = []
         thumbnails = [:]; visible = []; thumbnailOrder = []; unavailableThumbnails = []
-        wantedPreview = nil; preview = nil; previewFailed = nil
+        wantedPreview = nil; preview = nil; previewFailed = nil; detailThumbnailRequests = []
+        thumbnailRevision &+= 1
         // A file already handed to the library retains its staging directory
         // and prevents reconnect until the non-cancelable import returns.
     }
@@ -505,11 +584,10 @@ final class MobileTetherWiFiCardState {
         pump()
     }
 
-    func importOne(_ photo: MobileTetherWiFiPhoto, save: @escaping @MainActor (URL, String) async -> Bool) {
-        guard connected, !importing, known.contains(photo.id), !imported.contains(photo.id) else { return }
-        error = nil; importing = true
-        batchProgress = .init(total: 1)
-        pendingBatch = .init(photos: [photo], save: save)
+    func setDetailThumbnailWindow(_ ids: [UInt64]) {
+        let lookup = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) })
+        detailThumbnailRequests = ids.compactMap { lookup[$0] }
+        trimThumbnails()
         pump()
     }
 
@@ -592,7 +670,7 @@ final class MobileTetherWiFiCardState {
                     }
                     self.loadingPage = false
                     self.pageRevision += 1
-                } else if let photo = self.visible.first(where: {
+                } else if let photo = (self.detailThumbnailRequests + self.visible).first(where: {
                     self.thumbnails[$0.id] == nil && !self.unavailableThumbnails.contains($0.id)
                 }) {
                     let data = try? await session.thumbnail(photo)
@@ -600,6 +678,7 @@ final class MobileTetherWiFiCardState {
                     let image = data.flatMap { Self.decodeThumbnail($0) }
                     if let image {
                         self.thumbnails[photo.id] = image
+                        self.thumbnailRevision &+= 1
                         self.thumbnailOrder.append(photo.id)
                         self.trimThumbnails()
                     } else {
@@ -657,7 +736,7 @@ final class MobileTetherWiFiCardState {
 
     private func trimThumbnails() {
         guard thumbnailOrder.count > 96 else { return }
-        let visibleIDs = Set(visible.map(\.id))
+        let visibleIDs = Set((detailThumbnailRequests + visible).map(\.id))
         while thumbnailOrder.count > 96,
               let index = thumbnailOrder.firstIndex(where: { !visibleIDs.contains($0) }) {
             thumbnails[thumbnailOrder.remove(at: index)] = nil

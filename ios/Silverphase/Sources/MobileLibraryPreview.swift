@@ -8,20 +8,22 @@ import UniformTypeIdentifiers
 /// A pasted/undone edit never displays another recipe's finished photograph.
 enum MobileLibraryPreview {
     private static let lock = NSLock()
-    // The RAW preview raster changed before film processing. A thumbnail
-    // encoded by the previous pipeline is not valid as the first frame.
-    private static let rasterVersion = 3
+    // The rendered defaults changed; an older finished thumbnail need not
+    // represent the same recipe in this pipeline.
+    private static let rasterVersion = 4
     private struct Key: Encodable {
         let rasterVersion: Int
         let recipe: [String: ParamValue]
         let geometry: MobileGeometry
         let cropRemapsEffects: Bool
         let diBlueCompensation: Bool
+        let rawSharpeningOmitted: Bool?
     }
     static func url(photo: MobilePhoto, cropRemapsEffects: Bool, diBlueCompensation: Bool,
-                    rasterVersion: Int = MobileLibraryPreview.rasterVersion) -> URL {
+                    rawDecodeSharpening: Bool = false, rasterVersion: Int = MobileLibraryPreview.rasterVersion) -> URL {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-        let key = Key(rasterVersion: rasterVersion, recipe: photo.recipe, geometry: photo.geometry, cropRemapsEffects: cropRemapsEffects, diBlueCompensation: diBlueCompensation)
+        let key = Key(rasterVersion: rasterVersion, recipe: photo.recipe, geometry: photo.geometry, cropRemapsEffects: cropRemapsEffects, diBlueCompensation: diBlueCompensation,
+                      rawSharpeningOmitted: photo.isRAWSource && !rawDecodeSharpening ? true : nil)
         let digest = SHA256.hash(data: (try? encoder.encode(key)) ?? Data()).map { String(format: "%02x", $0) }.joined()
         return URL.cachesDirectory.appendingPathComponent("Silverphase-Previews", isDirectory: true)
             .appendingPathComponent(photo.id.uuidString + "-" + digest + ".jpg")
@@ -34,14 +36,26 @@ enum MobileLibraryPreview {
             try? FileManager.default.removeItem(at: file)
         }
     }
-    @discardableResult static func write(_ image: CGImage, to url: URL, source: URL) -> Bool {
+    static func pixelEdge(at url: URL) -> Int? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = info[kCGImagePropertyPixelWidth] as? Int,
+              let height = info[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        return max(width, height)
+    }
+
+    @discardableResult static func write(_ image: CGImage, to url: URL, source: URL,
+                                         longerEdgeOnly: Bool = false) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard FileManager.default.fileExists(atPath: source.path) else { return false }
+        let edge = min(LibraryThumbnailSizePolicy.maximumEdge, max(image.width, image.height))
+        let previous = pixelEdge(at: url) ?? 0
+        guard FileManager.default.fileExists(atPath: source.path), previous <= edge,
+              !longerEdgeOnly || previous < edge else { return false }
         return autoreleasepool {
             do {
                 let folder = url.deletingLastPathComponent()
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                let scale = min(1, 384.0 / Double(max(image.width, image.height)))
+                let scale = min(1, Double(LibraryThumbnailSizePolicy.maximumEdge) / Double(max(image.width, image.height)))
                 let input = MobileSimulationSize.resizeForPreview(CIImage(cgImage: image), scale: scale)
                 let context = CIContext(options: [.cacheIntermediates: false])
                 defer { context.clearCaches() }
@@ -51,11 +65,13 @@ enum MobileLibraryPreview {
                 CGImageDestinationAddImage(writer, small, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
                 guard CGImageDestinationFinalize(writer) else { return false }
                 try (data as Data).write(to: url, options: .atomic)
-                // iOS can express the same file URL differently; compare names within this directory.
-                for old in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-                    where old.lastPathComponent != url.lastPathComponent &&
-                    old.lastPathComponent.hasPrefix(String(url.lastPathComponent.prefix(36)) + "-") {
-                    try? FileManager.default.removeItem(at: old)
+                if !longerEdgeOnly {
+                    // iOS can express the same file URL differently; compare names within this directory.
+                    for old in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+                        where old.lastPathComponent != url.lastPathComponent &&
+                        old.lastPathComponent.hasPrefix(String(url.lastPathComponent.prefix(36)) + "-") {
+                        try? FileManager.default.removeItem(at: old)
+                    }
                 }
                 return true
             } catch { return false } // Disposable cache; source and recipe remain authoritative.

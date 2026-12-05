@@ -43,3 +43,20 @@ The [homepage print replay](https://akinal5765-byte.github.io/Silverphase/site/e
 The live [film cover grid](https://akinal5765-byte.github.io/Silverphase/site/en.html#film-covers) shows reduced versions of the current in-app illustrations. A consistent 16:9 format pairs stock-specific colors with original typography and layout rather than manufacturer packaging. [Prompts and provenance](../../modern_UI/design/film-artwork/README.md).
 
 [Website media provenance](../site/media-provenance.json) records the published photo and interface derivatives. The eight new cover derivatives are tracked by the [stock artwork manifest](../../modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json). These records do not grant new rights.
+
+<a id="film-damage-preview"></a>
+
+## Film dust and scratches · macOS preview
+
+The [interactive comparison](https://akinal5765-byte.github.io/Silverphase/site/en.html#film-damage) uses two matched native Metal renders from the v0.6.14 macOS experiment ([draft PR #71](https://github.com/akinal5765-byte/Silverphase/pull/71)). This is not a released feature or a demonstration of iOS support.
+
+| Example | What is held constant |
+| --- | --- |
+| [Red eaves under blue sky](../site/gallery/film-damage-photo-effect.webp) | The approved [website display decode](../site/gallery/02-raw.webp) (not the original RAW), cropped to 1,440 × 997 with the framing shifted toward the sky. Rendered as Super 8 / Ektachrome 100 with Standard scan cleanliness, native grain on, seed 217. [Damage off](../site/gallery/film-damage-photo-clean.webp) changes only the dust, fibers, and scratches. It is the same simulated image, not the original photo. |
+| [135 details on a near-black backdrop](../site/gallery/film-damage-black-compare.webp) | Self-authored neutral RGB (32, 32, 32) test frame, Kodak Portra 400 at 36 × 24 mm, Standard, native grain on, auto metering off, seed 176. The longer horizontal scratch is a selected example, not a default for every frame. [Full 6000 × 4000 frame (WebP preview)](../site/gallery/film-damage-black-effect.webp). Each panel is a direct, unresampled 1200 × 800 crop of a different region (5× the scale at equal display width). [Dust and fibers only](../site/gallery/film-damage-black-dust.webp) · [Scratches only](../site/gallery/film-damage-black-scratch.webp). |
+
+The comparison WebPs are color-managed sRGB with matched geometry. The dark backdrop makes bright marks easier to inspect; it is not a physical film scan or a useful test for the visibility of dark marks. No third-party scan, mask atlas, or source RAW is distributed here. The red-eaves photograph remains approved for this project showcase only.
+
+### 05 · Traces on film
+
+[Material study](05-film-damage-material-study.webp) follows the 2560 × 1600 showcase format. It selects six masks each for dust and debris, hair and fibers, and transport scratches from the 374-entry atlas packaged in the current experimental Mac build. The IDs printed on the card are atlas entries. Each mask is independently scaled and isolated on black; there is no common physical scale or simulated print tone. This is a flattened preview, not a scan, a finished render, or a redistributable mask pack.

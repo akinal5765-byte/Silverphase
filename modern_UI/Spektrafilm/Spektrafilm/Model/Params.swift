@@ -28,72 +28,6 @@ enum DiffusionChoice: String, CaseIterable, Identifiable, Sendable {
     var engineFamily: String { self == .off ? "black_pro_mist" : rawValue }
 }
 
-/// The physical frame a photograph is recorded on, as **both** of its sides.
-///
-/// The engine's `film_format_mm` is a single number and means the frame's
-/// **long edge** (it derives pixel pitch as `film_format_mm * 1000 / max(w, h)`,
-/// which is what sets the scale of grain, halation and DIR diffusion). One
-/// number cannot say whether 56 mm is 645 or 6×6, which is the gap the PRD
-/// closes: a Film Type, a **Side**, and the length of that side.
-///
-/// So a preset carries a short side and a long side, the user picks which one
-/// the length refers to, and the wire's long edge is derived from the *photo's
-/// own aspect* — `Session.filmFormatMM(for:)`. With Side = Short at 56 mm a
-/// square frame derives 56 and a 6×7 derives 70, from the same preset, without
-/// a menu of every medium-format back ever made.
-///
-/// `long` is the classic frame for the type, and it is what Side = Long shows.
-/// It is **not** what gets sent: the derivation always goes through the photo.
-struct FilmFrame: Identifiable, Hashable, Sendable {
-    let id: String
-    /// Millimetres.
-    let short: Double
-    let long: Double
-    let isCine: Bool
-
-    /// The custom entry. Its two sides are the user's `sideLengthMM`, so the
-    /// numbers here are only the value a fresh Custom starts at.
-    static let custom = FilmFrame(id: "Custom", short: 24, long: 36, isCine: false)
-
-    /// Cine first, as the drawing lists them, each with the orange `CINE`
-    /// pill. Camera-negative frames (what the film is exposed at), not
-    /// projection apertures.
-    static let cine: [FilmFrame] = [
-        .init(id: "Super 8", short: 4.01, long: 5.79, isCine: true),
-        .init(id: "16mm", short: 7.49, long: 10.26, isCine: true),
-        .init(id: "Super 16", short: 7.41, long: 12.52, isCine: true),
-        .init(id: "Super 35", short: 14.00, long: 24.89, isCine: true),
-        .init(id: "65mm", short: 23.01, long: 52.63, isCine: true),
-    ]
-
-    /// The still formats the PRD names: "110, APS, 135, 120, custom".
-    ///
-    /// 120 is a film *width*, not a frame, which is exactly why the short side
-    /// is the useful number: every 120 back exposes the same 56 mm across the
-    /// film and differs only in how far along it. Side = Short at 56 therefore
-    /// covers 645, 6×6, 6×7 and 6×9 with one entry, and gets each of them
-    /// right from the photo's aspect.
-    static let still: [FilmFrame] = [
-        .init(id: "110", short: 13, long: 17, isCine: false),
-        .init(id: "APS", short: 16.7, long: 30.2, isCine: false),
-        .init(id: "135", short: 24, long: 36, isCine: false),
-        .init(id: "120", short: 56, long: 56, isCine: false),
-        custom,
-    ]
-
-    static var all: [FilmFrame] { cine + still }
-    static func named(_ id: String) -> FilmFrame { all.first { $0.id == id } ?? custom }
-
-    func side(_ s: FilmSide) -> Double { s == .short ? short : long }
-}
-
-/// Which side of the photograph the Side Length refers to.
-enum FilmSide: String, CaseIterable, Identifiable, Sendable {
-    case short, long
-    var id: String { rawValue }
-    var title: String { self == .short ? "Short" : "Long" }
-}
-
 /// The unit the Side Length is typed in. Display only — the wire is always
 /// millimetres — so it is an app preference rather than part of a frame's
 /// settings.
@@ -451,7 +385,7 @@ struct CameraTone: Codable, Equatable, Sendable {
 struct FilmParams: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case filmStock, printStock, exposureCompensationEV, autoExposureMethod, autoExposure, cameraTone
-        case filmFormatMM, filmFrame, filmSide, sideLengthMM, grainActive, grainSizeScale, halationActive
+        case filmColourActive, filmFormatMM, filmFrame, filmSide, sideLengthMM, grainActive, grainSizeScale, halationActive
         case filmImageLongEdge
         case grainSoftness
         case cameraDiffusion, cameraDiffusionStrength, cameraDiffusionRange
@@ -464,6 +398,9 @@ struct FilmParams: Codable, Equatable, Sendable {
         case extendedDynamicRange
         case contrastMask, sceneLatitude, effects, printEffects, digitalIntermediate
         case scannerSharpeningActive, scannerSharpeningStrength
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        case filmDamage
+#endif
     }
 
     // --- stock (shoot for film, print for paper) ---
@@ -524,6 +461,7 @@ struct FilmParams: Codable, Equatable, Sendable {
     var filmFrame: String = "135"
     var filmSide: String = FilmSide.short.rawValue
     var sideLengthMM: Double = 24
+    var filmColourActive: Bool = true
     var grainActive: Bool = true
     /// Relative particle diameter; 1 retains the existing emulsion model.
     var grainSizeScale: Double = 1
@@ -559,10 +497,13 @@ struct FilmParams: Codable, Equatable, Sendable {
     var mFilterShift: Double = 0                     // -50…50 Kodak CC, magenta ↔ green
     var preflashExposure: Double = 0                 // 0…1, enlarger preflash
     var glareActive: Bool = true
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    var filmDamage = FilmDamageSettings(atlasVersion: .unified)
+#endif
     /// Scanner USM: keep the original full-resolution radius (0.7 px).
     /// A relative strength of 1 maps to the historical amount of 0.7.
     /// The switch preserves the stored strength while sending zero to bypass.
-    var scannerSharpeningActive: Bool = true
+    var scannerSharpeningActive: Bool = false
     var scannerSharpeningStrength: Double = 1
     static let scannerSharpeningRange: ClosedRange<Double> = 0...2
     /// "No print profile": scan the developed film instead of printing it, so
@@ -592,7 +533,7 @@ struct FilmParams: Codable, Equatable, Sendable {
     /// with no film scan in front of it. The film's polarity lives in the
     /// catalogue, so the caller supplies it.
     func digitalIntermediateActive(filmIsPositive: Bool) -> Bool {
-        digitalIntermediate && !scanFilm && !filmIsPositive
+        filmColourActive && digitalIntermediate && !scanFilm && !filmIsPositive
     }
     /// RFC-028 §10: the optional blue-sector correction of the DI's colour
     /// step. An app setting (Settings ▸ Rendering), off by default by the
@@ -715,6 +656,7 @@ struct FilmParams: Codable, Equatable, Sendable {
         filmFrame = try c.decode(String.self, forKey: .filmFrame)
         filmSide = try c.decode(String.self, forKey: .filmSide)
         sideLengthMM = try c.decode(Double.self, forKey: .sideLengthMM)
+        filmColourActive = try c.decodeIfPresent(Bool.self, forKey: .filmColourActive) ?? true
         grainActive = try c.decode(Bool.self, forKey: .grainActive)
         grainSizeScale = try c.decodeIfPresent(Double.self, forKey: .grainSizeScale) ?? 1
         grainSoftness = try c.decodeIfPresent(Double.self, forKey: .grainSoftness) ?? 1
@@ -735,8 +677,12 @@ struct FilmParams: Codable, Equatable, Sendable {
         yFilterShift = try c.decode(Double.self, forKey: .yFilterShift)
         mFilterShift = try c.decode(Double.self, forKey: .mFilterShift)
         glareActive = try c.decode(Bool.self, forKey: .glareActive)
+        // Older saved edits without a toggle were rendered with sharpening on.
         scannerSharpeningActive = try c.decodeIfPresent(Bool.self, forKey: .scannerSharpeningActive) ?? true
         scannerSharpeningStrength = try c.decodeIfPresent(Double.self, forKey: .scannerSharpeningStrength) ?? 1
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        filmDamage = try c.decodeIfPresent(FilmDamageSettings.self, forKey: .filmDamage) ?? .init(atlasVersion: .unified)
+#endif
         scanFilm = try c.decode(Bool.self, forKey: .scanFilm)
         // An older sidecar without this key keeps the rendering it had when
         // it was saved; the new default applies only to new/reset photos.
@@ -785,6 +731,7 @@ struct FilmParams: Codable, Equatable, Sendable {
             // default is the engine's, so a legacy frame is unchanged by it.
             ("auto_exposure", .bool(autoExposure), .shoot),
             ("film_format_mm", .double(wireFilmFormatMM), .shoot),
+            ("film_colour_active", .bool(filmColourActive), .shoot),
             ("grain_active", .bool(grainActive), .shoot),
             ("grain_sublayers_active", .bool(grainActive && effects.grainLayered && !usesUpstreamBlackWhite), .shoot),
             ("grain_size_scale", .double(grainSizeScale), .shoot),
@@ -845,9 +792,9 @@ struct FilmParams: Codable, Equatable, Sendable {
             // RFC-028. The DI is sent always, like the rest (off is the
             // paper, exactly). The blue compensation only while the DI is on,
             // so the Settings switch cannot move any other frame's stamp.
-            ("digital_intermediate", .bool(digitalIntermediate), .print),
+            ("digital_intermediate", .bool(filmColourActive && digitalIntermediate), .print),
             ("digital_intermediate_blue_compensation",
-             .bool(digitalIntermediate && FilmParams.diBlueCompensation), .print),
+             .bool(filmColourActive && digitalIntermediate && FilmParams.diBlueCompensation), .print),
         ]
         // The selected Multigrade pack; supplied by the caller, not the profile.
         if multigradePrinting {

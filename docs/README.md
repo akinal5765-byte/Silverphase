@@ -10,11 +10,13 @@ Silverphase is an independent derivative of Hanze Qiu’s SpektraLab and Andrea 
 |---|---|
 | Product and basic builds | [English README](../README.en.md) |
 | macOS downloads, signing, App Store and TestFlight | [Downloads and distribution](BINARY-RELEASES.md) |
-| Latest versions, builds, and verification | [macOS 1.4.0 (build 7)](../modern_UI/Spektrafilm/releases/1.4.0.md#english) · [iOS/iPadOS 1.4.0 (build 12)](../ios/releases/1.4.0.md#english) |
+| Latest versions, builds, and verification | [macOS 1.4.5 (build 8)](../modern_UI/Spektrafilm/releases/1.4.5.md#english) · [iOS/iPadOS 1.4.5 (build 13)](../ios/releases/1.4.5.md#english) |
+| Next source version (not released) | [Silverphase 1.4.6 preparation](development/RELEASE-1.4.6.md#english) |
 | App Store upload, review, and beta records | [Distribution record](../ios/APP-STORE.md) |
 | Upgrade, support, and privacy | [macOS migration](MACOS-IDENTITY-UPGRADE.md) · [Support](SUPPORT.md#english) · [Privacy](PRIVACY.md#english) |
 | Lightroom Classic external editing | [Illustrated guide](LIGHTROOM-CLASSIC.en.md) |
 | Real-photo interface captures and examples | [iPhone/iPad captures](../screenshots/ios/2026-11-27/README.md) · [Film and paper showcase](showcase/README.md) |
+| Film dust and scratches (macOS preview) | [Whole-frame comparisons, recipes, and provenance](showcase/README.md#film-damage-preview) · [Development draft](https://github.com/akinal5765-byte/Silverphase/pull/71) |
 | Mobile workflows, build, and device limitations | [iOS guide](../ios/README.md) · [Mobile design](../ios/DESIGN.en.md) · [Control audit](../ios/CONTROL-AUDIT.en.md) |
 
 ## Engineering and verification

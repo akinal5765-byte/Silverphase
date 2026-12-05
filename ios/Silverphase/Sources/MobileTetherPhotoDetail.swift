@@ -1,8 +1,9 @@
 #if SILVERPHASE_APP && DEBUG
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
-/// The camera never becomes a local library item merely by browsing.
+/// Only the source and the available actions differ from the local viewer.
 @MainActor
 struct MobileTetherPhotoDetail: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -10,344 +11,231 @@ struct MobileTetherPhotoDetail: View {
     let card: MobileTetherWiFiCardState
     let format: MobileTetherPhotoFormat
     let canImport: Bool
+    let gridFrames: [UInt64: CGRect]
+    let gridBackdrop: UIImage?
+    let entryImage: CGImage?
     let onBrowse: (UInt64) -> Void
+    let onDismiss: () -> Void
     let save: @MainActor (URL, String) async -> Bool
+    let initialID: UInt64
+
     @State private var current: UInt64
     @State private var chrome = true
+    @State private var pulling = false
     @State private var info = false
+    @State private var entryCurtain: Bool
+    @State private var backCommand = 0
+    @State private var pendingForward: UInt64?
+    @State private var unusedLocalCache = LibraryThumbnailCache()
 
     init(card: MobileTetherWiFiCardState, initialID: UInt64, format: MobileTetherPhotoFormat,
-         canImport: Bool, onBrowse: @escaping (UInt64) -> Void,
+         canImport: Bool, gridFrames: [UInt64: CGRect], gridBackdrop: UIImage?, entryImage: CGImage?,
+         onBrowse: @escaping (UInt64) -> Void, onDismiss: @escaping () -> Void,
          save: @escaping @MainActor (URL, String) async -> Bool) {
         self.card = card
+        self.initialID = initialID
         self.format = format
         self.canImport = canImport
+        self.gridFrames = gridFrames
+        self.gridBackdrop = gridBackdrop
+        self.entryImage = entryImage
         self.onBrowse = onBrowse
+        self.onDismiss = onDismiss
         self.save = save
         self._current = State(initialValue: initialID)
+        self._entryCurtain = State(initialValue: gridBackdrop != nil && entryImage != nil)
     }
 
     private var photos: [MobileTetherWiFiPhoto] { card.photos.filter { format.matches($0.name) } }
     private var photo: MobileTetherWiFiPhoto? { photos.first(where: { $0.id == current }) }
-    private var showsChrome: Bool { chrome || voiceOver || card.importing }
+    private var showsChrome: Bool { (chrome && !pulling && !entryCurtain) || voiceOver || card.importing }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            if let photo {
-                ZStack(alignment: .bottom) {
-                    if let image = displayImage(for: photo) {
-                        CameraCardZoomImage(id: photo.id, name: photo.name, image: image,
-                                            onTap: { setChrome(!chrome) },
-                                            onZoomChrome: { setChrome($0) },
-                                            onPage: selectNeighbor)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        NavigationStack {
+            ZStack {
+                if let photo {
+                    canvas(photo).ignoresSafeArea(.container, edges: .all).allowsHitTesting(!card.importing)
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        if showsChrome { filmstrip.frame(height: 58).transition(.opacity) }
+                    }
+                    .allowsHitTesting(showsChrome)
+                    .accessibilityHidden(!showsChrome)
+                    if entryCurtain, let gridBackdrop {
+                        Image(uiImage: gridBackdrop).resizable().scaledToFill()
                             .ignoresSafeArea()
-                            .accessibilityIdentifier("tether.detail-image")
-                    } else {
-                        ZStack {
-                            Color.black
-                            if card.previewFailed == photo.id {
-                                ContentUnavailableView(T("Preview Unavailable", "无法预览", "無法預覽"),
-                                    systemImage: "photo", description: Text(T("You can still import the original.",
-                                                                             "仍可导入原片。", "仍可匯入原檔。")))
-                            } else {
-                                ProgressView(T("Reading Preview…", "正在读取预览…", "正在讀取預覽…"))
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .gesture(DragGesture(minimumDistance: 22).onEnded { drag in
-                            if abs(drag.translation.width) > abs(drag.translation.height) {
-                                selectNeighbor(drag.translation.width < 0 ? 1 : -1)
-                            }
-                        })
-                    }
-                    if showsChrome {
-                        filmstrip(photos)
-                            .transition(.opacity)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
                 }
-            } else {
-                ContentUnavailableView(T("Camera Disconnected", "相机已断开", "相機已中斷連線"), systemImage: "wifi.slash")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-        }
-        .background(Color.black.ignoresSafeArea())
-        .navigationTitle(photo?.name ?? "")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(showsChrome ? .visible : .hidden, for: .navigationBar)
-        .toolbar(showsChrome ? .visible : .hidden, for: .bottomBar)
-        .navigationBarBackButtonHidden(card.importing)
-        .toolbar {
-            if let photo, showsChrome {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(T("Photo Info", "照片信息", "相片資訊"), systemImage: "info.circle") { info = true }
-                        .accessibilityIdentifier("tether.detail-info")
-                }
-                ToolbarItemGroup(placement: .bottomBar) {
-                    if card.importing { ProgressView() }
-                    if let error = card.error { Text(error).font(.caption).lineLimit(2) }
-                    Spacer()
-                    Button(card.imported.contains(photo.id) ? T("Imported", "已导入", "已匯入") :
-                            T("Import Original", "导入原片", "匯入原檔")) {
-                        card.importOne(photo, save: save)
-                    }
-                    .tint(MobileStyle.accent)
-                    .disabled(!canImport || card.importing || card.imported.contains(photo.id))
-                    .accessibilityIdentifier("tether.detail-import")
-                }
+            .background(Color.black.ignoresSafeArea())
+            .navigationTitle(photo?.name ?? "")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(showsChrome ? .visible : .hidden, for: .navigationBar)
+            .toolbar(showsChrome ? .visible : .hidden, for: .bottomBar)
+            .toolbarBackground(.hidden, for: .navigationBar, .bottomBar)
+            .modifier(DetailToolbarAxis(usesTop: UIDevice.current.userInterfaceIdiom == .pad))
+            .toolbar {
+                if let photo, showsChrome { actions(photo) }
             }
         }
         .sheet(isPresented: $info) {
             if let photo {
-                NavigationStack {
-                    Form {
-                        LabeledContent(T("Filename", "文件名", "檔案名稱"), value: photo.name)
-                        LabeledContent(T("Original Format", "原片格式", "原檔格式"),
-                                       value: MobileTetherPhotoFormat.fromFilename(photo.name).badge ??
-                                           (photo.name as NSString).pathExtension.uppercased())
-                        LabeledContent(T("File Size", "文件大小", "檔案大小"),
-                                       value: ByteCountFormatter.string(fromByteCount: Int64(photo.byteCount), countStyle: .file))
-                    }
-                    .navigationTitle(T("Photo Info", "照片信息", "相片資訊"))
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button(T("Done", "完成", "完成")) { info = false } } }
-                }
-                .presentationDetents([.medium, .large])
+                MobilePhotoInfoPage(photo: nil, originalURL: nil, thumbnailURL: nil,
+                    remoteName: photo.name, remoteThumbnail: displayImage(photo),
+                    remoteMetadata: .init(typeIdentifier: UTType(filenameExtension: (photo.name as NSString).pathExtension)?.identifier,
+                                          bytes: Int64(photo.byteCount), capturedAt: photo.capturedAt))
             }
         }
         .task(id: current) {
+            guard let photo else { return }
             onBrowse(current)
             card.requestPreview(photo)
-            if let photo { card.showThumbnail(photo) }
             if let index = photos.firstIndex(where: { $0.id == current }), index >= photos.count - 4 { card.loadMore() }
         }
-        .onDisappear { card.requestPreview(nil) }
+        .onChange(of: card.pageRevision) { _, _ in advancePending() }
+        .onChange(of: card.loadingPage) { _, loading in if !loading { advancePending() } }
+        .onDisappear {
+            card.requestPreview(nil)
+            card.setDetailThumbnailWindow([])
+        }
     }
 
-    private func displayImage(for photo: MobileTetherWiFiPhoto) -> CGImage? {
+    @ToolbarContentBuilder private func actions(_ photo: MobileTetherWiFiPhoto) -> some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button(T("Back", "返回", "返回"), systemImage: "chevron.left") {
+                if displayImage(photo) == nil || reduceMotion { onDismiss() }
+                else { backCommand += 1 }
+            }
+            .labelStyle(.iconOnly)
+            .disabled(card.importing)
+            .accessibilityIdentifier("tether.detail-back")
+        }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button(T("Photo Info", "照片信息", "相片資訊"), systemImage: "info.circle") { info = true }
+                .labelStyle(.iconOnly)
+                .accessibilityIdentifier("tether.detail-info")
+            let checked = card.selected.contains(photo.id)
+            let imported = card.imported.contains(photo.id)
+            Button(T("Select Photo", "勾选照片", "勾選相片"),
+                   systemImage: checked || imported ? "checkmark.circle.fill" : "circle") {
+                card.toggle(photo.id)
+            }
+            .labelStyle(.iconOnly)
+            .tint(checked ? MobileStyle.accent : .primary)
+            .accessibilityValue(imported ? T("Imported", "已导入", "已匯入") :
+                (checked ? T("Selected", "已选择", "已選擇") : T("Not selected", "未选择", "未選擇")))
+            .accessibilityAddTraits(checked ? .isSelected : [])
+            .disabled(card.importing || imported)
+            .accessibilityIdentifier("tether.detail-select")
+        }
+        ToolbarItemGroup(placement: .bottomBar) {
+            if card.importing { ProgressView() }
+            if pendingForward != nil { ProgressView().accessibilityLabel(T("Reading Camera Card", "正在读取相机卡", "正在讀取相機記憶卡")) }
+            if let error = card.error { Text(error).font(.caption).lineLimit(2) }
+            Spacer()
+            Button(T("Import Selected (\(card.selected.count))", "导入已选（\(card.selected.count)）", "匯入已選（\(card.selected.count)）"),
+                   systemImage: "square.and.arrow.down") {
+                card.importSelection(save)
+            }
+            .labelStyle(.iconOnly)
+            .tint(MobileStyle.accent)
+            .disabled(!canImport || card.importing || card.selected.isEmpty)
+            .accessibilityIdentifier("tether.detail-import-selection")
+        }
+    }
+
+    private func canvas(_ photo: MobileTetherWiFiPhoto) -> some View {
+        let ready = displayImage(photo)
+        return ZStack {
+            DetailZoomCanvas(photoID: key(photo.id), name: photo.name, image: ready,
+                             reduceMotion: reduceMotion, developed: false, tile: nil,
+                             comparisonTile: nil,
+                             nativeOutput: ready.map { CGSize(width: $0.width, height: $0.height) } ?? .zero,
+                             originalNativeOutput: .zero,
+                             nativeZoomCommand: 0, fitZoomCommand: 0, comparisonImage: nil,
+                             onCompare: { _ in }, onDemand: { _ in },
+                             prefersCoverFill: false, neighbors: neighbors,
+                             gridBackdrop: gridBackdrop, gridTarget: gridFrames[current], entryTarget: gridFrames[initialID],
+                             entryImage: entryImage, entryRadius: 0, backCommand: backCommand,
+                             onEntryStarted: { entryCurtain = false }, onPage: page,
+                             onPull: { pulling = card.importing ? false : $0 },
+                             onDismiss: { if !card.importing { onDismiss() } },
+                             onTap: { if !voiceOver { setChrome(!chrome) } },
+                             onZoomChrome: { id, visible in
+                                if !voiceOver, id == key(current) { setChrome(visible) }
+                             }, onUnloadedPage: { step in
+                                if step > 0, card.hasMore, !card.importing {
+                                    pendingForward = current
+                                    advancePending()
+                                }
+                             })
+            if ready == nil {
+                if card.previewFailed == photo.id {
+                    Label(T("Preview unavailable", "无法显示预览", "無法顯示預覽"), systemImage: "photo")
+                        .foregroundStyle(.secondary).allowsHitTesting(false)
+                } else { ProgressView().allowsHitTesting(false).accessibilityHidden(true) }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+    }
+
+    private var neighbors: [Int: DetailPageNeighbor] {
+        guard let index = photos.firstIndex(where: { $0.id == current }) else { return [:] }
+        return [-1, 1].reduce(into: [:]) { values, step in
+            let target = index + step
+            if photos.indices.contains(target) {
+                let item = photos[target]
+                values[step] = DetailPageNeighbor(id: key(item.id), image: displayImage(item))
+            }
+        }
+    }
+
+    private var filmstrip: some View {
+        let lookup = Dictionary(uniqueKeysWithValues: photos.map { (key($0.id), $0) })
+        return DetailFilmstrip(photoIDs: photos.map { key($0.id) },
+            contentRevision: .init(records: UInt64(card.pageRevision), previews: card.thumbnailRevision,
+                cropRemapsEffects: false, diBlueCompensation: false, rawDecodeSharpening: false),
+            thumbnails: unusedLocalCache, item: { _ in nil }, selection: key(current),
+            reduceMotion: reduceMotion, onScrubbing: { _ in },
+            onSelect: { id, _ in if let item = lookup[id] { choose(item.id) } },
+            remoteItem: { id in lookup[id].map { ($0.name, card.thumbnails[$0.id]) } },
+            remoteWindow: { ids in card.setDetailThumbnailWindow(ids.map(MobileTetherWiFiCardBrowser.recordID)) })
+            .allowsHitTesting(!card.importing)
+    }
+
+    private func key(_ id: UInt64) -> UUID { MobileTetherWiFiCardBrowser.tileID(id) }
+
+    private func displayImage(_ photo: MobileTetherWiFiPhoto) -> CGImage? {
         if let preview = card.preview, preview.id == photo.id { return preview.image }
-        return card.thumbnails[photo.id]
+        return card.thumbnails[photo.id] ?? (photo.id == initialID ? entryImage : nil)
     }
 
     private func setChrome(_ visible: Bool) {
         guard visible != chrome else { return }
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { chrome = visible }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { chrome = visible }
     }
 
-    private func selectNeighbor(_ step: Int) {
+    private func page(_ step: Int) {
         guard !card.importing, let index = photos.firstIndex(where: { $0.id == current }) else { return }
         let destination = index + step
-        guard photos.indices.contains(destination) else {
-            if step > 0 { card.loadMore() }
-            return
-        }
-        choose(photos[destination].id)
+        if photos.indices.contains(destination) { choose(photos[destination].id) }
     }
 
     private func choose(_ id: UInt64) {
         guard !card.importing else { return }
+        pendingForward = nil
         current = id
-        setChrome(true)
     }
 
-    private func filmstrip(_ photos: [MobileTetherWiFiPhoto]) -> some View {
-        GeometryReader { geometry in
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal) {
-                    LazyHStack(spacing: 2) {
-                        ForEach(photos) { item in
-                            Button { choose(item.id) } label: {
-                                Color.white.opacity(0.12)
-                                    .frame(width: 36, height: 54)
-                                    .overlay {
-                                        if let image = card.thumbnails[item.id] {
-                                            Image(decorative: image, scale: 1).resizable().scaledToFill()
-                                        }
-                                    }
-                                    .clipped()
-                                    .clipShape(.rect(cornerRadius: 4))
-                                    .overlay {
-                                        if current == item.id { RoundedRectangle(cornerRadius: 4).strokeBorder(.white, lineWidth: 1.5) }
-                                    }
-                                    .opacity(current == item.id ? 1 : 0.76)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(card.importing)
-                            .accessibilityLabel(item.name)
-                            .accessibilityAddTraits(current == item.id ? .isSelected : [])
-                            .id(item.id)
-                            .onAppear { card.showThumbnail(item) }
-                            .onDisappear { card.hideThumbnail(item.id) }
-                        }
-                    }
-                }
-                .scrollIndicators(.hidden)
-                .contentMargins(.horizontal, max(0, (geometry.size.width - 36) / 2), for: .scrollContent)
-                .accessibilityIdentifier("tether.detail-filmstrip")
-                .onAppear { proxy.scrollTo(current, anchor: .center) }
-                .onChange(of: current) { _, value in
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { proxy.scrollTo(value, anchor: .center) }
-                }
-            }
-        }
-        .frame(height: 64)
-    }
-}
-
-/// UIKit owns fit/pinch/pan, as it does in the local photo viewer. Camera
-/// previews may replace thumbnails without resetting a user's zoom.
-private struct CameraCardZoomImage: UIViewRepresentable {
-    let id: UInt64
-    let name: String
-    let image: CGImage
-    let onTap: () -> Void
-    let onZoomChrome: (Bool) -> Void
-    let onPage: (Int) -> Void
-
-    func makeUIView(context: Context) -> Canvas { Canvas() }
-
-    func updateUIView(_ view: Canvas, context: Context) {
-        view.tap = onTap
-        view.zoomChrome = onZoomChrome
-        view.page = onPage
-        view.bind(id: id, name: name, image: image)
-    }
-
-    final class Canvas: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
-        private let surface = UIImageView()
-        private var id: UInt64?
-        private var raster: CGImage?
-        private var viewport: CGSize = .zero
-        private var refit = false
-        private var lateral: UIPanGestureRecognizer!
-        var tap: (() -> Void)?
-        var zoomChrome: ((Bool) -> Void)?
-        var page: ((Int) -> Void)?
-
-        init() {
-            super.init(frame: .zero)
-            delegate = self
-            minimumZoomScale = 1
-            maximumZoomScale = 6
-            bouncesZoom = true
-            contentInsetAdjustmentBehavior = .never
-            showsHorizontalScrollIndicator = false
-            showsVerticalScrollIndicator = false
-            backgroundColor = .black
-            surface.contentMode = .scaleAspectFit
-            addSubview(surface)
-            isAccessibilityElement = true
-            accessibilityTraits = [.image]
-            let single = UITapGestureRecognizer(target: self, action: #selector(singleTap))
-            let double = UITapGestureRecognizer(target: self, action: #selector(doubleTap(_:)))
-            double.numberOfTapsRequired = 2
-            single.require(toFail: double)
-            addGestureRecognizer(single)
-            addGestureRecognizer(double)
-            lateral = UIPanGestureRecognizer(target: self, action: #selector(pagePan(_:)))
-            lateral.maximumNumberOfTouches = 1
-            lateral.delegate = self
-            addGestureRecognizer(lateral)
-            panGestureRecognizer.require(toFail: lateral)
-            accessibilityCustomActions = [
-                UIAccessibilityCustomAction(name: T("Zoom in or out", "切换缩放", "切換縮放")) { [weak self] _ in
-                    guard let self else { return false }
-                    self.zoomAt(.init(x: self.surface.bounds.midX, y: self.surface.bounds.midY))
-                    return true
-                }
-            ]
-        }
-
-        required init?(coder: NSCoder) { nil }
-
-        func bind(id: UInt64, name: String, image: CGImage) {
-            accessibilityLabel = name
-            if self.id != id {
-                self.id = id
-                refit = true
-            }
-            guard raster !== image || refit else { return }
-            if raster == nil { refit = true }
-            raster = image
-            surface.image = UIImage(cgImage: image)
-            setNeedsLayout()
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            guard let raster, bounds.width > 0, bounds.height > 0 else { return }
-            if refit || viewport != bounds.size {
-                refit = false
-                viewport = bounds.size
-                setZoomScale(1, animated: false)
-                let scale = min(viewport.width / CGFloat(raster.width), viewport.height / CGFloat(raster.height))
-                let fitted = CGSize(width: CGFloat(raster.width) * scale, height: CGFloat(raster.height) * scale)
-                surface.frame = .init(origin: .zero, size: fitted)
-                contentSize = fitted
-            }
-            centerImage()
-        }
-
-        private func centerImage() {
-            let x = max((bounds.width - contentSize.width) / 2, 0)
-            let y = max((bounds.height - contentSize.height) / 2, 0)
-            surface.center = .init(x: contentSize.width / 2 + x, y: contentSize.height / 2 + y)
-        }
-
-        private var fitted: Bool { zoomScale <= minimumZoomScale + 0.015 }
-        func viewForZooming(in scrollView: UIScrollView) -> UIView? { surface }
-        func scrollViewDidZoom(_ scrollView: UIScrollView) { centerImage() }
-        func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
-            zoomChrome?(false)
-        }
-        func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
-            zoomChrome?(fitted)
-        }
-        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-            if !fitted { zoomChrome?(false) }
-        }
-
-        @objc private func singleTap() { tap?() }
-        @objc private func doubleTap(_ recognizer: UITapGestureRecognizer) {
-            zoomAt(recognizer.location(in: surface))
-        }
-
-        private func zoomAt(_ point: CGPoint) {
-            if !fitted {
-                setZoomScale(1, animated: true)
-                zoomChrome?(true)
-            } else {
-                let scale: CGFloat = 2.5
-                let size = CGSize(width: bounds.width / scale, height: bounds.height / scale)
-                zoomChrome?(false)
-                zoom(to: .init(x: point.x - size.width / 2, y: point.y - size.height / 2,
-                               width: size.width, height: size.height), animated: true)
-            }
-        }
-
-        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard gestureRecognizer === lateral else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
-            let speed = lateral.velocity(in: self)
-            return fitted && abs(speed.x) > abs(speed.y)
-        }
-
-        @objc private func pagePan(_ gesture: UIPanGestureRecognizer) {
-            switch gesture.state {
-            case .changed:
-                // Keep the current photo under the finger while fitted; zoomed
-                // drags are handled by the native scroll view instead.
-                let dx = gesture.translation(in: self).x
-                surface.transform = .init(translationX: dx * 0.75, y: 0)
-            case .ended:
-                let dx = gesture.translation(in: self).x
-                let velocity = gesture.velocity(in: self).x
-                surface.transform = .identity
-                if abs(dx) > 46 || (abs(dx) > 14 && abs(velocity) > 380) { page?(dx < 0 ? 1 : -1) }
-            case .cancelled, .failed:
-                surface.transform = .identity
-            default: break
-            }
-        }
+    private func advancePending() {
+        guard let anchor = pendingForward, anchor == current,
+              let index = photos.firstIndex(where: { $0.id == anchor }) else { return }
+        if photos.indices.contains(index + 1) { choose(photos[index + 1].id) }
+        else if card.hasMore { card.loadMore() }
+        else { pendingForward = nil }
     }
 }
 #endif

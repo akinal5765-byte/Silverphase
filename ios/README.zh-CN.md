@@ -30,7 +30,11 @@ Silverphase 提供本地图库、内置胶片相机、原生工艺导航，以�
 
 ## 安装与构建
 
-iPhone 和 iPad（iOS／iPadOS 18 或更高）可通过 [App Store](https://apps.apple.com/app/id6829987567) 获取，测试版见 [TestFlight](https://testflight.apple.com/join/uwY3ZYJp)。可安装版本以对应渠道为准，源码标签不代表商店已上架。应用、控制中心相机入口和锁屏相机扩展在源码中均为 **1.4.0（12）**。参见 [商店分发记录](APP-STORE.zh-CN.md)、[1.4.0 说明](releases/1.4.0.md) 和 [下载与校验](../docs/BINARY-RELEASES.md)。
+iPhone 和 iPad（iOS／iPadOS 18 或更高）可通过 [App Store](https://apps.apple.com/app/id6829987567) 获取，测试版见 [TestFlight](https://testflight.apple.com/join/uwY3ZYJp)。可安装版本以对应渠道为准，源码标签不代表商店已上架。应用、控制中心相机入口和锁屏相机扩展在源码中均为 **1.4.5（13）**。参见 [商店分发记录](APP-STORE.zh-CN.md)、[1.4.5 说明](releases/1.4.5.md) · [1.4.0 历史记录](releases/1.4.0.md) 和 [下载与校验](../docs/BINARY-RELEASES.md)。
+
+提升版本号前，在 `SilverphaseApp.swift` 的应用内「版本记录」顶部新增一条，
+并补齐各语言文案。旧记录保留。`Silverphase/Tools/check-release-history.py`
+会核对最新记录和应用版本是否一致。
 
 历史未签名 IPA 见 [GitHub Releases](https://github.com/akinal5765-byte/Silverphase/releases)，用户自行签名、配置和安装。公开包不打入个人材料或本地实验资源；真机签名须支持 Increased Memory Limit。
 

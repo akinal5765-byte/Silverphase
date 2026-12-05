@@ -1,6 +1,147 @@
 import XCTest
 
 final class PhotoImportTests: XCTestCase {
+    private typealias LocalizedCase = (String, String, String, String, String, String)
+
+    @MainActor func testCameraUsesSharedDetailAndKeepsGridSelection() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
+                               "--camera-shared-gallery-fixture", "-mobile.language", "english"]
+        app.launch()
+        let first = app.buttons["Fixture-1.ARW"]
+        XCTAssertTrue(first.waitForExistence(timeout: 25))
+        first.tap()
+
+        let check = app.buttons["tether.detail-select"]
+        XCTAssertTrue(check.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.collectionViews["photo-detail.filmstrip"].exists)
+        XCTAssertTrue(app.images["photo-detail.image"].exists)
+        let importSelection = app.buttons["tether.detail-import-selection"]
+        XCTAssertFalse(importSelection.isEnabled)
+        check.tap()
+        XCTAssertTrue(importSelection.isEnabled)
+        app.buttons["tether.detail-info"].tap()
+        XCTAssertTrue(app.staticTexts["photo-info.title"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["photo-info.filename"].exists)
+        app.buttons["photo-info.done"].tap()
+
+        app.buttons["tether.detail-back"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["tether.wifi-card-import"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["tether.wifi-card-import"].isEnabled)
+        XCTAssertEqual(first.value as? String, "Selected")
+    }
+
+    @MainActor func testJapaneseKoreanGermanLibraryCameraAndExport() {
+        checkLocalizedLibraryCameraAndExport([
+            ("ja", "ja_JP", "system", "写真情報", "キャンセル", "フィルムを選ぶ"),
+            ("en", "ko_KR", "korean", "사진 정보", "취소", "필름 선택"),
+            ("en", "de_DE", "german", "Fotoinformationen", "Abbrechen", "Film auswählen"),
+        ])
+    }
+
+    @MainActor func testFrenchSpanishLibraryCameraAndExport() {
+        checkLocalizedLibraryCameraAndExport([
+            ("fr", "fr_FR", "system", "Informations sur la photo", "Annuler", "Choisir une pellicule"),
+            ("en", "es_MX", "spanish", "Información de la foto", "Cancelar", "Elegir película"),
+        ])
+    }
+
+    @MainActor private func checkLocalizedLibraryCameraAndExport(_ cases: [LocalizedCase]) {
+        XCUIDevice.shared.orientation = .portrait
+        for (language, locale, override, infoLabel, cancelLabel, filmLabel) in cases {
+            let app = XCUIApplication()
+            app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-format-fixture",
+                                   "--library-photo-info-fixture", "--camera-layout-check",
+                                   "-AppleLanguages", "(\(language))", "-AppleLocale", locale,
+                                   "-mobile.language", override]
+            app.launch()
+            defer { app.terminate() }
+
+            let source = app.buttons["library.photo.来源"]
+            guard source.waitForExistence(timeout: 18) else { return XCTFail("Library fixture: \(locale)") }
+            source.tap()
+
+            let info = app.buttons["photo-detail.info"]
+            guard info.waitForExistence(timeout: 8) else { return XCTFail("Photo inspector: \(locale)") }
+            info.tap()
+            let title = app.staticTexts["photo-info.title"]
+            XCTAssertTrue(title.waitForExistence(timeout: 8))
+            XCTAssertEqual(title.label, infoLabel)
+            captureLocalization(app, name: "Photo info \(locale)")
+            app.buttons["photo-info.done"].tap()
+
+            if override == "spanish" || language == "fr" {
+                let chooser = app.buttons["photo-detail.film"]
+                guard chooser.waitForExistence(timeout: 8) else { return XCTFail("Film chooser: \(locale)") }
+                chooser.tap()
+                let noColour = app.buttons["photo-detail.film-stock.no-film-colour"]
+                guard noColour.waitForExistence(timeout: 8) else { return XCTFail("No Film Colour: \(locale)") }
+                XCTAssertEqual(noColour.label, language == "fr" ? "Sans rendu couleur" : "Sin color de película")
+                captureLocalization(app, name: "Film Colour \(locale)")
+                app.buttons["photo-detail.film-close"].tap()
+            }
+
+            let export = app.buttons["photo-detail.export"]
+            guard export.waitForExistence(timeout: 8) else { return XCTFail("Export entry: \(locale)") }
+            export.tap()
+            let cancel = app.buttons["library.export-done"]
+            XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+            XCTAssertEqual(cancel.label, cancelLabel)
+            if override == "spanish" || language == "fr" {
+                XCTAssertEqual(app.staticTexts["export.selected-count"].label,
+                               language == "fr" ? "1 photo sélectionnée" : "1 foto seleccionada")
+            }
+            captureLocalization(app, name: "Export \(locale)")
+            cancel.tap()
+            app.buttons["photo-detail.back"].tap()
+
+            let camera = app.buttons["library.camera"]
+            guard camera.waitForExistence(timeout: 8) else { return XCTFail("Camera entry: \(locale)") }
+            camera.tap()
+            let film = app.buttons["camera.film"]
+            XCTAssertTrue(film.waitForExistence(timeout: 8))
+            XCTAssertEqual(film.label, filmLabel)
+            film.tap()
+            let close = app.buttons["camera.film-picker-close"]
+            XCTAssertTrue(close.waitForExistence(timeout: 8))
+            captureLocalization(app, name: "Camera film picker \(locale)")
+            close.tap()
+        }
+    }
+
+    @MainActor private func captureLocalization(_ app: XCUIApplication, name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor func testVersionHistoryShowsInstalledVersionAndEarlierRecords() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--about-ui", "-AppleLanguages", "(en)", "-mobile.language", "english"]
+        app.launch()
+        defer { app.terminate() }
+        let menu = app.buttons["library.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 15))
+        menu.tap()
+        let about = app.buttons.matching(NSPredicate(format: "label == %@", "About Silverphase")).firstMatch
+        XCTAssertTrue(about.waitForExistence(timeout: 8))
+        about.tap()
+        let installed = app.staticTexts["about.version"]
+        XCTAssertTrue(installed.waitForExistence(timeout: 8))
+        let version = installed.label.split(separator: " ").dropFirst().first.map(String.init)
+        let history = app.buttons["about.version-history"]
+        XCTAssertTrue(history.exists)
+        history.tap()
+        guard let version else { return XCTFail("Version footer has no installed version") }
+        let current = app.staticTexts["release-history.version." + version]
+        XCTAssertTrue(current.waitForExistence(timeout: 8))
+        let earlier = app.staticTexts["release-history.version.1.3.0"]
+        if !earlier.isHittable { app.swipeUp() }
+        XCTAssertTrue(earlier.exists)
+    }
+
     @MainActor func testPhotoInfoShowsOriginalMetadata() {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-format-fixture",
@@ -336,7 +477,7 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 6))
         XCTAssertLessThan(abs(title.frame.midY - buttonFrame.midY), 170,
                           "The film picker should open near its top toolbar button, not as a bottom sheet")
-        let firstCard = app.buttons["photo-detail.film-stock.kodak_portra_400"]
+        let firstCard = app.buttons["photo-detail.film-stock.no-film-colour"]
         XCTAssertTrue(firstCard.waitForExistence(timeout: 5))
         XCTAssertEqual(title.frame.minX, firstCard.frame.minX, accuracy: 3,
                        "Title and card grid share the same horizontal inset")
@@ -393,18 +534,36 @@ final class PhotoImportTests: XCTestCase {
             let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: photo)
             return XCTWaiter.wait(for: [expectation], timeout: 5) == .completed
         }
+        let edit = app.buttons["photo-detail.edit"]
+        let strip = app.descendants(matching: .any).matching(identifier: "photo-detail.filmstrip").firstMatch
         XCTAssertTrue(waitForZoom("100%"))
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
         photo.doubleTap()
         XCTAssertTrue(waitForZoom("250%"))
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(strip.waitForNonExistence(timeout: 5))
+        for id in ["photo-detail.back", "photo-detail.info", "photo-detail.film", "photo-detail.export"] {
+            XCTAssertTrue(app.buttons[id].waitForNonExistence(timeout: 5), "Zoom must hide \(id) in every toolbar lane")
+        }
         photo.swipeLeft()
         XCTAssertEqual(photo.label, "来源")
+        XCTAssertFalse(edit.exists)
+        photo.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        photo.swipeUp()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+        photo.swipeDown()
+        XCTAssertFalse(edit.exists)
         photo.doubleTap()
         XCTAssertTrue(waitForZoom("100%"))
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
         photo.pinch(withScale: 1.6, velocity: 1)
         let zoomed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@ AND value != nil", "100%"), object: photo)
         XCTAssertEqual(XCTWaiter.wait(for: [zoomed], timeout: 5), .completed)
-        photo.doubleTap()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+        photo.pinch(withScale: 0.45, velocity: -1)
         XCTAssertTrue(waitForZoom("100%"))
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
         photo.swipeLeft()
         let next = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "目标 A"), object: photo)
         XCTAssertEqual(XCTWaiter.wait(for: [next], timeout: 5), .completed)
@@ -522,11 +681,15 @@ final class PhotoImportTests: XCTestCase {
                               "Fit should reach a window edge without cropping the photograph")
             }
             #endif
+            if zoom == 100 { XCTAssertTrue(edit.waitForExistence(timeout: 5)) }
+            else { XCTAssertTrue(edit.waitForNonExistence(timeout: 5)) }
             canvas.tap()
-            XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+            if zoom == 100 { XCTAssertTrue(edit.waitForNonExistence(timeout: 5)) }
+            else { XCTAssertTrue(edit.waitForExistence(timeout: 5)) }
             XCTAssertEqual(canvas.value as? String, before)
             canvas.tap()
-            XCTAssertTrue(edit.waitForExistence(timeout: 5))
+            if zoom == 100 { XCTAssertTrue(edit.waitForExistence(timeout: 5)) }
+            else { XCTAssertTrue(edit.waitForNonExistence(timeout: 5)) }
             XCTAssertEqual(canvas.value as? String, before)
         }
     }
@@ -1147,7 +1310,7 @@ final class PhotoImportTests: XCTestCase {
                        "iPad library recovers its existing landscape behaviour after camera dismissal")
     }
 
-    @MainActor func testOrdinaryPhonePortraitAndVerticalMaterials() throws {
+    @MainActor func testOrdinaryPhoneFilmEntrySwipesAndOpensInPlaceGrid() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
@@ -1160,35 +1323,166 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(app.buttons["photo-detail.edit"].waitForExistence(timeout: 6)); app.buttons["photo-detail.edit"].tap()
         XCTAssertTrue(app.images["editor.canvas"].waitForExistence(timeout: 15))
         app.processStage("film").tap()
-        app.buttons["editor.change-film"].tap()
-        let list = app.scrollViews["materials.vertical-list"]
-        XCTAssertTrue(list.waitForExistence(timeout: 5))
-        let stockButtons = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "materials.stock."))
-        let before = stockButtons.allElementsBoundByIndex.filter(\.isHittable).map(\.identifier)
-        list.swipeUp()
-        let after = stockButtons.allElementsBoundByIndex.filter(\.isHittable).map(\.identifier)
-        XCTAssertFalse(before.isEmpty); XCTAssertNotEqual(before, after, "Vertical swiping changes visible material rows")
-        app.buttons["搜索材料"].tap()
-        app.textFields["materials.search"].tap(); app.textFields["materials.search"].typeText("Gold 200")
-        let gold = app.buttons["materials.stock.kodak_gold_200"]
+        let entry = app.buttons["editor.change-film"]
+        let grid = app.scrollViews["editor.film-picker-grid"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        let original = entry.label
+        let deck = XCTAttachment(screenshot: app.screenshot())
+        deck.name = "Standard iPhone film cover flow"; deck.lifetime = .keepAlways; add(deck)
+        let from = entry.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.33))
+        let to = entry.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.33))
+        from.press(forDuration: 0.05, thenDragTo: to)
+        XCTAssertNotEqual(entry.label, original, "A horizontal swipe selects an adjacent film")
+        XCTAssertFalse(grid.exists, "Swiping must not open the picker")
+        to.press(forDuration: 0.05, thenDragTo: from)
+        XCTAssertEqual(entry.label, original)
+        let upper = entry.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.19))
+        let lower = entry.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.49))
+        upper.press(forDuration: 0.05, thenDragTo: lower)
+        XCTAssertEqual(entry.label, original, "Vertical scrolling must not switch films")
+        XCTAssertFalse(grid.exists)
+        entry.tap()
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.images["editor.canvas"].exists, "The grid replaces the existing inspector body")
+        XCTAssertFalse(app.buttons["editor.film-picker-close"].exists, "No additional picker window")
+        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "editor.film-picker-stock."))
+        let visible = cards.allElementsBoundByIndex.filter(\.isHittable)
+        XCTAssertTrue(visible.count >= 2)
+        XCTAssertGreaterThan(Set(visible.map { Int($0.frame.midX.rounded()) }).count, 1, "The chooser uses multiple columns")
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "Standard iPhone inline film grid"; capture.lifetime = .keepAlways; add(capture)
+        let search = app.textFields["editor.film-picker-search"]
+        search.tap(); search.typeText("Gold 200")
+        let gold = app.buttons["editor.film-picker-stock.kodak_gold_200"]
         XCTAssertTrue(gold.waitForExistence(timeout: 3)); gold.tap()
-        XCTAssertTrue(list.exists, "Keep the material list open for comparing live previews")
-        XCTAssertEqual(gold.value as? String, "已选中")
+        XCTAssertTrue(grid.exists, "Keep the grid open for comparing live previews")
+        XCTAssertTrue(gold.isSelected)
         app.buttons["editor.material-done"].tap()
-        XCTAssertTrue(app.buttons["editor.change-film"].label.contains("Gold 200"))
+        XCTAssertTrue(entry.label.contains("Gold 200"))
+        // The special first card is part of the same geometry as the stock cards.
+        entry.tap()
+        let firstStock = app.buttons["editor.film-picker-stock.agfa_agfachrome_100_fotufilm"]
+        XCTAssertTrue(firstStock.waitForExistence(timeout: 5)); firstStock.tap()
+        app.buttons["editor.material-done"].tap()
+        to.press(forDuration: 0.05, thenDragTo: from)
+        XCTAssertTrue(entry.label.contains("不套用胶片色彩"), entry.label)
+        XCTAssertFalse(grid.exists)
+        let colourOff = XCTAttachment(screenshot: app.screenshot())
+        colourOff.name = "Film deck on No Film Colour"; colourOff.lifetime = .keepAlways; add(colourOff)
+        from.press(forDuration: 0.05, thenDragTo: to)
+        XCTAssertTrue(entry.label.contains("Agfachrome 100"), entry.label)
+
+        entry.tap()
+        app.textFields["editor.film-picker-search"].tap()
+        app.textFields["editor.film-picker-search"].typeText("Gold 200")
+        XCTAssertTrue(gold.waitForExistence(timeout: 5)); gold.tap()
+        app.buttons["editor.material-done"].tap()
+
         app.processStage("print").tap()
-        app.buttons["editor.change-paper"].tap()
-        XCTAssertTrue(list.waitForExistence(timeout: 3))
-        let paper = try XCTUnwrap(stockButtons.allElementsBoundByIndex.first(where: \.isHittable))
-        paper.tap(); XCTAssertTrue(list.exists)
-        XCTAssertEqual(paper.value as? String, "已选中")
+        let paperEntry = app.buttons["editor.change-paper"]
+        let paperGrid = app.scrollViews["materials.paper-grid"]
+        XCTAssertTrue(paperEntry.waitForExistence(timeout: 5))
+        let originalPaper = paperEntry.label
+        let paperFrom = paperEntry.coordinate(withNormalizedOffset: CGVector(dx: 0.70, dy: 0.33))
+        let paperTo = paperEntry.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.33))
+        paperTo.press(forDuration: 0.05, thenDragTo: paperFrom)
+        XCTAssertNotEqual(paperEntry.label, originalPaper)
+        XCTAssertFalse(paperGrid.exists)
+        paperEntry.tap()
+        XCTAssertTrue(paperGrid.waitForExistence(timeout: 5))
+        let papers = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "materials.stock."))
+        let visiblePapers = papers.allElementsBoundByIndex.filter(\.isHittable)
+        XCTAssertGreaterThan(Set(visiblePapers.map { Int($0.frame.midX.rounded()) }).count, 1)
+        let intermediate = app.buttons["materials.stock.digital-intermediate"]
+        XCTAssertTrue(intermediate.waitForExistence(timeout: 5)); intermediate.tap()
+        XCTAssertTrue(paperGrid.exists)
         app.buttons["editor.material-done"].tap()
+        XCTAssertTrue(paperEntry.label.contains("数字中间片"), paperEntry.label)
+        paperTo.press(forDuration: 0.05, thenDragTo: paperFrom)
+        XCTAssertTrue(paperEntry.label.contains("不使用相纸"), paperEntry.label)
+        let paperOff = XCTAttachment(screenshot: app.screenshot())
+        paperOff.name = "Paper deck on No Print Profile"; paperOff.lifetime = .keepAlways; add(paperOff)
         XCUIDevice.shared.orientation = .landscapeRight
         XCTAssertGreaterThan(app.frame.height, app.frame.width, "Editing remains portrait")
         let pixels = try XCTUnwrap(UIImage(data: XCUIScreen.main.screenshot().pngRepresentation))
         XCTAssertGreaterThan(pixels.size.height, pixels.size.width)
         app.terminate()
     }
+
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    @MainActor func testFilmDamageInspector() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        for language in ["simplifiedChinese", "english"] {
+            let chinese = language == "simplifiedChinese"
+            app.launchArguments = ["--ipad-chrome-regression", "--parameter-label-regression", "--film-damage-inspector-ui",
+                                   "-mobile.language", language]
+            app.launch()
+            defer { app.terminate() }
+            let stage = app.processStage("output")
+            XCTAssertTrue(stage.waitForExistence(timeout: 15)); stage.tap()
+            let panel = app.descendants(matching: .any).matching(identifier: "editor.parameters").firstMatch
+            XCTAssertTrue(panel.waitForExistence(timeout: 4))
+            let handle = app.descendants(matching: .any).matching(identifier: "editor.panel-resize").firstMatch
+            if UIDevice.current.userInterfaceIdiom == .phone && handle.isHittable {
+                let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: -350)))
+            }
+            let dust = app.buttons["filmDamageDust"]
+            let scratches = app.buttons["filmDamageScratches"]
+            let clean = app.buttons["filmDamageCleanliness"]
+            let direction = app.buttons["filmDamageTransport"]
+            let regenerate = app.buttons["filmDamageRegenerate"]
+            let heading = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@",
+                chinese ? "胶片瑕疵" : "Film Damage", chinese ? "实验" : "Experimental")).firstMatch
+            func reveal(_ element: XCUIElement) {
+                for _ in 0..<6 {
+                    if element.isHittable { return }
+                    panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.76))
+                        .press(forDuration: 0.05, thenDragTo: panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.36)))
+                }
+            }
+            func capture(_ name: String) {
+                let shot = XCTAttachment(screenshot: app.screenshot())
+                shot.name = "Film damage - " + language + " - " + name
+                shot.lifetime = .keepAlways; add(shot)
+            }
+            reveal(dust)
+            XCTAssertTrue(dust.isHittable)
+            XCTAssertTrue(heading.exists, "Experimental belongs on the whole heading")
+            XCTAssertEqual(dust.value as? String, chinese ? "已关闭" : "Off")
+            XCTAssertFalse(clean.exists); XCTAssertFalse(direction.exists)
+            XCTAssertFalse(regenerate.isEnabled)
+            capture("off")
+            dust.tap()
+            XCTAssertTrue(clean.waitForExistence(timeout: 3)); XCTAssertFalse(direction.exists)
+            XCTAssertEqual(dust.value as? String, chinese ? "已开启" : "On")
+            reveal(clean); clean.tap()
+            let more = app.buttons[chinese ? "保留更多痕迹" : "More Traces"]
+            XCTAssertTrue(more.waitForExistence(timeout: 3)); more.tap()
+            reveal(scratches); scratches.tap()
+            XCTAssertTrue(direction.waitForExistence(timeout: 3))
+            reveal(direction); direction.tap()
+            let vertical = app.buttons[chinese ? "纵向" : "Vertical"]
+            XCTAssertTrue(vertical.waitForExistence(timeout: 3)); vertical.tap()
+            XCTAssertEqual(clean.frame.minX, direction.frame.minX, accuracy: 1)
+            XCTAssertEqual(clean.frame.maxX, direction.frame.maxX, accuracy: 1)
+            XCTAssertLessThan(dust.frame.minY, clean.frame.minY)
+            XCTAssertLessThan(clean.frame.minY, scratches.frame.minY)
+            XCTAssertLessThan(scratches.frame.minY, direction.frame.minY)
+            reveal(regenerate); XCTAssertTrue(regenerate.isHittable && regenerate.isEnabled)
+            capture("on")
+            regenerate.tap()
+            scratches.tap()
+            XCTAssertTrue(direction.waitForNonExistence(timeout: 3))
+            XCTAssertTrue(clean.exists && regenerate.isEnabled)
+            dust.tap()
+            XCTAssertTrue(clean.waitForNonExistence(timeout: 3))
+            XCTAssertFalse(regenerate.isEnabled)
+            app.terminate()
+        }
+    }
+#endif
 
     @MainActor func testCaptureCompactPhoneDocumentation() throws {
         XCUIDevice.shared.orientation = .portrait
@@ -1221,7 +1515,7 @@ final class PhotoImportTests: XCTestCase {
         app.processStage("film").tap()
         XCTAssertEqual(app.staticTexts["inspector.title"].label, "胶片")
         app.buttons["editor.change-film"].tap()
-        XCTAssertTrue(app.scrollViews["materials.vertical-list"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.scrollViews["editor.film-picker-grid"].waitForExistence(timeout: 3))
         capture("portrait-materials")
         app.buttons["editor.material-done"].tap()
         app.buttons["editor.panel-collapse"].tap()
@@ -1306,7 +1600,7 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["inspector.title"].label, "胶片")
         XCTAssertFalse(app.buttons["editor.material-toggle"].exists)
         app.buttons["editor.change-film"].tap()
-        XCTAssertTrue(app.scrollViews["materials.vertical-list"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.scrollViews["editor.film-picker-grid"].waitForExistence(timeout: 3))
         app.buttons["editor.material-done"].tap()
         XCTAssertEqual(app.staticTexts["inspector.title"].label, "胶片")
         XCTAssertEqual(canvas.value as? String, fit)
@@ -1557,6 +1851,343 @@ final class PhotoImportTests: XCTestCase {
         app.terminate()
     }
 
+    @MainActor func testOriginalRatioGalleryScrollAndEntry() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "-mobile.library.squareThumbnails", "NO", "-mobile.library.newestFirst", "NO"]
+        app.launch()
+        defer { app.terminate() }
+        let grid = app.descendants(matching: .any).matching(identifier: "library.native-grid").firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 20))
+        let first = app.buttons["library.photo.Frame 000"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertTrue(first.isHittable)
+        let scrollOptions = XCTMeasureOptions()
+        scrollOptions.iterationCount = 3
+        measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: scrollOptions) {
+            grid.swipeUp(velocity: .fast)
+            grid.swipeDown(velocity: .fast)
+        }
+        grid.swipeUp(velocity: .fast)
+        grid.swipeUp(velocity: .fast)
+        XCTAssertFalse(first.isHittable, "A fast swipe must move the native gallery past its first tile")
+        let visible = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.photo.Frame ")).allElementsBoundByIndex
+        guard let tile = visible.first(where: { $0.isHittable }) else { return XCTFail("No reusable photo cell is hittable") }
+        tile.tap()
+        XCTAssertTrue(app.buttons["photo-detail.info"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor func testOriginalRatioGalleryEdgesAndLiveDate() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "-mobile.library.squareThumbnails", "NO", "-mobile.library.newestFirst", "NO",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let grid = app.descendants(matching: .any).matching(identifier: "library.native-grid").firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 20))
+        let heading = app.staticTexts["library.brand"]
+        let visibleDate = app.staticTexts["library.visible-date"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        XCTAssertEqual(heading.label, "Silverphase")
+        XCTAssertTrue(visibleDate.waitForExistence(timeout: 5))
+        let initialDate = visibleDate.label
+        XCTAssertFalse(initialDate.isEmpty)
+        XCTAssertEqual(grid.frame.minY, app.frame.minY, accuracy: 2, "Grid extends behind the system top edge")
+        XCTAssertEqual(grid.frame.maxY, app.frame.maxY, accuracy: 2, "Grid extends behind the bottom safe area")
+        XCTAssertNotEqual(initialDate, "Date unknown")
+        let first = app.buttons["library.photo.Frame 000"]
+        XCTAssertTrue(first.isHittable)
+        XCTAssertGreaterThanOrEqual(first.frame.minY, visibleDate.frame.maxY,
+                                    "At rest the first row is not underneath the heading")
+        grid.swipeUp(velocity: .fast)
+        grid.swipeUp(velocity: .fast)
+        XCTAssertNotEqual(visibleDate.label, initialDate)
+        XCTAssertTrue(heading.exists)
+        let buttons = grid.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.photo.Frame "))
+            .allElementsBoundByIndex.filter(\.isHittable).map(\.frame)
+        // Accessibility may extend the tappable area of a short tile, which
+        // makes accessibility-frame intersections unsuitable for visual gaps.
+        // Read the painted gaps between the synthetic colored tile centers.
+        let columns = Set(buttons.map { Int($0.midX.rounded()) }).sorted()
+        let screenshot = app.screenshot()
+        let scrolledHeader = XCTAttachment(screenshot: screenshot)
+        scrolledHeader.name = "Native scroll edge and updated gallery date"
+        scrolledHeader.lifetime = .keepAlways
+        add(scrolledHeader)
+        assertGalleryPaintedGaps(screenshot.image, in: app.frame, columns: columns,
+                                 top: visibleDate.frame.maxY + 20, bottom: grid.frame.maxY - 42)
+    }
+
+    private func assertGalleryPaintedGaps(_ image: UIImage, in app: CGRect, columns: [Int], top: CGFloat,
+                                         bottom: CGFloat, exact: Bool = false, expectBadges: Bool = false) {
+        guard let cgImage = image.cgImage else { return XCTFail("Gallery screenshot has no pixel data") }
+        let width = cgImage.width, height = cgImage.height
+        let scaleX = CGFloat(width) / app.width, scaleY = CGFloat(height) / app.height
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let painted = rgba.withUnsafeMutableBytes { storage -> Bool in
+            guard let ctx = CGContext(data: storage.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard painted else { return XCTFail("Couldn't read gallery screenshot") }
+        if expectBadges {
+            // A hosted button's accessibility frame is not its painted
+            // rect (particularly near the lower safe area). Use the solid
+            // raster itself as the coordinate reference for the badge.
+            func channels(_ x: Int, _ y: Int) -> (Int, Int, Int) {
+                guard (0..<width).contains(x), (0..<height).contains(y) else { return (0, 0, 0) }
+                let i = (y * width + x) * 4
+                return (Int(rgba[i]), Int(rgba[i + 1]), Int(rgba[i + 2]))
+            }
+            func color(_ x: Int, _ y: Int) -> Bool {
+                let (r, g, b) = channels(x, y)
+                return max(r, g, b) - min(r, g, b) > 22
+            }
+            var checked = 0
+            let first = max(0, Int((top - app.minY) * scaleY))
+            let last = min(height, Int((bottom - app.minY) * scaleY))
+            for col in columns {
+                let center = Int((CGFloat(col) - app.minX) * scaleX)
+                var runStart: Int?
+                for y in first..<last {
+                    if color(center, y) {
+                        if runStart == nil { runStart = y }
+                        continue
+                    }
+                    guard let start = runStart else { continue }
+                    runStart = nil
+                    guard y - start > Int(48 * scaleY) else { continue }
+                    let mid = (start + y) / 2
+                    var left = center
+                    while left > 0, color(left - 1, mid) { left -= 1 }
+                    guard center - left > Int(24 * scaleX) else { continue }
+                    let testX = left + Int(18 * scaleX)
+                    let (r, g, b) = channels(center, y - Int(11 * scaleY))
+                    func isPill(_ x: Int, _ row: Int) -> Bool {
+                        let (a, b0, c) = channels(x, row)
+                        return Double(a + b0 + c) < Double(r + g + b) * 0.60
+                    }
+                    let painted = (y - Int(14 * scaleY)..<y - Int(2 * scaleY)).last { isPill(testX, $0) }
+                    guard let painted else { XCTFail("No RAW badge at full raster bottom"); continue }
+                    XCTAssertEqual(CGFloat(y - 1 - painted) / scaleY, 4, accuracy: 1.2)
+                    let row = y - Int(12 * scaleY)
+                    let edge = (left + Int(2 * scaleX)..<left + Int(13 * scaleX)).first { isPill($0, row) }
+                    guard let edge else { XCTFail("No RAW badge at full raster left"); continue }
+                    XCTAssertEqual(CGFloat(edge - left) / scaleX, 4, accuracy: 1.4)
+                    checked += 1
+                }
+            }
+            XCTAssertGreaterThanOrEqual(checked, 3, "Measured RAW badges relative to actual raster edges")
+        }
+        var gaps = 0
+        for column in columns {
+            let x = Int((CGFloat(column) - app.minX) * scaleX)
+            guard x >= 0, x < width else { continue }
+            var previousTile = false
+            var gapStart: Int?
+            for y in max(0, Int((top - app.minY) * scaleY))..<min(height, Int((bottom - app.minY) * scaleY)) {
+                let i = (y * width + x) * 4
+                let r = Int(rgba[i]), g = Int(rgba[i + 1]), b = Int(rgba[i + 2])
+                let isTile = max(r, g, b) - min(r, g, b) > 22
+                if isTile {
+                    if let start = gapStart {
+                        let size = CGFloat(y - start) / scaleY
+                        // The fitted raster can add padding inside the tile,
+                        // but it must not draw into the planned gap.
+                        XCTAssertGreaterThanOrEqual(size, 3, "Raster does not intrude into the tile gap")
+                        if exact { XCTAssertEqual(size, 4, accuracy: 1.2, "The raster fills the native tile without padding") }
+                        if abs(size - 4) <= 1.2 { gaps += 1 }
+                    }
+                    gapStart = nil
+                } else if previousTile { gapStart = y }
+                previousTile = isTile
+            }
+        }
+        XCTAssertGreaterThanOrEqual(gaps, 3, "Check rendered gaps across the recycled grid")
+    }
+
+    @MainActor func testVisibleGalleryPreviewRefreshesAfterRAWPreferenceChange() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "--gallery-rendering-pref-fixture", "-mobile.library.squareThumbnails", "NO",
+                               "-mobile.library.newestFirst", "NO", "-mobile.language", "english",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let tile = app.buttons["library.photo.Frame 000"]
+        let menu = app.buttons["library.menu"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 20))
+        XCTAssertTrue(tile.isHittable)
+        let originalFrame = tile.frame
+
+        func centerRed() -> UInt8? {
+            guard let cg = app.screenshot().image.cgImage else { return nil }
+            let x = (originalFrame.midX - app.frame.minX) * CGFloat(cg.width) / app.frame.width
+            let y = (originalFrame.midY - app.frame.minY) * CGFloat(cg.height) / app.frame.height
+            guard let pixel = cg.cropping(to: CGRect(x: x.rounded(.down), y: y.rounded(.down), width: 1, height: 1)) else { return nil }
+            var rgb = [UInt8](repeating: 0, count: 4)
+            return rgb.withUnsafeMutableBytes { bytes in
+                guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                              bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+                context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                return bytes[0]
+            }
+        }
+        func waitForRed(_ valid: @escaping (UInt8) -> Bool) {
+            let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                centerRed().map(valid) ?? false
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
+        }
+        waitForRed { (5..<95).contains($0) }
+        menu.tap()
+        app.buttons["Settings"].tap()
+        let sharp = app.switches["settings.rendering.rawDecodeSharpening"]
+        for _ in 0..<4 {
+            if sharp.isHittable && sharp.frame.midY < app.frame.maxY - 90 { break }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(sharp.isHittable)
+        XCTAssertEqual(sharp.value as? String, "0")
+        // SwiftUI exposes the whole row as a switch, but the label does not toggle it.
+        sharp.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: sharp)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
+        app.buttons["settings.close"].tap()
+        XCTAssertTrue(tile.isHittable)
+        XCTAssertEqual(tile.frame, originalFrame, "No scrolling or relayout to rebind a visible cell")
+        waitForRed { $0 > 115 }
+    }
+
+    @MainActor func testGalleryRasterEdgesAreStableWithDifferentPreviewAspect() {
+        for square in ["NO", "YES"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                                   "--gallery-raster-mismatch", "--gallery-raw-badge-fixture", "-mobile.library.squareThumbnails", square,
+                                   "-mobile.library.newestFirst", "NO", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+            app.launch()
+            defer { app.terminate() }
+            let grid = app.collectionViews["library.native-grid"]
+            let date = app.staticTexts["library.visible-date"]
+            XCTAssertTrue(grid.waitForExistence(timeout: 20))
+            XCTAssertTrue(date.waitForExistence(timeout: 6))
+            let initialDate = date.label
+            grid.swipeUp(velocity: .fast)
+            grid.swipeUp(velocity: .fast)
+            XCTAssertNotEqual(date.label, initialDate)
+            let photos = grid.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library.photo.Frame "))
+                .allElementsBoundByIndex.filter(\.isHittable)
+            let columns = Set(photos.map { Int($0.frame.midX.rounded()) }).sorted()
+            let screenshot = app.screenshot()
+            let attachment = XCTAttachment(screenshot: screenshot)
+            attachment.name = "Raster fills visible gallery tiles (square " + square + ")"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            assertGalleryPaintedGaps(screenshot.image, in: app.frame, columns: columns,
+                                     top: date.frame.maxY + 25, bottom: grid.frame.maxY - 3, exact: true,
+                                     expectBadges: true)
+        }
+    }
+
+    @MainActor func testLibraryLongPressThenReturnToOffscreenDetailPhoto() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture", "--gallery-raw-badge-fixture",
+                               "-mobile.library.squareThumbnails", "NO", "-mobile.library.newestFirst", "NO",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let grid = app.collectionViews["library.native-grid"]
+        let first = app.buttons["library.photo.Frame 000"]
+        XCTAssertTrue(first.waitForExistence(timeout: 20))
+        let startingPhotos = Set(grid.buttons.allElementsBoundByIndex.filter(\.isHittable).map(\.label))
+        XCTAssertGreaterThan(startingPhotos.count, 1)
+
+        first.press(forDuration: 0.85)
+        let info = app.buttons["Photo Info"]
+        XCTAssertTrue(info.waitForExistence(timeout: 5), "Long press still opens the grid actions")
+        let lifted = XCTAttachment(screenshot: app.screenshot())
+        lifted.name = "Long-press lift with the complete RAW photo card"
+        lifted.lifetime = .keepAlways
+        add(lifted)
+        info.tap()
+        let done = app.buttons["photo-info.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 6))
+        done.tap()
+        first.tap()
+        let photo = app.images["photo-detail.image"]
+        let strip = app.descendants(matching: .any).matching(identifier: "photo-detail.filmstrip").firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 8))
+        XCTAssertTrue(strip.waitForExistence(timeout: 5))
+        XCTAssertEqual(photo.label, "Frame 000")
+        for _ in 0..<4 {
+            if !startingPhotos.contains(photo.label) { break }
+            strip.swipeLeft(velocity: .fast)
+        }
+        let target = photo.label
+        XCTAssertTrue(target.hasPrefix("Frame "))
+        XCTAssertFalse(startingPhotos.contains(target), "The destination was outside the starting viewport")
+        app.buttons["photo-detail.back"].tap()
+        XCTAssertTrue(photo.waitForNonExistence(timeout: 8))
+        let tile = app.buttons["library.photo." + target]
+        let destination = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: tile)
+        XCTAssertEqual(XCTWaiter.wait(for: [destination], timeout: 6), .completed)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Grid after returning to an offscreen photo"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    @MainActor func testGalleryShapeSwitchKeepsOneScreenWideScroller() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "-mobile.library.newestFirst", "NO",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let grid = app.collectionViews["library.native-grid"]
+        let menu = app.buttons["library.menu"]
+        let day = app.staticTexts["library.visible-date"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 20))
+        func selectShape(_ mode: String, _ label: String) {
+            menu.tap()
+            app.buttons["Photo shape"].tap()
+            app.buttons[label].tap()
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "value == %@", mode), object: grid)], timeout: 8), .completed)
+        }
+        if grid.value as? String != "square" { selectShape("square", "Square") }
+        let first = app.buttons["library.photo.Frame 000"]
+        XCTAssertTrue(first.isHittable)
+        XCTAssertEqual(first.frame.width, first.frame.height, accuracy: 0.6)
+        let initialFrame = grid.frame
+        XCTAssertEqual(initialFrame.maxX, app.frame.maxX, accuracy: 2,
+                       "The native indicator is at the window edge, outside the side rail")
+        let modes: [(mode: String, label: String)] = [("original", "Original ratio"), ("square", "Square"),
+                                                    ("original", "Original ratio"), ("square", "Square")]
+        for (mode, label) in modes {
+            grid.swipeUp(velocity: .fast)
+            selectShape(mode, label)
+            XCTAssertTrue(grid.isHittable)
+            let frame = grid.frame
+            XCTAssertEqual(frame.minX, initialFrame.minX, accuracy: 0.5)
+            XCTAssertEqual(frame.maxX, initialFrame.maxX, accuracy: 0.5)
+            XCTAssertEqual(frame.minY, initialFrame.minY, accuracy: 0.5)
+            XCTAssertEqual(frame.maxY, initialFrame.maxY, accuracy: 0.5)
+            XCTAssertTrue(day.exists)
+            let before = day.label
+            grid.swipeUp(velocity: .fast)
+            XCTAssertNotEqual(day.label, before, "Scrolling responds after a shape change")
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "Shared gallery layout - " + mode
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+    }
+
     @MainActor func testLibrarySwipeSelection() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture"]
@@ -1596,7 +2227,7 @@ final class PhotoImportTests: XCTestCase {
         app.buttons["library.selection-menu"].tap(); app.buttons["复制编辑项"].tap()
         XCTAssertTrue(app.buttons["clipboard.confirm-copy"].waitForExistence(timeout: 3))
         app.buttons["清除"].tap()
-        app.switches["clipboard.group.camera"].coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        app.buttons["clipboard.group.film"].tap() // The assertions below verify film exposure.
         app.buttons["clipboard.confirm-copy"].tap()
         XCTAssertTrue(app.buttons["clipboard.confirm-copy"].waitForNonExistence(timeout: 3))
         source.tap(); first.tap(); second.tap()
@@ -1718,6 +2349,27 @@ final class PhotoImportTests: XCTestCase {
         app.terminate()
     }
 
+    @MainActor func testCopyOverviewKeepsLongFilenameAndActionsOnOneLine() {
+        let app = XCUIApplication()
+        let name = "DSC09285_very_long_camera_original_filename_2026-11-30.DNG"
+        app.launchArguments = ["--clipboard-ui-regression", "--clipboard-long-filename", "-mobile.language", "simplifiedChinese"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["filmstrip.photo." + name].waitForExistence(timeout: 10))
+        app.buttons["clipboard.copy"].tap()
+        let filename = app.descendants(matching: .any)["clipboard.source-name"].firstMatch
+        XCTAssertTrue(filename.waitForExistence(timeout: 3))
+        let all = app.buttons["全选"], clear = app.buttons["清除"]
+        XCTAssertEqual(filename.label, name, "VoiceOver can still read the entire filename")
+        XCTAssertTrue(all.isHittable && clear.isHittable)
+        XCTAssertEqual(filename.frame.midY, all.frame.midY, accuracy: 2)
+        XCTAssertEqual(all.frame.midY, clear.frame.midY, accuracy: 2)
+        XCTAssertLessThanOrEqual(filename.frame.maxX, all.frame.minX)
+        XCTAssertLessThan(all.frame.midX, clear.frame.midX)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Copy overview with long DNG filename"; screenshot.lifetime = .keepAlways; add(screenshot)
+    }
+
     @MainActor func testSelectiveCopyAndMultiPhotoPaste() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--clipboard-ui-regression"]
@@ -1727,11 +2379,39 @@ final class PhotoImportTests: XCTestCase {
         let toolbar = XCTAttachment(screenshot: app.screenshot()); toolbar.name = "Photo toolbar icons"; toolbar.lifetime = .keepAlways; add(toolbar)
         app.buttons["clipboard.copy"].tap()
         XCTAssertTrue(app.buttons["clipboard.confirm-copy"].waitForExistence(timeout: 3))
-        XCTAssertEqual(app.switches["clipboard.group.film"].value as? String, "1")
+        XCTAssertEqual(app.buttons["clipboard.group.film"].value as? String, "已选择")
         app.buttons["清除"].tap()
         XCTAssertFalse(app.buttons["clipboard.confirm-copy"].isEnabled)
-        app.switches["clipboard.group.film"].coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        XCTAssertEqual(app.switches["clipboard.group.film"].value as? String, "1")
+        XCTAssertEqual(app.buttons["clipboard.group.film"].value as? String, "未选择")
+        let disclosure = app.buttons["clipboard.expand.film"]
+        let checkbox = app.buttons["clipboard.group.film"]
+        let rowMiddle = disclosure.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: 0.5))
+        let exposure = app.buttons["clipboard.item.filmExposure"]
+        rowMiddle.tap()
+        XCTAssertTrue(exposure.waitForExistence(timeout: 3))
+        XCTAssertEqual(checkbox.value as? String, "未选择", "The middle opens the group without checking it")
+        checkbox.tap()
+        XCTAssertEqual(checkbox.value as? String, "已选择")
+        XCTAssertTrue(exposure.exists, "The trailing checkbox does not collapse the group")
+        checkbox.tap()
+        XCTAssertEqual(checkbox.value as? String, "未选择")
+        rowMiddle.tap()
+        XCTAssertTrue(exposure.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(checkbox.value as? String, "未选择")
+        disclosure.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
+        XCTAssertTrue(exposure.waitForExistence(timeout: 3))
+        for _ in 0..<3 { if exposure.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(exposure.isHittable)
+        XCTAssertEqual(exposure.label, "胶片曝光 · EV")
+        let sheet = XCTAttachment(screenshot: app.screenshot())
+        sheet.name = "Copy checkboxes before selection"; sheet.lifetime = .keepAlways; add(sheet)
+        let leftOffset = disclosure.frame.midX - exposure.frame.midX
+        exposure.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: leftOffset, dy: 0)).tap()
+        XCTAssertEqual(exposure.value as? String, "未选择", "Leaf text and middle are not selection targets")
+        exposure.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).tap()
+        XCTAssertEqual(exposure.value as? String, "已选择")
+        XCTAssertEqual(app.buttons["clipboard.group.film"].value as? String, "部分选中", "A single child is not a whole-group selection")
         XCTAssertTrue(app.buttons["clipboard.confirm-copy"].isEnabled)
         let copySheet = XCTAttachment(screenshot: app.screenshot()); copySheet.name = "Copy parameter scope"; copySheet.lifetime = .keepAlways; add(copySheet)
         app.buttons["clipboard.confirm-copy"].tap()
@@ -1758,11 +2438,16 @@ final class PhotoImportTests: XCTestCase {
         if app.buttons["editor.undo"].exists { app.buttons["editor.undo"].tap() }
         else { app.buttons["editor.menu"].tap(); app.buttons["撤销"].tap() }
         XCTAssertEqual(ruler.value as? String, "-1.00", "A single undo must reverse batch paste after changing preview")
+        let collapse = app.buttons["editor.panel-collapse"]
+        if !second.exists && collapse.exists { collapse.tap() }
+        XCTAssertTrue(second.waitForExistence(timeout: 4))
         second.tap()
-        XCTAssertEqual(ruler.value as? String, "-2.00", "The same undo must also restore the second target")
+        let secondRuler = ruler.exists ? ruler : app.openFilmExposure()
+        XCTAssertEqual(secondRuler.value as? String, "-2.00", "The same undo must also restore the second target")
         if app.buttons["editor.redo"].exists { app.buttons["editor.redo"].tap() }
         else { app.buttons["editor.menu"].tap(); app.buttons["重做"].tap() }
-        XCTAssertEqual(ruler.value as? String, "1.00")
+        XCTAssertEqual(secondRuler.value as? String, "1.00")
+        if !app.buttons["filmstrip.select"].exists && collapse.exists { collapse.tap() }
         app.buttons["filmstrip.select"].tap()
         XCTAssertFalse(app.buttons["clipboard.paste-selected"].isEnabled)
         first.tap()

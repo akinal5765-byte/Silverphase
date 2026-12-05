@@ -115,6 +115,18 @@ enum ImageDecoder {
     static let flatExtensions: Set<String> = ["tif", "tiff", "png", "jpg", "jpeg", "heic", "exr"]
     static var openable: Set<String> { rawExtensions.union(flatExtensions).union([HalfFramePair.fileExtension]) }
 
+    /// Geometry needs oriented source dimensions, but never decoded pixels.
+    static func clipboardSourceSize(_ url: URL) -> CGSize? {
+        guard url.pathExtension.lowercased() != HalfFramePair.fileExtension,
+              let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
+              width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
+        let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        return (5...8).contains(orientation) ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+    }
+
     /// Seed a new Develop crop without cutting the decoded original.
     /// Embedded thumbnails can already be cropped, so leave them alone.
     static func initialHasselbladGeometry(_ url: URL) -> Geometry? {
@@ -135,11 +147,22 @@ enum ImageDecoder {
         case unsupported(URL), rawFilterUnavailable(URL), noColorSpace, emptyFrame, noFrameBuffer(Int)
         var errorDescription: String? {
             switch self {
-            case .unsupported(let u): "cannot decode \(u.lastPathComponent)"
-            case .rawFilterUnavailable(let u): "no RAW decoder for \(u.lastPathComponent)"
-            case .noColorSpace: "could not construct the working colour space"
-            case .emptyFrame: "the decoded frame has no pixels"
-            case .noFrameBuffer(let bytes): "could not allocate \(bytes / 1_000_000) MB for the frame"
+            case .unsupported(let u):
+                TDetached("cannot decode \(u.lastPathComponent)",
+                          "无法解码 \(u.lastPathComponent)",
+                          "無法解碼 \(u.lastPathComponent)")
+            case .rawFilterUnavailable(let u):
+                TDetached("no RAW decoder for \(u.lastPathComponent)",
+                          "没有可用于 \(u.lastPathComponent) 的 RAW 解码器",
+                          "沒有可用於 \(u.lastPathComponent) 的 RAW 解碼器")
+            case .noColorSpace:
+                TDetached("could not construct the working colour space", "无法创建工作色彩空间", "無法建立工作色彩空間")
+            case .emptyFrame:
+                TDetached("the decoded frame has no pixels", "解码后的图像不含像素", "解碼後的影像不含像素")
+            case .noFrameBuffer(let bytes):
+                TDetached("could not allocate \(bytes / 1_000_000) MB for the frame",
+                          "无法为图像分配 \(bytes / 1_000_000) MB 内存",
+                          "無法為影像配置 \(bytes / 1_000_000) MB 記憶體")
             }
         }
     }
@@ -195,13 +218,14 @@ enum ImageDecoder {
     // MARK: decode
 
     static func decode(_ url: URL, settings: DecodeSettings, rawPreviewEdge: Int? = nil,
+                       useSystemRAWSharpening: Bool = false,
                        checkpoint: () throws -> Void = {}) throws -> DecodedImage {
         let trace = PerformanceTrace.begin("Image Decode")
         defer { PerformanceTrace.end("Image Decode", trace) }
-        if url.pathExtension.lowercased() == HalfFramePair.fileExtension { return try PairComposer.decode(url, checkpoint: checkpoint) }
+        if url.pathExtension.lowercased() == HalfFramePair.fileExtension { return try PairComposer.decode(url, useSystemRAWSharpening: useSystemRAWSharpening, checkpoint: checkpoint) }
         let metadata = sourceMetadata(from: url)
         return rawExtensions.contains(url.pathExtension.lowercased())
-            ? try decodeRAW(url, settings: settings, sourceMetadata: metadata, rawPreviewEdge: rawPreviewEdge, checkpoint: checkpoint)
+            ? try decodeRAW(url, settings: settings, sourceMetadata: metadata, rawPreviewEdge: rawPreviewEdge, useSystemRAWSharpening: useSystemRAWSharpening, checkpoint: checkpoint)
             : try decodeFlat(url, sourceMetadata: metadata, checkpoint: checkpoint)
     }
 
@@ -237,9 +261,11 @@ enum ImageDecoder {
     /// come from this filter itself: constructing a third probe filter costs
     /// another RAW allocation, while an overridden filter no longer exposes
     /// the as-shot pair after the switch below.
-    static func rawFilter(_ url: URL, look: RAWLook, settings: DecodeSettings) throws
+    static func rawFilter(_ url: URL, look: RAWLook, settings: DecodeSettings,
+                          useSystemRAWSharpening: Bool = false) throws
         -> (filter: CIRAWFilter, asShotTemperature: Double, asShotTint: Double) {
         guard let filter = CIRAWFilter(imageURL: url) else { throw Failure.rawFilterUnavailable(url) }
+        RAWDecodeSharpening.apply(to: filter, useSystemDefault: useSystemRAWSharpening)
         let asShotTemperature = Double(filter.neutralTemperature)
         let asShotTint = Double(filter.neutralTint)
         // Geometry: identical in both, or the before/after split compares two
@@ -266,19 +292,20 @@ enum ImageDecoder {
 
     private static func decodeRAW(_ url: URL, settings: DecodeSettings,
                                   sourceMetadata: [CFString: Any]?,
-                                  rawPreviewEdge: Int? = nil, checkpoint: () throws -> Void) throws -> DecodedImage {
+                                  rawPreviewEdge: Int? = nil, useSystemRAWSharpening: Bool,
+                                  checkpoint: () throws -> Void) throws -> DecodedImage {
         // A checkpoint before each filter and before each `outputImage` read
         // (which is where the demosaic actually happens) is what makes a
         // superseded decode cost at most one filter.
         try checkpoint()
-        let linearResult = try rawFilter(url, look: .linear, settings: settings)
+        let linearResult = try rawFilter(url, look: .linear, settings: settings, useSystemRAWSharpening: useSystemRAWSharpening)
         let nativeEdge = max(linearResult.filter.nativeSize.width, linearResult.filter.nativeSize.height)
         let scale = rawPreviewEdge.map { min(1, CGFloat($0) / max(nativeEdge, 1)) } ?? 1
         linearResult.filter.scaleFactor = Float(scale)
         try checkpoint()
         guard let linearSmall = linearResult.filter.outputImage else { throw Failure.unsupported(url) }
         try checkpoint()
-        let displayResult = try rawFilter(url, look: .display, settings: settings)
+        let displayResult = try rawFilter(url, look: .display, settings: settings, useSystemRAWSharpening: useSystemRAWSharpening)
         displayResult.filter.scaleFactor = Float(scale)
         let asShotT = displayResult.asShotTemperature
         let asShotTint = displayResult.asShotTint

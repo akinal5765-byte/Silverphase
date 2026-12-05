@@ -175,6 +175,11 @@ struct SettingsWindow: View {
                     caption(L(.setPreviewCaption))
                     ToggleRow(label: L(.setFastStockPreview), isOn: $session.fastStockPreview)
                     caption(L(.setFastStockPreviewCaption))
+                    ToggleRow(label: T("RAW decode sharpening", "RAW 解码锐化", "RAW 解碼銳化"),
+                              isOn: $session.useSystemRAWSharpening)
+                    caption(T("Off by default. Turn on to use the system’s sharpening for supported RAW files. Scan sharpening is separate.",
+                              "默认关闭。开启后，系统会在解码受支持的 RAW 文件时应用锐化，不影响扫描锐化设置。",
+                              "預設關閉。開啟後，系統會在解碼支援的 RAW 檔案時套用銳化，不影響掃描銳化設定。"))
                     ToggleRow(label: L(.setCropRemaps),
                               isOn: Binding(get: { Session.recalculateEffectsAfterCrop },
                                             set: { Session.recalculateEffectsAfterCrop = $0
@@ -183,7 +188,7 @@ struct SettingsWindow: View {
                     ToggleRow(label: T("DI blue compensation", "数字中间片蓝色补偿", "數位中間片藍色補償"),
                               isOn: Binding(get: { session.diBlueCompensation },
                                             set: { session.diBlueCompensation = $0 }))
-                    caption(T("Optional correction derived per film. Applies only to Digital Intermediate output.", "按胶片推导的可选补偿，仅作用于数字中间片输出。", "按膠片推導的可選補償，僅作用於數位中間片輸出。"))
+                    caption(T("Optional correction derived per film. Applies only to Digital Intermediate output.", "可选补偿，按胶片分别计算，仅用于数字中间片输出。", "可選補償，依底片分別計算，僅套用於數位中間片輸出。"))
                 }
             }
         }

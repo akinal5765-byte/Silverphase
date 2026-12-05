@@ -9,6 +9,24 @@ struct MobileViewport: Equatable, Sendable {
     var previewLongEdge: Int
     var pixelSize = CGSize.zero
     var needsDetail: Bool { !rect.isEmpty && !rect.isNull && pixelLongEdge > Double(previewLongEdge) * 1.15 }
+
+    /// The editor paints outside its initial fit insets, including behind
+    /// translucent controls. Request every pixel that survives the canvas clip.
+    static func visibleRect(displayed: CGRect, clip: CGRect) -> CGRect {
+        let visible = displayed.intersection(clip)
+        guard !visible.isNull, !visible.isEmpty else { return .zero }
+        return CGRect(x: (visible.minX - displayed.minX) / displayed.width,
+                      y: (visible.minY - displayed.minY) / displayed.height,
+                      width: visible.width / displayed.width, height: visible.height / displayed.height)
+    }
+
+    func isCovered(by tile: CGRect) -> Bool {
+        // Tile extents round out to original pixels. Allow only arithmetic
+        // noise when checking the independently normalised boundaries.
+        !rect.isNull && !rect.isEmpty && tile.insetBy(dx: -1e-9, dy: -1e-9).contains(rect)
+    }
+
+
 }
 
 enum MobilePreviewPolicy {
@@ -75,7 +93,7 @@ actor MobileDetailRenderer {
     }
 
     func tile(url: URL, recipe: [String: WireValue], geometry: MobileGeometry, viewport: CGRect, pixelLongEdge: Double,
-              galleryFitEdge: Int? = nil, trace: GalleryRenderTrace? = nil) async throws -> MobileDetailTile {
+              galleryFitEdge: Int? = nil, galleryNativeEdge: Double? = nil, trace: GalleryRenderTrace? = nil) async throws -> MobileDetailTile {
         let metadata = sourceURL == url ? self.metadata ?? MobileImageMetadata.read(url) : MobileImageMetadata.read(url)
         let tier = [2560, 3840, 5120, 7168, 10240].first { Double($0) >= pixelLongEdge } ?? Int(ceil(pixelLongEdge))
         let simulation = try MobileSimulationSize.workingSize(in: recipe, geometry: geometry, aspect: metadata.aspect)
@@ -86,6 +104,11 @@ actor MobileDetailRenderer {
             var mp = size.megapixels(sourceMP: nativeMP, aspect: metadata.aspect, geometry: geometry)
             if let edge = MobileSimulationSize.edge(in: recipe) {
                 mp = nativeMP * min(1, pow(Double(tier) / Double(edge), 2))
+            }
+            if let galleryNativeEdge, galleryNativeEdge > 0 {
+                // A square gate (or the border drawn around it) can have a
+                // different long edge than the geometry crop. Use output pixels.
+                mp = nativeMP * min(1, pow(Double(tier) / galleryNativeEdge, 2))
             }
             if sameSource, let source, sourceMP > 0 {
                 let edge = Double(max(source.width, source.height))
@@ -138,7 +161,7 @@ actor MobileDetailRenderer {
             renders += 1
 #endif
             try Task.checkCancellation()
-            source = try MobileFilmGate.presents(recipe) ? result.image : geometry.apply(to: result.image)
+            source = try await engine.presentationImage(result, recipe: settings, geometry: geometry)
             sourceURL = url; self.recipe = recipe; self.geometry = geometry; sourceMP = mp; self.metadata = metadata
         }
         try Task.checkCancellation()

@@ -7,8 +7,11 @@ import plistlib
 import sys
 root = Path(__file__).resolve().parents[1]
 repo = root.parents[1]
+damage_lab = '--film-damage-lab' in sys.argv
+project_name = 'SilverphaseFilmDamageLab.xcodeproj' if damage_lab else 'Silverphase.xcodeproj'
+bundle_prefix = 'com.silverphase.editor.filmdamagelab' if damage_lab else 'com.silverphase.editor'
 shared = repo / 'modern_UI/Spektrafilm/Spektrafilm/Model'
-sources = sorted((root / 'Sources').glob('*.swift')) + [root / 'Sources/SilverphaseFTPReceiver.mm'] + [shared / 'StockCatalogCore.swift', shared / 'ParamValue.swift', shared / 'Geometry.swift', shared / 'CameraBrightnessFit.swift', shared / 'OutputGamutPolicy.swift']
+sources = sorted((root / 'Sources').glob('*.swift')) + [root / 'Sources/SilverphaseFTPReceiver.mm'] + [shared / 'StockCatalogCore.swift', shared / 'ParamValue.swift', shared / 'Geometry.swift', shared / 'CameraBrightnessFit.swift', shared / 'OutputGamutPolicy.swift', shared / 'RAWDecodeSharpening.swift', shared.parent / 'Canvas/FilmDamage.swift']
 def uid(value): return hashlib.sha1(value.encode()).hexdigest()[:24].upper()
 def quote(value): return '"' + value.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n') + '"'
 objects = []
@@ -33,7 +36,35 @@ related_icon_path = os.path.relpath(repo / 'screenshots/related-apps/layerlight-
 related_icon_ref = obj('layerlight-icon', f'isa = PBXFileReference; lastKnownFileType = image.png; path = {quote(related_icon_path)}; sourceTree = SOURCE_ROOT;')
 refs.append(related_icon_ref)
 related_icon_build = obj('build:layerlight-icon', f'isa = PBXBuildFile; fileRef = {related_icon_ref};')
-resource_phase = obj('resources', f'isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ({icon_build},{privacy_build},{related_icon_build}); runOnlyForDeploymentPostprocessing = 0;')
+# Localized OS-owned text: permission prompts, widgets and App Intents.
+existing_locales = ('en', 'zh-Hans', 'zh-Hant')
+catalog_locales = tuple(locale for locale in ('ja', 'ko', 'de', 'fr', 'es')
+                        if (root / f'Resources/MobileCopy/{locale}.lproj/MobileCopy.json').is_file())
+locales = existing_locales + catalog_locales
+def localized_group(directory, filename, languages=locales, file_type='text.plist.strings'):
+    children = []
+    for locale in languages:
+        path = f'Resources/{directory}/{locale}.lproj/{filename}'
+        if not (root / path).is_file():
+            sys.exit(f'Missing localized resource: {path}')
+        children.append(obj(path, f'isa = PBXFileReference; lastKnownFileType = {file_type}; name = {quote(locale)}; path = {quote(path)}; sourceTree = SOURCE_ROOT;'))
+    group_ref = obj(directory + ':' + filename, f'isa = PBXVariantGroup; children = ({",".join(children)}); name = {quote(filename)}; sourceTree = "<group>";')
+    refs.append(group_ref)
+    return group_ref
+
+def resource_build(target, group_ref):
+    return obj(target + ':resource:' + group_ref, f'isa = PBXBuildFile; fileRef = {group_ref};')
+
+app_permissions = localized_group('System', 'InfoPlist.strings')
+locked_permissions = localized_group('LockedCamera', 'InfoPlist.strings')
+system_actions = localized_group('System', 'Localizable.strings')
+copy_groups = ((localized_group('MobileCopy', 'MobileCopy.json', catalog_locales, 'text.json'),)
+               if catalog_locales else ())
+app_shortcuts = obj('app-shortcuts-catalog', 'isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = "Resources/AppShortcuts.xcstrings"; sourceTree = SOURCE_ROOT;')
+refs.append(app_shortcuts)
+app_localized_builds = ','.join(resource_build('app', ref)
+                                for ref in (app_permissions, system_actions, app_shortcuts) + copy_groups)
+resource_phase = obj('resources', f'isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ({icon_build},{privacy_build},{related_icon_build},{app_localized_builds}); runOnlyForDeploymentPostprocessing = 0;')
 product = obj('product', 'isa = PBXFileReference; explicitFileType = wrapper.application; path = Silverphase.app; sourceTree = BUILT_PRODUCTS_DIR;')
 source_phase = obj('sources', f'isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ({",".join(builds)}); runOnlyForDeploymentPostprocessing = 0;')
 script_phase = obj('engine', 'isa = PBXShellScriptBuildPhase; buildActionMask = 2147483647; alwaysOutOfDate = 1; files = (); inputPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "bash \\\"$SRCROOT/Tools/build-engine.sh\\\"";')
@@ -57,7 +88,7 @@ else:
 configs = []
 for name in ['Debug', 'Release']:
     settings = {
-        'PRODUCT_NAME': 'Silverphase', 'PRODUCT_BUNDLE_IDENTIFIER': 'com.silverphase.editor',
+        'PRODUCT_NAME': 'Silverphase', 'PRODUCT_BUNDLE_IDENTIFIER': bundle_prefix,
         'MARKETING_VERSION': app_info['CFBundleShortVersionString'], 'CURRENT_PROJECT_VERSION': app_info['CFBundleVersion'],
         'ASSETCATALOG_COMPILER_APPICON_NAME': 'Silverphase',
         'SDKROOT': 'iphoneos', 'SUPPORTED_PLATFORMS': 'iphoneos iphonesimulator', 'IPHONEOS_DEPLOYMENT_TARGET': '18.0',
@@ -68,7 +99,7 @@ for name in ['Debug', 'Release']:
         'OTHER_LDFLAGS': '$(DERIVED_FILE_DIR)/libSilverphaseEngine.a -lc++ -framework Metal -framework Foundation -framework QuartzCore -framework Accelerate -framework CoreText -framework CoreGraphics',
         'CLANG_MODULE_CACHE_PATH': '$(DERIVED_FILE_DIR)/module-cache',
         'SWIFT_OPTIMIZATION_LEVEL': '-Onone' if name == 'Debug' else '-O',
-        'ALWAYS_SEARCH_USER_PATHS': 'NO', 'SWIFT_ACTIVE_COMPILATION_CONDITIONS': 'SILVERPHASE_APP DEBUG $(SILVERPHASE_CAMERA_LAB_FLAGS)' if name == 'Debug' else 'SILVERPHASE_APP',
+        'ALWAYS_SEARCH_USER_PATHS': 'NO', 'SWIFT_ACTIVE_COMPILATION_CONDITIONS': ('SILVERPHASE_APP DEBUG $(SILVERPHASE_CAMERA_LAB_FLAGS)' + (' SILVERPHASE_FILM_DAMAGE_LAB' if damage_lab else '')) if name == 'Debug' else 'SILVERPHASE_APP SILVERPHASE_FILM_DAMAGE_LAB',
         'DEBUG_INFORMATION_FORMAT': 'dwarf' if name == 'Debug' else 'dwarf-with-dsym', 'GENERATE_INFOPLIST_FILE': 'NO',
     }
     settings['CLANG_ENABLE_OBJC_ARC'] = 'YES'
@@ -96,7 +127,9 @@ for name, suffix, extra_sources, extensionkit in [
                    'MobileLocalization', 'MobileStrings'] + extra_sources:
         ref = uid(f'Sources/{source}.swift')
         extension_builds.append(obj(f'{name}:build:{source}', f'isa = PBXBuildFile; fileRef = {ref};'))
-    extension_resource_phases = []
+    localized_groups = ((system_actions, locked_permissions) if extensionkit else (system_actions,)) + copy_groups
+    localized_builds = ','.join(resource_build(name, ref) for ref in localized_groups)
+    extension_resource_phases = [obj(name + ':resources', f'isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ({localized_builds}); runOnlyForDeploymentPostprocessing = 0;')]
     if extensionkit:
         catalog_source = os.path.relpath(shared / 'StockCatalogCore.swift', root)
         extension_builds.append(obj(f'{name}:build:StockCatalogCore', f'isa = PBXBuildFile; fileRef = {uid(catalog_source)};'))
@@ -116,7 +149,7 @@ for name, suffix, extra_sources, extensionkit in [
     extension_product = obj(name + ':product', f'isa = PBXFileReference; explicitFileType = {file_type}; path = {name}.appex; sourceTree = BUILT_PRODUCTS_DIR;')
     refs.append(extension_product)
     settings = {
-        'PRODUCT_NAME': name, 'PRODUCT_BUNDLE_IDENTIFIER': 'com.silverphase.editor.' + suffix,
+        'PRODUCT_NAME': name, 'PRODUCT_BUNDLE_IDENTIFIER': bundle_prefix + '.' + suffix,
         'SDKROOT': 'iphoneos', 'SUPPORTED_PLATFORMS': 'iphoneos iphonesimulator',
         'IPHONEOS_DEPLOYMENT_TARGET': '18.0', 'TARGETED_DEVICE_FAMILY': '1,2', 'ARCHS': 'arm64',
         'SWIFT_VERSION': '6.0', 'CODE_SIGN_STYLE': 'Automatic', 'SKIP_INSTALL': 'YES',
@@ -149,12 +182,14 @@ test_sources = obj('uitest-sources', f'isa = PBXSourcesBuildPhase; buildActionMa
 test_config_ids = []
 for name in ['Debug', 'Release']:
     settings = {
-        'PRODUCT_NAME': 'SilverphaseUITests', 'PRODUCT_BUNDLE_IDENTIFIER': 'com.silverphase.editor.uitests',
+        'PRODUCT_NAME': 'SilverphaseUITests', 'PRODUCT_BUNDLE_IDENTIFIER': bundle_prefix + '.uitests',
         'SDKROOT': 'iphoneos', 'SUPPORTED_PLATFORMS': 'iphoneos iphonesimulator',
         'IPHONEOS_DEPLOYMENT_TARGET': '18.0', 'TARGETED_DEVICE_FAMILY': '1,2', 'ARCHS': 'arm64',
         'SWIFT_VERSION': '6.0', 'GENERATE_INFOPLIST_FILE': 'YES', 'TEST_TARGET_NAME': 'Silverphase',
         'CODE_SIGN_STYLE': 'Automatic', 'ALWAYS_SEARCH_USER_PATHS': 'NO',
     }
+    if damage_lab and name == 'Debug':
+        settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = 'SILVERPHASE_FILM_DAMAGE_LAB'
     test_config_ids.append(obj('uitest-config:' + name, 'isa = XCBuildConfiguration; name = ' + name + '; buildSettings = {' + ''.join(k + ' = ' + quote(v) + ';' for k,v in settings.items()) + '};'))
 test_configs = obj('uitest-configs', f'isa = XCConfigurationList; buildConfigurations = ({",".join(test_config_ids)}); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;')
 proxy = obj('uitest-proxy', f'isa = PBXContainerItemProxy; containerPortal = {uid("project")}; proxyType = 1; remoteGlobalIDString = {target}; remoteInfo = Silverphase;')
@@ -162,9 +197,9 @@ dependency = obj('uitest-dependency', f'isa = PBXTargetDependency; target = {tar
 test_target = obj('uitest-target', f'isa = PBXNativeTarget; name = SilverphaseUITests; productName = SilverphaseUITests; productReference = {test_product}; productType = "com.apple.product-type.bundle.ui-testing"; buildConfigurationList = {test_configs}; buildPhases = ({test_sources}); buildRules = (); dependencies = ({dependency});')
 project_config_ids = [obj('project-config:' + name, 'isa = XCBuildConfiguration; name = ' + name + '; buildSettings = {};') for name in ['Debug', 'Release']]
 project_configs = obj('project-configs', f'isa = XCConfigurationList; buildConfigurations = ({",".join(project_config_ids)}); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;')
-project = obj('project', f'isa = PBXProject; buildConfigurationList = {project_configs}; compatibilityVersion = "Xcode 14.0"; developmentRegion = zh_CN; knownRegions = (zh_CN,en,Base); mainGroup = {group}; projectDirPath = ""; projectRoot = ""; targets = ({target},{test_target},{",".join(extension_targets)}); attributes = {{LastUpgradeCheck = 2710; TargetAttributes = {{{target} = {{SystemCapabilities = {{com.apple.IncreasedMemoryLimit = {{enabled = 1;}};}};}};}};}};')
+project = obj('project', f'isa = PBXProject; buildConfigurationList = {project_configs}; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = ({",".join(quote(locale) for locale in locales)},Base); mainGroup = {group}; projectDirPath = ""; projectRoot = ""; targets = ({target},{test_target},{",".join(extension_targets)}); attributes = {{LastUpgradeCheck = 2710; TargetAttributes = {{{target} = {{SystemCapabilities = {{com.apple.IncreasedMemoryLimit = {{enabled = 1;}};}};}};}};}};')
 text = '// !$*UTF8*$!\n{ archiveVersion = 1; classes = {}; objectVersion = 56; objects = {\n' + '\n'.join(objects) + f'\n}}; rootObject = {project}; }}\n'
-dest = root / 'Silverphase.xcodeproj/project.pbxproj'
+dest = root / project_name / 'project.pbxproj'
 if '--check' in sys.argv:
     if not dest.exists() or dest.read_text() != text: sys.exit('iOS project needs regeneration')
 else:
@@ -173,13 +208,13 @@ else:
 scheme = f'''<?xml version="1.0" encoding="UTF-8"?>
 <Scheme LastUpgradeVersion="2710" version="1.3">
 <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES"><BuildActionEntries>
-<BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}" BuildableName="Silverphase.app" BlueprintName="Silverphase" ReferencedContainer="container:Silverphase.xcodeproj"/></BuildActionEntry>
-<BuildActionEntry buildForTesting="YES" buildForRunning="NO" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{test_target}" BuildableName="SilverphaseUITests.xctest" BlueprintName="SilverphaseUITests" ReferencedContainer="container:Silverphase.xcodeproj"/></BuildActionEntry>
+<BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}" BuildableName="Silverphase.app" BlueprintName="Silverphase" ReferencedContainer="container:{project_name}"/></BuildActionEntry>
+<BuildActionEntry buildForTesting="YES" buildForRunning="NO" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{test_target}" BuildableName="SilverphaseUITests.xctest" BlueprintName="SilverphaseUITests" ReferencedContainer="container:{project_name}"/></BuildActionEntry>
 </BuildActionEntries></BuildAction>
-<TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES"><Testables><TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{test_target}" BuildableName="SilverphaseUITests.xctest" BlueprintName="SilverphaseUITests" ReferencedContainer="container:Silverphase.xcodeproj"/></TestableReference></Testables></TestAction>
+<TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES"><Testables><TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{test_target}" BuildableName="SilverphaseUITests.xctest" BlueprintName="SilverphaseUITests" ReferencedContainer="container:{project_name}"/></TestableReference></Testables></TestAction>
 </Scheme>
 '''
-scheme_path = root / 'Silverphase.xcodeproj/xcshareddata/xcschemes/SilverphaseUITests.xcscheme'
+scheme_path = root / project_name / 'xcshareddata/xcschemes/SilverphaseUITests.xcscheme'
 if '--check' in sys.argv:
     if not scheme_path.exists() or scheme_path.read_text() != scheme: sys.exit('iOS UI test scheme needs regeneration')
 else:
@@ -188,10 +223,10 @@ else:
 app_scheme = f'''<?xml version="1.0" encoding="UTF-8"?>
 <Scheme LastUpgradeVersion="2710" version="1.3">
 <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES"><BuildActionEntries>
-<BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}" BuildableName="Silverphase.app" BlueprintName="Silverphase" ReferencedContainer="container:Silverphase.xcodeproj"/></BuildActionEntry>
+<BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}" BuildableName="Silverphase.app" BlueprintName="Silverphase" ReferencedContainer="container:{project_name}"/></BuildActionEntry>
 </BuildActionEntries></BuildAction>
-<LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" debugServiceExtension="internal" allowLocationSimulation="YES"><BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}" BuildableName="Silverphase.app" BlueprintName="Silverphase" ReferencedContainer="container:Silverphase.xcodeproj"/></BuildableProductRunnable></LaunchAction>
-<ProfileAction buildConfiguration="Release" shouldUseLaunchSchemeArgsEnv="YES" useCustomWorkingDirectory="NO" debugDocumentVersioning="YES"><BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}" BuildableName="Silverphase.app" BlueprintName="Silverphase" ReferencedContainer="container:Silverphase.xcodeproj"/></BuildableProductRunnable></ProfileAction>
+<LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" debugServiceExtension="internal" allowLocationSimulation="YES"><BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}" BuildableName="Silverphase.app" BlueprintName="Silverphase" ReferencedContainer="container:{project_name}"/></BuildableProductRunnable></LaunchAction>
+<ProfileAction buildConfiguration="Release" shouldUseLaunchSchemeArgsEnv="YES" useCustomWorkingDirectory="NO" debugDocumentVersioning="YES"><BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}" BuildableName="Silverphase.app" BlueprintName="Silverphase" ReferencedContainer="container:{project_name}"/></BuildableProductRunnable></ProfileAction>
 <AnalyzeAction buildConfiguration="Debug"/>
 <ArchiveAction buildConfiguration="Release" revealArchiveInOrganizer="YES"/>
 </Scheme>

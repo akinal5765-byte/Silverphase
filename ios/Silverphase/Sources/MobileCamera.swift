@@ -106,6 +106,7 @@ struct MobileCameraView: View {
     @State private var updatingCaptureMode = false
     @State private var measuredCapturePose: MobileCameraCapturePose?
 #if SILVERPHASE_APP
+    @State private var preparingUltraWidePreview: AVCaptureDevice?
     @State private var sceneQuarterTurn = 0.0
     @State private var rearSelfieOnHostDisplay = false
     private var followsInterface: Bool {
@@ -115,6 +116,11 @@ struct MobileCameraView: View {
     }
     private var usesInnerCameraLayout: Bool {
         isDuoLayoutCheck || (!rearSelfieOnHostDisplay && (hingeClosed ?? initialHingeClosed) == false)
+    }
+
+    private var pinsFoldedControls: Bool {
+        MobileCameraViewfinderGeometry.pinsFoldedControls(isInner: usesInnerCameraLayout,
+            hingeClosed: hingeClosed ?? initialHingeClosed, rearSelfie: rearSelfieOnHostDisplay)
     }
 
     private var isDuoLayoutCheck: Bool {
@@ -145,7 +151,8 @@ struct MobileCameraView: View {
             // iOS may keep the outer window portrait while the user rolls
             // the device. Rotate the existing glyphs, not the control frames.
             let device = Double(measuredCapturePose?.rawValue ?? Int(deviceQuarterTurn))
-            return MobileCameraViewfinderGeometry.outerControlRotation(scene: sceneQuarterTurn, device: device)
+            return MobileCameraViewfinderGeometry.outerControlRotation(
+                scene: pinsFoldedControls ? 0 : sceneQuarterTurn, device: device)
         }
 #endif
         return followsInterface ? 0 : -Double(shutterPose?.rawValue ?? Int(deviceQuarterTurn))
@@ -447,7 +454,17 @@ struct MobileCameraView: View {
             }
 #endif
             .overlay(alignment: .top) {
-                if !usesInnerCameraLayout {
+                if pinsFoldedControls {
+                    // Request portrait, but compensate the chrome even if the
+                    // outer host temporarily ignores the orientation mask.
+                    // The finder stays in its actual scene and keeps its
+                    // display-aware AVFoundation connection.
+                    let layout = MobileCameraCanvasGeometry(viewport: size, interfaceQuarterTurn: sceneQuarterTurn)
+                    standardCameraControls
+                        .frame(width: layout.contentSize.width, height: layout.contentSize.height)
+                        .rotationEffect(.degrees(layout.rotation))
+                        .position(x: size.width / 2, y: size.height / 2)
+                } else if !usesInnerCameraLayout {
                     standardCameraControls
                 } else if !tabletop {
                     cameraHeader
@@ -540,7 +557,7 @@ struct MobileCameraView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
 #if SILVERPHASE_APP
         .background {
-            MobileCameraOrientationObserver(followsInterface: followsInterface)
+            MobileCameraOrientationObserver(followsInterface: followsInterface && !pinsFoldedControls)
                 .allowsHitTesting(false)
             if #available(iOS 27.1, *), UIDevice.current.userInterfaceIdiom == .phone {
                 ProcessBarGeometryProbe(hingeChanged: { closed in
@@ -1172,7 +1189,7 @@ struct MobileCameraView: View {
             return degrees
         }
 #endif
-        return controlRotation + (followsInterface ? 0 : sceneQuarterTurn)
+        return controlRotation + (followsInterface && !pinsFoldedControls ? 0 : sceneQuarterTurn)
     }
 
     private func cameraFilmPickerOverlay(useScenePanel: Bool) -> some View {
@@ -1303,16 +1320,18 @@ struct MobileCameraView: View {
                                                                      fillsPanel: fill)
             ZStack {
 #if SILVERPHASE_APP
-                let previewDevice = configuration?.device
+                let previewDevice = preparingUltraWidePreview ?? configuration?.device
+                let canMountPreview = !changingPhysicalLens || preparingUltraWidePreview != nil
 #else
                 // Mount the preview layer and hardware interaction before starting the session.
                 let previewDevice = configuration?.device ?? lens.physicalLens.findDevice()
+                let canMountPreview = !changingPhysicalLens
 #endif
                 if let previewDevice {
                     let width = imageSize.width, height = imageSize.height
                     ZStack {
                         MobileStyle.canvas
-                        if !changingPhysicalLens {
+                        if canMountPreview {
                             MobileCameraPreview(camera: camera, device: previewDevice,
                                                 previewAngle: $previewAngle, previewing: $previewing,
                                                 mirrored: lens == .front && mirrorsFrontCamera,
@@ -1848,6 +1867,9 @@ struct MobileCameraView: View {
         issue = nil
         defer {
             if !Task.isCancelled {
+#if SILVERPHASE_APP
+                preparingUltraWidePreview = nil
+#endif
                 switching = false
                 changingPhysicalLens = false
             }
@@ -1871,6 +1893,26 @@ struct MobileCameraView: View {
             return
         }
         do {
+#if SILVERPHASE_APP
+            preparingUltraWidePreview = nil
+            if followsInterface, lens == .ultraWide, !portraitMode,
+               let device = lens.physicalLens.findDevice() {
+                // On Duo, attaching a preview to an already running ultra-wide
+                // session can make AVFoundation deliver Bayer data with an invalid
+                // edge. Use the same finder, but bind it before starting the graph.
+                preparingUltraWidePreview = device
+                let clock = ContinuousClock()
+                let deadline = clock.now + .seconds(1)
+                while !camera.hasAttachedPreview(for: device), clock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(16))
+                }
+                guard !Task.isCancelled, canRunCamera else { return }
+                guard camera.hasAttachedPreview(for: device) else {
+                    throw MobileFailure.message(T("The viewfinder is not ready yet. Try switching lenses again.",
+                        "取景画面尚未准备好，请重试切换镜头。", "取景畫面尚未準備好，請重試切換鏡頭。"))
+                }
+            }
+#endif
             let available = try await camera.start(lens: lens, portrait: portraitMode, prefersRAW: prefersRAW, prefers12MP: prefers12MP, frontFraming: frontFraming)
             guard !Task.isCancelled, canRunCamera else { return }
             configuration = available
@@ -1922,7 +1964,10 @@ struct MobileCameraView: View {
         switchFrame = nil
 #if SILVERPHASE_APP
         nativeSceneInterrupted = false
-        if !keepingPreview { camera.detachPreview() }
+        if !keepingPreview {
+            preparingUltraWidePreview = nil
+            camera.detachPreview()
+        }
 #else
         lockedDevelopment = nil
 #endif

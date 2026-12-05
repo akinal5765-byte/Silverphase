@@ -13,6 +13,9 @@ struct MobilePhotoDetail: View {
     let gridTarget: CGRect?
     let entryTarget: CGRect?
     let entryPhotoID: UUID
+    let entryImage: CGImage?
+    let entryRadius: CGFloat
+    var thumbnails: LibraryThumbnailCache? = nil
     let backLabel: String
     let onPullDismiss: () -> Void
     let onEdit: (MobilePhoto) -> Void
@@ -21,6 +24,7 @@ struct MobilePhotoDetail: View {
     let onCopy: (MobilePhoto) -> Void
     let onDelete: (MobilePhoto) -> Void
 
+    @State private var fallbackStripThumbnails = LibraryThumbnailCache()
     @State private var renderer = MobileEngine()
     @State private var galleryDetailRenderer = MobileDetailRenderer()
     @State private var originalDetailRenderer = MobileEngine()
@@ -36,7 +40,7 @@ struct MobilePhotoDetail: View {
     @State private var originalHoldID: UUID?
     @State private var originalFitWork: UUID?
     @State private var originalDetailWork: UUID?
-    @State private var originalProxy: (id: UUID, image: CGImage, requestedEdge: Int)?
+    @State private var originalProxy: (id: UUID, key: URL, image: CGImage, requestedEdge: Int)?
     @State private var memoryDrop = 0
     @State private var preview: CGImage?
     @State private var previewLoading = true
@@ -63,6 +67,11 @@ struct MobilePhotoDetail: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     private var showsControls: Bool { chromeVisible && !pulling }
+
+    private func setChromeVisible(_ visible: Bool) {
+        guard chromeVisible != visible else { return }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { chromeVisible = visible }
+    }
 
     private enum HingeReading { case pending, measured(Bool?) }
     private enum Placement: Equatable { case bottom, systemSide, duoPortrait, iPad }
@@ -131,7 +140,10 @@ struct MobilePhotoDetail: View {
             if let photo {
                 content(photo)
                     .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { navigationItems(photo) }
+                    // Duo's system side lane is fed by these same items.
+                    // Remove the items as well as hiding the bars, so the OS
+                    // cannot leave a side-lane button behind.
+                    .toolbar { if showsControls { navigationItems(photo) } }
                     .toolbar(showsControls ? .visible : .hidden, for: .navigationBar)
                     .toolbar(showsControls ? .visible : .hidden, for: .bottomBar)
                     .toolbarBackground(.hidden, for: .navigationBar, .bottomBar)
@@ -234,18 +246,21 @@ struct MobilePhotoDetail: View {
             guard let id = originalHoldID, let photo, photo.id == id else { return }
             let url = document.url(for: photo)
             let geometry = photo.geometry
+            let recipe = photo.recipe
+            let key = document.libraryPreviewURL(photo)
+            if originalProxy?.key != key { originalProxy = nil }
             let screenEdge = min(2560, fitEdge ?? 1920)
-            guard originalProxy?.id != id || (originalProxy?.requestedEdge ?? 0) < screenEdge else { return }
+            guard (originalProxy?.requestedEdge ?? 0) < screenEdge else { return }
             let work = UUID()
             originalFitWork = work
             defer { if originalFitWork == work { originalFitWork = nil } }
             let trace = GalleryRenderTrace("original-hold")
-            if originalProxy?.id != id {
+            if originalProxy == nil {
                 trace.mark("embedded preview start")
                 if let seed = await Self.loadPreview(url, limit: 960), !Task.isCancelled {
-                    let proxy = await Self.cropComparison(seed, geometry: geometry)
+                    let proxy = await Self.cropComparison(seed, geometry: geometry, recipe: recipe)
                     guard !Task.isCancelled, originalHoldID == id, photoID == id else { return }
-                    originalProxy = (id, proxy, 960)
+                    originalProxy = (id, key, proxy, 960)
                     trace.mark("embedded preview displayed \(max(proxy.width, proxy.height)) px")
                 }
             }
@@ -253,11 +268,11 @@ struct MobilePhotoDetail: View {
             trace.mark("fit original start; target \(screenEdge) px")
             guard let fitted = await Self.loadPreview(url, limit: screenEdge, forceThumbnail: true),
                   !Task.isCancelled else { return }
-            let rendered = await Self.cropComparison(fitted, geometry: geometry)
+            let rendered = await Self.cropComparison(fitted, geometry: geometry, recipe: recipe)
             guard !Task.isCancelled, originalHoldID == id, photoID == id else { return }
             let actual = max(rendered.width, rendered.height)
             let current = originalProxy.map { max($0.image.width, $0.image.height) } ?? 0
-            if actual >= current { originalProxy = (id, rendered, screenEdge) }
+            if actual >= current { originalProxy = (id, key, rendered, screenEdge) }
             trace.mark("fit original completed \(actual) px")
         }
         .task(id: originalTileRequest) { await renderOriginalTile() }
@@ -309,6 +324,11 @@ struct MobilePhotoDetail: View {
             let beforeEngine = originalDetailRenderer
             Task { await detailEngine.clear(); await fitEngine.close(); await beforeEngine.close() }
         }
+        .onChange(of: showsControls) { _, visible in
+            // The strip is removed entirely when chrome is hidden. Its
+            // deceleration callback may never run; do not keep fit paused.
+            if !visible { stripScrubbing = false }
+        }
         .onChange(of: photoID) { _, _ in showingFilm = false }
         .background {
             ProcessBarGeometryProbe(windowSizeChanged: { windowSize = $0 },
@@ -324,21 +344,27 @@ struct MobilePhotoDetail: View {
             picture(photo).ignoresSafeArea(.container, edges: .all)
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                filmstrip.frame(height: Self.stripBand)
+                // Don't leave UIKit's embedded strip as an invisible,
+                // discoverable or touchable native view while zoomed.
+                if showsControls {
+                    filmstrip.frame(height: Self.stripBand).transition(.opacity)
+                }
             }
             // The strip may go to the bottom edge only when the actions
             // are in the system side lane, not above a real bottom toolbar.
             .padding(.bottom, placement == .systemSide ? EditorDesign.contentInset : 0)
             .ignoresSafeArea(.container, edges: placement == .systemSide ? .bottom : [])
-            .opacity(showsControls ? 1 : 0)
             .allowsHitTesting(showsControls)
             .accessibilityHidden(!showsControls)
         }
         .overlay(alignment: .top) {
-            previewStatus(photo)
-                .padding(.horizontal, EditorDesign.gutter)
-                .padding(.top, 6)
-                .allowsHitTesting(false)
+            if showsControls {
+                previewStatus(photo)
+                    .padding(.horizontal, EditorDesign.gutter)
+                    .padding(.top, 6)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
         }
         .background(MobileStyle.canvas.ignoresSafeArea())
         .sensoryFeedback(.selection, trigger: photoID)
@@ -365,7 +391,8 @@ struct MobilePhotoDetail: View {
 
     private func filmButton(_ photo: MobilePhoto) -> some View {
         let id = photo.recipe["film_stock"]?.stringValue ?? MobileProcessContract.defaults["film_stock"]?.stringValue
-        let name = id.flatMap { StockCatalog.shared.stock($0)?.displayName }
+        let name = photo.recipe["film_colour_active"]?.boolValue == false
+            ? MobileFilmColourChoice.shortTitle : id.flatMap { StockCatalog.shared.stock($0)?.displayName }
         let title = T("Choose Film", "切换胶片", "切換膠片")
         return Group {
             if #available(iOS 26.0, *), let labelSize = hostedFilmLabelSize {
@@ -433,11 +460,17 @@ struct MobilePhotoDetail: View {
 
     private func filmPicker(_ photo: MobilePhoto) -> some View {
         let id = photo.recipe["film_stock"]?.stringValue ?? MobileProcessContract.defaults["film_stock"]?.stringValue
-        return MobileFilmPickerGrid(stocks: StockCatalog.shared.filmsForPicker, selectedID: id, cancel: { showingFilm = false }) { film in
+        let noColour = photo.recipe["film_colour_active"]?.boolValue == false
+        return MobileFilmPickerGrid(stocks: StockCatalog.shared.filmsForPicker, selectedID: noColour ? nil : id,
+                                    cancel: { showingFilm = false }, select: { film in
             guard photoID == photo.id else { showingFilm = false; return }
             document.setLibraryFilm(film, for: photo.id)
             showingFilm = false
-        }
+        }, noFilmColourSelected: noColour, selectNoFilmColour: {
+            guard photoID == photo.id else { showingFilm = false; return }
+            document.setLibraryFilm(nil, for: photo.id)
+            showingFilm = false
+        })
     }
 
     private func shortFilmTitle(_ name: String) -> String {
@@ -585,8 +618,17 @@ struct MobilePhotoDetail: View {
         }
     }
 
-    private static nonisolated func cropComparison(_ image: CGImage, geometry: MobileGeometry) async -> CGImage {
-        await Task.detached(priority: .userInitiated) { (try? geometry.apply(to: image)) ?? image }.value
+    private static nonisolated func cropComparison(_ image: CGImage, geometry: MobileGeometry,
+                                                  recipe: [String: WireValue]) async -> CGImage {
+        await Task.detached(priority: .userInitiated) {
+            let picture = (try? geometry.apply(to: image)) ?? image
+            let extent = CGRect(x: 0, y: 0, width: picture.width, height: picture.height)
+            guard let aspect = MobileFilmGate.aspect(for: extent.size, recipe: recipe) else { return picture }
+            // CGImage cropping uses top-left coordinates; the gate is measured in CI coordinates.
+            let gate = GalleryPreviewSizing.gateRect(in: extent, aspect: aspect)
+            return picture.cropping(to: CGRect(x: gate.minX, y: extent.height - gate.maxY,
+                                                width: gate.width, height: gate.height)) ?? picture
+        }.value
     }
 
     private static nonisolated func loadPreview(_ url: URL, limit: Int, forceThumbnail: Bool = false) async -> CGImage? {
@@ -790,12 +832,15 @@ struct MobilePhotoDetail: View {
     }
 
     private func picture(_ photo: MobilePhoto) -> some View {
-        ZStack {
-            DetailZoomCanvas(photoID: photo.id, name: photo.name, image: previewID == photo.id ? preview : nil,
+        let seed = photo.id == entryPhotoID ? entryImage : nil
+        let ready = (previewID == photo.id ? preview : nil) ?? seed
+        return ZStack {
+            DetailZoomCanvas(photoID: photo.id, name: photo.name, image: ready,
                              reduceMotion: reduceMotion, developed: developedPreview,
                              tile: galleryTile?.key == document.libraryPreviewURL(photo) ? galleryTile?.tile : nil,
                              comparisonTile: originalHoldID == photo.id && originalTile?.key == document.libraryPreviewURL(photo) ? originalTile?.tile : nil,
-                             nativeOutput: document.galleryNativeOutput(photo, original: false),
+                             nativeOutput: (galleryTile?.key == document.libraryPreviewURL(photo) ? galleryTile?.tile.nativeSize : nil)
+                                ?? document.galleryNativeOutput(photo, original: false),
                              originalNativeOutput: document.galleryNativeOutput(photo, original: true),
                              nativeZoomCommand: nativeZoomCommand, fitZoomCommand: fitZoomCommand,
                              comparisonImage: originalHoldID == photo.id && originalProxy?.id == photo.id ? originalProxy?.image : nil,
@@ -812,14 +857,20 @@ struct MobilePhotoDetail: View {
 #endif
                 }
             }, prefersCoverFill: isDuo, neighbors: neighbors,
-                             gridBackdrop: gridBackdrop, gridTarget: gridTarget, entryTarget: entryTarget, backCommand: backCommand,
+                             gridBackdrop: gridBackdrop, gridTarget: gridTarget, entryTarget: entryTarget,
+                             entryImage: seed, entryRadius: entryRadius, backCommand: backCommand,
                              onEntryStarted: { entryCurtain = false }, onPage: page, onPull: { active in
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { pulling = active }
             }, onDismiss: onPullDismiss, onTap: {
                 guard !voiceOver else { return }
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { chromeVisible.toggle() }
+                setChromeVisible(!chromeVisible)
+            }, onZoomChrome: { id, visible in
+                // Keep navigation accessible to VoiceOver and ignore a
+                // deferred callback from a photo that has already paged out.
+                guard !voiceOver, photoID == id else { return }
+                setChromeVisible(visible)
             })
-            if preview == nil || previewID != photo.id {
+            if ready == nil {
                 if previewLoading { ProgressView().allowsHitTesting(false).accessibilityHidden(true) }
                 else {
                     Label(T("Preview unavailable", "无法显示预览", "無法顯示預覽"), systemImage: "photo")
@@ -929,12 +980,14 @@ struct MobilePhotoDetail: View {
         let preferences = document.preferences.values
         let revision = DetailFilmstrip.ContentRevision(records: document.libraryPhotosRevision,
             previews: document.libraryPreviewRevision, cropRemapsEffects: preferences.cropRemapsEffects,
-            diBlueCompensation: preferences.diBlueCompensation)
-        return DetailFilmstrip(photoIDs: photoIDs, contentRevision: revision, item: { id in
+            diBlueCompensation: preferences.diBlueCompensation, rawDecodeSharpening: preferences.rawDecodeSharpening)
+        return DetailFilmstrip(photoIDs: photoIDs, contentRevision: revision, thumbnails: thumbnails ?? fallbackStripThumbnails, item: { id in
             guard let photo = document.libraryPhoto(withID: id) else { return nil }
             return DetailFilmstrip.Item(id: id, name: photo.name, previewURL: document.libraryPreviewURL(photo),
                                         sourceURL: document.url(for: photo), version: document.libraryPreviewVersions[id, default: 0])
-        }, selection: photoID, reduceMotion: reduceMotion, onScrubbing: { stripScrubbing = $0 }) { id, image in
+        }, selection: photoID, reduceMotion: reduceMotion, onScrubbing: { active in
+            stripScrubbing = active && showsControls
+        }) { id, image in
             guard photoID != id else { return }
             if let adjacent = neighbors.values.first(where: { $0.id == id })?.image {
                 preview = adjacent; previewID = id; stripProxyID = nil
@@ -986,25 +1039,52 @@ struct MobilePhotoDetail: View {
     }
 }
 
+@MainActor
+enum MobileFilmColourChoice {
+    static let id = "no-film-colour"
+    static let symbol = "film"
+    static var title: String { T("No Film Colour", "不套用胶片色彩", "不套用膠片色彩") }
+    static var shortTitle: String { T("No Film Colour", "无胶片色彩", "無膠片色彩") }
+    static var detail: String { T("Keep physical effects", "保留物理效果", "保留物理效果") }
+    static func matches(_ query: String) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty || title.localizedStandardContains(query) || shortTitle.localizedStandardContains(query)
+    }
+}
+
 struct MobileFilmPickerGrid: View {
     let stocks: [Stock]
     let selectedID: String?
     let cancel: () -> Void
     let select: (Stock) -> Void
     var identifier = "photo-detail.film"
+    var noFilmColourSelected = false
+    var selectNoFilmColour: (() -> Void)? = nil
+    var embeddedInEditor = false
     @State private var query = ""
     @State private var filter = MobileMaterialFilter.all
+    @State private var favorites: Set<String> = []
+    @State private var recent: [String] = []
 
-    private let filters: [MobileMaterialFilter] = [.all, .positive, .negative, .monochrome, .experimental]
+    private var filters: [MobileMaterialFilter] {
+        let base: [MobileMaterialFilter] = [.all, .positive, .negative, .monochrome, .experimental]
+        return embeddedInEditor ? base + [.favorites, .recent] : base
+    }
     private let gap = EditorDesign.unit * 2
     private let inset = EditorDesign.contentInset
+    private var showsNoFilmColour: Bool {
+        selectNoFilmColour != nil && filter == .all && MobileFilmColourChoice.matches(query)
+    }
     private var matches: [Stock] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let results = stocks.filter { stock in
-            filter.includes(stock, favorites: [], recent: [])
+            filter.includes(stock, favorites: favorites, recent: recent)
                 && (query.isEmpty || stock.name.localizedStandardContains(query)
                     || stock.displayName.localizedStandardContains(query)
                     || (stock.speedLabel?.localizedStandardContains(query) ?? false))
+        }
+        if filter == .recent {
+            return results.sorted { (recent.firstIndex(of: $0.id) ?? 999) < (recent.firstIndex(of: $1.id) ?? 999) }
         }
         guard query.isEmpty, let selected = results.first(where: { $0.id == selectedID }) else { return results }
         return [selected] + results.filter { $0.id != selectedID }
@@ -1026,69 +1106,68 @@ struct MobileFilmPickerGrid: View {
     private func pickerBody(columns: Int, cardWidth: CGFloat) -> some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: EditorDesign.unit) {
-                HStack {
-                    Text(T("Choose Film", "切换胶片", "切換膠片"))
-                        .font(.headline).accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier(identifier + "-title")
-                    Spacer(minLength: EditorDesign.unit)
-                    Menu {
-                        ForEach(filters) { item in
-                            Button {
-                                filter = item
-                            } label: {
-                                if filter == item { Label(item.title, systemImage: "checkmark") }
-                                else { Text(item.title) }
-                            }
-                            .accessibilityIdentifier(identifier + "-filter." + String(describing: item))
-                        }
-                    } label: {
-                        Image(systemName: filter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
-                            .font(EditorDesign.sectionTitle)
-                            .foregroundStyle(filter == .all ? Color.primary : MobileStyle.accent)
-                            .frame(width: EditorDesign.hitSize, height: EditorDesign.hitSize)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(T("Filter films", "筛选胶片", "篩選膠片"))
-                    .accessibilityValue(filter.title)
-                    .accessibilityIdentifier(identifier + "-filter")
-                    Button(action: cancel) {
-                        Image(systemName: "xmark").font(EditorDesign.sectionTitle)
-                            .frame(width: EditorDesign.hitSize, height: EditorDesign.hitSize)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(T("Close", "关闭", "關閉"))
-                    .accessibilityIdentifier(identifier + "-close")
-                }
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField(T("Search films", "搜索胶片", "搜尋膠片"), text: $query)
-                        .textFieldStyle(.plain)
-                        .submitLabel(.search)
-                        .accessibilityIdentifier(identifier + "-search")
-                    if !query.isEmpty {
-                        Button { query = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                                .frame(minWidth: 36, minHeight: 40)
+                if !embeddedInEditor {
+                    HStack {
+                        Text(T("Choose Film", "切换胶片", "切換膠片"))
+                            .font(.headline).accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier(identifier + "-title")
+                        Spacer(minLength: EditorDesign.unit)
+                        filterButton
+                        Button(action: cancel) {
+                            Image(systemName: "xmark").font(EditorDesign.sectionTitle)
+                                .frame(width: EditorDesign.hitSize, height: EditorDesign.hitSize)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(T("Clear search", "清除搜索", "清除搜尋"))
-                        .accessibilityIdentifier(identifier + "-clear")
+                        .accessibilityLabel(T("Close", "关闭", "關閉"))
+                        .accessibilityIdentifier(identifier + "-close")
                     }
                 }
-                .font(.subheadline)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 44)
-                .background(.primary.opacity(0.07), in: .rect(cornerRadius: 12))
+                HStack(spacing: EditorDesign.unit) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField(T("Search films", "搜索胶片", "搜尋膠片"), text: $query)
+                            .textFieldStyle(.plain)
+                            .submitLabel(.search)
+                            .accessibilityIdentifier(identifier + "-search")
+                        if !query.isEmpty {
+                            Button { query = "" } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                    .frame(minWidth: 36, minHeight: 40)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(T("Clear search", "清除搜索", "清除搜尋"))
+                            .accessibilityIdentifier(identifier + "-clear")
+                        }
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .background(.primary.opacity(0.07), in: .rect(cornerRadius: 12))
+                    if embeddedInEditor { filterButton }
+                }
             }
             .padding(.top, EditorDesign.gutter).padding(.bottom, EditorDesign.unit * 2)
-            if matches.isEmpty {
+            if matches.isEmpty && !showsNoFilmColour {
                 ContentUnavailableView(T("No matching film", "没有匹配的胶片", "沒有符合的膠片"), systemImage: "film")
                     .frame(maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(cardWidth), spacing: gap), count: columns), spacing: gap) {
+                        if showsNoFilmColour, let selectNoFilmColour {
+                            Button(action: selectNoFilmColour) {
+                                BrowserCard(title: MobileFilmColourChoice.title, subtitle: MobileFilmColourChoice.detail,
+                                            width: cardWidth, selected: noFilmColourSelected, kind: .material, compact: true) {
+                                    Image(systemName: MobileFilmColourChoice.symbol)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        .background(MobileStyle.well)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(MobileFilmColourChoice.title)
+                            .accessibilityAddTraits(noFilmColourSelected ? .isSelected : [])
+                            .accessibilityIdentifier(identifier + "-stock." + MobileFilmColourChoice.id)
+                        }
                         ForEach(matches) { stock in card(stock, width: cardWidth) }
                     }
                     .padding(.bottom, inset)
@@ -1100,18 +1179,59 @@ struct MobileFilmPickerGrid: View {
         }
     }
 
-    private func card(_ stock: Stock, width: CGFloat) -> some View {
+    private var filterButton: some View {
+        Menu {
+            ForEach(filters) { item in
+                Button {
+                    filter = item
+                } label: {
+                    if filter == item { Label(item.title, systemImage: "checkmark") }
+                    else { Text(item.title) }
+                }
+                .accessibilityIdentifier(identifier + "-filter." + String(describing: item))
+            }
+        } label: {
+            Image(systemName: filter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                .font(EditorDesign.sectionTitle)
+                .foregroundStyle(filter == .all ? Color.primary : MobileStyle.accent)
+                .frame(width: EditorDesign.hitSize, height: EditorDesign.hitSize)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(T("Filter films", "筛选胶片", "篩選膠片"))
+        .accessibilityValue(filter.title)
+        .accessibilityIdentifier(identifier + "-filter")
+    }
+
+    @ViewBuilder private func card(_ stock: Stock, width: CGFloat) -> some View {
         let selected = stock.id == selectedID
         let subtitle = stock.speedLabel ?? ""
-        return Button { select(stock) } label: {
+        let button = Button {
+            if embeddedInEditor {
+                recent.removeAll { $0 == stock.id }
+                recent.insert(stock.id, at: 0)
+            }
+            select(stock)
+        } label: {
             BrowserCard(title: stock.displayName, subtitle: subtitle, width: width,
-                        selected: selected, stock: stock, compact: true) {
+                        selected: selected, kind: .material, stock: stock, compact: true) {
                 if let artwork = stock.packagingArtworkURL {
-                    FilmstripThumbnail(url: artwork, fillsFrame: true)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Group {
+                        if embeddedInEditor { MobileMaterialArtwork(url: artwork) }
+                        else { FilmstripThumbnail(url: artwork, fillsFrame: true) }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     Image(systemName: "film").frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(MobileStyle.well)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if favorites.contains(stock.id) {
+                    Image(systemName: "star.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(MobileStyle.accent)
+                        .padding(7)
+                        .accessibilityHidden(true)
                 }
             }
         }
@@ -1121,6 +1241,16 @@ struct MobileFilmPickerGrid: View {
         .accessibilityHint(stock.isFotufilm ? "Fotufilm" : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(identifier + "-stock." + stock.id)
+        if embeddedInEditor {
+            button.contextMenu {
+                Button(favorites.contains(stock.id) ? T("Remove from Favorites", "取消收藏", "取消收藏") : T("Add to Favorites", "收藏", "收藏"), systemImage: "star") {
+                    if favorites.contains(stock.id) { favorites.remove(stock.id) }
+                    else { favorites.insert(stock.id) }
+                }
+            }
+        } else {
+            button
+        }
     }
 }
 
@@ -1142,7 +1272,22 @@ private enum DetailQuickPreviewCache {
     }()
 }
 
-private struct DetailToolbarAxis: ViewModifier {
+@MainActor
+enum LibraryDetailTransition {
+    static func captureBackdrop(reduceMotion: Bool) -> UIImage? {
+        guard !reduceMotion,
+              let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive })?.keyWindow else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = min(1.25, window.traitCollection.displayScale)
+        format.opaque = true
+        return UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        }
+    }
+}
+
+struct DetailToolbarAxis: ViewModifier {
     let usesTop: Bool
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 27.1, *) {
@@ -1153,7 +1298,7 @@ private struct DetailToolbarAxis: ViewModifier {
 
 /// UIKit's zoom recognizer, deceleration, and rubber-banding are used instead
 /// of composing SwiftUI magnify/drag gestures that compete with photo paging.
-private struct DetailPageNeighbor {
+struct DetailPageNeighbor {
     let id: UUID
     let image: CGImage?
 }
@@ -1199,7 +1344,7 @@ enum GalleryTileAudit {
 }
 #endif
 
-private struct GalleryCanvasDemand: Equatable {
+struct GalleryCanvasDemand: Equatable {
     let photoID: UUID
     let fitEdge: Int
     let viewport: MobileViewport?
@@ -1207,7 +1352,7 @@ private struct GalleryCanvasDemand: Equatable {
     let nativeZoom: Bool
 }
 
-private struct DetailZoomCanvas: UIViewRepresentable {
+struct DetailZoomCanvas: UIViewRepresentable {
     let photoID: UUID
     let name: String
     let image: CGImage?
@@ -1227,12 +1372,17 @@ private struct DetailZoomCanvas: UIViewRepresentable {
     let gridBackdrop: UIImage?
     let gridTarget: CGRect?
     let entryTarget: CGRect?
+    let entryImage: CGImage?
+    let entryRadius: CGFloat
+    var thumbnails: LibraryThumbnailCache? = nil
     let backCommand: Int
     let onEntryStarted: () -> Void
     let onPage: (Int) -> Void
     let onPull: (Bool) -> Void
     let onDismiss: () -> Void
     let onTap: () -> Void
+    let onZoomChrome: (UUID, Bool) -> Void
+    var onUnloadedPage: ((Int) -> Void)? = nil
 
     func makeUIView(context: Context) -> ZoomView { ZoomView() }
 
@@ -1243,9 +1393,12 @@ private struct DetailZoomCanvas: UIViewRepresentable {
 
     func updateUIView(_ view: ZoomView, context: Context) {
         view.onPage = onPage; view.onTap = onTap; view.reduceMotion = reduceMotion
+        view.onZoomChrome = onZoomChrome
+        view.onUnloadedPage = onUnloadedPage
         view.neighbors = neighbors; view.gridBackdrop = gridBackdrop; view.gridTarget = gridTarget
         view.onPull = onPull; view.onDismiss = onDismiss
-        view.entryTarget = entryTarget; view.onEntryStarted = onEntryStarted
+        view.entryTarget = entryTarget; view.entryImage = entryImage; view.entryRadius = entryRadius
+        view.onEntryStarted = onEntryStarted
         view.onDemand = onDemand
         view.onCompare = onCompare
         view.update(photoID: photoID, name: name, image: image, developed: developed, prefersCoverFill: prefersCoverFill)
@@ -1266,6 +1419,7 @@ private struct DetailZoomCanvas: UIViewRepresentable {
         private var displayedOriginal: CGImage?
         private var displayedOriginalTile: MobileDetailTile?
         private var nativeCommand = 0
+        private var lastNativeEdge: CGFloat = 0
         private var fitCommand = 0
         var nativeOutputEdges: (film: CGFloat, original: CGFloat) = (0, 0)
         private var nativeZoom = false
@@ -1297,6 +1451,8 @@ private struct DetailZoomCanvas: UIViewRepresentable {
         private var scheduledEntry = false
         private var handledBack = 0
         var entryTarget: CGRect?
+        var entryImage: CGImage?
+        var entryRadius: CGFloat = 0
         var onEntryStarted: (() -> Void)?
         var neighbors: [Int: DetailPageNeighbor] = [:]
         var gridBackdrop: UIImage?
@@ -1309,13 +1465,21 @@ private struct DetailZoomCanvas: UIViewRepresentable {
         var reduceMotion = false
         var onPage: ((Int) -> Void)?
         var onTap: (() -> Void)?
+        var onZoomChrome: ((UUID, Bool) -> Void)?
+        var onUnloadedPage: ((Int) -> Void)?
+        private var restoreChromeAtFit = false
+        private var pinchActive = false
 
         init() {
             super.init(frame: .zero)
             delegate = self
             minimumZoomScale = 1
             maximumZoomScale = 6
+            // UIKit owns the below-fit rubber band and snaps back to 1×.
+            // Chrome waits for both the pinch and that settling animation.
             bouncesZoom = true
+            pinchGestureRecognizer?.addTarget(self, action: #selector(pinchChanged(_:)))
+            decelerationRate = MobilePhotoPan.decelerationRate
             showsVerticalScrollIndicator = false
             showsHorizontalScrollIndicator = false
             contentInsetAdjustmentBehavior = .never
@@ -1386,6 +1550,8 @@ private struct DetailZoomCanvas: UIViewRepresentable {
                 updateTile(nil)
                 updateComparison(nil, detail: nil)
                 nativeZoom = false
+                restoreChromeAtFit = false
+                pinchActive = false
                 setZoomScale(1, animated: false)
                 source = nil
                 photoView.image = nil
@@ -1482,8 +1648,44 @@ private struct DetailZoomCanvas: UIViewRepresentable {
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { source == nil ? nil : photoView }
 
-        func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
-            if pinchGestureRecognizer?.state == .began { nativeZoom = false }
+        @objc private func pinchChanged(_ gesture: UIPinchGestureRecognizer) {
+            switch gesture.state {
+            case .began:
+                guard source != nil else { return }
+                pinchActive = true
+                nativeZoom = false
+                beginInteractiveZoomChrome()
+            case .ended, .cancelled, .failed:
+                pinchActive = false
+                restoreChromeWhenSettled()
+            default: break
+            }
+        }
+
+        private func beginInteractiveZoomChrome() {
+            restoreChromeAtFit = true
+            publishZoomChrome(false)
+        }
+
+        private func publishZoomChrome(_ visible: Bool) {
+            guard let id = photoID else { return }
+            // A fit command can enter the scroll delegate during updateUIView.
+            // Publish once, outside the representable's update pass.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.photoID == id, self.window != nil else { return }
+                self.onZoomChrome?(id, visible)
+            }
+        }
+
+        private func restoreChromeWhenSettled() {
+            guard restoreChromeAtFit, let id = photoID else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.photoID == id, self.window != nil, self.restoreChromeAtFit,
+                      !self.pinchActive, !self.isZooming, !self.isZoomAnimating,
+                      abs(self.zoomScale - self.minimumZoomScale) <= 0.015 else { return }
+                self.restoreChromeAtFit = false
+                self.onZoomChrome?(id, true)
+            }
         }
 
         func scrollViewDidZoom(_ scrollView: UIScrollView) {
@@ -1498,7 +1700,15 @@ private struct DetailZoomCanvas: UIViewRepresentable {
             centerFittedPhoto()
             updateZoomState()
             layoutTile()
+            restoreChromeWhenSettled()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in self?.scheduleDemand() }
+        }
+
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            // A tap may reveal controls while zoomed. Any subsequent drag
+            // hides them again; their visibility is never driven by direction.
+            guard !settingGeometry, !isFitted else { return }
+            publishZoomChrome(false)
         }
 
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { scheduleDemand() }
@@ -1556,7 +1766,12 @@ private struct DetailZoomCanvas: UIViewRepresentable {
         }
 
         func requestNativeZoom(_ command: Int, output: CGSize) {
-            guard command != nativeCommand, source != nil, max(output.width, output.height) > 0, let window else { return }
+            let edge = max(output.width, output.height)
+            // A draft only knows the gate. Refine a still-active 1:1 zoom once
+            // the fit render measures the rebate, or the native tile arrives.
+            let refine = nativeZoom && abs(edge - lastNativeEdge) > 1
+            guard command != nativeCommand || refine, source != nil, edge > 0, let window else { return }
+            lastNativeEdge = edge
             nativeCommand = command
             nativeZoom = true
             let logical = max(photoView.bounds.width, photoView.bounds.height)
@@ -1577,8 +1792,10 @@ private struct DetailZoomCanvas: UIViewRepresentable {
             fitCommand = command
             nativeZoom = false
             lastScheduledDemand = nil
-            setZoomScale(1, animated: !reduceMotion)
+            restoreChromeAtFit = true
+            setZoomScale(minimumZoomScale, animated: !reduceMotion)
             centerFittedPhoto()
+            restoreChromeWhenSettled()
             scheduleDemand()
         }
 
@@ -1796,7 +2013,10 @@ private struct DetailZoomCanvas: UIViewRepresentable {
                         || (abs(d.x) > 24 && abs(v.x) > 420 && d.x * v.x > 0)
                     if enough, let candidate = neighbors[step] {
                         finishPage(step: step, candidate: candidate)
-                    } else { restoreTransition(pulling: false) }
+                    } else {
+                        restoreTransition(pulling: false)
+                        if enough { onUnloadedPage?(step) }
+                    }
                 } else {
                     let enough = d.y >= min(160, transitionViewport.height * 0.19) || (d.y > 28 && v.y > 680)
                     if enough { finishPull() } else { restoreTransition(pulling: true) }
@@ -1816,17 +2036,19 @@ private struct DetailZoomCanvas: UIViewRepresentable {
                 self.scheduledEntry = false
                 self.entered = true
                 guard !self.reduceMotion, self.transitionHost == nil, let tile = self.entryTarget,
-                      !tile.isEmpty, window.bounds.insetBy(dx: -2, dy: -2).contains(tile),
-                      self.gridBackdrop != nil else {
+                      LibraryEntryTilePolicy.canAnimate(tile, within: window.bounds) else {
                     self.onEntryStarted?()
                     return
                 }
                 self.startTransition(showsGrid: true)
                 self.settling = true
                 self.transitionGrid.alpha = 1
+                if let seed = self.entryImage {
+                    self.transitionCurrent.image = UIImage(cgImage: seed)
+                }
                 self.transitionCurrent.contentMode = .scaleAspectFill
                 self.transitionCurrent.frame = self.transitionHost?.convert(tile, from: window) ?? tile
-                self.transitionCurrent.layer.cornerRadius = 7
+                self.transitionCurrent.layer.cornerRadius = self.entryRadius
                 self.onEntryStarted?()
                 UIView.animate(withDuration: 0.30, delay: 0,
                                options: [.curveEaseInOut, .beginFromCurrentState]) {
@@ -1988,17 +2210,23 @@ private struct DetailZoomCanvas: UIViewRepresentable {
             settling = false
         }
 
-        @objc private func singleTap() { onTap?() }
+        @objc private func singleTap() {
+            guard !pinchActive, !isZooming, !isZoomAnimating, !settling else { return }
+            onTap?()
+        }
 
         @objc private func doubleTap(_ gesture: UITapGestureRecognizer) {
             toggleZoom(at: gesture.location(in: photoView))
         }
 
         private func toggleZoom(at point: CGPoint) {
+            guard source != nil, !pinchActive, !isZooming, !isZoomAnimating, !settling,
+                  bounds.width > 0, bounds.height > 0 else { return }
             nativeZoom = false
-            guard source != nil, !isZooming, bounds.width > 0, bounds.height > 0 else { return }
+            beginInteractiveZoomChrome()
             if !isFitted {
                 setZoomScale(minimumZoomScale, animated: !reduceMotion)
+                restoreChromeWhenSettled()
                 return
             }
             let target: CGFloat = min(2.5, maximumZoomScale)

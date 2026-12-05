@@ -340,15 +340,17 @@ enum Exporter {
     ///
     /// Throws `CancellationError` if the task is cancelled — a superseded
     /// proof is not a stale picture, it is no picture.
-    static func filePixels(session: Session, recipe: ExportRecipe, sessionID: String) async throws -> Rendered {
+    static func filePixels(session: Session, recipe: ExportRecipe, sessionID: String,
+                           fixedTestInput: RenderOutcome? = nil) async throws -> Rendered {
         let stageStart = Date()
         // A frame on the Digital Intermediate comes out of the engine as Cineon
         // codes; the Layer 2 pass below reads them through the DI view first
         // (`Renderer.layer2DecodesCineon`), so from there on it is ProPhoto
         // like any print.
         let (target, _, _, _) = resolveTarget(recipe)
-        let outcome = try await session.client.render(
-            .export, RenderRequest(sessionID: sessionID, tier: "full"))
+        let outcome: RenderOutcome
+        if let fixedTestInput { outcome = fixedTestInput }
+        else { outcome = try await session.client.render(.export, RenderRequest(sessionID: sessionID, tier: "full")) }
         let renderMs = Date().timeIntervalSince(stageStart) * 1000
         try Task.checkCancellation()
         guard let full = outcome.texture else { throw ExportError.noPixels }
@@ -414,13 +416,25 @@ enum Exporter {
                 currentScratch = resizedScratch
             }
         }
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        if let plan=session.filmDamagePlan {
+            let (damageDestination, damageScratch) = try destination(width:current.width,height:current.height)
+            guard session.renderer.applyFilmDamage(plan,to:current,
+                originalSize:CGSize(width:full.width,height:full.height),
+                geometry:session.geometry,into:damageDestination) else { throw ExportError.noPixels }
+            currentScratch?.giveBack()
+            current=damageDestination; currentScratch=damageScratch
+        }
+#endif
         // The one conversion, at the end, out of the working space and into
         // the destination — the same kernel the canvas and the soft proof run.
         let (setup, problem) = await ColourManagement.setup(client: session.client,
                                                             source: session.workingSpaceName,
                                                             target: target,
                                                             device: session.renderer.device)
-        guard let setup else { throw ExportError.colourSpace(problem ?? "the engine refused it") }
+        guard let setup else {
+            throw ExportError.colourSpace(problem ?? TDetached("the engine refused it", "引擎拒绝了转换", "引擎拒絕了轉換"))
+        }
         let (convertedDestination, convertedScratch) = try destination(width: current.width,
                                                                        height: current.height)
         guard let converted = session.renderer.applyOutputTransform(to: current, setup: setup,
@@ -792,12 +806,22 @@ enum Exporter {
         case nothingOpen, noPixels, write(URL), directory(URL, String), colourSpace(String)
         var errorDescription: String? {
             switch self {
-            case .nothingOpen: "Nothing is open."
-            case .noPixels: "The render came back empty."
-            case .colourSpace(let why): "Could not convert to the recipe's colour space: \(why)."
-            case .write(let u): "Could not write \(u.lastPathComponent)."
+            case .nothingOpen:
+                TDetached("Nothing is open.", "没有打开的图像。", "沒有開啟的影像。")
+            case .noPixels:
+                TDetached("The render came back empty.", "渲染结果不含像素。", "渲染結果不含像素。")
+            case .colourSpace(let why):
+                TDetached("Could not convert to the recipe's colour space: \(why).",
+                          "无法转换为导出配方的色彩空间：\(why)。",
+                          "無法轉換為匯出配方的色彩空間：\(why)。")
+            case .write(let u):
+                TDetached("Could not write \(u.lastPathComponent).",
+                          "无法写入 \(u.lastPathComponent)。",
+                          "無法寫入 \(u.lastPathComponent)。")
             case .directory(let u, let why):
-                "Could not create \(u.path): \(why). Choose another folder in the export recipe."
+                TDetached("Could not create \(u.path): \(why). Choose another folder in the export recipe.",
+                          "无法创建 \(u.path)：\(why)。请在导出配方中选择其他文件夹。",
+                          "無法建立 \(u.path)：\(why)。請在匯出配方中選擇其他資料夾。")
             }
         }
     }

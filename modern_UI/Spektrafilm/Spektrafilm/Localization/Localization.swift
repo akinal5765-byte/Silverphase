@@ -1,39 +1,5 @@
-//  Localization.swift — which language the interface is drawn in, and how that
-//  is decided.
-//
-//  There is no `.xcstrings` here and there is not meant to be one. The app has
-//  no strings catalog, no `.lproj` and no `NSLocalizedString` anywhere, and a
-//  catalog could not do the one thing this work is for: **the language has to
-//  change while the app is running**, from the Settings page, with no
-//  relaunch. A catalog is resolved through `Bundle` at lookup time and a bundle
-//  cannot be swapped underneath a running process; the standard answer is to
-//  relaunch, which is the answer this is avoiding. `Resources/` is also a
-//  folder *reference* in the project (see `Tools/gen-project.py`), so a catalog
-//  dropped in there would be copied verbatim rather than compiled into the
-//  bundle — it would not even work after a relaunch.
-//
-//  So the table is a Swift one, in `Strings.swift`, and this file is the other
-//  half: the setting, its resolution, and the observable that makes a change
-//  repaint the interface. The lookup itself is `L(_:)` in that file — read the
-//  note there about why every call goes through this class.
-//
-//  Read `design/UI-SPEC.md` §7 before adding copy — the term table, the range
-//  that deliberately stays English, and the five hard rules. It is the spec for
-//  what is translated and, just as much, for what is deliberately not.
-//
-//  Three languages as of 2026-11-10: English, Simplified Chinese, Traditional
-//  Chinese. Traditional was **not** a case before this pass, and the reasoning
-//  that kept it out is worth keeping, because it still decides what the table
-//  must contain. The earlier note argued that showing a Taiwanese reader
-//  Simplified Chinese because it is the nearest script available is worse than
-//  showing them English — true, and it is why `zh-TW` used to resolve to
-//  English. It is also why the third language is a **written** table rather
-//  than a conversion of the second: 简体 is not a lossy encoding of 繁體, and a
-//  character-substitution pass turns 设置 into 設置 where a reader in Taipei
-//  writes 設定, 文件 into 文件 where they write 檔案, and 默認 into 默認 where
-//  they write 預設. Script conversion answers "which glyph", and the question
-//  here is "which word". `Strings.swift`'s three switches are written out for
-//  that reason — see its header.
+// Silverphase switches its own editor language without relaunching.
+// System-owned panels follow the system language.
 
 import Foundation
 import Observation
@@ -49,13 +15,35 @@ enum Language: String, CaseIterable, Sendable {
     case english
     case simplifiedChinese
     case traditionalChinese
+    case japanese, korean, german, french, spanish
+
+    nonisolated var catalogLocale: String? {
+        switch self {
+        case .english, .simplifiedChinese, .traditionalChinese: nil
+        case .japanese: "ja"
+        case .korean: "ko"
+        case .german: "de"
+        case .french: "fr"
+        case .spanish: "es"
+        }
+    }
+
+    nonisolated var isAvailable: Bool {
+        guard let catalogLocale else { return true }
+        return DesktopCopyCatalog.translations(for: catalogLocale) != nil
+    }
 }
 
-/// What the Settings menu offers: the three languages, plus "whatever the
+/// What the Settings menu offers: fully bundled languages plus "whatever the
 /// system says" — which is the default, and which is not the same thing as
 /// English.
 enum LanguageSetting: String, CaseIterable, Sendable {
-    case system, english, simplifiedChinese, traditionalChinese
+    case system, english, simplifiedChinese, traditionalChinese, japanese, korean, german, french, spanish
+
+    static var allCases: [Self] {
+        [.system, .english, .simplifiedChinese, .traditionalChinese, .japanese, .korean, .german, .french, .spanish]
+            .filter { $0.explicit?.isAvailable ?? true }
+    }
 
     /// The menu's own label.
     ///
@@ -91,6 +79,11 @@ enum LanguageSetting: String, CaseIterable, Sendable {
         case .english: return "English"
         case .simplifiedChinese: return "简体中文 (zh-Hans)"
         case .traditionalChinese: return "繁體中文 (zh-Hant)"
+        case .japanese: return "日本語"
+        case .korean: return "한국어"
+        case .german: return "Deutsch"
+        case .french: return "Français"
+        case .spanish: return "Español"
         }
     }
 
@@ -104,6 +97,11 @@ enum LanguageSetting: String, CaseIterable, Sendable {
         case .english: .english
         case .simplifiedChinese: .simplifiedChinese
         case .traditionalChinese: .traditionalChinese
+        case .japanese: .japanese
+        case .korean: .korean
+        case .german: .german
+        case .french: .french
+        case .spanish: .spanish
         }
     }
 }
@@ -143,7 +141,8 @@ final class Localization {
     /// `@Observable` dependency — a stored property would work too, but this
     /// keeps the derivation in one place.
     var resolved: Language {
-        language.explicit ?? Self.resolve(Self.systemPreferredLanguages)
+        if let explicit = language.explicit, explicit.isAvailable { return explicit }
+        return Self.resolve(Self.systemPreferredLanguages)
     }
 
     /// The user's preferred languages, read **once**.
@@ -156,11 +155,17 @@ final class Localization {
     /// is not followed by anything else either, and the setting is re-read on
     /// the next launch.
     ///
-    /// `Bundle.preferredLocalizations` would be the other candidate and is not
-    /// usable: the bundle declares no localizations at all (`knownRegions` is
-    /// `en` and `Base` in the project generator), so it can answer nothing
-    /// but English.
-    private static let systemPreferredLanguages = Locale.preferredLanguages
+    /// macOS permission prompts follow the system language; the editor may override it.
+    private nonisolated static let systemPreferredLanguages = Locale.preferredLanguages
+
+    /// Failure messages are also produced on decoder/export queues, sometimes before
+    /// the first view appears. Read the persisted preference there (UserDefaults is
+    /// thread-safe); keep normal, high-frequency UI lookup on the observable property.
+    nonisolated static var diagnosticLanguage: Language {
+        if let name = UserDefaults.standard.string(forKey: Keys.language),
+           let explicit = LanguageSetting(rawValue: name)?.explicit, explicit.isAvailable { return explicit }
+        return resolve(systemPreferredLanguages)
+    }
 
     private let defaults: UserDefaults
 
@@ -201,9 +206,10 @@ final class Localization {
     ///
     /// Pure and `nonisolated` on purpose: every branch below is checkable by
     /// passing a list of tags, without a running app or a system to configure.
-    nonisolated static func resolve(_ preferred: [String]) -> Language {
+    nonisolated static func resolve(_ preferred: [String],
+                                    isAvailable: (Language) -> Bool = { $0.isAvailable }) -> Language {
         for tag in preferred {
-            if let match = match(tag) { return match }
+            if let match = match(tag), isAvailable(match) { return match }
         }
         return .english
     }
@@ -217,6 +223,11 @@ final class Localization {
         switch primary {
         case "en":
             return .english
+        case "ja": return .japanese
+        case "ko": return .korean
+        case "de": return .german
+        case "fr": return .french
+        case "es": return .spanish
         case "zh":
             // Script beats region when both are present: `zh-Hans-TW` is
             // Simplified and `zh-Hant-CN` is Traditional. A tag that names a

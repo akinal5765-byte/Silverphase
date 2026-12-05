@@ -293,6 +293,9 @@ engine/build/
 # The engine resources `engine/build.sh bundle` rsyncs into the app bundle.
 # Generated from `engine/resources/`, and checked by the app's pre-build phase.
 modern_UI/Spektrafilm/Spektrafilm/Resources/engine/
+modern_UI/Spektrafilm/Spektrafilm/Resources/FilmDamageScreened/
+modern_UI/Spektrafilm/Spektrafilm/Resources/FilmDamageUnified/
+modern_UI/Spektrafilm/Spektrafilm/Resources/FilmDamageV06/
 
 # The camera fixtures live in the spektrafilm fork, not here (see the
 # `tests/Test_image/` rule above). Each checkout and each worktree links to
@@ -372,3 +375,6 @@ com.apple.DeveloperTools/
 
 # Local assistant workspace state (session notes and scratch), never published.
 /.workbuddy/
+
+# Generated, distinct-ID iOS lab project; regular production project stays tracked.
+/ios/Silverphase/SilverphaseFilmDamageLab.xcodeproj/

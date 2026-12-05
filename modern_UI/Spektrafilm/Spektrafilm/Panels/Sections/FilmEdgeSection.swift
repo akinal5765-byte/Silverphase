@@ -1,6 +1,11 @@
 import SwiftUI
 
 struct FilmEdgeSection: View {
+    @MainActor enum Copy {
+        static var edge: String { T("Film Edge", "显示片边", "顯示片邊") }
+        static var dateBack: String { T("Date Back", "日期背", "日期背") }
+    }
+
     @Bindable var session: Session
     private func edge<V>(_ path: WritableKeyPath<FilmEdgeSettings, V>) -> Binding<V> {
         Binding(get: { session.params.filmEdge[keyPath: path] }, set: {
@@ -33,7 +38,7 @@ struct FilmEdgeSection: View {
     var body: some View {
         PanelSection(T("Film Edge", "片边", "片邊"), key: "filmEdge") {
             RailRows {
-                ToggleRow(label: T("Film Edge", "显示片边", "顯示片邊"), isOn: edge(\.active))
+                ToggleRow(label: Copy.edge, isOn: edge(\.active))
                 PillMenu(label: T("Format", "画幅", "畫幅"), options: FilmEdgeFormat.allCases,
                          title: { $0 == .f135Half ? T("135 · Half-frame", "135 · 半格", "135 · 半格") : $0 == .xpan ? "135 · XPan" : $0.rawValue.replacingOccurrences(of: "120_", with: "120 · ") }, selection: edge(\.format))
                     .disabled(session.halfFramePair != nil)
@@ -68,7 +73,7 @@ struct FilmEdgeSection: View {
             }
             .help(T("The picture is cropped to the selected gate before exposure; grain and markings develop with the film.", "曝光前将画面裁切到所选画框；片边、标记与画面共同显影。", "曝光前將畫面裁切到所選畫框；片邊、標記與畫面共同顯影。"))
         }
-        PanelSection(T("Date Back", "日期背", "日期背"), key: "dateBack") {
+        PanelSection(Copy.dateBack, key: "dateBack") {
             RailRows {
                 ToggleRow(label: T("Date Back", "日期背", "日期背"), isOn: date(\.active))
                 PillMenu(label: T("Face", "字形", "字形"), options: DateBackFace.allCases, title: { $0 == .lcd ? "LCD" : $0 == .dots ? T("Dot Matrix", "点阵", "點陣") : T("Shooting Data", "拍摄数据", "拍攝數據") }, selection: date(\.face))

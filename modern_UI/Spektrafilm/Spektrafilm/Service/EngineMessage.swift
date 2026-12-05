@@ -63,8 +63,8 @@ enum EngineMessage {
         /// refuse. Short: it shares a corner with "full resolution…".
         var badge: String? {
             switch self {
-            case .size, .metal: "refused · too large"
-            case .memory: "refused · out of memory"
+            case .size, .metal: TDetached("refused · too large", "无法渲染 · 图像过大", "無法算圖 · 影像過大")
+            case .memory: TDetached("refused · out of memory", "无法渲染 · 内存不足", "無法算圖 · 記憶體不足")
             default: nil
             }
         }
@@ -103,49 +103,54 @@ enum EngineMessage {
         let raw = "\(error)"
         switch kind(error) {
         case .cancelled:
-            return "The render was cancelled."
+            return T("The render was cancelled.",
+                     "渲染已取消。",
+                     "算圖已取消。")
 
         // An incomplete install. This is the case the handoff named: the
         // engine says "the engine's resources are missing at … ; run
         // engine/build.sh bundle", which is right for a checkout and
         // meaningless for a download.
         case .install:
-            return "This copy of Silverphase is missing part of itself and cannot render. "
-                 + "Download it again, or move it out of the disk image into Applications "
-                 + "if it is still running from there. (\(raw))"
+            return T("This copy of Silverphase is missing part of itself and cannot render. Download it again, or move it out of the disk image into Applications if it is still running from there. (\(raw))",
+                     "这份 Silverphase 缺少必要的文件，无法渲染。请重新下载；如果仍在从磁盘映像运行，请将应用移至「应用程序」文件夹。（\(raw)）",
+                     "這份 Silverphase 缺少必要的檔案，無法算圖。請重新下載；如果仍是從磁碟映像檔執行，請將 App 移至「應用程式」資料夾。（\(raw)）")
 
         // The fast-math guard fired. The engine refused to start rather than
         // render inaccurately, which is the right call and needs saying as
         // one — the app is not broken, this build of it is.
         case .fastMath:
-            return "This build of Silverphase was compiled with a maths setting that would "
-                 + "render colours slightly wrong, so it refused to start rather than lie to "
-                 + "you. Please report the build you downloaded. (\(raw))"
+            return T("This build of Silverphase was compiled with a maths setting that would render colours slightly wrong, so it refused to start rather than lie to you. Please report the build you downloaded. (\(raw))",
+                     "此版本的 Silverphase 使用的编译设置会使渲染色彩略有偏差，因此应用停止启动。请反馈你下载的版本。（\(raw)）",
+                     "此版本的 Silverphase 使用的編譯設定會使算圖色彩略有偏差，因此 App 不會啟動。請回報你下載的版本。（\(raw)）")
 
         case .metal:
-            return "Silverphase needs a Metal-capable GPU and could not find one on this Mac."
+            return T("Silverphase needs a Metal-capable GPU and could not find one on this Mac.",
+                     "Silverphase 需要支持 Metal 的 GPU，但在这台 Mac 上未找到。",
+                     "Silverphase 需要支援 Metal 的 GPU，但在這台 Mac 上找不到。")
 
         // The frame is bigger than the engine will accept — either more pixels
         // than the cap (a Phase One IQ4 150's 14204 x 10652) or a long edge the
         // GPU cannot make a texture of. Both say so in the raw text, which is
         // the half that tells the user how far over they are.
         case .size:
-            return "This frame is larger than Silverphase can render. The biggest it takes is a "
-                 + "150 MP camera's frame, and a very wide panorama can be refused for the GPU's "
-                 + "texture limit even when it is under that. (\(raw))"
+            return T("This frame is larger than Silverphase can render. The biggest it takes is a 150 MP camera's frame, and a very wide panorama can be refused for the GPU's texture limit even when it is under that. (\(raw))",
+                     "此图像超出 Silverphase 的渲染尺寸上限。应用最多支持 150 MP（1.5 亿像素）的图像；即使未超出此上限，超宽全景图也可能因 GPU 的纹理尺寸限制而无法渲染。（\(raw)）",
+                     "此影像超出 Silverphase 的算圖尺寸上限。App 最多支援 150 MP（1.5 億像素）的影像；即使未超出此上限，超寬全景也可能因 GPU 的紋理尺寸限制而無法算圖。（\(raw)）")
 
         // A print stock with no baked preview LUT. The engine's message
         // already lists what is available, which is the useful half; what it
         // does not say is that the *print itself* is unaffected.
         case .printLUT:
-            return "There is no baked preview for that paper, so the fast flip is unavailable "
-                 + "for it — printing on it still works normally. (\(raw))"
+            return T("There is no baked preview for that paper, so the fast flip is unavailable for it — printing on it still works normally. (\(raw))",
+                     "此相纸没有预计算的预览，无法快速切换，但仍可正常印相。（\(raw)）",
+                     "此相紙沒有預先計算的預覽，無法快速切換，但仍可正常印相。（\(raw)）")
 
         // Out of memory, most likely at the full tier.
         case .memory:
-            return "Silverphase ran out of memory rendering this frame at full resolution. "
-                 + "Closing other applications, or zooming out so a smaller tier is used, "
-                 + "usually gets past it. (\(raw))"
+            return T("Silverphase ran out of memory rendering this frame at full resolution. Closing other applications, or zooming out so a smaller tier is used, usually gets past it. (\(raw))",
+                     "Silverphase 渲染此图像的完整分辨率时内存不足。关闭其他应用，或缩小视图以使用较低分辨率，通常即可继续。（\(raw)）",
+                     "Silverphase 以完整解析度算圖時記憶體不足。關閉其他 App 或縮小顯示，以較低的解析度算圖，通常就能繼續。（\(raw)）")
 
         // Not recognised: pass it through. A wrong guess about what a user
         // should do is worse than an unfamiliar sentence.

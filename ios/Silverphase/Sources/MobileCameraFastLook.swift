@@ -104,13 +104,13 @@ actor MobileCameraFastLookEngine {
             var image = spk_image(data: p.baseAddress, width: UInt32(width), height: UInt32(height), channels: 3)
             return spk_open(engine, &image, json, nil)
         }
-        guard let session = opened else { throw MobileFailure.message(String(cString: spk_last_error(engine))) }
+        guard let session = opened else { throw MobileFailure.engine(String(cString: spk_last_error(engine))) }
         workGate.register(session)
         defer { workGate.register(nil); spk_session_release(session) }
         try Task.checkCancellation(); try workGate.check()
         var result = spk_result()
         defer { spk_result_free(&result) }
-        guard spk_render_color_samples(session, &result) == SPK_OK, result.width == width, result.height == height, let pixels = result.rgba16 else { throw MobileFailure.message(String(cString: spk_last_error(engine))) }
+        guard spk_render_color_samples(session, &result) == SPK_OK, result.width == width, result.height == height, let pixels = result.rgba16 else { throw MobileFailure.engine(String(cString: spk_last_error(engine))) }
         let data = Data(bytes: pixels, count: Int(result.row_stride_px * result.height) * 8)
         guard let provider = CGDataProvider(data: data as CFData), let space = CGColorSpace(name: CGColorSpace.rommrgb),
               let image = CGImage(width: width, height: height, bitsPerComponent: 16, bitsPerPixel: 64,
@@ -224,13 +224,13 @@ actor MobileCameraFastLookEngine {
         var input = spk_device_image(buffer: Unmanaged.passUnretained(buffer as AnyObject).toOpaque(),
                                     width: UInt32(width), height: UInt32(height), channels: 4)
         let json = String(decoding: try JSONEncoder().encode(Self.colorIntent(filmID: recipe.filmID ?? MobileCameraRecipe.defaultFilmID)), as: UTF8.self)
-        guard let session = spk_open_device(engine, &input, json, nil) else { throw MobileFailure.message(String(cString: spk_last_error(engine))) }
+        guard let session = spk_open_device(engine, &input, json, nil) else { throw MobileFailure.engine(String(cString: spk_last_error(engine))) }
         workGate.register(session)
         defer { workGate.register(nil); spk_session_release(session) }
         var result = spk_result()
         defer { spk_result_free(&result) }
         guard spk_render_color_samples(session, &result) == SPK_OK, let pixels = result.rgba16 else {
-            throw MobileFailure.message(String(cString: spk_last_error(engine)))
+            throw MobileFailure.engine(String(cString: spk_last_error(engine)))
         }
         let data = Data(bytes: pixels, count: Int(result.row_stride_px * result.height) * 8)
         guard let provider = CGDataProvider(data: data as CFData), let space = CGColorSpace(name: CGColorSpace.rommrgb),

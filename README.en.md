@@ -27,7 +27,7 @@ One Portra 400 negative, two simulated prints: **Portra Endura** and **Supra End
 
 | Platform | Download | Requirements |
 |---|---|---|
-| macOS | [1.4.0 (build 7)](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.0) · Apple silicon DMG | macOS 15 or later |
+| macOS | [1.4.6 (build 9)](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) · Apple silicon DMG | macOS 15 or later |
 | iPhone and iPad | [App Store](https://apps.apple.com/app/id6829987567) · [TestFlight beta](https://testflight.apple.com/join/uwY3ZYJp) | iOS or iPadOS 18 or later |
 
 On macOS, check for updates in Settings → Software Update. The GitHub DMG uses an ad-hoc signature and has no Apple notarization. [Installation and checksum guide](docs/BINARY-RELEASES.md)
@@ -58,6 +58,28 @@ Layerlight and its icon retain their separate rights and are outside Silverphase
 
 CineStill 800T printed on Kodak Vision 2383, rendered at **7008 × 4672 px**. The sign and pavement details are direct 1:1 crops, with no enlargement or extra sharpening. Grain and halation are part of the simulation.
 
+### Film dust and scratches · 1.4.6 experimental preview
+
+Film damage is an experimental effect, separate from film grain. In macOS 1.4.6, Scan / Output has separate switches for dust and fibers and for scratches. Both are off by default. For public availability on iPhone and iPad, check the App Store.
+
+The [324 screened masks](assets/film-damage/unified-20261205/manifest.json) combine approved masks from the original library with later batches. The library is included in macOS 1.4.6 and works offline.
+
+**Same photograph, damage off and on.** Dust, fibers, and scratches are disabled on the left and enabled on the right. The stock, crop, and grain are identical. Look for the faint marks in the blue sky.
+
+[![Red eaves under blue sky, with damage off on the left and enabled on the right](docs/site/gallery/film-damage-photo-compare.webp)](docs/site/gallery/film-damage-photo-compare.webp)
+
+[Drag the comparison on the website](https://akinal5765-byte.github.io/Silverphase/site/en.html#film-damage)
+
+**135 details on black.** Dust and fibers on the left, a scratch on the right. Two different 1,200 × 800 crops from a 6,000 × 4,000 test render show the details at 5× the scale of the full frame when displayed at the same width. This is a render, not a film scan.
+
+[![Native 135 crops: dust and fibers at left and a longer horizontal scratch at right](docs/site/gallery/film-damage-black-compare.webp)](docs/site/gallery/film-damage-black-compare.webp)
+
+[View the full 135 test frame](docs/site/gallery/film-damage-black-effect.webp) · [Image and recipe notes](docs/showcase/README.md#film-damage-preview)
+
+**A closer look at individual marks.** Six examples each of dust and debris, hair and fibers, and transport scratches from the earlier Mac experimental library. These examples are enlarged to show shape and texture, not their scale or brightness in a finished photograph. They do not show the full screened set.
+
+[![Eighteen film damage mask examples, grouped into dust and debris, hair and fibers, and transport scratches](docs/showcase/05-film-damage-material-study.webp)](docs/showcase/05-film-damage-material-study.webp)
+
 <details>
 <summary>See three film studies, a 135 film edge and stock-library artwork</summary>
 
@@ -71,7 +93,7 @@ CineStill 800T printed on Kodak Vision 2383, rendered at **7008 × 4672 px**. Th
 
 </details>
 
-Each showcase card is **2560 × 1600 (16:10)**; click to see it at full size. These are simulated prints, not scans of physical prints. The original RAW files are not distributed. [Recipes, photo sources and artwork rights](docs/showcase/README.md) · [Archived desktop UI captures](screenshots/current/README.md) · [Archived iPhone layouts](screenshots/ios/2026-11-02/README.md)
+Showcase cards 01–04 are each **2560 × 1600 (16:10)**; click to see it at full size. These are simulated prints, not scans of physical prints. The original RAW files are not distributed. [Recipes, photo sources and artwork rights](docs/showcase/README.md) · [Archived desktop UI captures](screenshots/current/README.md) · [Archived iPhone layouts](screenshots/ios/2026-11-02/README.md)
 
 ## Film cover gallery
 
@@ -108,6 +130,10 @@ Crop (Geometry on Mac) and Film Edge are separate tools, not part of Scan. Expor
 
 The public catalog includes 25 standard film profiles, 9 papers and 29 experimental film profiles. [Material catalog](modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json) · [Experimental profile provenance and scope](license/DATA-SOURCES.md#experimental-fotufilm-profiles) · [Cover prompts and provenance](modern_UI/design/film-artwork/README.md)
 
+### Keep the film texture without the color
+
+Already happy with the colors, and just want a little grain, halation, or a film border? Turn off **Film Colour** in the editor’s **Film** panel. Silverphase skips the film and paper color rendering, while you can still adjust grain, halation, and the border independently. On iPhone and iPad, you can also choose **No Film Colour** in the film picker.
+
 ## Platform features
 
 ### macOS
@@ -120,8 +146,13 @@ Import from Photos or Files, or use the in-app camera. The editor has a local li
 
 ## Release notes
 
+macOS 1.4.6 is available. iOS and iPadOS are distributed separately. See the [development and distribution notes](docs/development/RELEASE-1.4.6.md).
+
 | Version | Platform | Build | Highlights | Details |
 |---|---|---:|---|---|
+| 1.4.6 | macOS | 9 | Experimental film damage, with separate controls for dust and fibers and for film-transport scratches. | [Release notes](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) |
+| 1.4.5 | macOS | 8 | Eight interface languages, selective copying of edits, and optional film color. | [Notes](modern_UI/Spektrafilm/releases/1.4.5.md) |
+| 1.4.5 | iOS / iPadOS | 13 | Eight interface languages, selective copying of edits, and swipe-to-switch film and paper on standard iPhones. | [Notes](ios/releases/1.4.5.md) · [Store status](ios/APP-STORE.md#ios-145-build-13) |
 | 1.4.0 | macOS | 7 | New film covers, custom film-edge text, and gentler export gamut compression. | [Notes](modern_UI/Spektrafilm/releases/1.4.0.md) · [Upgrade guide](docs/MACOS-IDENTITY-UPGRADE.md) |
 | 1.4.0 | iOS / iPadOS | 12 | Dedicated viewer, original comparison, format filters, large-library improvements, and Duo waist-level film browsing. | [Notes](ios/releases/1.4.0.md) |
 | 1.3.1 | macOS | 6 | Metering and exposure moved to Film; Fotufilm covers and badges were completed, and DIR was refined on selected profiles. | [Source notes](modern_UI/Spektrafilm/releases/1.3.1.md) |
@@ -167,3 +198,9 @@ See the [iOS guide](ios/README.md) for the project, device signing, and simulato
 - **Stage-by-stage validation** · Negs’s verification approach informed Silverphase’s own Kodak 5219 checks for negative density, grain, and measured spectral patches. [Negs validation report](https://github.com/noahhaasis/negs/blob/479a5674bb9d43af5c08fbd7307b367bec7bf10b/docs/gpu-vs-cpu-quality.md) · [Silverphase’s 5219 checks](modern_UI/Spektrafilm/VALIDATION.md#5219-底片与光谱色样)
 
 </details>
+
+## Buy me a coffee
+
+Have a feature idea or feedback? Let me know in [GitHub Issues](https://github.com/akinal5765-byte/Silverphase/issues). · [Support on the website](https://akinal5765-byte.github.io/Silverphase/site/en.html#support)
+
+<a href="docs/site/support/coffee.png"><img src="docs/site/support/coffee.png" width="640" height="400" alt="Silverphase support QR codes: WeChat Pay and Alipay. Open for the full-size image."></a>

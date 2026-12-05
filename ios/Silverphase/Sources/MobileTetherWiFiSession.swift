@@ -6,6 +6,7 @@ struct MobileTetherWiFiPhoto: Sendable, Identifiable {
     let id: UInt64
     let name: String
     let byteCount: Int
+    var capturedAt: Date? = nil
 }
 
 /// Debug-only PTP/IP transport. Standard sessions remain available to the old
@@ -215,7 +216,8 @@ actor MobileTetherWiFiSession {
                 guard sonyFiles[entry.id] == nil else { continue }
                 guard sonyFiles.count < 100_000 else { throw Failure.limit }
                 sonyFiles[entry.id] = entry
-                sonyPending.append(.init(id: entry.id, name: entry.name, byteCount: entry.size))
+                let date = entry.created > 0 ? Date(timeIntervalSince1970: Double(entry.created) / 1000) : nil
+                sonyPending.append(.init(id: entry.id, name: entry.name, byteCount: entry.size, capturedAt: date))
             }
         }
         let result = Array(sonyPending.prefix(Self.pageSize))

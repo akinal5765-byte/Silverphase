@@ -157,6 +157,72 @@ import UniformTypeIdentifiers
         return true
     }
 
+    private static func masonryGeometryAndPrefetch() -> Bool {
+        let aspects: [CGFloat] = [1.5, 2.0 / 3, 1, 3, 0.5, .nan, 0, 4.0 / 3]
+        let photos = (0..<8_000).map { (id: UUID(), aspect: aspects[$0 % aspects.count]) }
+        let width: CGFloat = 402
+        func plan(_ minimum: CGFloat) -> LibraryMasonryPlan {
+            LibraryMasonryPlan(width: width, minimumWidth: minimum, photos: photos)
+        }
+        let small = plan(72), medium = plan(96), large = plan(146)
+        guard small.columnCount > medium.columnCount, medium.columnCount > large.columnCount,
+              medium.tiles.map(\.id) == photos.map(\.id), medium.firstVisibleIndex(at: 0) == 0,
+              LibraryMasonryPlan(width: 0, minimumWidth: 96, photos: []).height == 0 else { return false }
+        let gap = LibraryMasonryPlan.gap
+        let grouped = Dictionary(grouping: medium.tiles) { $0.frame.minX }.sorted { $0.key < $1.key }
+        func equals(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.00001 }
+        for tile in medium.tiles {
+            let aspect = photos[tile.index].aspect
+            let expected = aspect.isFinite && aspect > 0 ? aspect : 1
+            guard equals(tile.frame.width / tile.frame.height, expected),
+                  equals(tile.frame.width, medium.tiles[0].frame.width) else { return false }
+        }
+        for (_, column) in grouped {
+            guard column.first?.frame.minY == 0 else { return false }
+            for (first, second) in zip(column, column.dropFirst()) {
+                guard equals(second.frame.minY - first.frame.maxY, gap) else { return false }
+            }
+        }
+        for ((_, left), (_, right)) in zip(grouped, grouped.dropFirst()) {
+            guard let l = left.first, let r = right.first,
+                  equals(r.frame.minX - l.frame.maxX, gap) else { return false }
+        }
+        for index in [0, 423, 4_000, 7_980] {
+            let y = medium.tiles[index].frame.minY
+            let range = max(0, y - 650)...(y + 1_300)
+            let visible = medium.tiles(in: range)
+            let expected = medium.tiles.filter { $0.frame.minY <= range.upperBound && $0.frame.maxY >= range.lowerBound }
+            guard visible.count < 150, visible.map(\.id) == expected.map(\.id),
+                  visible.contains(where: { $0.index == index }),
+                  medium.firstVisibleIndex(at: y) != nil else { return false }
+            var window = LibraryMasonryViewport()
+            window.width = width; window.top = y; window.height = 650
+            let mounted = Set(medium.tiles(in: window.mountRange).map(\.id))
+            let warmed = medium.prioritizedTiles(near: window)
+            let horizon = y + window.height + LibraryMasonryViewport.scrollStep
+            let onscreen = Set(medium.tiles(in: y...horizon).map(\.id))
+            guard mounted.isSubset(of: Set(warmed.map(\.id))),
+                  Set(warmed.prefix(onscreen.count).map(\.id)) == onscreen,
+                  warmed.count < 150 else { return false }
+        }
+        return true
+    }
+
+    private static func galleryThumbnailAndEntryPolicy() -> Bool {
+        let window = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let cropped = CGRect(x: 80, y: 804, width: 160, height: 130)
+        let offscreen = CGRect(x: 80, y: 904, width: 160, height: 130)
+        let sliver = CGRect(x: 80, y: 870, width: 160, height: 130)
+        return LibraryEntryTilePolicy.canAnimate(cropped, within: window)
+            && !LibraryEntryTilePolicy.canAnimate(offscreen, within: window)
+            && !LibraryEntryTilePolicy.canAnimate(sliver, within: window)
+            && !LibraryEntryTilePolicy.canAnimate(.zero, within: window)
+            && LibraryThumbnailSizePolicy.pixelEdge(size: CGSize(width: 90, height: 100), scale: 2, squareAspect: nil) == 224
+            && LibraryThumbnailSizePolicy.pixelEdge(size: CGSize(width: 180, height: 180), scale: 3, squareAspect: nil) == 576
+            && LibraryThumbnailSizePolicy.pixelEdge(size: CGSize(width: 180, height: 180), scale: 3, squareAspect: 1.5) == 768
+            && LibraryThumbnailSizePolicy.pixelEdge(size: CGSize(width: 500, height: 300), scale: 3, squareAspect: nil) == 768
+    }
+
     static func run() {
         let directory = URL.temporaryDirectory.appendingPathComponent("Library-Checks-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -166,6 +232,9 @@ import UniformTypeIdentifiers
             func require(_ value: Bool, _ label: String) throws {
                 guard value else { throw MobileFailure.message(label) }; checks.append(label)
             }
+            try require(LibraryThumbnailCache.scrollingHandoffCheck(), "first thumbnail displays during motion; replacing a displayed raster waits until scrolling ends")
+            try require(galleryThumbnailAndEntryPolicy(), "entry accepts a partially visible tile; thumbnail tiers use screen pixels, crop and a capped maximum")
+            try require(masonryGeometryAndPrefetch(), "original-ratio layout keeps photo proportions, equal gaps and a bounded viewport in an 8,000-photo library")
             try require(galleryRasterEdgesMatchInterior(), "thumbnail and draft resampling preserve portrait and landscape edge pixels")
             try require(photoPreviewAlphaEdgesAreRepaired(), "preview raster repairs only outer partial-alpha samples before film inversion")
             try require(scaledRAWPreviewReplicatesOnlyTheGuardBand(), "scaled RAW preview preserves extent and interior without brightness thresholds")
@@ -296,9 +365,65 @@ import UniformTypeIdentifiers
             try? JSONSerialization.data(withJSONObject: ["passed": false, "error": error.localizedDescription], options: [.prettyPrinted, .sortedKeys]).write(to: report, options: .atomic)
         }
     }
+    private static func prepareScrollFixture(_ document: MobileDocument) {
+        let context = CIContext()
+        let sizes: [CGSize] = [.init(width: 720, height: 480), .init(width: 480, height: 720),
+                              .init(width: 640, height: 640), .init(width: 720, height: 320)]
+        let encoded: [Data] = sizes.enumerated().compactMap { index, size in
+            let input = CIImage(color: CIColor(red: Double(index + 1) * 0.14, green: 0.43, blue: 0.62))
+                .cropped(to: CGRect(origin: .zero, size: size))
+            guard let image = context.createCGImage(input, from: input.extent) else { return nil }
+            let data = NSMutableData()
+            guard let writer = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+            CGImageDestinationAddImage(writer, image, nil)
+            return CGImageDestinationFinalize(writer) ? data as Data : nil
+        }
+        guard encoded.count == sizes.count else { return }
+        let mismatchedThumbnailSize = ProcessInfo.processInfo.arguments.contains("--gallery-raster-mismatch")
+        let testRenderingPreference = ProcessInfo.processInfo.arguments.contains("--gallery-rendering-pref-fixture")
+        if testRenderingPreference {
+            document.preferences.values.rawDecodeSharpening = false
+        }
+        let base = Date(timeIntervalSince1970: 1_600_000_000)
+        document.photos = (0..<(testRenderingPreference ? 4 : 240)).compactMap { index in
+            let variant = index % sizes.count
+            let size = sizes[variant]
+            let name = String(format: "Frame %03d", index)
+            let date = base.addingTimeInterval(Double(index) * 86_400)
+            var photo = MobilePhoto(name: name, filename: "scroll-fixture-\(index).jpg",
+                                    libraryDay: MobileImageMetadata.day(containing: date), libraryDate: date)
+            // Test the RAW metadata badge with a reproducible, solid-color raster.
+            if testRenderingPreference || ProcessInfo.processInfo.arguments.contains("--gallery-raw-badge-fixture") {
+                photo.sourceTypeIdentifier = UTType.rawImage.identifier
+            }
+            photo.sourceAspect = size.width / size.height * (mismatchedThumbnailSize ? 0.82 : 1)
+            photo.sourceMegapixels = size.width * size.height / 1_000_000
+            do {
+                let source = document.url(for: photo)
+                try encoded[variant].write(to: source)
+                if testRenderingPreference {
+                    // Distinct pixels for each cache key make a wrong or stale binding visible.
+                    for sharpen in [false, true] {
+                        let values = document.preferences.values
+                        let preview = MobileLibraryPreview.url(photo: photo, cropRemapsEffects: values.cropRemapsEffects,
+                            diBlueCompensation: values.diBlueCompensation, rawDecodeSharpening: sharpen)
+                        try FileManager.default.createDirectory(at: preview.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        try encoded[sharpen ? 3 : 0].write(to: preview)
+                    }
+                }
+            } catch { return nil }
+            return photo
+        }
+        document.save()
+    }
+
     static func prepareUI(_ document: MobileDocument) {
         document.active = false; document.editorVisible = false
         guard document.photos.isEmpty else { return }
+        if ProcessInfo.processInfo.arguments.contains("--library-scroll-fixture") {
+            prepareScrollFixture(document)
+            return
+        }
         let documentation = ProcessInfo.processInfo.arguments.contains("--documentation-captures")
         let tileFixture = ProcessInfo.processInfo.arguments.contains("--gallery-tile-audit")
             || ProcessInfo.processInfo.arguments.contains("--gallery-compare-audit")

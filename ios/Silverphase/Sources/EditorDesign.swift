@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Executable tokens for ios/DESIGN.md. No panel owns a private spacing scale.
 enum EditorDesign {
@@ -41,12 +42,64 @@ enum EditorDesign {
 /// Duo gains at most a small symmetric crop. Manual zoom remains a
 /// separate transform in both photo canvases.
 enum MobilePhotoFit {
+    static func comparisonPlane(original: CGSize, in reference: CGSize) -> CGSize {
+        guard original.width > 0, original.height > 0, reference.width > 0, reference.height > 0 else { return reference }
+        let factor = scale(image: original, available: reference, duo: false)
+        let fitted = CGSize(width: original.width * factor, height: original.height * factor)
+        // A one-pixel rounding difference is not a different crop.
+        return max(reference.width - fitted.width, reference.height - fitted.height) < 0.5 ? reference : fitted
+    }
+
     static func scale(image: CGSize, available: CGSize, duo: Bool) -> CGFloat {
         guard image.width > 0, image.height > 0 else { return 1 }
         let x = available.width / image.width
         let y = available.height / image.height
         let fit = min(x, y)
         return duo ? min(max(x, y), fit * 1.06) : fit
+    }
+}
+
+/// Common panning policy for the native scroll view and the editor canvas.
+enum MobilePhotoPan {
+    static let decelerationRate = UIScrollView.DecelerationRate.normal
+
+    static func limits(image: CGSize, viewport: CGSize, scale: CGFloat) -> CGSize {
+        guard scale > 1 else { return .zero }
+        return CGSize(width: max(0, (image.width * scale - viewport.width) / 2),
+                      height: max(0, (image.height * scale - viewport.height) / 2))
+    }
+
+    static func clamped(_ offset: CGSize, to limits: CGSize) -> CGSize {
+        CGSize(width: min(max(-limits.width, offset.width), limits.width),
+               height: min(max(-limits.height, offset.height), limits.height))
+    }
+
+    static func dragOffset(origin: CGSize, translation: CGSize, limits: CGSize) -> CGSize {
+        clamped(CGSize(width: origin.width + translation.width, height: origin.height + translation.height), to: limits)
+    }
+
+    struct Coast {
+        let start: CGSize
+        let velocity: CGSize // points per second
+        let limits: CGSize
+        let rate: CGFloat
+
+        func sample(_ elapsed: TimeInterval) -> (offset: CGSize, finished: Bool) {
+            // UIKit's rate is per millisecond. Integrate the same exponential
+            // decay in wall time so 60/120 Hz coast to the same point.
+            let decay = 1_000 * log(Double(rate))
+            let remaining = CGFloat(exp(decay * max(0, elapsed)))
+            let duration = CGFloat(-1 / decay)
+            let end = position(after: duration)
+            let current = position(after: duration * (1 - remaining))
+            let finished = max(abs(end.width - current.width), abs(end.height - current.height)) <= 0.5
+            return (finished ? end : current, finished)
+        }
+
+        private func position(after duration: CGFloat) -> CGSize {
+            MobilePhotoPan.clamped(CGSize(width: start.width + velocity.width * duration,
+                                          height: start.height + velocity.height * duration), to: limits)
+        }
     }
 }
 
@@ -98,17 +151,20 @@ extension View {
 }
 
 /// Same image, title and subtitle baselines for every card; no white inversion.
+enum BrowserCardKind { case material, photo }
+
 struct BrowserCard<Artwork: View>: View {
     let title: String?
     let subtitle: String
     let width: CGFloat
     let selected: Bool
+    let kind: BrowserCardKind
     var stock: Stock? = nil
     var compact = false
     @ViewBuilder let artwork: () -> Artwork
     private var artworkWidth: CGFloat { width - EditorDesign.cardInset * 2 }
     private var artworkHeight: CGFloat {
-        stock == nil ? EditorDesign.artworkHeight + (title == nil ? 14 : 0) : artworkWidth / EditorDesign.materialArtworkAspect
+        kind == .material ? artworkWidth / EditorDesign.materialArtworkAspect : EditorDesign.artworkHeight + 14
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -129,7 +185,7 @@ struct BrowserCard<Artwork: View>: View {
         .padding(EditorDesign.cardInset)
         .frame(width: width, height: compact
                ? artworkHeight + EditorDesign.cardInset * 2 + (title == nil ? 16 : 30)
-               : EditorDesign.cardHeight + (stock == nil ? 0 : max(0, artworkHeight - EditorDesign.artworkHeight)),
+               : EditorDesign.cardHeight + (kind == .material ? max(0, artworkHeight - EditorDesign.artworkHeight) : 0),
                alignment: .topLeading)
         .modifier(BrowserSelection(selected: selected))
     }
@@ -138,10 +194,20 @@ struct BrowserCard<Artwork: View>: View {
 /// Shared heading rhythm for process and export inspectors.
 struct ToolSectionTitle: View {
     let title: String
+    var status: String? = nil
+
     var body: some View {
-        Text(title).font(EditorDesign.sectionTitle).foregroundStyle(.primary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 24).padding(.bottom, 10)
-            .accessibilityAddTraits(.isHeader)
+        HStack(spacing: 8) {
+            Text(title).font(EditorDesign.sectionTitle).foregroundStyle(.primary)
+            if let status {
+                Text(status).font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(.white.opacity(0.10), in: Capsule())
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 24).padding(.bottom, 10)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }

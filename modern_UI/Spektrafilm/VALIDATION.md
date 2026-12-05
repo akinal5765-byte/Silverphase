@@ -9,6 +9,12 @@
 
 ## 可重复执行
 
+### 桌面端本地化
+
+选中 Xcode 后，在仓库根目录运行 `python3 modern_UI/Spektrafilm/Tools/check-desktop-catalog.py`。脚本从 Swift 源码核对各语言文案，检查插值、printf 参数、文件名占位符及系统文件访问说明。修改界面文案后，加上 `--refresh` 更新清单，再补齐提示的翻译。不要用英文回退冒充已支持的语言。
+
+`LocalizationTests` 从构建包读取资源，验证语言选择、中文书写系统回退和插值。视觉验收时，不退出 App，直接在设置里切换语言；检查窄侧栏、裁切、导出预设、错误信息和署名。系统权限提示按 macOS 的 App 语言检查，而不是按编辑器内即时选择的语言检查。胶片型号、技术缩写和原始许可证正文均保留原文。
+
 ### 5219 底片与光谱色样
 
 分阶段检查参考了 [Negs 的 GPU 验证报告](https://github.com/noahhaasis/negs/blob/479a5674bb9d43af5c08fbd7307b367bec7bf10b/docs/gpu-vs-cpu-quality.md)。

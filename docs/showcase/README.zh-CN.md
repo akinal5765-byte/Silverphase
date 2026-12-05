@@ -43,3 +43,20 @@ Mac、iPhone 和 iPad 截图均来自运行中的原生 App，分别取简体中
 网站的[胶片封面网格](https://akinal5765-byte.github.io/Silverphase/#film-covers)展示了当前应用内插画的缩小版。封面统一为 16:9，用胶片各自的配色搭配原创字体编排与版式，而非照搬厂商包装。参见[提示词与来源记录](../../modern_UI/design/film-artwork/README.md)。
 
 [网站媒体来源](../site/media-provenance.json)记录已发布的照片及界面衍生素材，八张新封面衍生图也已列入[胶片封面清单](../../modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json)。这些记录不授予新的权利。
+
+<a id="film-damage-preview"></a>
+
+## 胶片灰尘与划痕 · macOS 实验
+
+[官网左右对照](https://akinal5765-byte.github.io/Silverphase/#film-damage)使用 v0.6.14 实验包的 Mac 原生 Metal 渲染，两张图严格对齐。[开发草稿 PR #71](https://github.com/akinal5765-byte/Silverphase/pull/71)尚未合并；这些是预览，不是已发布功能，也不代表 iOS 已支持。
+
+| 样片 | 对照条件 |
+| --- | --- |
+| [蓝天下的红色屋檐](../site/gallery/film-damage-photo-effect.webp) | 使用已获准展示的[官网解码图](../site/gallery/02-raw.webp)，不使用原始 RAW，裁成 1,440 × 997，构图向天空留白。模拟 Super 8／Ektachrome 100，「标准」扫描洁净度，开启原生颗粒，种子 217。[关闭瑕疵](../site/gallery/film-damage-photo-clean.webp)只关掉灰尘、纤维和划痕，底图仍是同一张模拟成片，不是原片。 |
+| [135 近黑底局部](../site/gallery/film-damage-black-compare.webp) | 自制中性 RGB (32, 32, 32) 测试底图，Kodak Portra 400，36 × 24 mm，「标准」，颗粒开启、关闭自动测光，种子 176。右侧是挑选的一条较长横向划痕，并非每张都会生成这么长的痕迹。[6000 × 4000 整张测试图（WebP 预览）](../site/gallery/film-damage-black-effect.webp)。两张分别取自不同位置，均为 1200 × 800 原生局部，不插值；同宽显示相当于整图的 5 倍。[只看灰尘和纤维](../site/gallery/film-damage-black-dust.webp) · [只看划痕](../site/gallery/film-damage-black-scratch.webp)。 |
+
+WebP 按 sRGB 输出，开关前后保持同一构图。黑底便于观察亮痕；它不是实体胶片实扫，也不适合判断暗痕在照片上的可见程度。这里不分发第三方实扫、瑕疵蒙版库或原始 RAW；屋檐照片的授权范围仍限于项目展示。
+
+### 05 · 胶片瑕疵素材单例
+
+[素材展示卡](05-film-damage-material-study.webp)沿用 2560 × 1600 的尺寸。从当前 Mac 实验包内的 374 个蒙版中，分别选出灰尘与碎屑、毛发与纤维、过片划痕各 6 个。图上编号对应库内条目；每个蒙版单独放大在黑底上，不共用物理比例，也不模拟成片影调。这里只展示一张合成预览，不是实扫或成片，也不分发素材库。

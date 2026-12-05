@@ -1,0 +1,5 @@
+"NSCameraUsageDescription" = "Prenez des photos et développez-les dans Silverphase avec la pellicule de votre choix.";
+"NSLocationWhenInUseUsageDescription" = "Silverphase ajoute le lieu de prise de vue à vos photos si vous activez cette option.";
+"NSMotionUsageDescription" = "Silverphase utilise l’inclinaison de l’appareil pour afficher un niveau dans le viseur.";
+"NSPhotoLibraryAddUsageDescription" = "Enregistrez vos photos développées dans Photos.";
+"NSPhotoLibraryUsageDescription" = "Silverphase lit les originaux des photos que vous sélectionnez afin d’en importer la version RAW lorsqu’elle est disponible.";

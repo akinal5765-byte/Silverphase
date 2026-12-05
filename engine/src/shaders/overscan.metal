@@ -141,12 +141,9 @@ static float3 sample_frame(device const float* f, float fx, float fy, uint fw, u
 }
 
 // ① + ② + the fog of ③: raw exposure on the film canvas.
-kernel void spk_overscan_canvas(device const float* frame [[buffer(0)]],
-                                device const float* P [[buffer(1)]],
-                                device const uint* n [[buffer(2)]],
-                                device float* out [[buffer(3)]],
-                                uint3 tid [[thread_position_in_grid]]) {
-    const uint i = tid.x;
+template <bool neutral>
+static void overscan_canvas(device const float* frame, device const float* P,
+                            device const uint* n, device float* out, uint i) {
     if (i >= n[0]) return;
     const uint cw = uint(P[P_CW]);
     const float2 st = canvas_to_film(float(i % cw), float(i / cw), P);
@@ -163,7 +160,9 @@ kernel void spk_overscan_canvas(device const float* frame [[buffer(0)]],
             float fx, fy;
             if (P[P_VERTICAL] < 0.5f) { fx = (st.x - P[P_GS0]) / px - 0.5f; fy = (st.y - P[P_GT0]) / px - 0.5f; }
             else                      { fx = (P[P_GT0] + P[P_GH] - st.y) / px - 0.5f; fy = (st.x - P[P_GS0]) / px - 0.5f; }
-            e += cov * sample_frame(frame, fx, fy, uint(P[P_FW]), uint(P[P_FH]));
+            // In the neutral path the end-of-render mask applies coverage
+            // once, when blending the picture over the normally scanned edge.
+            e += (neutral ? 1.0f : cov) * sample_frame(frame, fx, fy, uint(P[P_FW]), uint(P[P_FH]));
         }
         // Gate flare: the gate's bevelled edge reflects scene light onto the
         // film just outside the frame -- a thin line that follows the scene's
@@ -201,6 +200,23 @@ kernel void spk_overscan_canvas(device const float* frame [[buffer(0)]],
     out[3u * i] = e.x;
     out[3u * i + 1u] = e.y;
     out[3u * i + 2u] = e.z;
+}
+
+
+kernel void spk_overscan_canvas(device const float* frame [[buffer(0)]],
+                                device const float* P [[buffer(1)]],
+                                device const uint* n [[buffer(2)]],
+                                device float* out [[buffer(3)]],
+                                uint i [[thread_position_in_grid]]) {
+    overscan_canvas<false>(frame, P, n, out, i);
+}
+
+kernel void spk_neutral_overscan_canvas(device const float* frame [[buffer(0)]],
+                                        device const float* P [[buffer(1)]],
+                                        device const uint* n [[buffer(2)]],
+                                        device float* out [[buffer(3)]],
+                                        uint i [[thread_position_in_grid]]) {
+    overscan_canvas<true>(frame, P, n, out, i);
 }
 
 // ③: a rasterised imprint (coverage, canvas-aligned) added as exposure.
@@ -391,4 +407,32 @@ kernel void spk_overscan_light(device const float* rgb [[buffer(0)]],
     out[3u * i] = r3.x;
     out[3u * i + 1u] = r3.y;
     out[3u * i + 2u] = r3.z;
+}
+
+// Pack directly into the output texture, avoiding a third full RGB plane.
+// Film colour off only substitutes the exposed picture; retaining the actual
+// scan outside the gate preserves edge base, barcodes, holes and carrier.
+kernel void spk_pack_film_edge_composite(device const float* picture [[buffer(0)]],
+                                         device const float* edge [[buffer(1)]],
+                                         device const float* P [[buffer(2)]],
+                                         device const uint* meta [[buffer(3)]],
+                                         device ushort* out [[buffer(4)]],
+                                         uint i [[thread_position_in_grid]]) {
+    if (i >= meta[0]) return;
+    const uint x = i % meta[1], y = i / meta[1];
+    const float2 st = canvas_to_film(float(x), float(y), P);
+    float2 gate = st;
+    if (P[P_PAIR_ADV] > 0.0f && gate.x > P[P_GS0] + 0.5f * (P[P_GW] + P[P_PAIR_ADV])) {
+        gate.x -= P[P_PAIR_ADV];
+    }
+    float amount = penumbra(gate_sdf(gate, P), P[P_PENUMBRA]);
+    if (amount > 0.0f) amount *= film_alpha(st, P);
+    const uint k = 3u * i, target = 4u * (y * meta[2] + x);
+    for (uint c = 0; c < 3u; ++c) {
+        const float v = amount == 0.0f ? edge[k + c] :
+                        amount == 1.0f ? picture[k + c] :
+                        mix(edge[k + c], picture[k + c], amount);
+        out[target + c] = ushort(clamp(v, 0.0f, 1.0f) * 65535.0f + 0.5f);
+    }
+    out[target + 3u] = 65535;
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum MobileMaterialFilter: String, CaseIterable, Identifiable {
     case all = "全部", positive = "正片", negative = "负片", monochrome = "黑白", experimental = "实验", favorites = "收藏", recent = "最近"
@@ -36,6 +37,7 @@ struct MaterialChooser: View {
     var startsWithPaper = false
     var vertical = false
     var locksMaterialKind = false
+    var grid = false
     @State private var paper = false
     @State private var query = ""
     @State private var searching = false
@@ -55,6 +57,19 @@ struct MaterialChooser: View {
         }
     }
     var body: some View {
+        if grid {
+            GeometryReader { geometry in
+                let gap = EditorDesign.unit * 2
+                let usableWidth = max(1, geometry.size.width - 2 * EditorDesign.contentInset)
+                let columns = min(4, max(2, Int((usableWidth + gap) / (98 + gap))))
+                let cardWidth = max(1, (usableWidth - CGFloat(columns - 1) * gap) / CGFloat(columns))
+                chooserBody(columns: columns, cardWidth: cardWidth, gap: gap)
+            }
+        } else {
+            chooserBody(columns: 0, cardWidth: nil, gap: 0)
+        }
+    }
+    private func chooserBody(columns: Int, cardWidth: CGFloat?, gap: CGFloat) -> some View {
         VStack(spacing: EditorDesign.browserGap) {
             HStack(spacing: 4) {
                 if !locksMaterialKind {
@@ -94,14 +109,23 @@ struct MaterialChooser: View {
             }.frame(height: EditorDesign.panelHeader).padding(.horizontal, EditorDesign.cardInset)
             ScrollViewReader { proxy in
                 Group {
-                    if vertical {
+                    if let cardWidth {
+                        ScrollView {
+                            LazyVGrid(columns: Array(repeating: GridItem(.fixed(cardWidth), spacing: gap), count: columns), spacing: gap) {
+                                materialItems(cardWidth: cardWidth)
+                            }
+                            .padding(.bottom, EditorDesign.cardInset)
+                            .frame(maxWidth: .infinity)
+                        }.scrollDismissesKeyboard(.interactively)
+                            .accessibilityIdentifier("materials.paper-grid")
+                    } else if vertical {
                         ScrollView(.vertical) {
-                            LazyVStack(spacing: 8) { materialItems }
+                            LazyVStack(spacing: 8) { materialItems() }
                                 .padding(.horizontal, EditorDesign.contentInset).padding(.bottom, EditorDesign.cardInset)
                         }.accessibilityIdentifier("materials.vertical-list")
                     } else {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 8) { materialItems }.padding(.horizontal, EditorDesign.cardInset)
+                            LazyHStack(spacing: 8) { materialItems() }.padding(.horizontal, EditorDesign.cardInset)
                         }.frame(height: EditorDesign.cardHeight)
                     }
                 }.clipped()
@@ -116,22 +140,34 @@ struct MaterialChooser: View {
         .onAppear { paper = startsWithPaper }
         .onChange(of: startsWithPaper) { _, value in paper = value; filter = .all }
     }
-    @ViewBuilder private var materialItems: some View {
+    @ViewBuilder private func materialItems(cardWidth: CGFloat? = nil) -> some View {
+        if !paper && showsNoFilmColour {
+            specialCard(MobileFilmColourChoice.title, subtitle: MobileFilmColourChoice.detail,
+                        symbol: MobileFilmColourChoice.symbol,
+                        selected: document.value("film_colour_active")?.boolValue == false) { document.setFilm(nil) }
+                .id(MobileFilmColourChoice.id)
+                .accessibilityIdentifier("materials.stock.no-film-colour")
+                .accessibilityAddTraits(document.value("film_colour_active")?.boolValue == false ? .isSelected : [])
+        }
         if paper && filter == .all && query.isEmpty {
-            specialCard(T("No Print Profile", "不使用相纸", "不使用相紙"), subtitle: T("Scan film directly", "直接扫描胶片", "直接掃描膠片"), symbol: "film", selected: document.value("scan_film")?.boolValue == true) { document.setPaper(nil) }
-            specialCard(T("Digital Intermediate", "数字中间片", "數位中間片"), subtitle: "Cineon Log", symbol: "film.stack", selected: document.value("digital_intermediate")?.boolValue == true && document.value("scan_film")?.boolValue != true) {
+            specialCard(T("No Print Profile", "不使用相纸", "不使用相紙"), subtitle: T("Scan film directly", "直接扫描胶片", "直接掃描膠片"), symbol: "film", selected: document.value("scan_film")?.boolValue == true, cardWidth: cardWidth) { document.setPaper(nil) }
+                .id("no-paper").accessibilityIdentifier("materials.stock.no-paper")
+            specialCard(T("Digital Intermediate", "数字中间片", "數位中間片"), subtitle: "Cineon Log", symbol: "film.stack", selected: document.value("digital_intermediate")?.boolValue == true && document.value("scan_film")?.boolValue != true, cardWidth: cardWidth) {
                 document.setValues(["scan_film": .bool(false), "digital_intermediate": .bool(true)])
-            }
+            }.id("digital-intermediate").accessibilityIdentifier("materials.stock.digital-intermediate")
         }
         ForEach(stocks) { stock in
             Button {
                 if paper { document.setPaper(stock) } else { document.setFilm(stock) }
                 recent.removeAll { $0 == stock.id }; recent.insert(stock.id, at: 0)
             } label: {
-                if vertical {
+                if let cardWidth {
+                    BrowserCard(title: stock.displayName, subtitle: subtitle(stock), width: cardWidth,
+                                selected: isSelected(stock), kind: .material, stock: stock, compact: true) { artwork(stock) }
+                } else if vertical {
                     materialRow(stock.displayName, subtitle: subtitle(stock), selected: isSelected(stock), stock: stock) { artwork(stock) }
                 } else {
-                    BrowserCard(title: shortName(stock.displayName), subtitle: subtitle(stock), width: EditorDesign.materialCardWidth, selected: isSelected(stock), stock: stock) { artwork(stock) }
+                    BrowserCard(title: shortName(stock.displayName), subtitle: subtitle(stock), width: EditorDesign.materialCardWidth, selected: isSelected(stock), kind: .material, stock: stock) { artwork(stock) }
                 }
             }.buttonStyle(.plain).id(stock.id)
             .accessibilityLabel(stock.name + ", " + subtitle(stock))
@@ -148,7 +184,11 @@ struct MaterialChooser: View {
     private func artwork(_ stock: Stock) -> some View {
         ZStack(alignment: .topTrailing) {
             if let url = stock.packagingArtworkURL {
-                FilmstripThumbnail(url: url, fillsFrame: true).frame(maxWidth: .infinity, maxHeight: .infinity)
+                if grid {
+                    MobileMaterialArtwork(url: url).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    FilmstripThumbnail(url: url, fillsFrame: true).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else {
                 Image(systemName: paper ? "photo" : "film").font(.system(size: EditorDesign.glyphSize)).frame(maxWidth: .infinity, maxHeight: .infinity).background(MobileStyle.well)
             }
@@ -170,8 +210,12 @@ struct MaterialChooser: View {
     private var selectedFilmIsPositive: Bool {
         document.value("film_stock")?.stringValue.flatMap { catalog.stock($0) }?.isPositive == true
     }
+    private var showsNoFilmColour: Bool {
+        filter == .all && MobileFilmColourChoice.matches(query)
+    }
     private func isSelected(_ stock: Stock) -> Bool {
-        document.value(paper ? "print_stock" : "film_stock")?.stringValue == stock.id && (!paper || (document.value("scan_film")?.boolValue != true && document.value("digital_intermediate")?.boolValue != true))
+        guard paper || document.value("film_colour_active")?.boolValue != false else { return false }
+        return document.value(paper ? "print_stock" : "film_stock")?.stringValue == stock.id && (!paper || (document.value("scan_film")?.boolValue != true && document.value("digital_intermediate")?.boolValue != true))
     }
     private func shortName(_ name: String) -> String {
         for prefix in ["Kodak Professional ", "Kodak ", "Fujifilm ", "Fuji ", "Ilford ", "CineStill "] where name.hasPrefix(prefix) { return String(name.dropFirst(prefix.count)) }
@@ -182,6 +226,14 @@ struct MaterialChooser: View {
         return [kind, stock.speedLabel].compactMap { $0 }.joined(separator: " · ")
     }
     private func reveal(_ proxy: ScrollViewProxy) {
+        if !paper, showsNoFilmColour, document.value("film_colour_active")?.boolValue == false {
+            proxy.scrollTo(MobileFilmColourChoice.id, anchor: vertical ? .top : .leading)
+            return
+        }
+        if grid && paper && filter == .all && query.isEmpty {
+            if document.value("scan_film")?.boolValue == true { proxy.scrollTo("no-paper", anchor: .top); return }
+            if document.value("digital_intermediate")?.boolValue == true { proxy.scrollTo("digital-intermediate", anchor: .top); return }
+        }
         let id = document.value(paper ? "print_stock" : "film_stock")?.stringValue
         if let id, stocks.contains(where: { $0.id == id }) { proxy.scrollTo(id, anchor: .center) }
         else if let first = stocks.first { proxy.scrollTo(first.id, anchor: vertical ? .top : .leading) }
@@ -193,14 +245,19 @@ struct MaterialChooser: View {
                 .frame(minWidth: EditorDesign.hitSize, minHeight: EditorDesign.hitSize).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? [.isSelected] : [])
     }
-    private func specialCard(_ title: String, subtitle: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func specialCard(_ title: String, subtitle: String, symbol: String, selected: Bool, cardWidth: CGFloat? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            if vertical {
+            if let cardWidth {
+                BrowserCard(title: title, subtitle: subtitle, width: cardWidth, selected: selected, kind: .material, compact: true) {
+                    Image(systemName: symbol).font(.system(size: EditorDesign.glyphSize))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).background(MobileStyle.well)
+                }
+            } else if vertical {
                 materialRow(title, subtitle: subtitle, selected: selected) {
                     Image(systemName: symbol).font(.system(size: EditorDesign.glyphSize)).frame(maxWidth: .infinity, maxHeight: .infinity).background(MobileStyle.well)
                 }
             } else {
-                BrowserCard(title: title, subtitle: subtitle, width: EditorDesign.materialCardWidth, selected: selected) {
+                BrowserCard(title: title, subtitle: subtitle, width: EditorDesign.materialCardWidth, selected: selected, kind: .material) {
                     Image(systemName: symbol).font(.system(size: EditorDesign.glyphSize)).frame(maxWidth: .infinity, maxHeight: .infinity).background(MobileStyle.well)
                 }
             }
@@ -214,6 +271,14 @@ struct PhoneMaterialModule: View {
     @Bindable var document: MobileDocument
     let paper: Bool
     let choose: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var drag: CGFloat = 0
+    @State private var snapRevision = 0
+
+    private var noColour: Bool { !paper && document.value("film_colour_active")?.boolValue == false }
+    private var controlsAvailable: Bool {
+        document.current != nil && !document.delivering && !document.isInteractionLocked
+    }
 
     private var stock: Stock? {
         document.value(paper ? "print_stock" : "film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }
@@ -225,54 +290,314 @@ struct PhoneMaterialModule: View {
         paper && (positive || document.value("scan_film")?.boolValue == true || document.value("digital_intermediate")?.boolValue == true)
     }
     private var name: String {
+        if noColour { return MobileFilmColourChoice.title }
         if paper && positive { return T("Positive film, direct scan", "正片直接扫描", "正片直接掃描") }
         if paper && document.value("scan_film")?.boolValue == true { return T("No Print Profile", "不使用相纸", "不使用相紙") }
         if paper && document.value("digital_intermediate")?.boolValue == true { return T("Digital Intermediate", "数字中间片", "數位中間片") }
         return stock?.displayName ?? (paper ? T("Choose Paper", "选择相纸", "選擇相紙") : T("Choose Film", "选择胶片", "選擇膠片"))
     }
     private var subtitle: String {
+        if noColour { return MobileFilmColourChoice.detail }
         if bypassesPaper { return T("Scan film directly", "直接扫描胶片", "直接掃描膠片") }
         guard let stock else { return paper ? T("Print material", "印相材料", "印相材料") : T("Light-sensitive material", "感光材料", "感光材料") }
         let kind = stock.isMonochrome ? T("B&W", "黑白", "黑白") : stock.isPaper ? T("Paper", "相纸", "相紙") : stock.isPositive ? T("Positive", "正片", "正片") : T("Negative", "负片", "負片")
         return [kind, stock.speedLabel].compactMap { $0 }.joined(separator: " · ")
     }
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if paper && positive {
+            directScanEntry
+        } else {
+            deckEntry
+        }
+    }
+
+    private var choices: [PhoneMaterialChoice] {
+        if paper { return [.noPaper, .digitalIntermediate] + StockCatalog.shared.papers.map(PhoneMaterialChoice.stock) }
+        return [.noColour] + StockCatalog.shared.filmsForPicker.map(PhoneMaterialChoice.stock)
+    }
+    private var selectedIndex: Int {
+        if noColour { return 0 }
+        if paper && document.value("scan_film")?.boolValue == true { return 0 }
+        if paper && document.value("digital_intermediate")?.boolValue == true { return 1 }
+        return choices.firstIndex(where: { $0.material?.id != nil && $0.material?.id == stock?.id }) ?? 0
+    }
+    private var swipeHint: String {
+        if paper { return T("Swipe left or right to switch papers.", "左右滑动切换相纸。", "左右滑動切換相紙。") }
+        return T("Swipe left or right to switch films.", "左右滑动切换胶片。", "左右滑動切換膠片。")
+    }
+    private var entryID: String { paper ? "editor.change-paper" : "editor.change-film" }
+
+    private var deckEntry: some View {
         Button {
             document.endParameterInteraction()
             choose()
         } label: {
-            HStack(spacing: 12) {
-                Group {
-                    if !bypassesPaper, let url = stock?.packagingArtworkURL {
-                        FilmstripThumbnail(url: url, fillsFrame: true)
-                    } else {
-                        Image(systemName: paper ? "photo" : "film")
-                            .frame(maxWidth: .infinity, maxHeight: .infinity).background(MobileStyle.well)
-                    }
+            VStack(spacing: 4) {
+                GeometryReader { geometry in
+                    PhoneMaterialDeck(cursor: CGFloat(selectedIndex) + drag, choices: choices, size: geometry.size,
+                                      reduceMotion: reduceMotion)
+                        .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84), value: snapRevision)
+                        .gesture(PhoneMaterialSwipeGesture { delta, velocity, finished in
+                            moveDeck(delta: delta, velocity: velocity, width: geometry.size.width, finished: finished)
+                        })
                 }
-                .frame(width: 64, height: 64 / EditorDesign.materialArtworkAspect).clipped()
-                .fotufilmBadge(for: stock)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(paper ? T("Current paper", "当前相纸", "目前相紙") : T("Current film", "当前胶片", "目前膠片")).font(EditorDesign.help).foregroundStyle(.secondary)
-                    Text(name).font(EditorDesign.selectedValue).foregroundStyle(.primary).lineLimit(2)
-                    Text(subtitle).font(EditorDesign.help).foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                if !(paper && positive) {
+                .frame(height: 100)
+
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(name)
+                            .font(EditorDesign.selectedValue).foregroundStyle(.primary).lineLimit(1)
+                        Label(swipeHint, systemImage: "arrow.left.and.right")
+                            .font(EditorDesign.help).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     HStack(spacing: 4) {
                         Text(T("Change", "更换", "更換"))
                         Image(systemName: "chevron.right")
-                    }.font(EditorDesign.parameter).foregroundStyle(MobileStyle.accent).fixedSize()
+                    }
+                    .font(EditorDesign.parameter).foregroundStyle(MobileStyle.accent).fixedSize()
+                    .frame(minHeight: EditorDesign.hitSize)
                 }
+                .padding(.horizontal, 12).padding(.bottom, 6)
             }
-            .padding(12).background(MobileStyle.well, in: RoundedRectangle(cornerRadius: 12))
+            .background(MobileStyle.well, in: RoundedRectangle(cornerRadius: 12))
             .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel((paper ? T("Paper, ", "相纸，", "相紙，") : T("Film, ", "胶片，", "膠片，"))
-                            + name + (stock?.isFotufilm == true ? ", Fotufilm" : "")
-                            + (paper && positive ? "" : T(", change", "，更换", "，更換")))
-        .accessibilityIdentifier(paper ? "editor.change-paper" : "editor.change-film")
-        .disabled(document.current == nil || document.delivering || document.isInteractionLocked || (paper && positive))
+        .accessibilityLabel((paper ? T("Paper, ", "相纸，", "相紙，") : T("Film, ", "胶片，", "膠片，")) + name
+                            + (!noColour && !bypassesPaper && stock?.isFotufilm == true ? ", Fotufilm" : "")
+                            + T(", change", "，更换", "，更換"))
+        .accessibilityIdentifier(entryID)
+        .accessibilityHint(swipeHint)
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: settleDeck(by: 1)
+            case .decrement: settleDeck(by: -1)
+            @unknown default: break
+            }
+        }
+        .disabled(!controlsAvailable)
+        .onChange(of: document.selection) { _, _ in drag = 0 }
+        .task(id: selectedIndex, priority: .utility) {
+            let materials = choices
+            let selected = selectedIndex
+            // The visible deck extends only a few cards either way; warm the
+            // next ones too so a fast fling rarely exposes a cold cover.
+            for distance in [0, 1, -1, 2, -2, 3, -3, 4, -4] {
+                guard !Task.isCancelled else { return }
+                let index = selected + distance
+                if materials.indices.contains(index), let url = materials[index].material?.packagingArtworkURL {
+                    await MobileMaterialArtworkCache.shared.load(url)
+                }
+            }
+        }
+    }
+
+    private func moveDeck(delta: CGFloat, velocity: CGFloat, width: CGFloat, finished: Bool) {
+        guard controlsAvailable else { drag = 0; return }
+        let pitch = max(1, PhoneMaterialDeck.coverWidth(for: width) * 0.89)
+        let shift = -delta / pitch
+        if finished {
+            guard abs(delta) >= 16 else { settleDeck(by: 0); return }
+            let momentum = max(-0.65, min(0.65, -velocity * 0.13 / pitch))
+            let projected = shift + momentum
+            guard abs(projected) >= 0.28 else { settleDeck(by: 0); return }
+            let steps = abs(projected) > 1.6 && abs(shift) >= 0.8 ? 2 : 1
+            settleDeck(by: shift < 0 ? -steps : steps)
+        } else {
+            let bounded = min(CGFloat(choices.count - 1 - selectedIndex), max(CGFloat(-selectedIndex), shift))
+            drag = max(-2, min(2, bounded + (shift - bounded) * 0.16))
+        }
+    }
+
+    private func settleDeck(by steps: Int) {
+        guard controlsAvailable, !(paper && positive) else { drag = 0; return }
+        let oldIndex = selectedIndex
+        let available = choices
+        let next = min(available.count - 1, max(0, oldIndex + steps))
+        if next != oldIndex {
+            switch available[next] {
+            case .noColour: document.setFilm(nil)
+            case .noPaper: document.setPaper(nil)
+            case .digitalIntermediate:
+                document.setValues(["scan_film": .bool(false), "digital_intermediate": .bool(true)])
+            case .stock(let material):
+                if paper { document.setPaper(material) } else { document.setFilm(material) }
+            }
+        }
+        drag = 0
+        snapRevision &+= 1
+    }
+
+    private var directScanEntry: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "film")
+                .frame(width: 64, height: 64 / EditorDesign.materialArtworkAspect)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name).font(EditorDesign.selectedValue).foregroundStyle(.primary)
+                Text(subtitle).font(EditorDesign.help).foregroundStyle(.secondary)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(12).background(MobileStyle.well, in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+private enum PhoneMaterialChoice {
+    case stock(Stock), noColour, noPaper, digitalIntermediate
+
+    var material: Stock? {
+        if case .stock(let stock) = self { return stock }
+        return nil
+    }
+    var symbol: String {
+        switch self {
+        case .noColour: "film"
+        case .noPaper: "scanner"
+        case .digitalIntermediate: "film.stack"
+        case .stock(let stock): stock.isPaper ? "photo" : "film"
+        }
+    }
+    @MainActor var fallbackTitle: String {
+        switch self {
+        case .noColour: MobileFilmColourChoice.shortTitle
+        case .noPaper: T("No Print Profile", "不使用相纸", "不使用相紙")
+        case .digitalIntermediate: "Cineon Log"
+        case .stock(let stock): stock.displayName
+        }
+    }
+}
+
+// One animated coordinate drives both positioning and stacking order, so that
+// the end card and its neighbours cannot settle at different positions.
+private struct PhoneMaterialDeck: View, Animatable {
+    var cursor: CGFloat
+    let choices: [PhoneMaterialChoice]
+    let size: CGSize
+    let reduceMotion: Bool
+
+    nonisolated var animatableData: CGFloat {
+        get { cursor }
+        set { cursor = newValue }
+    }
+
+    static func coverWidth(for width: CGFloat) -> CGFloat { min(160, width * 0.47) }
+
+    var body: some View {
+        let cardWidth = Self.coverWidth(for: size.width)
+        let lower = max(0, Int(floor(cursor)) - 3)
+        let upper = min(choices.count - 1, Int(ceil(cursor)) + 3)
+        ZStack {
+            ForEach(lower...max(lower, upper), id: \.self) { index in
+                let position = CGFloat(index) - cursor
+                let choice = choices[index]
+                let distance = abs(position)
+                MobileStyle.well
+                    .frame(width: cardWidth, height: cardWidth / EditorDesign.materialArtworkAspect)
+                    .overlay {
+                        if let artwork = choice.material?.packagingArtworkURL {
+                            MobileMaterialArtwork(url: artwork)
+                        } else {
+                            VStack(spacing: 5) {
+                                Image(systemName: choice.symbol).font(.system(size: 20, weight: .medium))
+                                Text(choice.fallbackTitle).font(EditorDesign.help).lineLimit(1).padding(.horizontal, 6)
+                            }
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                    .clipped().fotufilmBadge(for: choice.material)
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 9)
+                            .strokeBorder(.white.opacity(Double(max(0, 1 - distance)) * 0.25 + 0.1))
+                    }
+                    .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+                    .modifier(PhoneMaterialCoverPose(position: position, coverWidth: cardWidth, reduceMotion: reduceMotion))
+                    .zIndex(-Double(distance))
+            }
+        }
+        // The deck interpolates the cursor, not its individual transforms.
+        .transaction { $0.animation = nil }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+        .contentShape(Rectangle())
+        .accessibilityHidden(true)
+    }
+}
+
+// The former Duo tabletop cover flow projected rectangular covers from a common
+// eye. Retain that geometry here so cards recede continuously as they move,
+// without vertically stretching a cover or changing size on touch-down.
+private struct PhoneMaterialCoverPose: ViewModifier {
+    var position: CGFloat
+    let coverWidth: CGFloat
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        let distance = abs(position)
+        let squared = distance * distance
+        let depth = 1 + 0.59 * squared / (1 + 0.42 * squared)
+        let pitch = coverWidth * 0.89
+        let x = position * pitch
+        let focalLength = max(1, pitch * 1.65)
+        let yaw = reduceMotion ? 0 : -atan(x / focalLength) * 0.66
+        let slope = sin(yaw) / focalLength
+        let perspective = slope / depth
+        let horizontalScale = (cos(yaw) - x * slope) / depth
+        let verticalScale = 1 / depth
+        // Convert the card-centered projection into SwiftUI’s top-leading space.
+        let cx = coverWidth / 2
+        let cy = cx / EditorDesign.materialArtworkAspect
+        let w = 1 - perspective * cx
+        var transform = ProjectionTransform()
+        transform.m11 = horizontalScale + cx * perspective
+        transform.m12 = cy * perspective
+        transform.m13 = perspective
+        transform.m22 = verticalScale
+        transform.m31 = cx * (w - horizontalScale)
+        transform.m32 = cy * (w - verticalScale)
+        transform.m33 = w
+        return content
+            .projectionEffect(transform)
+            .offset(x: x)
+            .opacity(Double(max(0, min(1, 1 - distance * 0.16 - max(0, distance - 2) * 0.65))))
+    }
+}
+
+// A vertical drag belongs to the inspector’s scroll view. A recognised
+// horizontal drag takes the touch from the button instead of also opening it.
+private struct PhoneMaterialSwipeGesture: UIGestureRecognizerRepresentable {
+    let move: (CGFloat, CGFloat, Bool) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = true
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        let x = pan.translation(in: pan.view).x
+        switch pan.state {
+        case .began, .changed: move(x, 0, false)
+        case .ended: move(x, pan.velocity(in: pan.view).x, true)
+        case .failed, .cancelled: move(0, 0, true)
+        default: break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
+            let delta = pan.translation(in: pan.view)
+            return abs(delta.x) > 1.4 * abs(delta.y)
+        }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other is UIPanGestureRecognizer && other.view is UIScrollView
+        }
     }
 }
