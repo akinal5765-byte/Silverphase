@@ -1569,10 +1569,13 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
         fileprivate var menuProvider: (() -> UIMenu?)?
         private let rasterView = UIImageView()
         private let badges = UIStackView()
-        private let rawBadge = UILabel()
+        private let rawBadge = UIStackView()
+        private let rawLabel = UILabel()
         private let ratingBadge = UIStackView()
         private let ratingLabel = UILabel()
-        private let flagBadge = UIImageView()
+        private let flagBadge = UIStackView()
+        private let flagGlyph = UIImageView()
+        private var badgeLayoutWidth: CGFloat?
         private var rasterEntry: LibraryThumbnailEntry?
         private var loadingRaster: Task<Void, Never>?
 
@@ -1597,6 +1600,7 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
             // The actual UICollectionView frame is the only owner of image
             // edges. SwiftUI owns controls, never raster position or scale.
             rasterView.frame = bounds
+            layoutBadgeSpacing()
         }
 
         private func configureBadges() {
@@ -1604,28 +1608,32 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
             let font = UIFont.systemFont(ofSize: 10, weight: .semibold)
             let symbol = UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
             let accent = UIColor(MobileStyle.accent)
-            rawBadge.text = "RAW"
-            rawBadge.font = font
-            rawBadge.textColor = .white
+            rawLabel.text = "RAW"
+            rawLabel.font = font
+            rawLabel.textColor = .white
+            rawBadge.addArrangedSubview(rawLabel)
             ratingLabel.font = font
             ratingLabel.textColor = accent
             let star = UIImageView(image: UIImage(systemName: "star.fill", withConfiguration: symbol))
             star.tintColor = accent
-            ratingBadge.spacing = spacing
-            ratingBadge.alignment = .center
+            ratingBadge.spacing = spacing / 2
             ratingBadge.addArrangedSubview(star)
             ratingBadge.addArrangedSubview(ratingLabel)
-            flagBadge.preferredSymbolConfiguration = symbol
-            flagBadge.tintColor = .white
+            flagGlyph.preferredSymbolConfiguration = symbol
+            flagGlyph.tintColor = .white
+            flagBadge.addArrangedSubview(flagGlyph)
+            // Keep each status on its own backplate. The rating's glyph and
+            // count are a single value, not two peers of the flag.
             badges.spacing = spacing
-            badges.alignment = .center
-            badges.isLayoutMarginsRelativeArrangement = true
-            badges.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 3, leading: 5, bottom: 3, trailing: 5)
-            badges.insetsLayoutMarginsFromSafeArea = false
-            badges.backgroundColor = UIColor.black.withAlphaComponent(0.7)
-            badges.layer.cornerRadius = 4
+            badges.alignment = .fill
             badges.accessibilityElementsHidden = true
-            for badge in [rawBadge, ratingBadge, flagBadge] as [UIView] {
+            for badge in [rawBadge, ratingBadge, flagBadge] {
+                badge.alignment = .center
+                badge.isLayoutMarginsRelativeArrangement = true
+                badge.insetsLayoutMarginsFromSafeArea = false
+                badge.backgroundColor = UIColor.black.withAlphaComponent(0.7)
+                badge.layer.cornerRadius = spacing
+                badge.layer.cornerCurve = .continuous
                 badges.addArrangedSubview(badge)
             }
             badges.translatesAutoresizingMaskIntoConstraints = false
@@ -1644,8 +1652,30 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
             ratingBadge.isHidden = rating <= 0
             ratingLabel.text = rating > 0 ? String(rating) : nil
             flagBadge.isHidden = flag == "none"
-            flagBadge.image = flag == "none" ? nil : UIImage(systemName: flag == "pick" ? "flag.fill" : "flag.slash")
+            flagGlyph.image = flag == "none" ? nil : UIImage(systemName: flag == "pick" ? "flag.fill" : "flag.slash")
             badges.isHidden = !raw && rating <= 0 && flag == "none"
+            badgeLayoutWidth = nil
+            layoutBadgeSpacing()
+        }
+
+        /// Small phone tiles can be only 72 pt wide. Give the actual glyphs
+        /// priority over decorative padding without shrinking text or artwork.
+        private func layoutBadgeSpacing() {
+            guard bounds.width > 0, badgeLayoutWidth != bounds.width else { return }
+            badgeLayoutWidth = bounds.width
+            let chips = [rawBadge, ratingBadge, flagBadge].filter { !$0.isHidden }
+            guard !chips.isEmpty else { return }
+            let unit = EditorDesign.unit
+            let ink = chips.reduce(CGFloat.zero) { total, chip in
+                total + chip.arrangedSubviews.reduce(CGFloat.zero) { $0 + $1.intrinsicContentSize.width }
+                    + CGFloat(max(0, chip.arrangedSubviews.count - 1)) * chip.spacing
+            }
+            let available = bounds.width - 2 * unit - CGFloat(chips.count - 1) * badges.spacing - ink
+            let inset = min(5, max(0, available / CGFloat(2 * chips.count)))
+            let margins = NSDirectionalEdgeInsets(top: 3, leading: inset, bottom: 3, trailing: inset)
+            for chip in chips where chip.directionalLayoutMargins != margins {
+                chip.directionalLayoutMargins = margins
+            }
         }
 
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
