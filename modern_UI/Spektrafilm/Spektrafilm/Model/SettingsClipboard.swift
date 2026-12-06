@@ -18,7 +18,7 @@
 import Foundation
 
 enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
-    /// The boxes the copy dialog shows. 遮罩 (the Tone Mask and local masks) is not
+    /// The groups the copy dialog can present at any level. 遮罩 (the Tone Mask and local masks) is not
     /// offered while both are withdrawn (`FeatureFlags`): a box for settings
     /// that cannot be seen or changed would be a box that lies. The group stays
     /// in the model, so its fields keep their one owner.
@@ -26,7 +26,11 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         allCases.filter { $0 != .masks || FeatureFlags.masks || FeatureFlags.toneMask }
     }
 
-    case camera, film, development, print, output, filmEdge, crop, masks
+    case camera, film, development, print, output
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    case filmDamage
+#endif
+    case filmEdge, crop, masks
 
     /// Only the remembered checkbox selection uses the old group IDs.
     /// Map their coverage onto the current process stages; photo sidecars are unchanged.
@@ -46,6 +50,23 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
 
     var id: String { rawValue }
 
+    private var presentationParent: ClipboardGroup? {
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        if self == .filmDamage { return .output }
+#endif
+        return nil
+    }
+
+    static var topLevel: [ClipboardGroup] { offered.filter { $0.presentationParent == nil } }
+
+    var presentedSubgroups: [ClipboardGroup] {
+        Self.offered.filter { $0.presentationParent == self }
+    }
+
+    /// A parent checkbox covers all offered descendants. This is presentation
+    /// only; old group selections still resolve to their original owned items.
+    var selectionItems: [ClipboardItem] { items + presentedSubgroups.flatMap(\.selectionItems) }
+
     /// The stored fields this group owns, as prefixes of the encoded sidecar
     /// (`params.effects` owns every `params.effects.*`).
     ///
@@ -64,26 +85,34 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
     var paths: [String] { items.flatMap(\.paths) }
 
     /// Stored fields no group owns, and why.
-    static let notCopied: [String: String] = [
-        "params.cameraTone.matchedCameraExposure": "fit belongs to the target photograph",
-        "params.cameraTone.cameraBrightnessMatchFailed": "fit status belongs to the target photograph",
-        "params.cameraTone.matchedCameraHighlightLimited": "fit status belongs to the target photograph",
-        "params.printEffects": "legacy master switch also gates paper glare and tone masks",
-        "params.filmImageLongEdge": "working resolution follows the individual photograph and its crop",
-        "params.pairSceneLatitude": "resolved from each pair hole, fitted again on reopen",
-        "params.pairSceneLatitudeSplit": "derived from pair spacing, resolved again on reopen",
-        "decode.lensCorrection": "a property of the lens, not of the look",
-        "adjustments": "the Post-Dev grade, outside the 2026-09-23 positioning",
-        "geometry.angle": "straightening stays with the target",
-        "geometry.quarterTurns": "rotation stays with the target",
-        "geometry.flipH": "mirroring stays with the target",
-        "geometry.flipV": "mirroring stays with the target",
-        "solvedEV": "a report of the meter, refilled by the target's own develop",
-        "state": "whether the frame has been rendered",
-        "source": "which file the sidecar belongs to",
-        "schemaVersion": "the file format",
-        "decoder": "the file format",
-    ]
+    static let notCopied: [String: String] = {
+        var paths: [String: String] = [
+            "params.cameraTone.matchedCameraExposure": "fit belongs to the target photograph",
+            "params.cameraTone.cameraBrightnessMatchFailed": "fit status belongs to the target photograph",
+            "params.cameraTone.matchedCameraHighlightLimited": "fit status belongs to the target photograph",
+            "params.printEffects": "legacy master switch also gates paper glare and tone masks",
+            "params.filmImageLongEdge": "working resolution follows the individual photograph and its crop",
+            "params.pairSceneLatitude": "resolved from each pair hole, fitted again on reopen",
+            "params.pairSceneLatitudeSplit": "derived from pair spacing, resolved again on reopen",
+            "decode.lensCorrection": "a property of the lens, not of the look",
+            "adjustments": "the Post-Dev grade, outside the 2026-09-23 positioning",
+            "geometry.angle": "straightening stays with the target",
+            "geometry.quarterTurns": "rotation stays with the target",
+            "geometry.flipH": "mirroring stays with the target",
+            "geometry.flipV": "mirroring stays with the target",
+            "solvedEV": "a report of the meter, refilled by the target's own develop",
+            "state": "whether the frame has been rendered",
+            "source": "which file the sidecar belongs to",
+            "schemaVersion": "the file format",
+            "decoder": "the file format",
+        ]
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        paths["params.filmDamage.seed"] = "placement belongs to the target photograph"
+        paths["params.filmDamage.atlasVersion"] = "new placements use the current atlas, not the source atlas"
+        paths["params.filmDamage.densityTrial"] = "legacy density trial is not a selectable setting"
+#endif
+        return paths
+    }()
 
     @MainActor var title: String {
         switch self {
@@ -92,6 +121,9 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         case .development: InspectorStage.development.title
         case .print: InspectorStage.print.title
         case .output: InspectorStage.output.title
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        case .filmDamage: FilmDamageSection.Copy.damage
+#endif
         case .filmEdge: InspectorStage.filmEdge.title
         case .crop: ClipboardItem.cropRatio.title
         case .masks: L(.clipMasks)
@@ -105,6 +137,10 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         case .development: T("Development contrast and colour separation.", "显影反差与色彩分离。", "顯影反差與色彩分離。")
         case .print: T("Paper/output mode, print exposure, filter pack, preflash and enlarger diffusion.", "相纸与输出模式、印相曝光、滤色、预闪及柔光放大。", "相紙與輸出模式、印相曝光、濾色、預閃及柔光放大。")
         case .output: T("Scan sharpening, print glare and highlight expansion.", "扫描锐化、印相眩光与高光层次保留。", "掃描銳化、印相眩光與高光層次保留。")
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        case .filmDamage:
+            T("Copies the selected settings with a new pattern for each photo.", "复制所选设置，每张照片上的痕迹会重新生成。", "複製所選設定，每張照片上的痕跡會重新產生。")
+#endif
         case .filmEdge: InspectorStage.filmEdge.title
         case .crop: T("Copies only the aspect ratio and follows the target’s orientation. Keeps the target’s crop centre, straightening, rotation and flips.", "只复制宽高比，横竖跟随目标照片，保留目标的裁切中心、校直、旋转与翻转。", "只複製長寬比，橫豎跟隨目標照片，保留目標的裁切中心、校直、旋轉與翻轉。")
         case .masks: L(.clipMasksHelp)
@@ -173,6 +209,9 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
     case hdr
     case glare
     case scannerSharpening
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    case damageDust, damageCleanliness, damageScratches, damageAdvance
+#endif
     case cropRatio
     case masks
 
@@ -185,6 +224,9 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .developmentContrast, .colourSeparation: .development
         case .paperProfile, .paperGrade, .printExposure, .printYellow, .printMagenta, .preflash, .printContrast, .enlargerDiffusion: .print
         case .hdr, .glare, .scannerSharpening: .output
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        case .damageDust, .damageCleanliness, .damageScratches, .damageAdvance: .filmDamage
+#endif
         case .filmEdge, .dateBack: .filmEdge
         case .cropRatio: .crop
         case .masks: .masks
@@ -232,6 +274,12 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .hdr: ["params.extendedDynamicRange"]
         case .glare: ["params.glareActive", "params.effects.glare"]
         case .scannerSharpening: ["params.scannerSharpeningActive", "params.scannerSharpeningStrength"]
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        case .damageDust: ["params.filmDamage.dust"]
+        case .damageCleanliness: ["params.filmDamage.scanCleanliness"]
+        case .damageScratches: ["params.filmDamage.scratches"]
+        case .damageAdvance: ["params.filmDamage.direction"]
+#endif
         case .cropRatio: ["geometry.crop", "geometry.aspect", "geometry.intendedSize"]
         case .masks: ["params.contrastMask", "masks"]
         }
@@ -277,6 +325,12 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .hdr: L(.printEDR)
         case .glare: L(.filmGlare)
         case .scannerSharpening: ScanOutputSection.Copy.scanSharpening
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        case .damageDust: FilmDamageSection.Copy.dust
+        case .damageCleanliness: FilmDamageSection.Copy.cleanliness
+        case .damageScratches: FilmDamageSection.Copy.scratches
+        case .damageAdvance: FilmDamageSection.Copy.advance
+#endif
         case .cropRatio: T("Crop Ratio", "裁切比例", "裁切比例")
         case .masks: L(.clipMasks)
         }
@@ -286,6 +340,9 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
 struct SettingsClip: Equatable, Sendable {
     let items: Set<ClipboardItem>
     var groups: Set<ClipboardGroup> { Set(items.map(\.group)) }
+    var displayedGroups: [ClipboardGroup] {
+        ClipboardGroup.topLevel.filter { !items.isDisjoint(with: $0.selectionItems) }
+    }
 
     let cropRatio: Double?
 
@@ -457,6 +514,15 @@ struct SettingsClip: Equatable, Sendable {
             out.params.scannerSharpeningActive = s.params.scannerSharpeningActive
             out.params.scannerSharpeningStrength = s.params.scannerSharpeningStrength
         }
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        let damage = s.params.filmDamage
+        if items.contains(.damageDust) { out.params.filmDamage.dust = damage.dust }
+        if items.contains(.damageCleanliness) {
+            out.params.filmDamage.scanCleanliness = damage.scanCleanliness ?? .standard
+        }
+        if items.contains(.damageScratches) { out.params.filmDamage.scratches = damage.scratches }
+        if items.contains(.damageAdvance) { out.params.filmDamage.direction = damage.direction }
+#endif
         if items.contains(.masks) {
             out.params.contrastMask = s.params.contrastMask
             out.masks = s.masks
@@ -476,6 +542,34 @@ struct SettingsClip: Equatable, Sendable {
             }
         }
         return out
+    }
+
+    /// A single placement allocator covers both the canvas and offline
+    /// targets. The deterministic settings copy above never copies a seed.
+    struct PastePlacements {
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        private var seeds: FilmDamagePasteSeeds
+#endif
+
+        init(clip: SettingsClip) {
+#if SILVERPHASE_FILM_DAMAGE_LAB
+            seeds = FilmDamagePasteSeeds(excluding: [clip.settings.params.filmDamage.seed])
+#endif
+        }
+
+        mutating func update(_ result: inout Sidecar, previous: Sidecar, items: Set<ClipboardItem>) {
+#if SILVERPHASE_FILM_DAMAGE_LAB
+            let damage = result.params.filmDamage
+            guard damage.requiresNewPlacement(
+                pastesDustSettings: !items.isDisjoint(with: [.damageDust, .damageCleanliness]),
+                pastesScratchSettings: !items.isDisjoint(with: [.damageScratches, .damageAdvance])
+            ) else { return }
+            // Both layers share a placement seed. Generate once per image,
+            // after rejecting any oversized crop, and keep the result on disk.
+            result.params.filmDamage.seed = seeds.next(avoiding: previous.params.filmDamage.seed)
+            result.params.filmDamage.atlasVersion = .unified
+#endif
+        }
     }
 }
 

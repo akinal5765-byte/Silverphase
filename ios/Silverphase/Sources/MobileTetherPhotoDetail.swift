@@ -73,7 +73,12 @@ struct MobileTetherPhotoDetail: View {
                     } filmstrip: {
                         self.filmstrip
                     }
-                } else { Color.clear }
+                } else {
+                    // Still reachable if the cover outlives the camera catalogue.
+                    Button(T("Back", "返回", "返回"), systemImage: "chevron.left", action: onDismiss)
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("tether.detail-back")
+                }
             }
             .background(MobileStyle.canvas.ignoresSafeArea())
             .overlay(alignment: .topLeading) { if let photo, showsChrome { selectionBelowFilename(photo) } }
@@ -117,6 +122,9 @@ struct MobileTetherPhotoDetail: View {
             card.requestPreview(photo)
             if card.hasMore(for: filter.day), let index = photos.firstIndex(where: { $0.id == current }),
                index >= photos.count - 4 { card.loadMore(matching: filter) }
+        }
+        .onChange(of: card.connected, initial: true) { _, connected in
+            if !connected { onDismiss() }
         }
         .onChange(of: card.pageRevision) { _, _ in advancePending() }
         .onChange(of: card.loadingPage) { _, loading in if !loading { advancePending() } }

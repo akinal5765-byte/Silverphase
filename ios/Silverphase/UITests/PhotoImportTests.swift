@@ -925,6 +925,50 @@ final class PhotoImportTests: XCTestCase {
         }
     }
 
+    @MainActor func testSelectAllDeletionKeepsLockedPhotoUntilExplicitUnlock() {
+        let app = XCUIApplication()
+        let fixture = ["--library-ui-regression", "--library-protection-fixture",
+                       "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-mobile.language", "english"]
+        app.launchArguments = fixture + ["--reset-library-fixture"]
+        app.launch()
+        defer { app.terminate() }
+
+        let locked = app.buttons["library.photo.来源"]
+        let unlocked = app.buttons["library.photo.目标 A"]
+        XCTAssertTrue(locked.waitForExistence(timeout: 15))
+        app.buttons["library.select"].tap()
+        app.buttons["library.select-all"].tap()
+        app.buttons["library.selection-menu"].tap()
+        app.buttons["Remove from Library"].tap()
+        let confirmation = app.alerts["Remove from Library?"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        XCTAssertTrue(confirmation.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Delete 2 from the library and keep 1 locked")).firstMatch.exists)
+        confirmation.buttons["Delete"].tap()
+        XCTAssertTrue(unlocked.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(locked.exists)
+
+        app.buttons["library.selection-menu"].tap()
+        app.buttons["Remove from Library"].tap()
+        XCTAssertTrue(app.staticTexts["Locked photos kept"].waitForExistence(timeout: 5))
+        XCTAssertFalse(confirmation.exists)
+        XCTAssertTrue(locked.exists)
+
+        app.terminate()
+        app.launchArguments = fixture
+        app.launch()
+        XCTAssertTrue(locked.waitForExistence(timeout: 15))
+        locked.tap()
+        let trash = app.buttons["photo-detail.delete"]
+        XCTAssertTrue(trash.waitForExistence(timeout: 8)); XCTAssertFalse(trash.isEnabled)
+        app.buttons["photo-detail.menu"].tap()
+        app.buttons["Unlock Photo"].tap()
+        XCTAssertTrue(trash.isEnabled)
+        trash.tap()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        confirmation.buttons["Delete"].tap()
+        XCTAssertTrue(locked.waitForNonExistence(timeout: 5))
+    }
+
     @MainActor func testPhotoDetailTrashUsesLibraryConfirmation() {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--documentation-captures",
@@ -2151,7 +2195,8 @@ final class PhotoImportTests: XCTestCase {
     }
 
     private func assertGalleryPaintedGaps(_ image: UIImage, in app: CGRect, columns: [Int], top: CGFloat,
-                                         bottom: CGFloat, exact: Bool = false, expectBadges: Bool = false) {
+                                         bottom: CGFloat, exact: Bool = false, expectBadges: Bool = false,
+                                         occlusion: CGRect = .null) {
         guard let cgImage = image.cgImage else { return XCTFail("Gallery screenshot has no pixel data") }
         let width = cgImage.width, height = cgImage.height
         let scaleX = CGFloat(width) / app.width, scaleY = CGFloat(height) / app.height
@@ -2164,6 +2209,14 @@ final class PhotoImportTests: XCTestCase {
             return true
         }
         guard painted else { return XCTFail("Couldn't read gallery screenshot") }
+        // A floating control paints over the raster on compact phones. Never
+        // classify its coloured pixels as photo pixels or its glyph as a gap.
+        func lastSampleRow(in column: Int) -> Int {
+            let x = CGFloat(column)
+            let crossesButton = !occlusion.isNull && x >= occlusion.minX && x <= occlusion.maxX
+            let limit = crossesButton ? min(bottom, occlusion.minY) : bottom
+            return min(height, Int((limit - app.minY) * scaleY))
+        }
         if expectBadges {
             // A hosted button's accessibility frame is not its painted
             // rect (particularly near the lower safe area). Use the solid
@@ -2179,8 +2232,9 @@ final class PhotoImportTests: XCTestCase {
             }
             var checked = 0
             let first = max(0, Int((top - app.minY) * scaleY))
-            let last = min(height, Int((bottom - app.minY) * scaleY))
             for col in columns {
+                let last = lastSampleRow(in: col)
+                guard first < last else { continue }
                 let center = Int((CGFloat(col) - app.minX) * scaleX)
                 var runStart: Int?
                 for y in first..<last {
@@ -2190,21 +2244,21 @@ final class PhotoImportTests: XCTestCase {
                     }
                     guard let start = runStart else { continue }
                     runStart = nil
-                    guard y - start > Int(48 * scaleY) else { continue }
+                    guard start > first, y - start > Int(48 * scaleY) else { continue }
                     let mid = (start + y) / 2
                     var left = center
                     while left > 0, color(left - 1, mid) { left -= 1 }
                     guard center - left > Int(24 * scaleX) else { continue }
                     let testX = left + Int(18 * scaleX)
-                    let (r, g, b) = channels(center, y - Int(11 * scaleY))
+                    let (r, g, b) = channels(center, start + Int(11 * scaleY))
                     func isPill(_ x: Int, _ row: Int) -> Bool {
                         let (a, b0, c) = channels(x, row)
                         return Double(a + b0 + c) < Double(r + g + b) * 0.60
                     }
-                    let painted = (y - Int(14 * scaleY)..<y - Int(2 * scaleY)).last { isPill(testX, $0) }
-                    guard let painted else { XCTFail("No RAW badge at full raster bottom"); continue }
-                    XCTAssertEqual(CGFloat(y - 1 - painted) / scaleY, 4, accuracy: 1.2)
-                    let row = y - Int(12 * scaleY)
+                    let painted = (start + Int(2 * scaleY)..<start + Int(14 * scaleY)).first { isPill(testX, $0) }
+                    guard let painted else { XCTFail("No RAW badge at full raster top"); continue }
+                    XCTAssertEqual(CGFloat(painted - start) / scaleY, 4, accuracy: 1.2)
+                    let row = start + Int(12 * scaleY)
                     let edge = (left + Int(2 * scaleX)..<left + Int(13 * scaleX)).first { isPill($0, row) }
                     guard let edge else { XCTFail("No RAW badge at full raster left"); continue }
                     XCTAssertEqual(CGFloat(edge - left) / scaleX, 4, accuracy: 1.4)
@@ -2219,7 +2273,9 @@ final class PhotoImportTests: XCTestCase {
             guard x >= 0, x < width else { continue }
             var previousTile = false
             var gapStart: Int?
-            for y in max(0, Int((top - app.minY) * scaleY))..<min(height, Int((bottom - app.minY) * scaleY)) {
+            let first = max(0, Int((top - app.minY) * scaleY)), last = lastSampleRow(in: column)
+            guard first < last else { continue }
+            for y in first..<last {
                 let i = (y * width + x) * 4
                 let r = Int(rgba[i]), g = Int(rgba[i + 1]), b = Int(rgba[i + 2])
                 let isTile = max(r, g, b) - min(r, g, b) > 22
@@ -2294,6 +2350,68 @@ final class PhotoImportTests: XCTestCase {
         waitForRed { $0 > 115 }
     }
 
+    @MainActor func testGalleryDisplaysSeparateMarkBadges() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "--gallery-mark-badge-fixture", "-mobile.library.squareThumbnails", "YES",
+                               "-mobile.library.thumbnailSize", "小", "-mobile.library.newestFirst", "NO"]
+        app.launch()
+        defer { app.terminate() }
+        let grid = app.collectionViews["library.native-grid"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 20))
+        for index in 0..<16 {
+            let id = String(format: "library.photo.Frame %03d", index)
+            let cell = grid.cells.containing(.button, identifier: id).firstMatch
+            XCTAssertTrue(cell.waitForExistence(timeout: 5))
+            // Check the two rails on the real screenshot, inside the plates'
+            // blank padding and above/below glyph ink.
+            let screenshot = cell.screenshot()
+            let cg = try XCTUnwrap(screenshot.image.cgImage)
+            let w = cg.width, h = cg.height, scale = CGFloat(w) / cell.frame.width
+            var pixels = [UInt8](repeating: 0, count: w * h * 4)
+            try pixels.withUnsafeMutableBytes { data in
+                let ctx = try XCTUnwrap(CGContext(data: data.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                    bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+            func luminance(_ x: Int, _ y: Int) -> Int {
+                let i = (y * w + x) * 4
+                return Int(pixels[i]) + Int(pixels[i+1]) + Int(pixels[i+2])
+            }
+            let base = luminance(w / 2, h / 2)
+            XCTAssertGreaterThan(base, 110, "Solid-color thumbnail must actually have loaded")
+            func plates(at row: Int) -> [Range<Int>] {
+                var runs: [Range<Int>] = []
+                var start: Int?
+                for x in 0...w {
+                    if x < w && luminance(x, row) < base / 2 {
+                        if start == nil { start = x }
+                    } else if let left = start {
+                        if x - left > Int(4 * scale) { runs.append(left..<x) }
+                        start = nil
+                    }
+                }
+                return runs
+            }
+            let upper = plates(at: Int(5.5 * scale))
+            let lower = plates(at: h - Int(5.5 * scale))
+            XCTAssertEqual(upper.count, index & 1, "Format top-left: frame \(index)")
+            XCTAssertEqual(lower.count, (index >> 1).nonzeroBitCount, "Rating, flag and key bottom-left: frame \(index)")
+            for runs in [upper, lower] {
+                for pair in zip(runs, runs.dropFirst()) {
+                    XCTAssertGreaterThanOrEqual(CGFloat(pair.1.lowerBound - pair.0.upperBound) / scale, 2)
+                }
+                if let left = runs.first?.lowerBound { XCTAssertGreaterThanOrEqual(CGFloat(left) / scale, 3) }
+                if let right = runs.last?.upperBound { XCTAssertGreaterThanOrEqual(CGFloat(w - right) / scale, 3) }
+            }
+        }
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Gallery corner marks — smallest square tiles"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     @MainActor func testGalleryRasterEdgesAreStableWithDifferentPreviewAspect() {
         for square in ["NO", "YES"] {
             let app = XCUIApplication()
@@ -2318,9 +2436,12 @@ final class PhotoImportTests: XCTestCase {
             attachment.name = "Raster fills visible gallery tiles (square " + square + ")"
             attachment.lifetime = .keepAlways
             add(attachment)
+            let camera = app.buttons["library.camera"]
+            let frame = camera.exists ? camera.frame : CGRect.null
+            let floating = frame.minY > app.frame.midY ? frame.insetBy(dx: -4, dy: -4) : .null
             assertGalleryPaintedGaps(screenshot.image, in: app.frame, columns: columns,
                                      top: date.frame.maxY + 25, bottom: grid.frame.maxY - 3, exact: true,
-                                     expectBadges: true)
+                                     expectBadges: true, occlusion: floating)
         }
     }
 
@@ -2609,6 +2730,144 @@ final class PhotoImportTests: XCTestCase {
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Copy overview with long DNG filename"; screenshot.lifetime = .keepAlways; add(screenshot)
     }
+
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    @MainActor func testFilmDamageCopyOptions() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--clipboard-ui-regression"]
+        app.launch()
+        func scrollRows(up: Bool) {
+            let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.77))
+            let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.52))
+            (up ? lower : upper).press(forDuration: 0.05, thenDragTo: up ? upper : lower,
+                                        withVelocity: .slow, thenHoldForDuration: 0.10)
+        }
+        func reveal(_ element: XCUIElement, preferEarlier: Bool = false) {
+            for _ in 0..<6 where !element.isHittable { scrollRows(up: !preferEarlier) }
+            for _ in 0..<6 where !element.isHittable { scrollRows(up: preferEarlier) }
+            XCTAssertTrue(element.isHittable)
+        }
+        func state(_ element: XCUIElement, preferEarlier: Bool = false) -> String? {
+            // A long expanded Form virtualizes offscreen rows on Duo.
+            if !element.exists { reveal(element, preferEarlier: preferEarlier) }
+            return element.value as? String
+        }
+        func check(_ element: XCUIElement, preferEarlier: Bool = false) {
+            reveal(element, preferEarlier: preferEarlier)
+            element.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).tap()
+        }
+        func keepScreenshot(_ name: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        let copy = app.buttons["clipboard.copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 10))
+        copy.tap()
+        let confirm = app.buttons["clipboard.confirm-copy"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        let selectAll = app.buttons["全选"], clear = app.buttons["清除"]
+        clear.tap()
+        XCTAssertFalse(confirm.isEnabled)
+        let disclosure = app.buttons["clipboard.expand.filmDamage"]
+        let group = app.buttons["clipboard.group.filmDamage"]
+        let scanDisclosure = app.buttons["clipboard.expand.output"]
+        let scan = app.buttons["clipboard.group.output"]
+        let sharpening = app.buttons["clipboard.item.scannerSharpening"]
+        let dust = app.buttons["clipboard.item.damageDust"]
+        let advance = app.buttons["clipboard.item.damageAdvance"]
+        reveal(scanDisclosure)
+        XCTAssertFalse(disclosure.exists, "Film Damage must not be a second top-level row")
+        XCTAssertFalse(group.exists)
+        XCTAssertFalse(sharpening.exists)
+        XCTAssertFalse(dust.exists)
+        keepScreenshot("Copy groups with Scan collapsed")
+
+        // The parent row's text and chevron disclose; only its checkbox selects.
+        scanDisclosure.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: 0.5)).tap()
+        XCTAssertTrue(sharpening.waitForExistence(timeout: 3))
+        reveal(disclosure)
+        XCTAssertEqual(group.label, "胶片瑕疵")
+        XCTAssertEqual(app.buttons.matching(identifier: "clipboard.group.filmDamage").count, 1)
+        XCTAssertGreaterThan(disclosure.frame.minX, scanDisclosure.frame.minX)
+        XCTAssertGreaterThan(group.frame.midY, scan.frame.midY)
+        XCTAssertEqual(group.frame.maxX, scan.frame.maxX, accuracy: 1, "Use the existing checkbox column")
+        XCTAssertEqual(state(scan, preferEarlier: true), "未选择")
+        XCTAssertEqual(state(group, preferEarlier: true), "未选择")
+        XCTAssertFalse(dust.exists)
+        // Bring the whole subgroup row above the lower edge for the evidence image.
+        scrollRows(up: true)
+        reveal(disclosure)
+        keepScreenshot("Scan expanded with Film Damage as a collapsed subgroup")
+
+        disclosure.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: 0.5)).tap()
+        let children = [("damageDust", "灰尘与毛发"), ("damageCleanliness", "扫描洁净度"),
+                        ("damageScratches", "划痕"), ("damageAdvance", "过片方向")]
+        for (id, label) in children {
+            let button = app.buttons["clipboard.item." + id]
+            reveal(button)
+            XCTAssertEqual(button.label, label)
+            XCTAssertEqual(state(button), "未选择")
+            XCTAssertGreaterThan(button.frame.midY, group.frame.midY)
+        }
+        XCTAssertFalse(app.buttons["clipboard.item.damageSeed"].exists)
+
+        // A normal scan control and the subgroup remain independently selectable.
+        check(sharpening, preferEarlier: true)
+        XCTAssertEqual(state(scan, preferEarlier: true), "部分选中")
+        XCTAssertEqual(state(group, preferEarlier: true), "未选择")
+        check(advance)
+        XCTAssertEqual(state(advance), "已选择")
+        XCTAssertEqual(state(group, preferEarlier: true), "部分选中")
+        XCTAssertEqual(state(scan, preferEarlier: true), "部分选中")
+        XCTAssertEqual(state(sharpening, preferEarlier: true), "已选择")
+        reveal(group, preferEarlier: true)
+        keepScreenshot("Film Damage expanded with a single damage option selected")
+
+        check(group, preferEarlier: true)
+        XCTAssertEqual(state(group, preferEarlier: true), "已选择")
+        XCTAssertEqual(state(advance), "已选择")
+        XCTAssertEqual(state(scan, preferEarlier: true), "部分选中")
+        check(group, preferEarlier: true)
+        XCTAssertEqual(state(group, preferEarlier: true), "未选择")
+        XCTAssertEqual(state(advance), "未选择")
+        XCTAssertEqual(state(sharpening, preferEarlier: true), "已选择")
+
+        check(scan, preferEarlier: true)
+        XCTAssertEqual(state(scan, preferEarlier: true), "已选择")
+        XCTAssertEqual(state(group, preferEarlier: true), "已选择")
+        XCTAssertEqual(state(advance), "已选择")
+        check(scan, preferEarlier: true)
+        XCTAssertEqual(state(scan, preferEarlier: true), "未选择")
+        XCTAssertEqual(state(group, preferEarlier: true), "未选择")
+
+        reveal(scanDisclosure, preferEarlier: true)
+        scanDisclosure.tap()
+        XCTAssertTrue(disclosure.waitForNonExistence(timeout: 3))
+        XCTAssertFalse(advance.exists)
+        XCTAssertFalse(sharpening.exists)
+        reveal(selectAll, preferEarlier: true)
+        selectAll.tap()
+        reveal(scanDisclosure)
+        XCTAssertEqual(state(scan, preferEarlier: true), "已选择")
+        XCTAssertFalse(disclosure.exists, "Select All must not open a disclosure")
+        scanDisclosure.tap()
+        reveal(disclosure)
+        XCTAssertEqual(state(group, preferEarlier: true), "已选择")
+        reveal(clear, preferEarlier: true)
+        clear.tap()
+        reveal(disclosure)
+        XCTAssertEqual(state(scan, preferEarlier: true), "未选择")
+        XCTAssertEqual(state(group, preferEarlier: true), "未选择")
+        check(group, preferEarlier: true)
+        // Duo can hide the native top toolbar while the long form is scrolled.
+        reveal(confirm, preferEarlier: true)
+        XCTAssertTrue(confirm.isEnabled)
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 3))
+    }
+#endif
 
     @MainActor func testSelectiveCopyAndMultiPhotoPaste() throws {
         let app = XCUIApplication()

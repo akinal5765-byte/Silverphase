@@ -36,6 +36,9 @@ struct MobilePhoto: Codable, Identifiable {
     var geometry = MobileGeometry()
     var rating = 0
     var flag = "none"
+    // Optional in the on-disk schema so pre-lock libraries remain readable.
+    var protectedFromDeletion: Bool?
+    var isProtectedFromDeletion: Bool { protectedFromDeletion == true }
     var exifSummary = ""
     var sourceMegapixels = 0.0
     var sourceAspect = 1.5
@@ -1131,9 +1134,16 @@ struct MobilePhoto: Codable, Identifiable {
         let targets = ids ?? (isSelectingPhotos ? selectedPhotoIDs : Set(selection.map { [$0] } ?? []))
         var transaction: MobileEditTransaction = [:]
         var count = 0
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        var damageSeeds = clip.damagePasteSeeds(for: photos.filter { targets.contains($0.id) })
+#endif
         for index in photos.indices where targets.contains(photos[index].id) {
             let before = photos[index]
+#if SILVERPHASE_FILM_DAMAGE_LAB
+            let after = clip.applied(to: before, damageSeeds: &damageSeeds)
+#else
             let after = clip.applied(to: before)
+#endif
             count += 1
             guard !MobileEditSnapshot(before).matches(after) else { continue }
             transaction[before.id] = MobileEditSnapshot(before)
@@ -1162,16 +1172,52 @@ struct MobilePhoto: Codable, Identifiable {
         save()
     }
     func remove(_ id: UUID) { removePhotos([id]) }
-    func removePhotos(_ ids: Set<UUID>) {
-        guard !isInteractionLocked, !delivering else { return }
+    /// This is also the UI's preview; recompute at the mutation boundary so a
+    /// selection captured before a protection change cannot bypass the guard.
+    func deletionPlan(for ids: Set<UUID>) -> (deletable: Set<UUID>, locked: Int) {
+        var deletable: Set<UUID> = []
+        var locked = 0
+        for photo in photos where ids.contains(photo.id) {
+            if photo.isProtectedFromDeletion { locked += 1 }
+            else { deletable.insert(photo.id) }
+        }
+        return (deletable, locked)
+    }
+
+    func setPhotoProtection(_ locked: Bool, for targets: Set<UUID>) {
+        guard !isInteractionLocked, !delivering, libraryWritable else { return }
+        var next = photos
+        var changed = false
+        for index in next.indices where targets.contains(next[index].id) && next[index].isProtectedFromDeletion != locked {
+            next[index].protectedFromDeletion = locked ? true : nil
+            changed = true
+        }
+        guard changed else { return }
+        do {
+            try MobileLibraryStore(directory: directory).write(.init(photos: next, selection: selection))
+            photos = next
+        } catch { self.error = T("Could not save photo protection: \(error.localizedDescription)",
+                                 "无法保存照片锁定状态：\(error.localizedDescription)", "無法儲存相片鎖定狀態：\(error.localizedDescription)") }
+    }
+
+    @discardableResult func removePhotos(_ requested: Set<UUID>) -> Int {
+        guard !isInteractionLocked, !delivering else { return 0 }
         endParameterInteraction()
+        let plan = deletionPlan(for: requested)
+        let ids = plan.deletable
+        guard !ids.isEmpty else {
+            if plan.locked > 0 {
+                postNotification(T("Locked photos kept", "已保留锁定的照片", "已保留鎖定的相片"),
+                                 detail: T("Unlock them to delete them.", "解锁后才能删除。", "解鎖後才能刪除。"), style: .information)
+            }
+            return 0
+        }
         let removed = photos.filter { ids.contains($0.id) }
-        guard !removed.isEmpty else { return }
         let remaining = photos.filter { !ids.contains($0.id) }
         let next = selection.flatMap { ids.contains($0) ? nil : $0 }
-        guard libraryWritable else { return }
+        guard libraryWritable else { return 0 }
         do { try MobileLibraryStore(directory: directory).write(.init(photos: remaining, selection: next)) }
-        catch { self.error = T("The deletion did not finish: \(error.localizedDescription)", "删除未完成：\(error.localizedDescription)", "刪除未完成：\(error.localizedDescription)"); return }
+        catch { self.error = T("The deletion did not finish: \(error.localizedDescription)", "删除未完成：\(error.localizedDescription)", "刪除未完成：\(error.localizedDescription)"); return 0 }
         photos = remaining; selectedPhotoIDs.subtract(ids)
         undoStack = undoStack.compactMap { let kept = $0.filter { !ids.contains($0.key) }; return kept.isEmpty ? nil : kept }
         redoStack = redoStack.compactMap { let kept = $0.filter { !ids.contains($0.key) }; return kept.isEmpty ? nil : kept }
@@ -1188,6 +1234,12 @@ struct MobilePhoto: Codable, Identifiable {
             catch { self.error = T("The photo left the library, but cleaning up the original failed: \(error.localizedDescription)", "照片已从图库移除，但清理原文件失败：\(error.localizedDescription)", "照片已從圖庫移除，但清理原檔案失敗：\(error.localizedDescription)") }
             MobileLibraryPreview.remove(photo.id)
         }
+        if plan.locked > 0 {
+            postNotification(T("Deleted \(removed.count) · Kept \(plan.locked) locked",
+                               "已删除 \(removed.count) 张，保留 \(plan.locked) 张锁定照片",
+                               "已刪除 \(removed.count) 張，保留 \(plan.locked) 張鎖定相片"), style: .information)
+        }
+        return removed.count
     }
     func resetKeys(_ keys: [String]) {
         guard !isInteractionLocked, current != nil else { return }

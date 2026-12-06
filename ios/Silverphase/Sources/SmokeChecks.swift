@@ -423,12 +423,114 @@ enum MobileSmokeChecks {
             try require(document.current?.recipe == beforeDrag, "continuous ruler edits still undo as one transaction")
             document.redo()
             try require(document.current?.recipe["exposure_compensation_ev"] == .double(0.66), "continuous ruler edits still redo as one transaction")
+#if SILVERPHASE_FILM_DAMAGE_LAB
+            checks.append(contentsOf: try damageClipboardRegression())
+#endif
             let result: [String: Any] = ["passed": true, "checks": checks]
             try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]).write(to: report, options: .atomic)
         } catch {
             try? JSONSerialization.data(withJSONObject: ["passed": false, "checks": checks, "error": error.localizedDescription], options: [.prettyPrinted, .sortedKeys]).write(to: report, options: .atomic)
         }
     }
+
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    @MainActor private static func damageClipboardRegression() throws -> [String] {
+        let directory = URL.temporaryDirectory.appendingPathComponent("Damage-Clipboard-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let document = MobileDocument(directory: directory)
+        document.active = false
+        typealias Damage = MobileFilmDamageRecipe
+        let source = MobilePhoto(name: "Damage source", filename: "source.tif", recipe: [
+            Damage.dust: .bool(true), Damage.cleanliness: .string("moreTraces"),
+            Damage.scratches: .bool(true), Damage.transport: .string("vertical"),
+            Damage.seed: .double(333), Damage.atlasVersion: .string(FilmDamageAtlasVersion.screened.rawValue),
+        ])
+        let first = MobilePhoto(name: "First", filename: "first.tif", recipe: [
+            Damage.dust: .bool(true), Damage.cleanliness: .string("clean"),
+            Damage.scratches: .bool(false), Damage.transport: .string("horizontal"),
+            Damage.seed: .double(111), Damage.atlasVersion: .string(FilmDamageAtlasVersion.screened.rawValue),
+        ])
+        let second = MobilePhoto(name: "Second", filename: "second.tif", recipe: [
+            Damage.seed: .double(222),
+        ])
+        let third = MobilePhoto(name: "Not selected", filename: "third.tif", recipe: [
+            Damage.dust: .bool(true), Damage.seed: .double(444),
+        ])
+        document.photos = [source, first, second, third]
+        document.selection = first.id
+        var checks: [String] = []
+        func require(_ condition: Bool, _ message: String) throws {
+            guard condition else { throw MobileFailure.message(message) }
+            checks.append(message)
+        }
+        let selected = Set(MobileClipboardGroup.filmDamage.items)
+        let request = MobileSettingsCopyRequest(source: source, items: selected)
+        try require(selected == [.damageDust, .damageCleanliness, .damageScratches, .damageAdvance]
+            && selected.isSubset(of: request.offered)
+            && !MobileClipboardGroup.filmDamage.keys.contains(Damage.seed)
+            && !MobileClipboardGroup.filmDamage.keys.contains(Damage.atlasVersion),
+            "film damage offers four editor controls, not seed or atlas")
+        let scanAndDamage = MobileSettingsClip(source: source, items: Set(MobileClipboardGroup.output.pickerItems))
+        try require(scanAndDamage.summary == MobileClipboardGroup.output.title,
+            "clipboard notifications summarize Scan and its damage children as one group")
+        document.copySettings(request, items: selected)
+        document.beginPhotoSelection(first.id)
+        document.togglePhotoSelection(second.id)
+        try require(document.pasteSettings() == 2, "film damage uses the actual multi-photo paste action")
+        let one = Damage.settings(document.photos[1].recipe)
+        let two = Damage.settings(document.photos[2].recipe)
+        try require([one, two].allSatisfy {
+            $0.dust && $0.scratches && $0.scanCleanliness == .moreTraces && $0.direction == 2
+                && $0.effectiveAtlasVersion == .unified && ![0, 111, 222, 333].contains($0.seed)
+        } && one.seed != two.seed, "active paste copies only intent to the current atlas with unique target seeds")
+        try require(document.photos[0].recipe == source.recipe && document.photos[3].recipe == third.recipe,
+            "batch paste preserves source and unselected photos")
+        let saved = try MobileLibraryStore(directory: directory).load()
+        let after = document.photos.map(\.recipe)
+        try require(saved.photos.map(\.recipe) == after, "the new patterns persist in each photo recipe")
+        document.undo()
+        try require(document.photos[1].recipe == first.recipe && document.photos[2].recipe == second.recipe,
+            "undo restores the prior seed, atlas and options for the whole paste")
+        document.redo()
+        try require(document.photos.map(\.recipe) == after, "redo restores exactly the newly assigned patterns")
+        let beforeRepaste = Damage.settings(document.photos[1].recipe).seed
+        document.endPhotoSelection()
+        document.pasteSettings()
+        try require(Damage.settings(document.photos[1].recipe).seed != beforeRepaste
+            && document.photos[2].recipe == after[2], "single active repaste assigns a fresh pattern only to the target")
+        document.undo()
+        document.undo()
+
+        document.copySettings(request, items: [.damageCleanliness])
+        document.pasteSettings(to: [first.id])
+        let cleaned = Damage.settings(document.photos[1].recipe)
+        try require(cleaned.scanCleanliness == .moreTraces && cleaned.seed != 111
+            && !cleaned.scratches && cleaned.direction == 1, "individual active cleanliness does not transfer scratch settings")
+        document.undo()
+
+        document.copySettings(request, items: [.damageAdvance])
+        document.pasteSettings(to: [first.id])
+        let dormant = Damage.settings(document.photos[1].recipe)
+        try require(dormant.direction == 2 && !dormant.scratches && dormant.seed == 111
+            && dormant.effectiveAtlasVersion == .screened, "copying a dormant option does not regenerate the active effect")
+        document.undo()
+
+        let off = MobileSettingsCopyRequest(
+            source: MobilePhoto(name: "Default", filename: "default.tif"), items: [.damageDust])
+        document.copySettings(off, items: [.damageDust])
+        document.pasteSettings(to: [first.id])
+        let turnedOff = Damage.settings(document.photos[1].recipe)
+        try require(!turnedOff.dust && turnedOff.seed == 111 && turnedOff.scanCleanliness == .clean
+            && turnedOff.effectiveAtlasVersion == .screened, "copying an off switch preserves target setup and previous seed")
+        document.undo()
+
+        document.copySettings(source, groups: [.output])
+        document.pasteSettings(to: [first.id, third.id])
+        try require(document.photos[1].recipe == first.recipe && document.photos[3].recipe == third.recipe,
+            "copying other output settings keeps checked and legacy film damage layouts unchanged")
+        return checks
+    }
+#endif
 
     @MainActor static func prepareCompactPhoneUI(_ document: MobileDocument) {
         document.setActive(false, background: false)
