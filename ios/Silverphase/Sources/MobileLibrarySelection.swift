@@ -15,6 +15,7 @@ struct LibrarySelectionGesture: UIViewRepresentable {
     var framesProvider: (() -> [UUID: CGRect])? = nil
     var selection: Set<UUID>
     var commit: (Set<UUID>) -> Void
+    var allowAppendedItems = false
 
     func makeUIView(context: Context) -> Probe { Probe() }
     func updateUIView(_ view: Probe, context: Context) { view.configuration = self; view.attach() }
@@ -72,7 +73,15 @@ struct LibrarySelectionGesture: UIViewRepresentable {
             }
         }
         private func apply(at point: CGPoint) {
-            guard let configuration, let anchor, configuration.ids == orderedIDs else { finish(); return }
+            guard let configuration, let anchor else { return }
+            if configuration.ids != orderedIDs {
+                // Camera cards paginate during a drag. The same anchor is valid
+                // only for append-only updates; changing filters/reordering ends it.
+                guard configuration.allowAppendedItems, configuration.ids.starts(with: orderedIDs) else {
+                    finish(); return
+                }
+                orderedIDs = configuration.ids
+            }
             // Gaps between cards still map to their nearest visible neighbour.
             guard let id = (configuration.framesProvider?() ?? configuration.frames).min(by: { distance(point, $0.value) < distance(point, $1.value) })?.key,
                   let index = orderedIDs.firstIndex(of: id) else { return }

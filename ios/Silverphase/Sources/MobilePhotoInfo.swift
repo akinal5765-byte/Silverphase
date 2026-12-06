@@ -83,9 +83,12 @@ struct MobilePhotoInfoMetadata: Sendable {
 }
 
 struct MobilePhotoInfoPage: View {
-    let photo: MobilePhoto
-    let originalURL: URL
-    let thumbnailURL: URL
+    let photo: MobilePhoto?
+    let originalURL: URL?
+    let thumbnailURL: URL?
+    var remoteName: String? = nil
+    var remoteThumbnail: CGImage? = nil
+    var remoteMetadata: MobilePhotoInfoMetadata? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var loaded: MobilePhotoInfoMetadata?
 
@@ -95,12 +98,14 @@ struct MobilePhotoInfoPage: View {
         let value: String
     }
 
+    private var metadata: MobilePhotoInfoMetadata? { remoteMetadata ?? loaded }
     private var film: Stock? {
-        material("film_stock")
+        guard photo != nil else { return nil }
+        return material("film_stock")
     }
     private var format: String? {
-        let type = loaded?.typeIdentifier ?? photo.sourceTypeIdentifier
-        let ext = originalURL.pathExtension.uppercased()
+        let type = metadata?.typeIdentifier ?? photo?.sourceTypeIdentifier
+        let ext = originalURL?.pathExtension.uppercased() ?? ((remoteName ?? "") as NSString).pathExtension.uppercased()
         if let type, UTType(type)?.conforms(to: .rawImage) == true {
             return ext.isEmpty || ext == "RAW" ? "RAW" : ext + " · RAW"
         }
@@ -110,8 +115,9 @@ struct MobilePhotoInfoPage: View {
     var body: some View {
         presentation
             .task(id: originalURL) {
+                guard let originalURL else { return }
                 loaded = nil
-                let knownType = photo.sourceTypeIdentifier
+                let knownType = photo?.sourceTypeIdentifier
                 let reader = Task.detached(priority: .utility) { [originalURL] in
                     MobilePhotoInfoMetadata.read(originalURL, knownTypeIdentifier: knownType)
                 }
@@ -140,9 +146,9 @@ struct MobilePhotoInfoPage: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: EditorDesign.contentInset) {
                     header
-                    if let loaded {
-                        capture(loaded)
-                    } else {
+                    if let metadata {
+                        capture(metadata)
+                    } else if originalURL != nil {
                         ProgressView().frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityLabel(T("Reading photo information", "正在读取照片信息", "正在讀取照片資訊"))
                     }
@@ -183,12 +189,16 @@ struct MobilePhotoInfoPage: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 14) {
-            FilmstripThumbnail(url: thumbnailURL, fillsFrame: true)
+            Group {
+                if let remoteThumbnail { Image(decorative: remoteThumbnail, scale: 1).resizable().scaledToFill() }
+                else if let thumbnailURL { FilmstripThumbnail(url: thumbnailURL, fillsFrame: true) }
+                else { Color.clear }
+            }
                 .frame(width: 64, height: 64)
                 .clipShape(.rect(cornerRadius: 10))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
-                Text(photo.name).font(.headline).lineLimit(3).textSelection(.enabled)
+                Text(photo?.name ?? remoteName ?? "").font(.headline).lineLimit(3).textSelection(.enabled)
                     .accessibilityIdentifier("photo-info.filename")
                 if let format {
                     Text(format).font(.caption.weight(.semibold)).foregroundStyle(MobileStyle.accent)
@@ -234,34 +244,34 @@ struct MobilePhotoInfoPage: View {
                 }
                 rows(cameraRows)
             }
-        } else if !photo.exifSummary.isEmpty {
+        } else if let summary = photo?.exifSummary, !summary.isEmpty {
             block(T("Capture", "拍摄", "拍攝"), icon: "camera") {
-                Text(photo.exifSummary).font(.subheadline).foregroundStyle(.secondary)
+                Text(summary).font(.subheadline).foregroundStyle(.secondary)
             }
         }
     }
 
     private var fileRows: [Row] {
         var items: [Row] = []
-        if let w = loaded?.width, let h = loaded?.height {
+        if let w = metadata?.width, let h = metadata?.height {
             items.append(Row(id: "dimensions", label: T("Dimensions", "像素尺寸", "像素尺寸"), value: "\(w) × \(h) px"))
         }
-        let megapixels = loaded.flatMap { data in
+        let megapixels = metadata.flatMap { data in
             data.width.flatMap { w in data.height.map { Double(w) * Double($0) / 1_000_000 } }
-        } ?? photo.sourceMegapixels
+        } ?? photo?.sourceMegapixels ?? 0
         if megapixels > 0, megapixels.isFinite {
             items.append(Row(id: "resolution", label: T("Resolution", "分辨率", "解析度"), value: (megapixels < 0.1 ? "< 0.1" : decimal(megapixels)) + " MP"))
         }
-        if let bytes = loaded?.bytes {
+        if let bytes = metadata?.bytes {
             items.append(Row(id: "size", label: T("File size", "文件大小", "檔案大小"), value: ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)))
         }
-        if let depth = loaded?.depth {
+        if let depth = metadata?.depth {
             items.append(Row(id: "depth", label: T("Bit depth", "位深", "位元深度"), value: "\(depth)-bit"))
         }
-        if let profile = loaded?.profile {
+        if let profile = metadata?.profile {
             items.append(Row(id: "profile", label: T("Color profile", "色彩配置", "色彩描述檔"), value: profile))
         }
-        if loaded?.capturedAt == nil, let date = photo.libraryDate {
+        if metadata?.capturedAt == nil, let date = photo?.libraryDate {
             items.append(Row(id: "library-date", label: T("Library date", "图库日期", "圖庫日期"), value: date.formatted(date: .abbreviated, time: .omitted)))
         }
         return items
@@ -294,7 +304,7 @@ struct MobilePhotoInfoPage: View {
         }
     }
 
-    private func value(_ key: String) -> WireValue? { photo.recipe[key] ?? MobileProcessContract.defaults[key] }
+    private func value(_ key: String) -> WireValue? { photo?.recipe[key] ?? MobileProcessContract.defaults[key] }
     private func material(_ key: String) -> Stock? { value(key)?.stringValue.flatMap { StockCatalog.shared.stock($0) } }
 
     @ViewBuilder private func section(_ title: String, icon: String, rows: [Row]) -> some View {

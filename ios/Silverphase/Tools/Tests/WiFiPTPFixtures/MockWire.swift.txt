@@ -1,0 +1,46 @@
+nonisolated private final class MobileTetherWiFiWire: @unchecked Sendable {
+    var sent: [(kind: UInt32, body: Data)] = []
+    let lock = NSLock()
+    private var replies: Data
+    private var offset = 0
+    required init(_ address: IPv4Address) { replies = Data() }
+    init(_ replies: Data) { self.replies = replies }
+    func start(_ deadline: DispatchTime) async throws {}
+    func cancel() {}
+    func readHeader(_ deadline: DispatchTime) async throws -> (kind: UInt32, length: Int) {
+        let h = try take(8)
+        let length = Int(try h.integer(at: 0, as: UInt32.self))
+        guard length >= 8 else { throw MobileTetherWiFiSession.Failure.malformed }
+        return (try h.integer(at: 4, as: UInt32.self), length - 8)
+    }
+    func readSmallPacket(max: Int, deadline: DispatchTime) async throws -> (kind: UInt32, body: Data) {
+        let h = try await readHeader(deadline)
+        guard h.length <= max else { throw MobileTetherWiFiSession.Failure.limit }
+        return (h.kind, try take(h.length))
+    }
+    func sendPacket(kind: UInt32, body: Data, deadline: DispatchTime) async throws {
+        lock.withLock { sent.append((kind,body)) }
+    }
+    func readExactly(_ count: Int, _ deadline: DispatchTime) async throws -> Data { try take(count) }
+    private func take(_ count: Int) throws -> Data {
+        try lock.withLock {
+            guard count >= 0, count <= replies.count - offset else { throw MobileTetherWiFiSession.Failure.disconnected }
+            let v = Data(replies[offset..<(offset+count)])
+            offset += count
+            return v
+        }
+    }
+}
+extension MobileTetherWiFiSession {
+    static func fixture(_ packets: Data) -> MobileTetherWiFiSession {
+        .init(command: .init(packets), event: .init(Data()))
+    }
+    func fixtureMarkOpen() { sessionOpen = true }
+    func fixtureInitializeSony() async throws { try await initializeSony() }
+    func fixtureCommands() -> [UInt16] {
+        command.lock.withLock { command.sent.compactMap {
+            guard $0.kind == 6 else { return nil }
+            return try? $0.body.integer(at: 4, as: UInt16.self)
+        }}
+    }
+}

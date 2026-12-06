@@ -37,6 +37,11 @@ struct MobileLibrary: View {
     @State private var pickingPhotos = false
     @State private var importing = false
     @State private var showingCamera = false
+#if DEBUG
+    @State private var showingWiFiCameraLibrary = false
+#else
+    private let showingWiFiCameraLibrary = false
+#endif
     @State private var cameraDetail: LibraryPhotoDetailRequest?
     @State private var visiblePhotoID: UUID?
     @State private var nativeGrid = NativeLibraryGridStore()
@@ -91,9 +96,8 @@ struct MobileLibrary: View {
         return NavigationStack {
             Group {
                 if hasGrid {
-                    GeometryReader { content in
-                        nativeGridView(snapshot, contentBounds: content.frame(in: .global))
-                            .ignoresSafeArea(.container)
+                    LibraryGridSurface { bounds in
+                        nativeGridView(snapshot, contentBounds: bounds)
                     }
                 } else {
                     emptyLibrary
@@ -116,6 +120,26 @@ struct MobileLibrary: View {
             }
             .toolbar { libraryToolbar }
             .disabled(document.isInteractionLocked)
+#if DEBUG && SILVERPHASE_APP
+#if targetEnvironment(simulator)
+            .task {
+                let arguments = ProcessInfo.processInfo.arguments
+                if arguments.contains("--camera-shared-gallery-fixture"),
+                   !arguments.contains("--camera-shared-gallery-manual-entry") {
+                    showingWiFiCameraLibrary = true
+                }
+            }
+#endif
+            .navigationDestination(isPresented: $showingWiFiCameraLibrary) {
+                MobileTetherWiFiCardBrowser(canImport: !document.isInteractionLocked) { url, name, film in
+                    guard !document.isInteractionLocked, let stock = StockCatalog.shared.stock(film), stock.isFilm else { return false }
+                    let previous = document.photos.count
+                    await document.importFiles([url], displayNames: [url: name],
+                                               capturedFilm: stock, announceSuccess: false).value
+                    return document.photos.count > previous
+                }
+            }
+#endif
         }
         .background {
             if UIDevice.current.userInterfaceIdiom == .phone {
@@ -256,7 +280,11 @@ struct MobileLibrary: View {
                  ? T("This deletes the in-app originals and edit records for \(count) photos. It cannot be undone; Photos and the sources you imported from are not affected.", "将删除 \(count) 张照片的应用内原文件和编辑记录。此操作无法撤销，系统相册和导入来源不受影响。", "將刪除 \(count) 張相片的應用內原檔案和編輯記錄。此操作無法還原，系統相簿和匯入來源不受影響。")
                  : T("Delete \(count) from the library and keep \(plan.locked) locked. Deletion cannot be undone.", "将删除图库中的 \(count) 张照片，保留 \(plan.locked) 张锁定照片。删除无法撤销。", "將刪除圖庫中的 \(count) 張相片，保留 \(plan.locked) 張鎖定相片。刪除無法還原。"))
         }
-        .overlay { notification(covered: showingCamera || detail != nil || editor != nil || exportRequest != nil || pickingPhotos || importing || settings != nil || about != nil || copyRequest != nil || photoInfo != nil) }
+        .overlay {
+            if !showingWiFiCameraLibrary {
+                notification(covered: showingCamera || detail != nil || editor != nil || exportRequest != nil || pickingPhotos || importing || settings != nil || about != nil || copyRequest != nil || photoInfo != nil)
+            }
+        }
     }
     private static func format(of photo: MobilePhoto) -> String? {
         let stored = URL(fileURLWithPath: photo.filename).pathExtension.lowercased()
@@ -279,20 +307,9 @@ struct MobileLibrary: View {
         capturedGridTiles = currentGridTransitionFrames()
         // Keep a single, screen-sized image of the live grid in memory for
         // photo-only pull-down. Never write these photos to disk or a log.
-        if !reducePhotoTransitionMotion,
-           let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive })?.keyWindow {
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = min(1.25, window.traitCollection.displayScale)
-            format.opaque = true
-            detailGridBackdrop = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
-                window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
-            }
-        }
+        detailGridBackdrop = LibraryDetailTransition.captureBackdrop(reduceMotion: reducePhotoTransitionMotion)
         let ids = gridSnapshot.ids
-        var transaction = Transaction(animation: nil)
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
+        LibraryDetailTransition.withoutSystemAnimation {
             detail = LibraryPhotoDetailRequest(id: photo.id, ids: ids.contains(photo.id) ? ids : [photo.id],
                 entryImage: thumbnails.transitionImage(for: document.url(for: photo)),
                 entryRadius: squareThumbnails ? 0 : LibraryMasonryPlan.radius)
@@ -314,9 +331,7 @@ struct MobileLibrary: View {
     private func closeDetail() { detail = nil }
 
     private func finishPhotoPull() {
-        var transaction = Transaction(animation: nil)
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { closeDetail() }
+        LibraryDetailTransition.withoutSystemAnimation { closeDetail() }
     }
 
     @ViewBuilder
@@ -533,7 +548,7 @@ struct MobileLibrary: View {
     }
 
     private func nativeGridView(_ snapshot: LibraryGridCache.Snapshot, contentBounds: CGRect) -> some View {
-        NativeLibraryGrid(snapshot: snapshot, square: squareThumbnails, contentBounds: contentBounds,
+        NativeLibraryGrid(ids: snapshot.ids, layoutKey: AnyHashable(snapshot.key), square: squareThumbnails, contentBounds: contentBounds,
             minimumWidth: thumbnailSize.minimumWidth(regular: horizontalSizeClass == .regular),
             store: nativeGrid, thumbnails: thumbnails, previewRevision: document.libraryPreviewRevision,
             previewRendering: document.libraryPreviewRendering,
@@ -542,14 +557,19 @@ struct MobileLibrary: View {
             headerBottom: document.isSelectingPhotos ? nil : nativeHeaderBottom,
             bottomControls: usesProminentCamera && !document.isSelectingPhotos && !searchFocused
                 ? 64 + 2 * EditorDesign.gutter : (document.isSelectingPhotos && !document.selectedPhotoIDs.isEmpty && !verticalToolbar ? 50 : 0),
-            onVisibleDay: { photo in
-                let day = libraryDay(photo)
+            onVisibleDay: { index in
+                let day = libraryDay(snapshot.photos[index])
                 if liveHeading.day != day { liveHeading.day = day }
             },
             plan: { width, minimum in masonryCache.plan(snapshot: snapshot, width: width, minimumWidth: minimum, square: squareThumbnails) },
-            request: { photo, size in thumbnailRequest(photo, size: size, square: squareThumbnails) },
-            tileContent: { photo in AnyView(photoCell(photo)) },
-            tileMenu: { photo in galleryTileMenu(photo) },
+            request: { index, size in thumbnailRequest(snapshot.photos[index], size: size, square: squareThumbnails) },
+            tileContent: { index in AnyView(photoCell(snapshot.photos[index])) },
+            tileMenu: { index in galleryTileMenu(snapshot.photos[index]) },
+            badges: { index in
+                let photo = snapshot.photos[index]
+                return .init(format: photo.isRAWSource ? "RAW" : nil, rating: photo.rating, flag: photo.flag,
+                             locked: photo.isProtectedFromDeletion)
+            },
             onMoving: { setGridMoving($0) },
             onRest: { viewport, id in
                 if gridViewport != viewport { gridViewport = viewport }
@@ -627,8 +647,7 @@ struct MobileLibrary: View {
     }
 
     private var verticalToolbar: Bool {
-        if #available(iOS 27.1, *) { UIDevice.current.userInterfaceIdiom == .phone && !usesProminentCamera }
-        else { false }
+        libraryUsesSystemSideToolbar(window: phoneWindowSize, hingeClosed: phoneHingeClosed)
     }
 
     private func cameraButton(prominent: Bool = false) -> some View {
@@ -653,6 +672,14 @@ struct MobileLibrary: View {
                 Menu {
                     Button(T("Import from Photos", "从照片导入", "從照片導入"), systemImage: "photo.on.rectangle") { pickingPhotos = true }
                     Button(T("Import from Files", "从文件导入", "從檔案導入"), systemImage: "folder") { importing = true }
+#if DEBUG && SILVERPHASE_APP
+                    if MobileSonyCameraLink.enabled {
+                        Button(T("Import from Camera (Wi‑Fi)", "从相机导入（Wi‑Fi）", "從相機匯入（Wi‑Fi）"),
+                               systemImage: "wifi") { showingWiFiCameraLibrary = true }
+                            .disabled(document.isInteractionLocked)
+                            .accessibilityIdentifier("library.tether")
+                    }
+#endif
                 } label: {
                     Label(T("Import", "导入", "導入"), systemImage: "plus")
                 }
@@ -661,26 +688,20 @@ struct MobileLibrary: View {
             }
         }
         MobileLibraryToolbarItem(vertical: verticalToolbar) {
-            Button {
+            LibrarySelectionModeButton(selecting: document.isSelectingPhotos, canSelect: !filtered.isEmpty) {
                 if document.isSelectingPhotos { document.endPhotoSelection() }
                 else { document.beginPhotoSelection() }
-            } label: {
-                Label(document.isSelectingPhotos ? T("Done", "完成", "完成") : T("Select", "选择", "選擇"),
-                      systemImage: document.isSelectingPhotos ? "checkmark" : "checkmark.circle")
             }
-            .disabled(!document.isSelectingPhotos && filtered.isEmpty)
             .accessibilityIdentifier("library.select")
         }
         if document.isSelectingPhotos {
             MobileLibraryToolbarItem(vertical: verticalToolbar) {
                 let all = selected.count == filtered.count && !filtered.isEmpty
-                Button {
+                LibrarySelectionScopeButton(allSelected: all, canSelect: !filtered.isEmpty) {
                     if all { document.clearPhotoSelection() }
                     else { document.selectAllPhotos(gridSnapshot.ids) }
-                } label: {
-                    Label(all ? T("Clear selection", "清空选择", "清空選擇") : T("Select all", "全选", "全選"), systemImage: all ? "xmark.square" : "checkmark.rectangle.stack")
                 }
-                .disabled(filtered.isEmpty).accessibilityIdentifier("library.select-all")
+                .accessibilityIdentifier("library.select-all")
             }
             if !selected.isEmpty {
                 ToolbarItemGroup(placement: .bottomBar) { selectionActions }
@@ -694,15 +715,7 @@ struct MobileLibrary: View {
                             filterOption(T("Newest first", "倒序（最新在前）", "倒序（最新在前）"), selected: newestFirst) { newestFirst = true }
                         }
                         .accessibilityIdentifier("library.sort-order")
-                        Menu(T("Photo shape", "照片比例", "照片比例"), systemImage: "aspectratio") {
-                            filterOption(T("Square", "正方形", "正方形"), selected: squareThumbnails) { squareThumbnails = true }
-                            filterOption(T("Original ratio", "原始比例", "原始比例"), selected: !squareThumbnails) { squareThumbnails = false }
-                        }
-                        Menu(T("Thumbnail size", "缩略图大小", "縮略圖大小"), systemImage: "square.grid.3x3") {
-                            ForEach(LibraryThumbnailSize.allCases, id: \.self) { size in
-                                filterOption(size.title, selected: thumbnailSize == size) { thumbnailSize = size }
-                            }
-                        }
+                        LibraryThumbnailDisplayOptions(square: $squareThumbnails, size: $thumbnailSize)
                     }
                     Section {
                         Button(T("Search file names", "搜索文件名", "搜尋檔案名"), systemImage: "magnifyingglass") {
@@ -810,7 +823,34 @@ private struct LibraryPhotoDetailRequest: Identifiable {
     var entryImage: CGImage? = nil
     var entryRadius: CGFloat = 0
 }
-private enum LibraryThumbnailSize: String, CaseIterable {
+/// Shared between local and camera catalogues; each browser owns its preferences.
+struct LibraryThumbnailDisplayOptions: View {
+    @Binding var square: Bool
+    @Binding var size: LibraryThumbnailSize
+
+    var body: some View {
+        Menu(T("Photo shape", "照片比例", "照片比例"), systemImage: "aspectratio") {
+            choice(T("Square", "正方形", "正方形"), square) { square = true }
+            choice(T("Original ratio", "原始比例", "原始比例"), !square) { square = false }
+        }
+        .accessibilityIdentifier("library.photo-shape")
+        Menu(T("Thumbnail size", "缩略图大小", "縮略圖大小"), systemImage: "square.grid.3x3") {
+            ForEach(LibraryThumbnailSize.allCases, id: \.self) { option in
+                choice(option.title, size == option) { size = option }
+            }
+        }
+        .accessibilityIdentifier("library.thumbnail-size")
+    }
+
+    private func choice(_ title: String, _ selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if selected { Label(title, systemImage: "checkmark") }
+            else { Text(title) }
+        }
+    }
+}
+
+enum LibraryThumbnailSize: String, CaseIterable {
     case small = "小", medium = "中", large = "大"
 
     /// The stored `rawValue` stays as it was — it is what `@AppStorage` already
@@ -842,7 +882,7 @@ private struct LibraryExportRequest: Identifiable { let id = UUID(); let ids: [U
 
 /// Duo's shared rail owns vertical placement; iPad and older phones use the
 /// same browsing and selection controls in their navigation toolbar.
-private struct LibraryHeaderBar<Header: View>: ViewModifier {
+struct LibraryHeaderBar<Header: View>: ViewModifier {
     @ViewBuilder var header: () -> Header
 
     func body(content: Content) -> some View {
@@ -854,6 +894,20 @@ private struct LibraryHeaderBar<Header: View>: ViewModifier {
             content.safeAreaInset(edge: .top, spacing: 0) {
                 header().background(.ultraThinMaterial)
             }
+        }
+    }
+}
+
+/// Give the collection the actual screen edge for its native indicator, but
+/// pass the unobstructed geometry down so only tiles avoid the side controls.
+struct LibraryGridSurface<Grid: View>: View {
+    var underlapsBottom = true
+    @ViewBuilder var grid: (CGRect) -> Grid
+
+    var body: some View {
+        GeometryReader { content in
+            grid(content.frame(in: .global))
+                .ignoresSafeArea(.container, edges: underlapsBottom ? .all : [.top, .horizontal])
         }
     }
 }
@@ -895,7 +949,57 @@ private struct LibraryCameraButtonStyle: ButtonStyle {
     }
 }
 
-private struct MobileLibraryToolbarItem<Content: View>: ToolbarContent {
+/// Export and camera import share the same native transfer slot.
+struct LibraryTransferToolbarItem<Content: View>: ToolbarContent {
+    let id: String
+    let vertical: Bool
+    @ViewBuilder var content: () -> Content
+
+    @ToolbarContentBuilder var body: some ToolbarContent {
+        if #available(iOS 27.1, *), vertical {
+            ToolbarItem(id: id, placement: .bottomBar) { content().labelStyle(.iconOnly) }
+                .axisBehavior(.verticalPreferred)
+        } else {
+            ToolbarItem(id: id, placement: .bottomBar) { content().labelStyle(.iconOnly) }
+        }
+    }
+}
+
+@MainActor func libraryUsesSystemSideToolbar(window: CGSize, hingeClosed: Bool?) -> Bool {
+    if #available(iOS 27.1, *), UIDevice.current.userInterfaceIdiom == .phone {
+        return hingeClosed == true || (window.width > 0 && window.width > window.height)
+    }
+    return false
+}
+
+struct LibrarySelectionModeButton: View {
+    let selecting: Bool
+    let canSelect: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(selecting ? T("Done", "完成", "完成") : T("Select", "选择", "選擇"),
+               systemImage: selecting ? "checkmark" : "checkmark.circle", action: action)
+            .disabled(!selecting && !canSelect)
+    }
+}
+
+struct LibrarySelectionScopeButton: View {
+    let allSelected: Bool
+    let canSelect: Bool
+    var selectLabel: String? = nil
+    var clearLabel: String? = nil
+    let action: () -> Void
+
+    var body: some View {
+        Button(allSelected ? clearLabel ?? T("Clear selection", "清空选择", "清空選擇") :
+                            selectLabel ?? T("Select all", "全选", "全選"),
+               systemImage: allSelected ? "xmark.square" : "checkmark.rectangle.stack", action: action)
+            .disabled(!canSelect)
+    }
+}
+
+struct MobileLibraryToolbarItem<Content: View>: ToolbarContent {
     var placement: ToolbarItemPlacement = .topBarTrailing
     var vertical: Bool
     @ViewBuilder var content: () -> Content
@@ -929,7 +1033,7 @@ private struct LibraryFormatBadge: View {
 /// Stores collection work outside SwiftUI's layout updates. A new filter can
 /// reuse the chronological ordering, while a frame/selection change needs neither.
 @MainActor final class LibraryGridCache {
-    struct Key: Equatable {
+    struct Key: Hashable {
         let documentID: ObjectIdentifier
         let photosRevision: UInt64
         let dateRevision: UInt64
@@ -1411,9 +1515,9 @@ enum LibraryEntryTilePolicy {
 }
 
 /// Access to live UIKit coordinates without publishing a SwiftUI update per frame.
-@MainActor private final class NativeLibraryGridStore {
+@MainActor final class NativeLibraryGridStore {
     weak var view: UICollectionView?
-    var layout: NativeLibraryLayout? { view?.collectionViewLayout as? NativeLibraryLayout }
+    fileprivate var layout: NativeLibraryLayout? { view?.collectionViewLayout as? NativeLibraryLayout }
 
     func visibleFrames() -> [UUID: CGRect] {
         guard let view, let window = view.window, let plan = layout?.plan else { return [:] }
@@ -1510,25 +1614,39 @@ enum LibraryEntryTilePolicy {
 
 /// UIKit owns vertical momentum, viewport and cell reuse. SwiftUI is used only
 /// inside a visible cell and for the existing surrounding toolbar.
-private struct NativeLibraryGrid: UIViewControllerRepresentable {
-    let snapshot: LibraryGridCache.Snapshot
+struct NativeLibraryGrid: UIViewControllerRepresentable {
+    let ids: [UUID]
+    let layoutKey: AnyHashable
     let square: Bool
     let contentBounds: CGRect
     let minimumWidth: CGFloat
     let store: NativeLibraryGridStore
     let thumbnails: LibraryThumbnailCache
     let previewRevision: UInt64
-    let previewRendering: MobileDocument.LibraryPreviewRendering
+    let previewRendering: MobileDocument.LibraryPreviewRendering?
     let selectionEnabled: Bool
     let selected: Set<UUID>
     let displayScale: CGFloat
     let headerBottom: CGFloat?
     let bottomControls: CGFloat
-    let onVisibleDay: (MobilePhoto) -> Void
+    let onVisibleDay: (Int) -> Void
     let plan: (CGFloat, CGFloat) -> LibraryMasonryPlan
-    let request: (MobilePhoto, CGSize) -> LibraryThumbnailRequest
-    let tileContent: (MobilePhoto) -> AnyView
-    let tileMenu: (MobilePhoto) -> UIMenu
+    let request: (Int, CGSize) -> LibraryThumbnailRequest?
+    let tileContent: (Int) -> AnyView
+    let tileMenu: (Int) -> UIMenu?
+    let badges: (Int) -> TileBadges
+    var remoteRaster: ((Int) -> CGImage?)? = nil
+    var remoteWindow: (([UUID]) -> Void)? = nil
+    var rangeSelectionIDs: [UUID]? = nil
+    var allowAppendedItems = false
+    var isImported: (Int) -> Bool = { _ in false }
+
+    struct TileBadges: Equatable {
+        var format: String? = nil
+        var rating = 0
+        var flag = "none"
+        var locked = false
+    }
     let onMoving: (Bool) -> Void
     let onRest: (LibraryMasonryViewport, UUID?) -> Void
     let commitSelection: (Set<UUID>) -> Void
@@ -1571,13 +1689,12 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
     }
 
     private struct CellKey: Equatable {
-        let request: LibraryThumbnailRequest
+        let id: UUID
+        let request: LibraryThumbnailRequest?
         let selectionEnabled: Bool
         let selected: Bool
-        let raw: Bool
-        let rating: Int
-        let flag: String
-        let locked: Bool
+        let imported: Bool
+        let badges: TileBadges
         let size: CGSize
         let square: Bool
     }
@@ -1613,20 +1730,20 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
             markBadges.frame = rasterView.bounds
         }
 
-        func bindBadges(raw: Bool, rating: Int, flag: String, locked: Bool) {
-            markBadges.bind(format: raw ? "RAW" : nil, rating: rating, flag: flag, locked: locked)
+        func bindBadges(_ values: TileBadges) {
+            markBadges.bind(format: values.format, rating: values.rating, flag: values.flag, locked: values.locked)
         }
 
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                     configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
             guard let key, let menu = menuProvider?() else { return nil }
-            return UIContextMenuConfiguration(identifier: key.request.original.absoluteString as NSString,
+            return UIContextMenuConfiguration(identifier: key.id.uuidString as NSString,
                                               previewProvider: nil) { _ in menu }
         }
 
         private func cardPreview(for configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
             guard let key, let id = configuration.identifier as? String,
-                  id == key.request.original.absoluteString, rasterView.window != nil else { return nil }
+                  id == key.id.uuidString, rasterView.window != nil else { return nil }
             let parameters = UIPreviewParameters()
             parameters.backgroundColor = .clear
             parameters.visiblePath = UIBezierPath(roundedRect: rasterView.bounds, cornerRadius: rasterView.layer.cornerRadius)
@@ -1655,6 +1772,14 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
             }
         }
 
+        func bindRemoteRaster(_ raster: CGImage?, cornerRadius: CGFloat) {
+            loadingRaster?.cancel()
+            loadingRaster = nil
+            rasterEntry = nil
+            rasterView.layer.cornerRadius = cornerRadius
+            setRaster(raster)
+        }
+
         private func observeRaster(_ entry: LibraryThumbnailEntry) {
             let raster = withObservationTracking { entry.image } onChange: { [weak self, weak entry] in
                 Task { @MainActor in
@@ -1662,6 +1787,10 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
                     self.observeRaster(entry)
                 }
             }
+            setRaster(raster)
+        }
+
+        private func setRaster(_ raster: CGImage?) {
             guard rasterView.image?.cgImage !== raster else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -1717,13 +1846,14 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
             guard let view, let layout = view.collectionViewLayout as? NativeLibraryLayout else { return }
             let shapeChanged = initialized && next.square != parent.square
             let anchor = shapeChanged ? layout.plan.flatMap { $0.firstVisibleIndex(at: viewport(view).top) } : nil
-            let change = !initialized || next.snapshot.key != parent.snapshot.key ||
+            let change = !initialized || next.layoutKey != parent.layoutKey ||
                 next.minimumWidth != parent.minimumWidth || shapeChanged
-            let orderChanged = !initialized || next.snapshot.ids != parent.snapshot.ids
+            let orderChanged = !initialized || next.ids != parent.ids
             let widthChanged = view.bounds.width != lastBoundWidth || next.contentBounds.width != parent.contentBounds.width
             lastBoundWidth = view.bounds.width
             let refresh = change || widthChanged || next.previewRevision != parent.previewRevision || next.selected != parent.selected
                 || next.selectionEnabled != parent.selectionEnabled || next.displayScale != parent.displayScale
+                || next.rangeSelectionIDs != parent.rangeSelectionIDs
                 || next.previewRendering != parent.previewRendering
             parent = next; initialized = true
             if change {
@@ -1744,14 +1874,14 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
                 warmAroundViewport()
                 scheduleRest()
             }
-            selectionProbe.configuration = LibrarySelectionGesture(enabled: parent.selectionEnabled, ids: parent.snapshot.ids,
+            selectionProbe.configuration = LibrarySelectionGesture(enabled: parent.selectionEnabled, ids: parent.rangeSelectionIDs ?? parent.ids,
                 frames: [:], framesProvider: { [weak self] in self?.selectionFrames() ?? [:] },
-                selection: parent.selected, commit: parent.commitSelection)
+                selection: parent.selected, commit: parent.commitSelection, allowAppendedItems: parent.allowAppendedItems)
             selectionProbe.attach()
         }
 
         func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-            parent.snapshot.photos.count
+            parent.ids.count
         }
 
         func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
@@ -1767,25 +1897,29 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
         }
 
         private func configure(_ cell: UICollectionViewCell?, at indexPath: IndexPath) {
+            let index = indexPath.item
             guard let cell = cell as? TileCell, let plan = parent.store.layout?.plan,
-                  plan.tiles.indices.contains(indexPath.item), parent.snapshot.photos.indices.contains(indexPath.item) else { return }
-            let frame = plan.tiles[indexPath.item].frame
-            let photo = parent.snapshot.photos[indexPath.item]
-            let request = parent.request(photo, frame.size)
-            cell.bindRaster(request, cache: parent.thumbnails, cornerRadius: parent.square ? 0 : LibraryMasonryPlan.radius)
-            let id = photo.id
-            cell.menuProvider = { [weak self] in
-                guard let self, self.parent.snapshot.photos.indices.contains(indexPath.item) else { return nil }
-                let current = self.parent.snapshot.photos[indexPath.item]
-                return current.id == id ? self.parent.tileMenu(current) : nil
+                  plan.tiles.indices.contains(index), parent.ids.indices.contains(index) else { return }
+            let frame = plan.tiles[index].frame
+            let id = parent.ids[index]
+            let request = parent.request(index, frame.size)
+            let radius = parent.square ? 0 : LibraryMasonryPlan.radius
+            if let request {
+                cell.bindRaster(request, cache: parent.thumbnails, cornerRadius: radius)
+            } else {
+                cell.bindRemoteRaster(parent.remoteRaster?(index), cornerRadius: radius)
             }
-            let key = CellKey(request: request, selectionEnabled: parent.selectionEnabled,
-                selected: parent.selected.contains(photo.id), raw: photo.isRAWSource,
-                rating: photo.rating, flag: photo.flag, locked: photo.isProtectedFromDeletion, size: frame.size, square: parent.square)
+            cell.menuProvider = { [weak self] in
+                guard let self, self.parent.ids.indices.contains(index), self.parent.ids[index] == id else { return nil }
+                return self.parent.tileMenu(index)
+            }
+            let key = CellKey(id: id, request: request, selectionEnabled: parent.selectionEnabled,
+                selected: parent.selected.contains(id), imported: parent.isImported(index),
+                badges: parent.badges(index), size: frame.size, square: parent.square)
             guard key != cell.key else { return }
             cell.key = key
-            cell.bindBadges(raw: key.raw, rating: key.rating, flag: key.flag, locked: key.locked)
-            let tileContent = parent.tileContent(photo)
+            cell.bindBadges(key.badges)
+            let tileContent = parent.tileContent(index)
             UIView.performWithoutAnimation {
                 cell.contentConfiguration = UIHostingConfiguration { tileContent }.margins(.all, 0)
             }
@@ -1816,16 +1950,17 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
             lastDateSample = time
             guard let view, let plan = parent.store.layout?.plan,
                   let index = plan.firstVisibleIndex(at: viewport(view).top),
-                  parent.snapshot.photos.indices.contains(index) else { return }
-            let photo = parent.snapshot.photos[index]
-            guard force || lastDateID != photo.id else { return }
-            lastDateID = photo.id
+                  parent.ids.indices.contains(index) else { return }
+            let id = parent.ids[index]
+            guard force || lastDateID != id else { return }
+            lastDateID = id
             headingTask?.cancel()
             // Programmatic offsets can call this during UIKit layout. Do not
             // invalidate the SwiftUI header while that layout is on the stack.
             headingTask = Task { [weak self] in
                 guard let self, !Task.isCancelled else { return }
-                parent.onVisibleDay(photo)
+                guard parent.ids.indices.contains(index), parent.ids[index] == id else { return }
+                parent.onVisibleDay(index)
             }
         }
 
@@ -1864,12 +1999,15 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
                 // UIScrollViewDelegate while UIKit commits a frame.
                 await Task.yield()
                 guard !Task.isCancelled else { return }
-                let requests = plan.prioritizedTiles(near: window).compactMap { tile in
-                    guard parent.snapshot.photos.indices.contains(tile.index),
-                          parent.snapshot.photos[tile.index].id == tile.id else { return nil }
-                    return parent.request(parent.snapshot.photos[tile.index], tile.frame.size)
-                } as [LibraryThumbnailRequest]
-                await parent.thumbnails.prepare(requests)
+                let tiles = plan.prioritizedTiles(near: window).filter { tile in
+                    parent.ids.indices.contains(tile.index) && parent.ids[tile.index] == tile.id
+                }
+                if let remoteWindow = parent.remoteWindow {
+                    remoteWindow(tiles.map(\.id))
+                } else {
+                    let requests = tiles.compactMap { parent.request($0.index, $0.frame.size) }
+                    await parent.thumbnails.prepare(requests)
+                }
             }
         }
 
@@ -1888,27 +2026,29 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
     }
 }
 
-@MainActor @Observable private final class LibraryLiveHeading {
+@MainActor @Observable final class LibraryLiveHeading {
     var day: Int?
 }
 
-private struct LibraryHeaderTitle: View {
+struct LibraryHeaderTitle: View {
     let hasPhoto: Bool
     let live: LibraryLiveHeading
+    var title = "Silverphase"
+    var accessibilityPrefix = "library"
 
     var body: some View {
         let day = live.day
         VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: "Silverphase")
+            Text(verbatim: title)
                 .font(.title2.bold())
-                .accessibilityIdentifier("library.brand")
+                .accessibilityIdentifier(accessibilityPrefix + ".brand")
                 .accessibilityAddTraits(.isHeader)
             if hasPhoto {
                 Text(dateText(day))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .modifier(AdjustmentNumberTransition(value: day.map(Double.init), fractionDigits: 0))
-                    .accessibilityIdentifier("library.visible-date")
+                    .accessibilityIdentifier(accessibilityPrefix + ".visible-date")
             }
         }
         .padding(.horizontal, EditorDesign.contentInset)
@@ -1925,7 +2065,7 @@ private struct LibraryHeaderTitle: View {
 
 /// The collection owns scrolling; the original SwiftUI safeAreaBar owns
 /// the heading and its system scroll-edge treatment in both layout modes.
-@MainActor private final class NativeLibraryGridController: UIViewController {
+@MainActor final class NativeLibraryGridController: UIViewController {
     let collection: UICollectionView
     private var contentBounds = CGRect.zero
     private var headerBottom: CGFloat?
@@ -1950,6 +2090,7 @@ private struct LibraryHeaderTitle: View {
     override func loadView() {
         view = collection
         collection.contentInsetAdjustmentBehavior = .never
+        collection.automaticallyAdjustsScrollIndicatorInsets = false
         if #available(iOS 26.0, *) {
             collection.topEdgeEffect.style = .automatic
             collection.bottomEdgeEffect.isHidden = true
@@ -1974,7 +2115,12 @@ private struct LibraryHeaderTitle: View {
         let top = pixelInset((headerBottom ?? contentBounds.minY) - origin.y)
         let left = pixelInset(contentBounds.minX - origin.x)
         let right = pixelInset(origin.x + view.bounds.width - contentBounds.maxX)
-        let bottom = pixelInset((view.window?.safeAreaInsets.bottom ?? view.safeAreaInsets.bottom) + bottomControls)
+        // A collection which stops above a bottom action bar is already in
+        // the safe area. Count only the portion it really underlaps.
+        let safeBottomOverlap = view.window.map { window in
+            max(0, origin.y + view.bounds.height - (window.bounds.maxY - window.safeAreaInsets.bottom))
+        } ?? view.safeAreaInsets.bottom
+        let bottom = pixelInset(safeBottomOverlap + bottomControls)
         let geometry = SafeGeometry(top: top, bottom: bottom, left: left, right: right)
         let host = navigationController?.topViewController ?? parent
         guard geometry != lastGeometry || (host !== self && scrollObserver !== host) else { return }
@@ -2021,7 +2167,7 @@ private struct LibraryHeaderTitle: View {
     }
 }
 
-private struct LibraryBottomEdgeTreatment: ViewModifier {
+struct LibraryBottomEdgeTreatment: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26.0, *) { content.scrollEdgeEffectHidden(true, for: .bottom) }
         else { content }
