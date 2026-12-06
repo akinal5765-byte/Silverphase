@@ -2,13 +2,34 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 func T(_ en: String, _ zh: String, _ zhHant: String) -> String { en }
-struct MobileTetherWiFiPhoto: Sendable, Identifiable { let id: UInt64; let name: String; let byteCount: Int; var cameraRatingRaw: UInt32? = nil; var cameraProtectRaw: UInt32? = nil; var pixelWidth = 0; var pixelHeight = 0 }
+struct MobileTetherWiFiPhoto: Sendable, Identifiable { let id: UInt64; let name: String; let byteCount: Int; var cameraRatingRaw: UInt32? = nil; var cameraProtectRaw: UInt32? = nil; var pixelWidth = 0; var pixelHeight = 0; var filterDate: Date? = nil }
 actor MobileTetherWiFiSession {
     var page = 0
     var failedOnSecond = false
-    static func connect(host: String) async throws -> MobileTetherWiFiSession { Self() }
+    private(set) var closed = false
+    private var sparseFormats = false
+    private var loseNetwork = false
+    static func connect(host: String) async throws -> MobileTetherWiFiSession {
+        let session = Self()
+        await session.configure(host: host)
+        return session
+    }
+    private func configure(host: String) {
+        sparseFormats = host == "192.168.1.43"
+        loseNetwork = host == "192.168.1.42"
+    }
     func nextPage() async throws -> [MobileTetherWiFiPhoto] {
         defer { page += 1 }
+        if sparseFormats {
+            switch page {
+            case 0: return [.init(id: 11, name: "A.ARW", byteCount: 3)]
+            case 1: return [.init(id: 12, name: "B.JPG", byteCount: 3)]
+            case 2: return [.init(id: 13, name: "C.HIF", byteCount: 3)]
+            case 3: return [.init(id: 14, name: "D.ARW", byteCount: 3)]
+            case 4: return [.init(id: 15, name: "E.JPG", byteCount: 3)]
+            default: return []
+            }
+        }
         if page == 0 { return [.init(id: 1, name: "A.ARW", byteCount: 3), .init(id: 2, name: "B.ARW", byteCount: 3), .init(id: 3, name: "C.ARW", byteCount: 3)] }
         return []
     }
@@ -18,12 +39,18 @@ actor MobileTetherWiFiSession {
     func preview(_ photo: MobileTetherWiFiPhoto) async throws -> Data { Data() }
     func thumbnail(_ photo: MobileTetherWiFiPhoto) async throws -> Data { Data() }
     func download(_ photo: MobileTetherWiFiPhoto, to destination: URL) async throws {
+        // A fatal transport must not try any remaining original on this session.
+        precondition(!closed, "download invoked after closing the session")
+        if loseNetwork && photo.id == 2 {
+            closed = true
+            throw URLError(.networkConnectionLost)
+        }
         if photo.id == 2, !failedOnSecond {
             failedOnSecond = true
             try Data([1, 2]).write(to: destination)
         } else { try Data([1, 2, 3]).write(to: destination) }
     }
-    func close() async {}
+    func close() async { closed = true }
 }
 @MainActor final class MobileSonyCameraLink {
     static var enabled: Bool { false }
@@ -103,8 +130,50 @@ actor MobileTetherWiFiSession {
         print("Sony DCF JPEG decode and 11 grid geometry checks passed")
     }
 
+    @MainActor static func checkSparseFormatPages() async {
+        let state = MobileTetherWiFiCardState()
+        let raw = MobileTetherCatalogueFilter(format: .raw)
+        state.connect("192.168.1.43")
+        await spinUntil { state.photos.count == 1 && !state.loadingPage }
+        precondition(state.photos.filter(raw.includes).map(\.id) == [11])
+        state.toggle(11)
+        state.loadMore(matching: raw)
+        await spinUntil { !state.loadingPage }
+        precondition(state.pageRevision == 4 && state.hasMore)
+        precondition(state.photos.filter(raw.includes).map(\.id) == [11, 14])
+        precondition(state.selected == [11])
+        state.loadMore(matching: raw)
+        await spinUntil { !state.loadingPage }
+        precondition(!state.hasMore && state.pageRevision == 6)
+        state.disconnect()
+    }
+
+    @MainActor static func checkFatalTransferDisconnect() async {
+        let state = MobileTetherWiFiCardState()
+        state.connect("192.168.1.42")
+        await spinUntil { state.connected && state.photos.count == 3 }
+        state.toggleVisibleSelection([1, 2, 3])
+        var saved = [String]()
+        var savedBytes: Data?
+        state.importSelection { url, name in
+            saved.append(name)
+            savedBytes = try? Data(contentsOf: url)
+            return true
+        }
+        await spinUntil { !state.importing }
+        precondition(!state.connected && !state.connecting)
+        precondition(state.error?.contains("connection lost") == true)
+        precondition(saved == ["A.ARW"] && savedBytes == Data([1, 2, 3]))
+        state.connect("192.168.1.2")
+        await spinUntil { state.connected && state.photos.count == 3 }
+        precondition(state.error == nil)
+        state.disconnect()
+    }
+
     @MainActor static func main() async {
         checkSonyGridRaster()
+        await checkSparseFormatPages()
+        await checkFatalTransferDisconnect()
         precondition(MobileTetherPhotoFormat.raw.matches("A.ArW"))
         precondition(MobileTetherPhotoFormat.jpeg.matches("A.JPEG") && MobileTetherPhotoFormat.jpeg.matches("B.JPG"))
         precondition(MobileTetherPhotoFormat.heif.matches("A.HIF") && MobileTetherPhotoFormat.heif.matches("B.HEIC"))

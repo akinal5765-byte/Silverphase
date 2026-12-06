@@ -7,6 +7,7 @@ trap 'rm -rf "$temp"' EXIT
 cd "$temp"
 {
   printf '%s\n' 'import Foundation' 'import ImageIO' 'import Network'
+  sed -n '/^struct MobileTetherCatalogueFilter:/,/^}$/p' "$here/../../Sources/MobileTetherWiFiCardBrowser.swift"
   sed -n '/^@MainActor$/,$p' "$here/../../Sources/MobileTetherWiFiCardBrowser.swift" |
     sed -n '/^@Observable$/,$p' |
     sed -e '1i\

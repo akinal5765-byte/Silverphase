@@ -245,6 +245,7 @@ struct MobileTetherWiFiCardBrowser: View {
         .sheet(isPresented: $choosingDate) { datePicker }
         .onChange(of: filter.day) { _, day in card.selectDate(day) }
         .onChange(of: filter) {
+            card.cancelPageSearch(unless: filter)
             Task { @MainActor in nativeGrid.reveal(0) }
         }
         .onDisappear { if detail == nil { card.disconnect() } }
@@ -298,7 +299,7 @@ struct MobileTetherWiFiCardBrowser: View {
                     : T("Reading Camera Card…", "正在读取相机卡…", "正在讀取相機記憶卡…"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .task(id: card.pageRevision) {
-                        if !waitingForShape && detail == nil { card.loadMore() }
+                        if !waitingForShape && detail == nil { card.loadMore(matching: filter) }
                     }
             } else if items.isEmpty {
                 ContentUnavailableView(
@@ -383,7 +384,7 @@ struct MobileTetherWiFiCardBrowser: View {
             onRest: { viewport, _ in
                 guard detail == nil, !waitingForShape, card.hasMore(for: filter.day) else { return }
                 if let height = nativeGrid.view?.contentSize.height, viewport.top + viewport.height + 600 >= height {
-                    card.loadMore()
+                    card.loadMore(matching: filter)
                 }
             },
             commitSelection: { card.replaceSelection(Set($0.map(Self.recordID))) })
@@ -617,6 +618,7 @@ final class MobileTetherWiFiCardState {
     private var unavailableThumbnails: Set<UInt64> = []
     @ObservationIgnored private var geometryRequests: [MobileTetherWiFiPhoto] = []
     @ObservationIgnored private var wantsPage = false
+    @ObservationIgnored private var pageSearch: MobileTetherCatalogueFilter?
     @ObservationIgnored private var pendingBatch: Batch?
 
 #if targetEnvironment(simulator)
@@ -739,7 +741,7 @@ final class MobileTetherWiFiCardState {
         pageRevision = 0
         session = nil
         connected = false; connecting = false; importing = false; loadingPage = false
-        pendingBatch = nil; wantsPage = false; hasMore = true; batchProgress = nil
+        pendingBatch = nil; wantsPage = false; pageSearch = nil; hasMore = true; batchProgress = nil
         error = nil; photos = []; known = []; listedIDs = []; selected = []; imported = []
         selectedDate = nil; wantedDate = nil; dateResult = nil; dateError = nil
         dateLoading = false; extraPhotos = [:]
@@ -751,8 +753,15 @@ final class MobileTetherWiFiCardState {
         // and prevents reconnect until the non-cancelable import returns.
     }
 
-    func loadMore() {
-        guard connected, hasMore, !loadingPage, !importing else { return }
+    func cancelPageSearch(unless filter: MobileTetherCatalogueFilter) {
+        if pageSearch != filter { pageSearch = nil }
+    }
+
+    /// Skip nonmatching pages without waiting for another scroll event.
+    func loadMore(matching filter: MobileTetherCatalogueFilter? = nil) {
+        guard connected, hasMore(for: filter?.day), !importing else { return }
+        pageSearch = filter?.isActive == true ? filter : nil
+        guard !loadingPage else { return }
         error = nil; loadingPage = true; wantsPage = true
         pump()
     }
@@ -893,13 +902,19 @@ final class MobileTetherWiFiCardState {
                         guard self.isCurrent(id) else { return }
                         self.hasMore = !page.isEmpty
                         self.known.formUnion(page.map(\.id))
-                        self.photos += page.filter { self.listedIDs.insert($0.id).inserted }
+                        let appended = page.filter { self.listedIDs.insert($0.id).inserted }
+                        self.photos += appended
+                        if self.hasMore, let query = self.pageSearch, !appended.contains(where: query.includes) {
+                            self.wantsPage = true
+                        } else { self.pageSearch = nil }
                         for photo in page { self.extraPhotos[photo.id] = nil }
                         if MobileSonyCameraLink.enabled {
                             MobileSonyCameraTrace.record("card page read; images=\(page.count)")
                         }
                     } catch {
                         guard self.isCurrent(id) else { return }
+                        self.hasMore = false
+                        self.pageSearch = nil
                         if MobileSonyCameraLink.enabled {
                             MobileSonyCameraTrace.record("card read failed", error: error)
                             self.disconnect() // This transport has already closed; a page retry cannot succeed.
@@ -908,7 +923,7 @@ final class MobileTetherWiFiCardState {
                                        "无法读取相机卡。请重新连接。",
                                        "無法讀取相機記憶卡。請重新連線。") + "\n" + error.localizedDescription
                     }
-                    self.loadingPage = false
+                    self.loadingPage = self.wantsPage
                     self.pageRevision += 1
                 } else if let photo = (self.detailThumbnailRequests + self.visible + self.geometryRequests).first(where: {
                     self.thumbnails[$0.id] == nil && !self.unavailableThumbnails.contains($0.id)
@@ -977,7 +992,14 @@ final class MobileTetherWiFiCardState {
             savingCurrentFile = true
             defer { savingCurrentFile = false }
             return await save(url, name)
-        } catch { return false }
+        } catch {
+            if await session.closed, isCurrent(id) {
+                disconnect()
+                self.error = T("Camera connection lost. Photos already saved remain in your library.",
+                          "相机连接已断开，已保存的照片仍在图库中。", "相機已中斷連線，已儲存的相片仍在圖庫中。")
+            }
+            return false
+        }
     }
 
     private func trimThumbnails() {

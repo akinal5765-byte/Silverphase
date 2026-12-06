@@ -65,7 +65,7 @@ actor MobileTetherWiFiSession {
     private var eventPump: Task<Void, Never>?
     private var transaction: UInt32 = 0
     private var busy = false
-    private var closed = false
+    private(set) var closed = false
 
     private var modernSony = false
     private var sessionOpen = false
