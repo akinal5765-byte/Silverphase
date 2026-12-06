@@ -21,6 +21,14 @@ enum MobileSonyWiFiState: UInt8 {
     }
 }
 
+enum MobileSonyWiFiAssociation {
+    static func matches(_ current: String?, expected: String) -> Bool {
+        // Nil can mean iOS withheld the SSID, not that the current Wi-Fi is safe.
+        guard let current, !expected.isEmpty else { return false }
+        return current.utf8.elementsEqual(expected.utf8)
+    }
+}
+
 /// Records only connection stages and numerical error codes, not addresses,
 /// Bluetooth identifiers, passwords, card contents, or filenames.
 @MainActor

@@ -178,23 +178,37 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
         }
         MobileSonyCameraTrace.record("camera wifi credentials read")
         progress(T("Waiting for iOS to join camera Wi-Fi", "等待 iOS 加入相机 Wi-Fi", "等待 iOS 加入相機 Wi-Fi"))
-        let config = NEHotspotConfiguration(ssid: ssid, passphrase: password, isWEP: false)
-        // Match the proven Alpha GPS association behavior. Remove only our own
-        // configuration on teardown; the UI remains foreground-only.
-        config.joinOnce = false
         network = ssid
-        do {
-            try await NEHotspotConfigurationManager.shared.apply(config)
-            ownsNetworkConfiguration = true
-            MobileSonyCameraTrace.record("ios accepted wifi configuration")
-        } catch {
-            let e = error as NSError
-            guard e.domain == NEHotspotConfigurationErrorDomain,
-                  e.code == NEHotspotConfigurationError.alreadyAssociated.rawValue else {
-                MobileSonyCameraTrace.record("ios wifi configuration rejected", error: error)
-                throw Failure.join(e.code)
+        let currentSSID = await NEHotspotNetwork.fetchCurrent()?.ssid
+        try check()
+        if MobileSonyWiFiAssociation.matches(currentSSID, expected: ssid) {
+            // A manually joined network belongs to the user, not this session.
+            MobileSonyCameraTrace.record("reusing independently verified camera wifi")
+        } else {
+            let config = NEHotspotConfiguration(ssid: ssid, passphrase: password, isWEP: false)
+            // Preserve background transfer support; remove only configurations we applied.
+            config.joinOnce = false
+            do {
+                try await NEHotspotConfigurationManager.shared.apply(config)
+                ownsNetworkConfiguration = true
+                MobileSonyCameraTrace.record("ios accepted wifi configuration")
+            } catch {
+                try check()
+                let e = error as NSError
+                if e.domain == NEHotspotConfigurationErrorDomain,
+                   e.code == NEHotspotConfigurationError.alreadyAssociated.rawValue {
+                    MobileSonyCameraTrace.record("ios reports already associated")
+                } else if e.domain == NEHotspotConfigurationErrorDomain,
+                          e.code == NEHotspotConfigurationError.internal.rawValue,
+                          MobileSonyWiFiAssociation.matches(await NEHotspotNetwork.fetchCurrent()?.ssid, expected: ssid) {
+                    // iOS can report an internal error during handoff even after joining.
+                    // Continue only when the current network exactly matches this camera.
+                    MobileSonyCameraTrace.record("camera wifi verified despite ios internal join error")
+                } else {
+                    MobileSonyCameraTrace.record("ios wifi configuration rejected", error: error)
+                    throw Failure.join(e.code)
+                }
             }
-            MobileSonyCameraTrace.record("ios reports already associated")
         }
         try check()
         let pathMonitor = NWPathMonitor(requiredInterfaceType: .wifi)
@@ -222,7 +236,7 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
         while ContinuousClock.now < deadline {
             try check()
             let joined = await NEHotspotNetwork.fetchCurrent()
-            let matches = joined?.ssid == ssid
+            let matches = MobileSonyWiFiAssociation.matches(joined?.ssid, expected: ssid)
             if lastMatch != matches {
                 MobileSonyCameraTrace.record(matches ? "expected wifi confirmed" : (joined == nil ? "ios did not expose wifi association" : "wifi does not match camera"))
                 lastMatch = matches
@@ -236,7 +250,8 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
                 let session = try await MobileTetherWiFiSession.connectSony(host: host, clientID: Self.clientID)
                 do {
                     try check()
-                    guard gateway == host, await NEHotspotNetwork.fetchCurrent()?.ssid == ssid else { throw Failure.wifi }
+                    guard await MobileSonyWiFiAssociation.matches(NEHotspotNetwork.fetchCurrent()?.ssid, expected: ssid),
+                          gateway == host else { throw Failure.wifi }
                     try check()
                 } catch {
                     await session.close()
@@ -251,7 +266,7 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
                         guard let self, !Task.isCancelled, self.activeWiFiSession === session else { return }
                         let current = await NEHotspotNetwork.fetchCurrent()?.ssid
                         guard !Task.isCancelled, self.activeWiFiSession === session else { return }
-                        misses = (current == nil || current == ssid) && self.gateway == host ? 0 : misses + 1
+                        misses = (current == nil || MobileSonyWiFiAssociation.matches(current, expected: ssid)) && self.gateway == host ? 0 : misses + 1
                         if misses >= 2 { self.lost(); return }
                     }
                 }
