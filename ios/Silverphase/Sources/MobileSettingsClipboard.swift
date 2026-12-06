@@ -3,7 +3,11 @@ import Foundation
 /// Copy user intent, never resolved meter/scene/EXIF values. Each selected
 /// group replaces its overrides, including removing overrides absent at source.
 enum MobileClipboardGroup: String, CaseIterable, Identifiable, Sendable {
-    case camera, film, development, print, output, filmEdge, geometry
+    case camera, film, development, print, output
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    case filmDamage
+#endif
+    case filmEdge, geometry
     var id: String { rawValue }
     static let defaults = Set(allCases.filter { $0 != .geometry })
     /// The group's name in the clipboard sheet. `@MainActor` for the same
@@ -15,6 +19,9 @@ enum MobileClipboardGroup: String, CaseIterable, Identifiable, Sendable {
         case .development: MobileStage.development.title
         case .print: MobileStage.print.title
         case .output: MobileStage.output.title
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        case .filmDamage: ProcessControls.Copy.filmDamage
+#endif
         case .filmEdge: MobileStage.filmEdge.title
         case .geometry: T("Crop ratio", "裁切比例", "裁切比例")
         }
@@ -31,6 +38,10 @@ enum MobileClipboardGroup: String, CaseIterable, Identifiable, Sendable {
             T("Paper, direct scan or Digital Intermediate, enlarger exposure, filtration and soft-focus enlargement.", "相纸、直扫／中间片、放大曝光、滤色与柔光放大。", "相紙、直掃／中間片、放大曝光、濾色與柔光放大。")
         case .output:
             T("Scan sharpening, paper glare and highlight expansion.", "扫描锐化、相纸眩光与高光层次展开。", "掃描銳化、相紙眩光與高光層次展開。")
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        case .filmDamage:
+            T("Copies the selected settings with a new pattern for each photo.", "复制所选设置，每张照片上的痕迹会重新生成。", "複製所選設定，每張照片上的痕跡會重新產生。")
+#endif
         case .filmEdge:
             T("Gate, edge, fog, light leaks and the date back; an automatic date comes from the target photo.", "片门、片边、灰雾、漏光及日期后背；自动日期取目标照片。", "片門、片邊、灰霧、漏光及日期背；自動日期取目標照片。")
         case .geometry:
@@ -39,6 +50,23 @@ enum MobileClipboardGroup: String, CaseIterable, Identifiable, Sendable {
     }
     var items: [MobileClipboardItem] { MobileClipboardItem.allCases.filter { $0.group == self } }
     var keys: Set<String> { Set(items.flatMap(\.keys)) }
+
+    /// Film Damage has its own paste scope but lives under Scan in the picker,
+    /// just as it does in the editor. Keep ownership separate from selection.
+    static var pickerRoots: [Self] {
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        allCases.filter { $0 != .filmDamage }
+#else
+        allCases
+#endif
+    }
+    var pickerChildren: [Self] {
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        if self == .output { return [.filmDamage] }
+#endif
+        return []
+    }
+    var pickerItems: [MobileClipboardItem] { items + pickerChildren.flatMap(\.pickerItems) }
 }
 
 enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
@@ -102,6 +130,12 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
     case paperGlare
     case paperGlareStrength
     case highlightExpansion
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    case damageDust
+    case damageCleanliness
+    case damageScratches
+    case damageAdvance
+#endif
     case filmEdge
     case edgeFormat
     case edgeRendering
@@ -127,6 +161,9 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .paper, .enlargerExposure, .paperContrast, .paperGrade, .yellow,
              .magenta, .printEffects, .preflash, .enlargerDiffusion: .print
         case .scannerSharpening, .scannerStrength, .paperGlare, .paperGlareStrength, .highlightExpansion: .output
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        case .damageDust, .damageCleanliness, .damageScratches, .damageAdvance: .filmDamage
+#endif
         case .filmEdge, .edgeFormat, .edgeRendering, .edgeGate, .edgeHoles,
              .edgeCarrier, .edgeFrameNumber, .edgeFog, .edgeLeaks, .edgeBody, .edgeAdvance, .dateBack: .filmEdge
         case .cropRatio: .geometry
@@ -174,6 +211,12 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .paperGlare: ["glare_active"]
         case .paperGlareStrength: ["glare_amount"]
         case .highlightExpansion: ["extended_dynamic_range"]
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        case .damageDust: [MobileFilmDamageRecipe.dust]
+        case .damageCleanliness: [MobileFilmDamageRecipe.cleanliness]
+        case .damageScratches: [MobileFilmDamageRecipe.scratches]
+        case .damageAdvance: [MobileFilmDamageRecipe.transport]
+#endif
         case .filmEdge: ["overscan_active"]
         case .edgeFormat: ["overscan_format"]
         case .edgeRendering: ["overscan_mode"]
@@ -231,6 +274,12 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .paperGlare: ProcessControls.Copy.paperGlare
         case .paperGlareStrength: ProcessControls.Copy.paperGlareStrength
         case .highlightExpansion: ProcessControls.Copy.highlightExpansion
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        case .damageDust: ProcessControls.Copy.damageDust
+        case .damageCleanliness: ProcessControls.Copy.damageCleanliness
+        case .damageScratches: ProcessControls.Copy.damageScratches
+        case .damageAdvance: ProcessControls.Copy.damageAdvance
+#endif
         case .filmEdge: ProcessControls.Copy.filmEdge
         case .edgeFormat: ProcessControls.Copy.edgeFormat
         case .edgeRendering: ProcessControls.Copy.edgeRendering
@@ -254,6 +303,10 @@ struct MobileSettingsClip {
     var groups: Set<MobileClipboardGroup> { Set(items.map(\.group)) }
     private let recipe: [String: WireValue]
     private let cropRatio: Double
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    // Only used to exclude the source arrangement from new draws.
+    private let sourceDamageSeed: UInt32
+#endif
 
     init(source: MobilePhoto, groups: Set<MobileClipboardGroup>) {
         self.init(source: source, items: Set(groups.flatMap(\.items)))
@@ -262,7 +315,12 @@ struct MobileSettingsClip {
     init(source: MobilePhoto, items: Set<MobileClipboardItem>) {
         sourceName = source.name
         self.items = items
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        sourceDamageSeed = MobileFilmDamageRecipe.settings(source.recipe).seed
+        recipe = source.recipe.filter { $0.key != MobileFilmDamageRecipe.seed && $0.key != MobileFilmDamageRecipe.atlasVersion }
+#else
         recipe = source.recipe
+#endif
         let crop = source.geometry.value.crop
         let ratio = max(0.001, crop.width * source.sourceAspect / max(0.001, crop.height))
         cropRatio = max(ratio, 1 / ratio)
@@ -270,11 +328,49 @@ struct MobileSettingsClip {
     @MainActor var summary: String {
         // The enumeration comma is a word, not punctuation: English joins with
         // ", " and both Chinese columns with "、".
-        MobileClipboardGroup.allCases.filter { groups.contains($0) }
+        MobileClipboardGroup.pickerRoots.filter { !items.isDisjoint(with: $0.pickerItems) }
             .map(\.title)
             .joined(separator: T(", ", "、", "、"))
     }
     func applied(to target: MobilePhoto) -> MobilePhoto {
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        var seeds = damagePasteSeeds(for: [target])
+        return applied(to: target, damageSeeds: &seeds)
+#else
+        return applyingSelectedSettings(to: target)
+#endif
+    }
+
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    func damagePasteSeeds(for targets: [MobilePhoto]) -> FilmDamagePasteSeeds {
+        let excluded = groups.contains(.filmDamage)
+            ? [sourceDamageSeed] + targets.map { MobileFilmDamageRecipe.settings($0.recipe).seed }
+            : []
+        return FilmDamagePasteSeeds(excluding: excluded)
+    }
+
+    func applied(to target: MobilePhoto, damageSeeds: inout FilmDamagePasteSeeds) -> MobilePhoto {
+        var result = applyingSelectedSettings(to: target)
+        guard groups.contains(.filmDamage) else { return result }
+        let previous = MobileFilmDamageRecipe.settings(target.recipe)
+        let chosen = MobileFilmDamageRecipe.settings(result.recipe)
+        if chosen.requiresNewPlacement(
+            pastesDustSettings: !items.isDisjoint(with: [.damageDust, .damageCleanliness]),
+            pastesScratchSettings: !items.isDisjoint(with: [.damageScratches, .damageAdvance])
+        ) {
+            // Placement is per photo. Existing atlases are read for replay,
+            // but a newly generated pattern always uses the bundled atlas.
+            result.recipe[MobileFilmDamageRecipe.seed] = .double(Double(damageSeeds.next(avoiding: previous.seed)))
+            result.recipe[MobileFilmDamageRecipe.atlasVersion] = .string(FilmDamageAtlasVersion.unified.rawValue)
+        } else if chosen.effectiveAtlasVersion != previous.effectiveAtlasVersion {
+            // Sparse writes must not change implicit target atlas inference.
+            result.recipe[MobileFilmDamageRecipe.atlasVersion] = .string(previous.effectiveAtlasVersion.rawValue)
+        }
+        return result
+    }
+#endif
+
+    private func applyingSelectedSettings(to target: MobilePhoto) -> MobilePhoto {
         var result = target
         let applicable = target.isRAWSource || target.recipe["_raw"]?.boolValue == true
             ? items : items.subtracting([.matchCameraPreview, .whiteBalance])

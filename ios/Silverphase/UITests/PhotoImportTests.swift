@@ -2341,6 +2341,144 @@ final class PhotoImportTests: XCTestCase {
         screenshot.name = "Copy overview with long DNG filename"; screenshot.lifetime = .keepAlways; add(screenshot)
     }
 
+#if SILVERPHASE_FILM_DAMAGE_LAB
+    @MainActor func testFilmDamageCopyOptions() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--clipboard-ui-regression"]
+        app.launch()
+        func scrollRows(up: Bool) {
+            let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.77))
+            let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.52))
+            (up ? lower : upper).press(forDuration: 0.05, thenDragTo: up ? upper : lower,
+                                        withVelocity: .slow, thenHoldForDuration: 0.10)
+        }
+        func reveal(_ element: XCUIElement, preferEarlier: Bool = false) {
+            for _ in 0..<6 where !element.isHittable { scrollRows(up: !preferEarlier) }
+            for _ in 0..<6 where !element.isHittable { scrollRows(up: preferEarlier) }
+            XCTAssertTrue(element.isHittable)
+        }
+        func state(_ element: XCUIElement, preferEarlier: Bool = false) -> String? {
+            // A long expanded Form virtualizes offscreen rows on Duo.
+            if !element.exists { reveal(element, preferEarlier: preferEarlier) }
+            return element.value as? String
+        }
+        func check(_ element: XCUIElement, preferEarlier: Bool = false) {
+            reveal(element, preferEarlier: preferEarlier)
+            element.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).tap()
+        }
+        func keepScreenshot(_ name: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        let copy = app.buttons["clipboard.copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 10))
+        copy.tap()
+        let confirm = app.buttons["clipboard.confirm-copy"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        let selectAll = app.buttons["全选"], clear = app.buttons["清除"]
+        clear.tap()
+        XCTAssertFalse(confirm.isEnabled)
+        let disclosure = app.buttons["clipboard.expand.filmDamage"]
+        let group = app.buttons["clipboard.group.filmDamage"]
+        let scanDisclosure = app.buttons["clipboard.expand.output"]
+        let scan = app.buttons["clipboard.group.output"]
+        let sharpening = app.buttons["clipboard.item.scannerSharpening"]
+        let dust = app.buttons["clipboard.item.damageDust"]
+        let advance = app.buttons["clipboard.item.damageAdvance"]
+        reveal(scanDisclosure)
+        XCTAssertFalse(disclosure.exists, "Film Damage must not be a second top-level row")
+        XCTAssertFalse(group.exists)
+        XCTAssertFalse(sharpening.exists)
+        XCTAssertFalse(dust.exists)
+        keepScreenshot("Copy groups with Scan collapsed")
+
+        // The parent row's text and chevron disclose; only its checkbox selects.
+        scanDisclosure.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: 0.5)).tap()
+        XCTAssertTrue(sharpening.waitForExistence(timeout: 3))
+        reveal(disclosure)
+        XCTAssertEqual(group.label, "胶片瑕疵")
+        XCTAssertEqual(app.buttons.matching(identifier: "clipboard.group.filmDamage").count, 1)
+        XCTAssertGreaterThan(disclosure.frame.minX, scanDisclosure.frame.minX)
+        XCTAssertGreaterThan(group.frame.midY, scan.frame.midY)
+        XCTAssertEqual(group.frame.maxX, scan.frame.maxX, accuracy: 1, "Use the existing checkbox column")
+        XCTAssertEqual(state(scan, preferEarlier: true), "未选择")
+        XCTAssertEqual(state(group, preferEarlier: true), "未选择")
+        XCTAssertFalse(dust.exists)
+        // Bring the whole subgroup row above the lower edge for the evidence image.
+        scrollRows(up: true)
+        reveal(disclosure)
+        keepScreenshot("Scan expanded with Film Damage as a collapsed subgroup")
+
+        disclosure.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: 0.5)).tap()
+        let children = [("damageDust", "灰尘与毛发"), ("damageCleanliness", "扫描洁净度"),
+                        ("damageScratches", "划痕"), ("damageAdvance", "过片方向")]
+        for (id, label) in children {
+            let button = app.buttons["clipboard.item." + id]
+            reveal(button)
+            XCTAssertEqual(button.label, label)
+            XCTAssertEqual(state(button), "未选择")
+            XCTAssertGreaterThan(button.frame.midY, group.frame.midY)
+        }
+        XCTAssertFalse(app.buttons["clipboard.item.damageSeed"].exists)
+
+        // A normal scan control and the subgroup remain independently selectable.
+        check(sharpening, preferEarlier: true)
+        XCTAssertEqual(state(scan, preferEarlier: true), "部分选中")
+        XCTAssertEqual(state(group, preferEarlier: true), "未选择")
+        check(advance)
+        XCTAssertEqual(state(advance), "已选择")
+        XCTAssertEqual(state(group, preferEarlier: true), "部分选中")
+        XCTAssertEqual(state(scan, preferEarlier: true), "部分选中")
+        XCTAssertEqual(state(sharpening, preferEarlier: true), "已选择")
+        reveal(group, preferEarlier: true)
+        keepScreenshot("Film Damage expanded with a single damage option selected")
+
+        check(group, preferEarlier: true)
+        XCTAssertEqual(state(group, preferEarlier: true), "已选择")
+        XCTAssertEqual(state(advance), "已选择")
+        XCTAssertEqual(state(scan, preferEarlier: true), "部分选中")
+        check(group, preferEarlier: true)
+        XCTAssertEqual(state(group, preferEarlier: true), "未选择")
+        XCTAssertEqual(state(advance), "未选择")
+        XCTAssertEqual(state(sharpening, preferEarlier: true), "已选择")
+
+        check(scan, preferEarlier: true)
+        XCTAssertEqual(state(scan, preferEarlier: true), "已选择")
+        XCTAssertEqual(state(group, preferEarlier: true), "已选择")
+        XCTAssertEqual(state(advance), "已选择")
+        check(scan, preferEarlier: true)
+        XCTAssertEqual(state(scan, preferEarlier: true), "未选择")
+        XCTAssertEqual(state(group, preferEarlier: true), "未选择")
+
+        reveal(scanDisclosure, preferEarlier: true)
+        scanDisclosure.tap()
+        XCTAssertTrue(disclosure.waitForNonExistence(timeout: 3))
+        XCTAssertFalse(advance.exists)
+        XCTAssertFalse(sharpening.exists)
+        reveal(selectAll, preferEarlier: true)
+        selectAll.tap()
+        reveal(scanDisclosure)
+        XCTAssertEqual(state(scan, preferEarlier: true), "已选择")
+        XCTAssertFalse(disclosure.exists, "Select All must not open a disclosure")
+        scanDisclosure.tap()
+        reveal(disclosure)
+        XCTAssertEqual(state(group, preferEarlier: true), "已选择")
+        reveal(clear, preferEarlier: true)
+        clear.tap()
+        reveal(disclosure)
+        XCTAssertEqual(state(scan, preferEarlier: true), "未选择")
+        XCTAssertEqual(state(group, preferEarlier: true), "未选择")
+        check(group, preferEarlier: true)
+        // Duo can hide the native top toolbar while the long form is scrolled.
+        reveal(confirm, preferEarlier: true)
+        XCTAssertTrue(confirm.isEnabled)
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 3))
+    }
+#endif
+
     @MainActor func testSelectiveCopyAndMultiPhotoPaste() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--clipboard-ui-regression"]

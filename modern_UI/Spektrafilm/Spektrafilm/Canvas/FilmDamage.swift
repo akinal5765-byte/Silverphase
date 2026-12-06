@@ -8,6 +8,25 @@ enum FilmDamageAtlasVersion: String, Codable, Equatable, Sendable {
     case unified = "FilmDamageUnified"
 }
 
+/// One allocator per Paste Settings operation, shared by every destination.
+/// Placement is photo-local: never reuse the copied seed, the destination's
+/// previous seed, or a seed already issued by this batch.
+struct FilmDamagePasteSeeds {
+    private var used: Set<UInt32>
+
+    init(excluding seeds: [UInt32] = []) {
+        used = Set(seeds)
+    }
+
+    mutating func next(avoiding oldSeed: UInt32) -> UInt32 {
+        var seed = UInt32.random(in: 1...UInt32.max)
+        while seed == oldSeed || !used.insert(seed).inserted {
+            seed = seed == .max ? 1 : seed + 1
+        }
+        return seed
+    }
+}
+
 struct FilmDamageSettings: Equatable, Codable, Sendable {
     var dust = false
     var scratches = false
@@ -38,6 +57,12 @@ struct FilmDamageSettings: Equatable, Codable, Sendable {
     // A missing field in an older sidecar still decodes as nil.
     var scanCleanliness: Cleanliness? = .standard
     var atlasVersion: FilmDamageAtlasVersion? = nil
+    // Both layers share a placement seed. Editing a dormant layer must not
+    // move the other one; applying an active layer asks for a new pattern.
+    func requiresNewPlacement(pastesDustSettings: Bool, pastesScratchSettings: Bool) -> Bool {
+        (dust && pastesDustSettings) || (scratches && pastesScratchSettings)
+    }
+
     var effectiveAtlasVersion: FilmDamageAtlasVersion { atlasVersion ?? .legacy }
     var effectiveDensityTrial: Int { min(2, max(0, densityTrial ?? 0)) }
 }

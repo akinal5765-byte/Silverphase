@@ -87,20 +87,28 @@ struct ScanOutputSection: View {
 /// Keep the scan itself independent: sharpening, glare, and print highlights
 /// don't belong to the experimental ageing controls or reset with them.
 struct FilmDamageSection: View {
+    @MainActor enum Copy {
+        static var damage: String { T("Film Damage", "胶片瑕疵", "膠片瑕疵") }
+        static var dust: String { T("Dust & Fibres", "灰尘与毛发", "灰塵與毛髮") }
+        static var cleanliness: String { T("Scan Cleanliness", "扫描洁净度", "掃描潔淨度") }
+        static var scratches: String { T("Scratches", "划痕", "刮痕") }
+        static var advance: String { T("Film Advance", "过片方向", "過片方向") }
+    }
+
     @Bindable var session: Session
 
     var body: some View {
         let availability = FilmDamageControlState(settings: session.params.filmDamage,
                                                   canApply: session.canApplyFilmDamage)
-        InspectorSubblock(title: T("Film Damage", "胶片瑕疵", "膠片瑕疵"),
+        InspectorSubblock(title: Copy.damage,
                           status: T("Experimental", "实验", "實驗"),
                           menu: { AnyView(resetItem) }) {
             RailRows {
-                damageToggle(T("Dust & Fibres", "灰尘与毛发", "灰塵與毛髮"), setting: \.dust)
+                damageToggle(Copy.dust, setting: \.dust)
                 if availability.showsCleanliness {
                     scanCleanlinessPicker
                 }
-                damageToggle(T("Scratches", "划痕", "刮痕"), setting: \.scratches)
+                damageToggle(Copy.scratches, setting: \.scratches)
                 if availability.showsDirection {
                     filmDirectionPicker
                 }
@@ -136,7 +144,7 @@ struct FilmDamageSection: View {
     }
 
     private var scanCleanlinessPicker: some View {
-        PillMenu(label: T("Scan Cleanliness", "扫描洁净度", "掃描潔淨度"),
+        PillMenu(label: Copy.cleanliness,
                  options: FilmDamageSettings.Cleanliness.allCases.map(Optional.some),
                  title: scanCleanlinessTitle,
                  selection: damage(\.scanCleanliness),
@@ -148,7 +156,7 @@ struct FilmDamageSection: View {
     }
 
     private var filmDirectionPicker: some View {
-        PillMenu(label: T("Film Advance", "过片方向", "過片方向"),
+        PillMenu(label: Copy.advance,
                  options: [0, 1, 2],
                  title: filmDirectionTitle,
                  selection: damage(\.direction),

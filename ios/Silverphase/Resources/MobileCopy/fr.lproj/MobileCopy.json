@@ -537,6 +537,7 @@
   "MobilePhotoInfo|Shutter": "Temps de pose",
   "MobileSettingsClipboard|, ": ", ",
   "MobileSettingsClipboard|Copies the aspect ratio only, following the target's orientation; the target's crop centre, straightening, rotation and flip are kept.": "Copie uniquement les proportions et les adapte à l’orientation de la photo cible. Le centre de recadrage, le redressement, la rotation et les symétries restent inchangés.",
+  "MobileSettingsClipboard|Copies the selected settings with a new pattern for each photo.": "Copie les réglages sélectionnés et génère un motif différent pour chaque photo.",
   "MobileSettingsClipboard|Crop ratio": "Proportions du recadrage",
   "MobileSettingsClipboard|Development contrast and the DIR effect.": "Contraste du développement et effet DIR.",
   "MobileSettingsClipboard|Film stock, metering, film exposure, physical frame, grain, halation and scatter.": "Pellicule, mesure de lumière, exposition, format physique, grain, halo et diffusion.",

@@ -1131,9 +1131,16 @@ struct MobilePhoto: Codable, Identifiable {
         let targets = ids ?? (isSelectingPhotos ? selectedPhotoIDs : Set(selection.map { [$0] } ?? []))
         var transaction: MobileEditTransaction = [:]
         var count = 0
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        var damageSeeds = clip.damagePasteSeeds(for: photos.filter { targets.contains($0.id) })
+#endif
         for index in photos.indices where targets.contains(photos[index].id) {
             let before = photos[index]
+#if SILVERPHASE_FILM_DAMAGE_LAB
+            let after = clip.applied(to: before, damageSeeds: &damageSeeds)
+#else
             let after = clip.applied(to: before)
+#endif
             count += 1
             guard !MobileEditSnapshot(before).matches(after) else { continue }
             transaction[before.id] = MobileEditSnapshot(before)

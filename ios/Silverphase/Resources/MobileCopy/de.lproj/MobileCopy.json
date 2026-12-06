@@ -539,6 +539,7 @@
   "MobilePhotoInfo|Shutter": "Belichtungszeit",
   "MobileSettingsClipboard|, ": ", ",
   "MobileSettingsClipboard|Copies the aspect ratio only, following the target's orientation; the target's crop centre, straightening, rotation and flip are kept.": "Kopiert nur das Seitenverhältnis und übernimmt die Ausrichtung des Zielfotos. Zuschnittmitte, Begradigung, Drehung und Spiegelung des Zielfotos bleiben erhalten.",
+  "MobileSettingsClipboard|Copies the selected settings with a new pattern for each photo.": "Kopiert die ausgewählten Einstellungen und erzeugt für jedes Foto ein neues Muster.",
   "MobileSettingsClipboard|Crop ratio": "Seitenverhältnis des Zuschnitts",
   "MobileSettingsClipboard|Development contrast and the DIR effect.": "Entwicklungskontrast und DIR-Effekt.",
   "MobileSettingsClipboard|Film stock, metering, film exposure, physical frame, grain, halation and scatter.": "Filmtyp, Belichtungsmessung, Filmbelichtung, tatsächliches Filmformat, Korn, Lichthöfe und Lichtstreuung.",
