@@ -63,7 +63,15 @@ struct MobileFilmstrip: View {
                                 Button(T("Copy Parameters", "复制参数", "複製參數"), systemImage: "doc.on.doc") { requestCopy(photo) }
                                 Button(T("Paste Parameters", "粘贴参数", "貼上參數"), systemImage: "doc.on.clipboard") { document.pasteSettings(to: [photo.id]) }
                                     .disabled(document.settingsClipboard == nil)
+                                Button {
+                                    document.setPhotoProtection(!photo.isProtectedFromDeletion, for: [photo.id])
+                                } label: {
+                                    Label { Text(photo.isProtectedFromDeletion ? T("Unlock Photo", "解锁照片", "解鎖相片") : T("Lock Photo", "锁定照片", "鎖定相片")) } icon: {
+                                        Image(uiImage: MobileLibraryMarkBadges.protectionActionIcon)
+                                    }
+                                }
                                 Button(T("Remove from Library", "从图库删除", "從圖庫刪除"), systemImage: "trash", role: .destructive) { deleting = photo.id }
+                                    .disabled(photo.isProtectedFromDeletion)
                             }
                         }
                     }

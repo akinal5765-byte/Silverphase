@@ -664,7 +664,15 @@ struct MobilePhotoDetail: View {
             Button(T("Paste edits", "粘贴编辑项", "貼上編輯項"), systemImage: "doc.on.clipboard") {
                 document.pasteSettings(to: [photo.id])
             }.disabled(document.settingsClipboard == nil)
+            Button {
+                document.setPhotoProtection(!photo.isProtectedFromDeletion, for: [photo.id])
+            } label: {
+                Label { Text(photo.isProtectedFromDeletion ? T("Unlock Photo", "解锁照片", "解鎖相片") : T("Lock Photo", "锁定照片", "鎖定相片")) } icon: {
+                    Image(uiImage: MobileLibraryMarkBadges.protectionActionIcon)
+                }
+            }
             Button(T("Remove from Library", "从图库删除", "從圖庫刪除"), systemImage: "trash", role: .destructive) { onDelete(photo) }
+                .disabled(photo.isProtectedFromDeletion)
         } label: { Label(T("More", "更多", "更多"), systemImage: "ellipsis") }
         .accessibilityIdentifier("photo-detail.menu")
     }
@@ -1018,6 +1026,7 @@ struct MobilePhotoDetail: View {
         Button(role: .destructive) { onDelete(photo) } label: {
             Label(T("Remove from Library", "从图库删除", "從圖庫刪除"), systemImage: "trash")
         }
+        .disabled(photo.isProtectedFromDeletion)
         .accessibilityIdentifier("photo-detail.delete")
     }
 
