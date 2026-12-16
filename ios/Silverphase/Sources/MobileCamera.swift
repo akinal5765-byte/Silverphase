@@ -130,6 +130,7 @@ struct MobileCameraView: View {
     @State private var deviceQuarterTurn = 0.0
     @State private var updatedCaptureFormat: MobileCaptureFormat?
     @State private var showingAperture = false
+    @State private var automaticAperture: Float?
     @State private var updatingAperture = false
     @State private var updatingCaptureMode = false
     @State private var measuredCapturePose: MobileCameraCapturePose?
@@ -362,11 +363,16 @@ struct MobileCameraView: View {
     private var captureControls: some View {
         VStack(spacing: 8) {
             if let configuration {
-                if showingAperture, configuration.apertureStops.count >= 2 {
-                    apertureControls(configuration)
-                } else {
-                    finderControls(configuration)
+                ZStack {
+                    if showingAperture, configuration.apertureStops.count >= 2 {
+                        apertureControls(configuration)
+                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                    } else {
+                        finderControls(configuration)
+                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    }
                 }
+                .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: showingAperture)
             }
             captureDock()
         }
@@ -1713,11 +1719,12 @@ struct MobileCameraView: View {
 
     private func apertureButton(_ current: MobileCameraConfiguration) -> some View {
         Button {
-            withAnimation(reduceMotion ? nil : .smooth(duration: 0.18)) { showingAperture.toggle() }
+            showingAperture.toggle()
         } label: {
             Group {
                 if let stop = current.aperture {
                     Text(apertureTitle(stop))
+                        .modifier(AdjustmentNumberTransition(value: Double(stop), fractionDigits: 2))
                         .font(.caption2.monospaced().weight(.semibold))
                         .lineLimit(1).minimumScaleFactor(0.75)
                 } else {
@@ -1743,7 +1750,9 @@ struct MobileCameraView: View {
     private func apertureControls(_ current: MobileCameraConfiguration) -> some View {
         let automatic = T("Auto", "自动", "自動")
         return HStack(spacing: 4) {
-            Button { selectAperture(nil) } label: {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { selectAperture(nil) }
+            } label: {
                 Text(automatic)
                     .font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
                     .foregroundStyle(current.aperture == nil ? MobileStyle.accent : Color.white)
@@ -1752,8 +1761,7 @@ struct MobileCameraView: View {
             }
             .accessibilityIdentifier("camera.aperture.auto")
             .accessibilityAddTraits(current.aperture == nil ? .isSelected : [])
-            CameraApertureRuler(stops: current.apertureStops, value: current.aperture,
-                                orientation: controlOrientation, select: selectAperture)
+            apertureRuler(current)
                 .accessibilityLabel(T("Aperture", "光圈", "光圈"))
                 .accessibilityValue(current.aperture.map(apertureTitle) ?? automatic)
                 .accessibilityIdentifier("camera.aperture.ruler")
@@ -1770,6 +1778,48 @@ struct MobileCameraView: View {
         .modifier(ChromeSurface(radius: 22, interactive: true))
         .padding(.horizontal, 12)
         .disabled(!cameraAvailable || focusLocked)
+    }
+
+    private func apertureRuler(_ current: MobileCameraConfiguration) -> some View {
+        // The caller requires both endpoints. Normalise in exposure stops so
+        // equal finger travel always produces the same change in exposure.
+        let stops = current.apertureStops
+        let low = stops[0], high = stops[stops.count - 1]
+        let span = log2(Double(high) / Double(low))
+        func position(_ number: Float) -> Double {
+            let bounded = min(high, max(low, number))
+            return log2(Double(bounded) / Double(low)) / span
+        }
+        func apply(_ fraction: Double) {
+            let number = Float(Double(low) * exp2(fraction * span))
+            selectAperture(min(high, max(low, number)))
+        }
+        let binding = Binding<Double>(get: {
+            position(configuration?.aperture ?? automaticAperture ?? low)
+        }, set: apply)
+
+        return ToolTickRuler(value: binding, range: 0...1, keyMarks: stops.map(position), anchor: 0,
+                             height: 44, step: 1.0 / 40, resolution: 0.00001,
+                             onPreview: apply, onDragging: { _ in }, onEnd: {},
+                             onReset: { selectAperture(nil) })
+            .task(id: current.aperture == nil && !updatingAperture) {
+                // Start the relative drag at the camera's automatic setting.
+                guard current.aperture == nil, !updatingAperture else { return }
+                let number = await camera.currentLensAperture()
+                guard !Task.isCancelled, let number, number.isFinite, number > 0 else { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                    automaticAperture = number
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityAdjustableAction { direction in
+                let number = current.aperture ?? automaticAperture ?? low
+                switch direction {
+                case .increment: selectAperture(min(high, number + 0.01))
+                case .decrement: selectAperture(max(low, number - 0.01))
+                @unknown default: break
+                }
+            }
     }
 
     private func selectAperture(_ stop: Float?) {
@@ -2064,6 +2114,7 @@ struct MobileCameraView: View {
             let available = try await camera.start(lens: lens, portrait: portraitMode, prefersRAW: prefersRAW, prefers12MP: prefers12MP, frontFraming: frontFraming)
             guard !Task.isCancelled, canRunCamera else { return }
             showingAperture = false
+            automaticAperture = nil
             configuration = available
             updatedCaptureFormat = nil
             if !available.flashModes.contains(flash) { flash = .off }
@@ -2337,71 +2388,6 @@ struct MobileCameraView: View {
         }.value
     }
 #endif
-}
-
-// Equal distances represent equal exposure changes. Never snap a drag
-// to the recommended stops: those only drive labels and tactile feedback.
-private struct CameraApertureRuler: View {
-    let stops: [Float]
-    let value: Float?
-    let orientation: CameraControlOrientation
-    let select: (Float?) -> Void
-
-    private var low: Float { stops[0] }
-    private var high: Float { stops[stops.count - 1] }
-
-    private func position(_ stop: Float) -> CGFloat {
-        CGFloat(log2(stop / low) / log2(high / low))
-    }
-
-    var body: some View {
-        GeometryReader { proxy in
-            let span = max(1, proxy.size.width - 32)
-            ZStack(alignment: .topLeading) {
-                ForEach(0..<41, id: \.self) { index in
-                    let fraction = CGFloat(index) / 40
-                    if !stops.contains(where: { abs(position($0) - fraction) * span < 3 }) {
-                        Rectangle().fill(.white.opacity(0.5))
-                            .frame(width: 1, height: 7)
-                            .position(x: 16 + fraction * span, y: 14)
-                    }
-                }
-                ForEach(stops, id: \.self) { stop in
-                    let x = 16 + position(stop) * span
-                    Rectangle().fill(.white).frame(width: 1, height: 14)
-                        .position(x: x, y: 11)
-                    Text(stop.formatted(.number.precision(.fractionLength(1...2))))
-                        .font(.system(size: 10, weight: .medium).monospacedDigit())
-                        .modifier(orientation)
-                        .position(x: x, y: 31)
-                }
-                if let value {
-                    Capsule().fill(MobileStyle.accent).frame(width: 3, height: 19)
-                        .position(x: 16 + position(value) * span, y: 11)
-                }
-            }
-            .frame(width: proxy.size.width, height: 44)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
-                let fraction = min(1, max(0, (drag.location.x - 16) / span))
-                let target = low * pow(high / low, Float(fraction))
-                select(fraction == 0 ? low : fraction == 1 ? high : min(high, max(low, target)))
-            })
-        }
-        .frame(height: 44)
-        .sensoryFeedback(.selection, trigger: value) { old, new in
-            guard let old, let new else { return false }
-            return stops.contains { (old < $0 && new >= $0) || (old > $0 && new <= $0) }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: select(min(high, value.map { $0 + 0.01 } ?? low))
-            case .decrement: select(max(low, value.map { $0 - 0.01 } ?? high))
-            @unknown default: break
-            }
-        }
-    }
 }
 
 // A screw-in optical filter: the outer ring surrounds the glass and its reflections.

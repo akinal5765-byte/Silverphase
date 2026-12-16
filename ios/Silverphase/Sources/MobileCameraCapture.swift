@@ -588,6 +588,14 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         }
     }
 
+    func currentLensAperture() async -> Float? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: self.input?.device.lensAperture)
+            }
+        }
+    }
+
     func setAperture(_ stop: Float?, lens: MobileCameraLens) async -> Bool {
         await withCheckedContinuation { continuation in
             queue.async {
