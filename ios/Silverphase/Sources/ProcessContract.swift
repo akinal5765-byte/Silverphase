@@ -77,10 +77,14 @@ enum MobileProcessContract {
             (recipe["overscan_wide_light"]?.doubleValue ?? 0) > 0)
     }
 
+    static func rendersFilmColour(_ recipe: [String: WireValue]) -> Bool {
+        recipe["film_colour_active"]?.boolValue != false
+    }
+
     static func wire(_ recipe: [String: WireValue], aspect: Double) throws -> [String: WireValue] {
         var values = try loaded.get().wire
         values.merge(recipe.filter { !$0.key.hasPrefix("_") }) { _, new in new }
-        values[MobileCameraPrep.exposure] = .double(MobileCameraPrep.totalExposure(recipe))
+        values[MobileCameraPrep.exposure] = .double(rendersFilmColour(recipe) ? MobileCameraPrep.totalExposure(recipe) : (recipe[MobileCameraPrep.exposure]?.doubleValue ?? 0).clamped(to: MobileCameraPrep.range))
         func number(_ key: String, _ fallback: Double) -> Double { recipe[key]?.doubleValue ?? fallback }
         func bool(_ key: String, _ fallback: Bool) -> Bool { recipe[key]?.boolValue ?? fallback }
         let film = values["film_stock"]?.stringValue ?? "kodak_portra_400"

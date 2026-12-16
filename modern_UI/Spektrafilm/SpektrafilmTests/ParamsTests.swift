@@ -2,6 +2,17 @@ import CoreGraphics
 import XCTest
 
 final class ParamsTests: XCTestCase {
+    func testNeutralKeepsManualPrepWithoutDoubleApplyingCameraMatch() {
+        var p = FilmParams.default
+        p.cameraTone.matchesCameraBrightness = true
+        p.cameraTone.matchedCameraExposure = 1
+        p.cameraTone.prepExposure = 0.25
+        p.filmColourActive = false
+        XCTAssertEqual(p.fullDelta["camera_prep_exposure_ev"], .double(0.25))
+        p.filmColourActive = true
+        XCTAssertEqual(p.fullDelta["camera_prep_exposure_ev"], .double(1.25))
+    }
+
     func testRetiredPrintCompensationSettingDoesNotAffectSavedPhotos() throws {
         let original = FilmParams.default
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])

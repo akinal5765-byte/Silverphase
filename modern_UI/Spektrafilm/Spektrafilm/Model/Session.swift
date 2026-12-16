@@ -164,7 +164,8 @@ final class Session: CanvasHost {
               var p = newValue
               resolveFilmPresentation(&p)
               let sizeChanged = old.filmImageLongEdge != p.filmImageLongEdge
-              let inputChanged = sizeChanged || old.filmEdge.effective != p.filmEdge.effective || old.filmEdge.format != p.filmEdge.format || old.filmPresentationActive != p.filmPresentationActive || (halfFramePair != nil && p.delta(from: old).layers.contains(.shoot))
+              let colourChanged = old.rendersFilmColour != p.rendersFilmColour
+              let inputChanged = colourChanged || sizeChanged || old.filmEdge.effective != p.filmEdge.effective || old.filmEdge.format != p.filmEdge.format || old.filmPresentationActive != p.filmPresentationActive || (halfFramePair != nil && p.delta(from: old).layers.contains(.shoot))
               guard !inputChanged || halfFramePair != nil || validateFilmImageSize(p, geometry: geometry) else { return }
               pushUndo()
               if renderer.holdForNegative || renderer.showingFilmScan {
@@ -184,7 +185,7 @@ final class Session: CanvasHost {
               if p.filmPresentationActive { comparing = false; toggledOriginal(false) }
               renderer.geometry = p.filmPresentationActive ? .default : sidecar.geometry
               if inputChanged {
-                  if sizeChanged { wantsDevelop = true }
+                  if sizeChanged || colourChanged { wantsDevelop = true }
                   if var pair = halfFramePair, let url = selection { pair.onStrip = p.filmEdge.effective; try? pair.save(to: url); halfFramePair = pair }
                   scheduleReopen()
               } else { requestPrint() }
@@ -4308,6 +4309,7 @@ final class Session: CanvasHost {
             (previous.params.filmImageLongEdge != nil &&
              (current.geometry.crop.width != previous.geometry.crop.width ||
               current.geometry.crop.height != previous.geometry.crop.height)) ||
+            current.params.rendersFilmColour != previous.params.rendersFilmColour ||
             current.params.filmEdge.effective != previous.params.filmEdge.effective || current.params.filmEdge.format != previous.params.filmEdge.format || current.params.filmPresentationActive != previous.params.filmPresentationActive || ((previous.params.filmPresentationActive) && current.geometry != previous.geometry) {
             previewSoft = true
             scheduleReopen()
@@ -4430,6 +4432,7 @@ final class Session: CanvasHost {
              next.geometry.crop.height != previous.geometry.crop.height)
         let mustReopen = next.decode != previous.decode || resized ||
             next.params.filmPresentationActive != previous.params.filmPresentationActive ||
+            next.params.rendersFilmColour != previous.params.rendersFilmColour ||
             next.params.filmEdge.effective != previous.params.filmEdge.effective ||
             next.params.filmEdge.format != previous.params.filmEdge.format ||
             next.params.engineFramingKey != previous.params.engineFramingKey

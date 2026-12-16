@@ -72,8 +72,9 @@ enum FilmCanvasInput {
     }
 
     static func image(_ decoded: DecodedImage, params: FilmParams, geometry: Geometry) -> CIImage {
-        guard params.filmPresentationActive else { return decoded.linear }
-        let framed = engineImage(decoded.linear, size: decoded.pixelSize, cut: geometry)
+        let input = params.rendersFilmColour ? decoded.linear : decoded.display
+        guard params.filmPresentationActive else { return input }
+        let framed = engineImage(input, size: decoded.pixelSize, cut: geometry)
         guard params.filmEdge.effective else { return framed }
         let size = gateSize(framed.extent.size, params: params)
         let rect = CGRect(x: framed.extent.midX - size.width / 2,
@@ -94,6 +95,7 @@ extension FilmCanvasInput {
         for side in HalfFramePair.Side.allCases {
             guard let hole = pair[side], hole.exists else { continue }
             var ev = hole.exposureEV
+            guard params.rendersFilmColour else { stops[side] = ev; continue }
             do {
                 let picture = PairComposer.meterImage(decoded.linear, layout: layout, side: side)
                 let frame = try ImageDecoder.engineFrame(from: picture, device: device)
@@ -127,7 +129,7 @@ extension FilmCanvasInput {
             throw error
         }
         await meter.stop()
-        return (PairComposer.exposed(decoded.linear, layout: layout, stops: stops), curves[.left], curves[.right])
+        return (PairComposer.exposed(params.rendersFilmColour ? decoded.linear : decoded.display, layout: layout, stops: stops), curves[.left], curves[.right])
     }
 }
 

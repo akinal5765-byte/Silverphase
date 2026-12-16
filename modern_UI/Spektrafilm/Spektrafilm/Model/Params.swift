@@ -462,6 +462,7 @@ struct FilmParams: Codable, Equatable, Sendable {
     var filmSide: String = FilmSide.short.rawValue
     var sideLengthMM: Double = 24
     var filmColourActive: Bool = true
+    var rendersFilmColour: Bool { filmColourActive }
     var grainActive: Bool = true
     /// Relative particle diameter; 1 retains the existing emulsion model.
     var grainSizeScale: Double = 1
@@ -712,7 +713,7 @@ struct FilmParams: Codable, Equatable, Sendable {
             ("camera_tone_blacks", .double(cameraTone.blacks.clamped(to: CameraTone.range)), .shoot),
             ("camera_local_tone_brights", .double((cameraTone.localBrights ?? 0).clamped(to: CameraTone.range)), .shoot),
             ("camera_local_tone_darks", .double((cameraTone.localDarks ?? 0).clamped(to: CameraTone.range)), .shoot),
-            ("camera_prep_exposure_ev", .double(cameraTone.effectivePrepExposure), .shoot),
+            ("camera_prep_exposure_ev", .double(rendersFilmColour ? cameraTone.effectivePrepExposure : (cameraTone.prepExposure ?? 0).clamped(to: -3...3)), .shoot),
             ("camera_prep_contrast", .double((cameraTone.prepContrast ?? 0).clamped(to: CameraTone.range)), .shoot),
             ("camera_prep_lift", .double((cameraTone.prepLift ?? 0).clamped(to: CameraTone.range)), .shoot),
             ("camera_prep_gain", .double((cameraTone.prepGain ?? 0).clamped(to: CameraTone.range)), .shoot),
