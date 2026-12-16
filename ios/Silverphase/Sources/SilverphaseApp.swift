@@ -1209,8 +1209,17 @@ struct PhotoCanvas: View {
 
 struct ActivitySheet: UIViewControllerRepresentable {
     let urls: [URL]
+    var originals: MobileOriginalExport? = nil
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let controller = UIActivityViewController(activityItems: urls, applicationActivities: nil)
+        if let originals {
+            // Hold the temporary copies through delivery, even if the sheet
+            // starts dismissing before the selected activity finishes.
+            controller.completionWithItemsHandler = { _, _, _, _ in
+                withExtendedLifetime(originals) {}
+            }
+            return controller
+        }
         MobileExportJournal.shared.delivery("share.presenting")
         controller.completionWithItemsHandler = { _, completed, _, error in
             MobileExportJournal.shared.delivery(error != nil ? "share.failed" : completed ? "share.completed" : "share.cancelled")

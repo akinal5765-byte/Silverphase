@@ -542,7 +542,43 @@ enum MobileSmokeChecks {
         document.selection = document.photos.first?.id
     }
 
+    @MainActor private static func checkOriginalExport() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let document = MobileDocument(directory: root)
+        var raw = MobilePhoto(name: "DSC001.ARW", filename: "a.arw")
+        raw.recipe["exposure_compensation_ev"] = .double(2)
+        let duplicate = MobilePhoto(name: "dsc001.arw", filename: "b.arw")
+        let flat = MobilePhoto(name: "../image.HEIC", filename: "c.heic")
+        let missing = MobilePhoto(name: "missing.jpg", filename: "missing.jpg")
+        document.photos = [raw, duplicate, flat, missing]
+        // Deliberately undecodable bytes catch any path through the renderer.
+        for (index, photo) in [raw, duplicate, flat].enumerated() {
+            try Data([0, UInt8(index), 255]).write(to: document.url(for: photo))
+        }
+        guard let batch = try await document.prepareOriginalExport(ids: [raw.id, duplicate.id, flat.id]),
+              batch.urls.map(\.lastPathComponent) == ["DSC001.ARW", "dsc001-2.arw", "image.HEIC"],
+              document.exported == nil, !document.isInteractionLocked else {
+            throw MobileFailure.message("原始文件导出命名或状态错误")
+        }
+        for (index, file) in batch.urls.enumerated() {
+            guard file.deletingLastPathComponent() == batch.urls[0].deletingLastPathComponent(),
+                  try Data(contentsOf: file) == Data([0, UInt8(index), 255]) else {
+                throw MobileFailure.message("原始文件副本内容不一致")
+            }
+        }
+        do {
+            _ = try await document.prepareOriginalExport(ids: [raw.id, missing.id])
+            throw MobileFailure.message("原始文件缺失时不应分享部分结果")
+        } catch is CocoaError {}
+        guard !document.isInteractionLocked, try Data(contentsOf: document.url(for: raw)) == Data([0, 0, 255]) else {
+            throw MobileFailure.message("导出失败后状态或原件异常")
+        }
+    }
+
     @MainActor static func run() async throws -> URL {
+        try await checkOriginalExport()
         let saved = MobilePreferences.Values()
         let bytes = try JSONEncoder().encode(saved)
         let restored = try JSONDecoder().decode(MobilePreferences.Values.self, from: bytes)
