@@ -168,6 +168,11 @@ struct OverscanParams {
     double perf_rim = 0.0;
     double perf_halo = 0.0;
     double perf_seed_light = 1.0;
+    double wide_light = 0.0;
+    double wide_angle = 0.0;
+    double wide_depth = 0.65;
+    double wide_soft = 0.5;
+    double wide_seed = 1.0;
     double leaks = 0.0;              // spool light leaks, 0 = none
     std::string edge_text;           // the manufacturer's edge print; the app decides real vs display names
     double f_number = 0.0;           // EXIF; sets the gate penumbra. 0 = unknown (f/5.6 assumed)

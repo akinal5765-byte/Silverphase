@@ -183,10 +183,19 @@ struct ProcessControls: View {
                 number(Copy.edgeFrameNumber, "overscan_frame_number", 0...99)
                 number(Copy.edgeFog, "overscan_fog", 0...4)
                 number(Copy.edgeLeaks, "overscan_leaks", 0...4)
-                if document.value("overscan_format")?.stringValue?.hasPrefix("120_") != true { number(T("Sprocket Wear", "齿孔磨损", "齒孔磨損"), "overscan_perf_wear", 0...1) }
-                if document.value("overscan_format")?.stringValue?.hasPrefix("120_") != true { number(T("Sprocket Rim Light", "齿孔亮边", "齒孔亮邊"), "overscan_perf_rim", 0...2) }
-                if document.value("overscan_format")?.stringValue?.hasPrefix("120_") != true { number(T("Sprocket Halo", "齿孔柔晕", "齒孔柔暈"), "overscan_perf_halo", 0...2) }
-                if document.value("overscan_format")?.stringValue?.hasPrefix("120_") != true { Button(T("Shuffle Sprocket Light", "更换齿孔漏光", "更換齒孔漏光")) { document.setDiscrete("overscan_perf_seed_light", .double(Double(Int.random(in: 1...999999)))) } }
+                if document.value("overscan_format")?.stringValue?.hasPrefix("120_") != true {
+                    number(T("Sprocket Wear", "齿孔磨损", "齒孔磨損"), "overscan_perf_wear", 0...1)
+                    number(T("Sprocket Rim Light", "齿孔亮边", "齒孔亮邊"), "overscan_perf_rim", 0...2)
+                    number(T("Sprocket Halo", "齿孔柔晕", "齒孔柔暈"), "overscan_perf_halo", 0...2)
+                    Button(T("Shuffle Sprocket Light", "更换齿孔漏光", "更換齒孔漏光")) { document.setDiscrete("overscan_perf_seed_light", .double(Double(Int.random(in: 1...999999)))) }
+                }
+                number(T("Full-frame Leak", "全片漏光", "全片漏光"), "overscan_wide_light", 0...2)
+                if (document.value("overscan_wide_light")?.doubleValue ?? 0) > 0 {
+                    number(T("Leak Angle · °", "漏光方向 · °", "漏光方向 · °"), "overscan_wide_angle", 0...360)
+                    number(T("Leak Reach", "漏光侵入范围", "漏光侵入範圍"), "overscan_wide_depth", 0...1)
+                    number(T("Leak Softness", "漏光柔化", "漏光柔化"), "overscan_wide_soft", 0...1)
+                    Button(T("Shuffle Full-frame Leak", "更换全片漏光", "更換全片漏光")) { document.setDiscrete("overscan_wide_seed", .double(Double(Int.random(in: 1...999999)))) }
+                }
                 choice(Copy.edgeCarrier, "overscan_carrier", [("none", T("None", "无", "無")), ("black", T("Black", "黑色", "黑色")), ("open", T("Open", "透光", "透光"))])
                 HStack {
                     Button(Copy.edgeBody) { document.setDiscrete("overscan_camera_seed", .double(Double(Int.random(in: 1...999)))) }

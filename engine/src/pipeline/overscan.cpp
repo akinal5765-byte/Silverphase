@@ -62,7 +62,12 @@ enum OsP : int {
     P_PERF_RIM = 263,
     P_PERF_HALO = 264,
     P_PERF_SEED_LIGHT = 265,
-    P_COUNT = 266
+    P_WIDE_LIGHT = 266,
+    P_WIDE_ANGLE = 267,
+    P_WIDE_DEPTH = 268,
+    P_WIDE_SOFT = 269,
+    P_WIDE_SEED = 270,
+    P_COUNT = 271
 };
 constexpr int kMaxLeaks = 12;
 // How far past each long edge of the film a strip scan reaches, mm.
@@ -837,6 +842,11 @@ void Pipeline::overscan_params_block(std::vector<float>& P) const {
     P[P_PERF_RIM] = float(params_.film_render.overscan.perf_rim);
     P[P_PERF_HALO] = float(params_.film_render.overscan.perf_halo);
     P[P_PERF_SEED_LIGHT] = float(params_.film_render.overscan.perf_seed_light);
+    P[P_WIDE_LIGHT] = float(params_.film_render.overscan.wide_light);
+    P[P_WIDE_ANGLE] = float(params_.film_render.overscan.wide_angle);
+    P[P_WIDE_DEPTH] = float(params_.film_render.overscan.wide_depth);
+    P[P_WIDE_SOFT] = float(params_.film_render.overscan.wide_soft);
+    P[P_WIDE_SEED] = float(params_.film_render.overscan.wide_seed);
     P[P_PAIR_ADV] = float(L.pair_adv);
     for (int c = 0; c < 3; ++c) P[P_LIGHT_R + c] = float(L.light_rgb[c]);
     P[P_PERF_SEED] = float(L.perf_seed); P[P_LIGHT_FALL] = float(L.light_fall); P[P_LIGHT_DIR] = float(L.light_dir);

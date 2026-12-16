@@ -225,7 +225,7 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .edgeCarrier: ["overscan_carrier"]
         case .edgeFrameNumber: ["overscan_frame_number"]
         case .edgeFog: ["overscan_fog"]
-        case .edgeLeaks: ["overscan_perf_seed_light", "overscan_perf_halo", "overscan_perf_rim", "overscan_leaks"]
+        case .edgeLeaks: ["overscan_wide_seed", "overscan_wide_soft", "overscan_wide_depth", "overscan_wide_angle", "overscan_wide_light", "overscan_perf_seed_light", "overscan_perf_halo", "overscan_perf_rim", "overscan_leaks"]
         case .edgeBody: ["overscan_camera_seed"]
         case .edgeAdvance: ["overscan_frame_seed"]
         case .dateBack: ["date_imprint_active", "date_imprint_text", "date_imprint_style", "date_imprint_placement", "date_imprint_ev", "date_imprint_size", "date_imprint_corner", "date_imprint_inset_x", "date_imprint_inset_y", "_dateOrder", "_dateWithData"]

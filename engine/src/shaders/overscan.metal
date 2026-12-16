@@ -36,7 +36,12 @@ enum : uint {
     P_PERF_RIM = 263,
     P_PERF_HALO = 264,
     P_PERF_SEED_LIGHT = 265,
-    P_COUNT = 266
+    P_WIDE_LIGHT = 266,
+    P_WIDE_ANGLE = 267,
+    P_WIDE_DEPTH = 268,
+    P_WIDE_SOFT = 269,
+    P_WIDE_SEED = 270,
+    P_COUNT = 271
 };
 constant uint kQStride = 10u;
 
@@ -216,6 +221,27 @@ static void overscan_canvas(device const float* frame, device const float* P,
             const float halo = exp(-0.5f * d * d / 0.64f);
             fog += smoothstep(-P[P_PX], 0.0f, distanceMM) * contact *
                    (0.68f * P[P_PERF_RIM] * rim + 0.14f * P[P_PERF_HALO] * halo);
+        }
+        if (P[P_WIDE_LIGHT] > 0) {
+            // Continuous across both halves of a pair. Angle follows the upright picture.
+            float2 uv = (st - float2(P[P_GS0], P[P_GT0])) /
+                        float2(P[P_GW] + P[P_PAIR_ADV], P[P_GH]) - 0.5f;
+            if (P[P_VERTICAL] > 0.5f) uv = float2(-uv.y, uv.x);
+            const float angle = P[P_WIDE_ANGLE] * (M_PI_F / 180.0f);
+            const float2 axis = float2(cos(angle), sin(angle));
+            const float span = abs(axis.x) + abs(axis.y);
+            const float depth = 0.5f + dot(uv, axis) / span;
+            const float along = dot(uv, float2(-axis.y, axis.x)) / span;
+            const uint roll = hash_u(uint(P[P_WIDE_SEED]));
+            const float centre = 0.6f * (hash_f(0, roll) - 0.5f);
+            const float bend = 0.14f * (value_noise(4.0f * along, roll) - 0.5f);
+            const float reach = 0.04f + 0.94f * P[P_WIDE_DEPTH];
+            const float blur = 0.02f + 0.42f * P[P_WIDE_SOFT];
+            const float plume = exp(-7.0f * (along - centre) * (along - centre));
+            const float front = depth + bend - reach * (0.56f + 0.44f * plume);
+            const float envelope = 1.0f - smoothstep(-blur, blur, front);
+            fog += P[P_WIDE_LIGHT] * envelope * (0.12f + 0.86f * plume) *
+                   exp(-2.4f * max(depth, 0.0f) / reach);
         }
         e += fog * float3(P[P_FOG_R], P[P_FOG_G], P[P_FOG_B]);
     }

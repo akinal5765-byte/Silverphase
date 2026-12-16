@@ -518,6 +518,20 @@ def main():
         check("sprocket light: unperforated strip unchanged", np.array_equal(render(e, medium, base120),
               render(e, medium, {**effect, **base120})))
 
+        effect = dict(overscan_active=True, overscan_wide_light=1.0)
+        original = render(e, img, dict(overscan_active=True))
+        changed = render(e, img, effect)
+        diff = np.abs(changed.astype(float) - original).mean(-1)
+        centre = diff[len(diff)//3:2*len(diff)//3]
+        check("wide leak: repeatable and visible", np.array_equal(changed, render(e, img, effect))
+              and diff.max() > 500 and centre.mean() > 50, str((diff.max(), centre.mean())))
+
+        for key, value in (("overscan_wide_angle", 180), ("overscan_wide_seed", 123),
+                           ("overscan_wide_soft", 0), ("overscan_wide_depth", 0.1)):
+            check(f"{key} changes the light", not np.array_equal(changed, render(e, img, {**effect, key: value})))
+        check("zero wide leak ignores pattern", np.array_equal(original, render(e, img, dict(
+            overscan_active=True, overscan_wide_light=0, overscan_wide_seed=999, overscan_wide_angle=45))))
+
         # --- the panoramic long formats and the carrier (answer sheet C1-C7) ---
         for fmt, (gl, gs), film_w in (("135_xpan", (65.0, 24.0), 35.0), ("120_6x12", (112.0, 56.0), 61.0),
                                       ("120_6x17", (168.0, 56.0), 61.0)):

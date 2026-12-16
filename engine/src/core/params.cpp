@@ -168,6 +168,11 @@ const SchemaField kFields[] = {
     {"overscan_perf_rim", "film_render.overscan.perf_rim", F, SHOOT, true, 0.0, 2.0, false},
     {"overscan_perf_halo", "film_render.overscan.perf_halo", F, SHOOT, true, 0.0, 2.0, false},
     {"overscan_perf_seed_light", "film_render.overscan.perf_seed_light", F, SHOOT, true, 0.0, 999999.0, false},
+    {"overscan_wide_light", "film_render.overscan.wide_light", F, SHOOT, true, 0.0, 2.0, false},
+    {"overscan_wide_angle", "film_render.overscan.wide_angle", F, SHOOT, true, 0.0, 360.0, false},
+    {"overscan_wide_depth", "film_render.overscan.wide_depth", F, SHOOT, true, 0.0, 1.0, false},
+    {"overscan_wide_soft", "film_render.overscan.wide_soft", F, SHOOT, true, 0.0, 1.0, false},
+    {"overscan_wide_seed", "film_render.overscan.wide_seed", F, SHOOT, true, 0.0, 999999.0, false},
     {"overscan_leaks",           "film_render.overscan.leaks",            F, SHOOT, true, 0.0, 4.0, false},
     {"overscan_edge_text",       "film_render.overscan.edge_text",        S, SHOOT, false, 0, 0, false},
     {"overscan_f_number",        "film_render.overscan.f_number",         F, SHOOT, true, 0.0, 64.0, false},
@@ -288,6 +293,11 @@ double* float_slot(Params& p, const std::string& path) {
     if (path == "film_render.overscan.perf_rim") return &p.film_render.overscan.perf_rim;
     if (path == "film_render.overscan.perf_halo") return &p.film_render.overscan.perf_halo;
     if (path == "film_render.overscan.perf_seed_light") return &p.film_render.overscan.perf_seed_light;
+    if (path == "film_render.overscan.wide_light") return &p.film_render.overscan.wide_light;
+    if (path == "film_render.overscan.wide_angle") return &p.film_render.overscan.wide_angle;
+    if (path == "film_render.overscan.wide_depth") return &p.film_render.overscan.wide_depth;
+    if (path == "film_render.overscan.wide_soft") return &p.film_render.overscan.wide_soft;
+    if (path == "film_render.overscan.wide_seed") return &p.film_render.overscan.wide_seed;
     if (path == "film_render.overscan.leaks") return &p.film_render.overscan.leaks;
     if (path == "film_render.overscan.f_number") return &p.film_render.overscan.f_number;
     if (path == "film_render.date_imprint.exposure_ev") return &p.film_render.date_imprint.exposure_ev;

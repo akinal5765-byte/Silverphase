@@ -118,6 +118,11 @@ struct FilmEdgeSettings: Codable, Equatable, Sendable {
     var perfRim = 0.0
     var perfHalo = 0.0
     var perfSeed = 1.0
+    var wideLight = 0.0
+    var wideAngle = 0.0
+    var wideDepth = 0.65
+    var wideSoft = 0.5
+    var wideSeed = 1.0
     var leaks = 0.0                // 0…4
     /// The stock's edge print, resolved by the session from the stock in use.
     /// Desktop prints the real name (answer B16).
@@ -170,6 +175,11 @@ struct FilmEdgeSettings: Codable, Equatable, Sendable {
         perfRim = try c.decodeIfPresent(Double.self, forKey: .perfRim) ?? d.perfRim
         perfHalo = try c.decodeIfPresent(Double.self, forKey: .perfHalo) ?? d.perfHalo
         perfSeed = try c.decodeIfPresent(Double.self, forKey: .perfSeed) ?? d.perfSeed
+        wideLight = try c.decodeIfPresent(Double.self, forKey: .wideLight) ?? d.wideLight
+        wideAngle = try c.decodeIfPresent(Double.self, forKey: .wideAngle) ?? d.wideAngle
+        wideDepth = try c.decodeIfPresent(Double.self, forKey: .wideDepth) ?? d.wideDepth
+        wideSoft = try c.decodeIfPresent(Double.self, forKey: .wideSoft) ?? d.wideSoft
+        wideSeed = try c.decodeIfPresent(Double.self, forKey: .wideSeed) ?? d.wideSeed
         leaks = try c.decodeIfPresent(Double.self, forKey: .leaks) ?? d.leaks
         edgeText = try c.decodeIfPresent(String.self, forKey: .edgeText) ?? d.edgeText
         if let label = try? c.decodeIfPresent(String.self, forKey: .customLabel) {
@@ -252,6 +262,11 @@ struct FilmEdgeSettings: Codable, Equatable, Sendable {
             ("overscan_perf_rim", .double(perfRim.clamped(to: 0...2)), .shoot),
             ("overscan_perf_halo", .double(perfHalo.clamped(to: 0...2)), .shoot),
             ("overscan_perf_seed_light", .double(perfSeed.clamped(to: 0...999999)), .shoot),
+            ("overscan_wide_light", .double(wideLight.clamped(to: 0...2)), .shoot),
+            ("overscan_wide_angle", .double(wideAngle.clamped(to: 0...360)), .shoot),
+            ("overscan_wide_depth", .double(wideDepth.clamped(to: 0...1)), .shoot),
+            ("overscan_wide_soft", .double(wideSoft.clamped(to: 0...1)), .shoot),
+            ("overscan_wide_seed", .double(wideSeed.clamped(to: 0...999999)), .shoot),
             ("overscan_leaks", .double(leaks.clamped(to: Self.leaksRange)), .shoot),
             ("overscan_edge_text", .string(customLabel.flatMap(Self.printableLabel) ?? edgeText), .shoot),
             ("overscan_f_number", .double(fNumber.clamped(to: 0...64)), .shoot),
