@@ -153,6 +153,37 @@ static float3 sample_frame(device const float* f, float fx, float fy, uint fw, u
 
 static float perf_sdf(float2 st, device const float* P, thread uint& hole);
 
+static float wide_exposure(float2 uv, device const float* P) {
+    const float angle = P[P_WIDE_ANGLE] * (M_PI_F / 180.0f);
+    const float2 axis = float2(cos(angle), sin(angle));
+    const float span = abs(axis.x) + abs(axis.y);
+    const float depth = 0.5f + dot(uv, axis) / span;
+    const float along = dot(uv, float2(-axis.y, axis.x)) / span;
+    const uint roll = hash_u(uint(P[P_WIDE_SEED]));
+    const float centre = 0.6f * (hash_f(0, roll) - 0.5f);
+    const float bend = 0.14f * (value_noise(4.0f * along, roll) - 0.5f);
+    const float reach = 0.04f + 0.94f * P[P_WIDE_DEPTH];
+    const float blur = 0.02f + 0.42f * P[P_WIDE_SOFT];
+    const float plume = exp(-7.0f * (along - centre) * (along - centre));
+    const float front = depth + bend - reach * (0.56f + 0.44f * plume);
+    const float envelope = 1.0f - smoothstep(-blur, blur, front);
+    return P[P_WIDE_LIGHT] * envelope * (0.12f + 0.86f * plume) *
+           exp(-2.4f * max(depth, 0.0f) / reach);
+}
+
+// Bare photographs keep their original raster, with no gate resampling or perforations.
+kernel void spk_wide_exposure(device const float* frame [[buffer(0)]],
+                              device const float* P [[buffer(1)]],
+                              device const uint* size [[buffer(2)]],
+                              device float* out [[buffer(3)]],
+                              uint i [[thread_position_in_grid]]) {
+    if (i >= size[0] * size[1]) return;
+    const float2 uv = (float2(i % size[0], i / size[0]) + 0.5f) / float2(size[0], size[1]) - 0.5f;
+    const float energy = wide_exposure(uv, P);
+    for (uint c = 0; c < 3; ++c)
+        out[3 * i + c] = frame[3 * i + c] + energy * P[P_FOG_R + c];
+}
+
 // ① + ② + the fog of ③: raw exposure on the film canvas.
 template <bool neutral>
 static void overscan_canvas(device const float* frame, device const float* P,
@@ -227,21 +258,7 @@ static void overscan_canvas(device const float* frame, device const float* P,
             float2 uv = (st - float2(P[P_GS0], P[P_GT0])) /
                         float2(P[P_GW] + P[P_PAIR_ADV], P[P_GH]) - 0.5f;
             if (P[P_VERTICAL] > 0.5f) uv = float2(-uv.y, uv.x);
-            const float angle = P[P_WIDE_ANGLE] * (M_PI_F / 180.0f);
-            const float2 axis = float2(cos(angle), sin(angle));
-            const float span = abs(axis.x) + abs(axis.y);
-            const float depth = 0.5f + dot(uv, axis) / span;
-            const float along = dot(uv, float2(-axis.y, axis.x)) / span;
-            const uint roll = hash_u(uint(P[P_WIDE_SEED]));
-            const float centre = 0.6f * (hash_f(0, roll) - 0.5f);
-            const float bend = 0.14f * (value_noise(4.0f * along, roll) - 0.5f);
-            const float reach = 0.04f + 0.94f * P[P_WIDE_DEPTH];
-            const float blur = 0.02f + 0.42f * P[P_WIDE_SOFT];
-            const float plume = exp(-7.0f * (along - centre) * (along - centre));
-            const float front = depth + bend - reach * (0.56f + 0.44f * plume);
-            const float envelope = 1.0f - smoothstep(-blur, blur, front);
-            fog += P[P_WIDE_LIGHT] * envelope * (0.12f + 0.86f * plume) *
-                   exp(-2.4f * max(depth, 0.0f) / reach);
+            fog += wide_exposure(uv, P);
         }
         e += fog * float3(P[P_FOG_R], P[P_FOG_G], P[P_FOG_B]);
     }
@@ -387,7 +404,7 @@ kernel void spk_overscan_film_present(device const float* cmy [[buffer(0)]],
         const float rim = contact * saturate((0.055f - abs(d)) / px + 0.5f);
         // Broken guide-rail scuff along the transport axis, independent of scan DPI.
         const float rail = 5.02f + 0.24f * value_noise(st.x * 0.13f, row);
-        const float line = saturate((0.016f - abs(edgeMM - rail)) / px + 0.5f)
+        const float line = P[P_FULL_STRIP] > 0 ? 0.0f : saturate((0.016f - abs(edgeMM - rail)) / px + 0.5f)
                          * min(1.0f, 0.032f / px) * value_noise(st.x * 1.7f, row ^ 71u);
         a *= 1.0f - P[P_PERF_WEAR] * (0.78f * rim + 0.42f * line);
     }

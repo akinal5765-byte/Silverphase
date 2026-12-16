@@ -1281,6 +1281,7 @@ spk_status spk_render_color_samples(spk_session* session, spk_result* out) {
     params.film_render.halation.headroom_ev = 0.0;
     params.film_render.halation.boost_ev = 0.0;
     params.film_render.overscan.active = false;
+    params.film_render.overscan.wide_light = 0;
     params.film_render.overscan.pair = false;
     params.film_render.date_imprint.active = false;
     params.print_render.contrast_mask.active = false;
@@ -2019,6 +2020,7 @@ Params medium_probe_params(const Params& session) {
     p.print_render.contrast_mask.active = false;
     p.print_render.edr_enabled = false;
     p.film_render.overscan.active = false;
+    p.film_render.overscan.wide_light = 0;
     p.film_render.overscan.pair = false;
     p.film_render.date_imprint.active = false;
     p.io.geometry = GeometryParams{};

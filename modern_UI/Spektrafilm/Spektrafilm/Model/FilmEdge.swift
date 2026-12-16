@@ -118,7 +118,9 @@ struct FilmEdgeSettings: Codable, Equatable, Sendable {
     var perfRim = 0.0
     var perfHalo = 0.0
     var perfSeed = 1.0
-    var wideLight = 0.0
+    var centerScan = false
+    var wideEnabled = false
+    var wideLight = 0.7
     var wideAngle = 0.0
     var wideDepth = 0.65
     var wideSoft = 0.5
@@ -175,7 +177,10 @@ struct FilmEdgeSettings: Codable, Equatable, Sendable {
         perfRim = try c.decodeIfPresent(Double.self, forKey: .perfRim) ?? d.perfRim
         perfHalo = try c.decodeIfPresent(Double.self, forKey: .perfHalo) ?? d.perfHalo
         perfSeed = try c.decodeIfPresent(Double.self, forKey: .perfSeed) ?? d.perfSeed
-        wideLight = try c.decodeIfPresent(Double.self, forKey: .wideLight) ?? d.wideLight
+        centerScan = try c.decodeIfPresent(Bool.self, forKey: .centerScan) ?? false
+        let previousLight = try c.decodeIfPresent(Double.self, forKey: .wideLight)
+        wideEnabled = try c.decodeIfPresent(Bool.self, forKey: .wideEnabled) ?? (active && (previousLight ?? 0) > 0)
+        wideLight = previousLight ?? d.wideLight
         wideAngle = try c.decodeIfPresent(Double.self, forKey: .wideAngle) ?? d.wideAngle
         wideDepth = try c.decodeIfPresent(Double.self, forKey: .wideDepth) ?? d.wideDepth
         wideSoft = try c.decodeIfPresent(Double.self, forKey: .wideSoft) ?? d.wideSoft
@@ -239,19 +244,40 @@ struct FilmEdgeSettings: Codable, Equatable, Sendable {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
-    /// `overscan_active` always, so turning it off reaches the engine; the
-    /// rest only while it is on, so a frame without a film edge keeps the
-    /// stamp it had (off is structural: nothing is dispatched).
+    /// Keep the first test build's stored keys, but transfer exposure separately.
+    mutating func copyWideLeak(from other: Self) {
+        wideEnabled = other.wideEnabled
+        wideLight = other.wideLight
+        wideAngle = other.wideAngle
+        wideDepth = other.wideDepth
+        wideSoft = other.wideSoft
+        wideSeed = other.wideSeed
+    }
+
+    var central: Bool { format == .fullWidth && centerScan }
+    var showsCarrier: Bool { format == .fullWidth ? !centerScan : view == .strip }
+
     var wire: [(name: String, value: ParamValue, layer: ParamLayer)] {
         var fields: [(name: String, value: ParamValue, layer: ParamLayer)] = [
             ("overscan_active", .bool(effective), .shoot),
         ]
+        if wideEnabled {
+            fields += [
+                ("overscan_wide_light", .double(wideLight.clamped(to: 0...2)), .shoot),
+                ("overscan_wide_angle", .double(wideAngle.clamped(to: 0...360)), .shoot),
+                ("overscan_wide_depth", .double(wideDepth.clamped(to: 0...1)), .shoot),
+                ("overscan_wide_soft", .double(wideSoft.clamped(to: 0...1)), .shoot),
+                ("overscan_wide_seed", .double(wideSeed.clamped(to: 0...999999)), .shoot),
+            ]
+        } else {
+            fields.append(("overscan_wide_light", .double(0), .shoot))
+        }
         guard effective else { return fields }
         fields += [
             ("overscan_format", .string(format.rawValue), .shoot),
-            ("overscan_mode", .string(view.rawValue), .shoot),
-            ("overscan_gate", .string(gate.rawValue), .shoot),
-            ("overscan_carrier", .string(carrier), .shoot),
+            ("overscan_mode", .string(format == .fullWidth ? (centerScan ? "center24" : "strip") : view.rawValue), .shoot),
+            ("overscan_gate", .string(format == .fullWidth ? "square" : gate.rawValue), .shoot),
+            ("overscan_carrier", .string(showsCarrier ? carrier : "none"), .shoot),
             ("overscan_pair", .bool(pair), .shoot),
             ("overscan_holes", .string(holes.rawValue), .shoot),
             ("overscan_camera_seed", .double(Double(cameraSeed.clamped(to: Self.seedRange))), .shoot),
@@ -262,11 +288,6 @@ struct FilmEdgeSettings: Codable, Equatable, Sendable {
             ("overscan_perf_rim", .double(perfRim.clamped(to: 0...2)), .shoot),
             ("overscan_perf_halo", .double(perfHalo.clamped(to: 0...2)), .shoot),
             ("overscan_perf_seed_light", .double(perfSeed.clamped(to: 0...999999)), .shoot),
-            ("overscan_wide_light", .double(wideLight.clamped(to: 0...2)), .shoot),
-            ("overscan_wide_angle", .double(wideAngle.clamped(to: 0...360)), .shoot),
-            ("overscan_wide_depth", .double(wideDepth.clamped(to: 0...1)), .shoot),
-            ("overscan_wide_soft", .double(wideSoft.clamped(to: 0...1)), .shoot),
-            ("overscan_wide_seed", .double(wideSeed.clamped(to: 0...999999)), .shoot),
             ("overscan_leaks", .double(leaks.clamped(to: Self.leaksRange)), .shoot),
             ("overscan_edge_text", .string(customLabel.flatMap(Self.printableLabel) ?? edgeText), .shoot),
             ("overscan_f_number", .double(fNumber.clamped(to: 0...64)), .shoot),

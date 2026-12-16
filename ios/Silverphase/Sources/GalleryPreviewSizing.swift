@@ -22,8 +22,14 @@ enum MobileFilmGate {
         let gate = size(recipe["overscan_format"]?.stringValue ?? "135")
         return picture.width >= picture.height ? gate.0 / gate.1 : gate.1 / gate.0
     }
+    static func supportsDate(_ format: String, edge: Bool) -> Bool {
+        format == "135" || format == "135_half" || (edge && ["120_645", "120_6x6", "120_6x7", "120_6x8", "120_6x9"].contains(format))
+    }
     static func presents(_ recipe: [String: ParamValue]) -> Bool {
-        recipe["overscan_active"]?.boolValue == true || recipe["date_imprint_active"]?.boolValue == true
+        if recipe["overscan_active"]?.boolValue == true { return true }
+        return recipe["date_imprint_active"]?.boolValue == true &&
+            supportsDate(recipe["overscan_format"]?.stringValue ?? "135", edge: false) &&
+            recipe["date_imprint_style"]?.stringValue != "data" && recipe["date_imprint_placement"]?.stringValue != "rebate"
     }
 }
 

@@ -31,7 +31,7 @@ enum MobileClipboardGroup: String, CaseIterable, Identifiable, Sendable {
         case .camera:
             T("Prep tone, white balance, filters and scene placement.", "入片影调、白平衡、滤镜与场景置位。", "入片影調、白平衡、濾鏡與場景置位。")
         case .film:
-            T("Film stock, metering, film exposure, physical frame, grain, halation and scatter.", "胶片型号、测光、胶片曝光、物理画幅、颗粒、光晕与散射。", "膠片型號、測光、膠片曝光、物理畫幅、顆粒、光暈與散射。")
+            T("Film stock, metering, film exposure, full-frame leak, physical frame, grain, halation and scatter.", "胶片型号、测光、胶片曝光、全片漏光、物理画幅、颗粒、光晕与散射。", "膠片型號、測光、膠片曝光、全片漏光、物理畫幅、顆粒、光暈與散射。")
         case .development:
             T("Development contrast and the DIR effect.", "显影反差与 DIR 效应。", "顯影反差與 DIR 效應。")
         case .print:
@@ -110,6 +110,7 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
     case filmColour
     case metering
     case filmExposure
+    case wideLeak
     case filmFormat
     case grain
     case halation
@@ -155,7 +156,7 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .matchCameraPreview, .prepExposure, .brights, .darks, .contrast,
              .lift, .gain, .midtones, .colourBoost, .saturation,
              .legacyTone, .whiteBalance, .colourFilter, .cameraDiffusion, .legacyPlacement: .camera
-        case .filmStock, .filmColour, .metering, .filmExposure, .filmFormat,
+        case .filmStock, .filmColour, .metering, .filmExposure, .wideLeak, .filmFormat,
              .grain, .halation, .scatter: .film
         case .developmentContrast, .dirEffect: .development
         case .paper, .enlargerExposure, .paperContrast, .paperGrade, .yellow,
@@ -219,13 +220,14 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
 #endif
         case .filmEdge: ["overscan_active"]
         case .edgeFormat: ["overscan_format"]
-        case .edgeRendering: ["overscan_mode"]
+        case .edgeRendering: ["overscan_mode", "_fullScan"]
         case .edgeGate: ["overscan_gate"]
         case .edgeHoles: ["overscan_perf_wear", "overscan_holes"]
         case .edgeCarrier: ["overscan_carrier"]
         case .edgeFrameNumber: ["overscan_frame_number"]
         case .edgeFog: ["overscan_fog"]
-        case .edgeLeaks: ["overscan_wide_seed", "overscan_wide_soft", "overscan_wide_depth", "overscan_wide_angle", "overscan_wide_light", "overscan_perf_seed_light", "overscan_perf_halo", "overscan_perf_rim", "overscan_leaks"]
+        case .wideLeak: ["_wideEnabled", "overscan_wide_seed", "overscan_wide_soft", "overscan_wide_depth", "overscan_wide_angle", "overscan_wide_light"]
+        case .edgeLeaks: ["overscan_perf_seed_light", "overscan_perf_halo", "overscan_perf_rim", "overscan_leaks"]
         case .edgeBody: ["overscan_camera_seed"]
         case .edgeAdvance: ["overscan_frame_seed"]
         case .dateBack: ["date_imprint_active", "date_imprint_text", "date_imprint_style", "date_imprint_placement", "date_imprint_ev", "date_imprint_size", "date_imprint_corner", "date_imprint_inset_x", "date_imprint_inset_y", "_dateOrder", "_dateWithData"]
@@ -253,6 +255,7 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .filmStock: MobileStage.film.title
         case .filmColour: ProcessControls.Copy.filmColour
         case .metering: ProcessControls.Copy.metering
+        case .wideLeak: T("Full-frame Leak", "全片漏光", "全片漏光")
         case .filmExposure: ProcessControls.Copy.filmExposure
         case .filmFormat: ProcessControls.Copy.filmFormat
         case .grain: ProcessControls.Copy.grain
@@ -377,6 +380,11 @@ struct MobileSettingsClip {
         for key in applicable.reduce(into: Set<String>()) { $0.formUnion($1.keys) }
             where ![MobileCameraPrep.match, "_scannerActive", "_scannerStrength"].contains(key) {
             result.recipe[key] = recipe[key]
+        }
+        if applicable.contains(.wideLeak), recipe["overscan_wide_light"] != nil {
+            result.recipe["_wideEnabled"] = .bool(MobileProcessContract.wideEnabled(recipe))
+        } else if !applicable.contains(.wideLeak), applicable.contains(.filmEdge), target.recipe["overscan_wide_light"] != nil {
+            result.recipe["_wideEnabled"] = .bool(MobileProcessContract.wideEnabled(target.recipe))
         }
         // Legacy recipes infer both settings from a single engine scalar.
         // Migrate only the requested control into its modern override.

@@ -254,6 +254,7 @@ final class SettingsClipboardTests: XCTestCase {
         p.paperGrade = .five
         p.cameraFilter = .red
         p.filmEdge.active = true; p.filmEdge.frameNumber = 17
+        p.filmEdge.wideEnabled = true; p.filmEdge.wideLight = 1.2
         p.dateBack.active = true; p.dateBack.customText = "26 10 12"
         p.printBrightnessStops = 0.5
         p.yFilterShift = 0.2

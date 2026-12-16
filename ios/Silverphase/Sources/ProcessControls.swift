@@ -113,12 +113,26 @@ struct ProcessControls: View {
                 section(T("Metering & Exposure", "测光与曝光", "測光與曝光"))
                 choice(Copy.metering, "_meter", MobileMeteringMode.allCases.map { ($0.rawValue, $0.title) })
                 number(Copy.filmExposure, "exposure_compensation_ev", MobileCameraRecipe.exposureCompensationRange)
+                section(T("Full-frame Leak", "全片漏光", "全片漏光"))
+                flag(T("Enable Leak", "启用全片漏光", "啟用全片漏光"), "_wideEnabled")
+                if document.value("_wideEnabled")?.boolValue == true {
+                    number(T("Strength", "强度", "強度"), "overscan_wide_light", 0...2)
+                    number(T("Leak Angle · °", "漏光方向 · °", "漏光方向 · °"), "overscan_wide_angle", 0...360)
+                    number(T("Leak Reach", "漏光侵入范围", "漏光侵入範圍"), "overscan_wide_depth", 0...1)
+                    number(T("Leak Softness", "漏光柔化", "漏光柔化"), "overscan_wide_soft", 0...1)
+                    Button(T("Shuffle Full-frame Leak", "更换全片漏光", "更換全片漏光")) { document.setDiscrete("overscan_wide_seed", .double(Double(Int.random(in: 1...999999)))) }
+                }
                 section(T("Frame", "画幅", "畫幅"))
-                choice(Copy.filmFormat, "_filmFrame", MobileProcessContract.frames.map { ($0.id, $0.id == "Custom" ? T("Custom", "自定", "自定") : $0.id) })
-                choice(T("Size Basis", "尺寸基准", "尺寸基準"), "_filmSide", [("short", T("Short", "短边", "短邊")), ("long", T("Long", "长边", "長邊"))])
-                choice(T("Length Unit", "长度单位", "長度單位"), "_sideUnit", [("mm", "mm"), ("cm", "cm"), ("inch", "inch")])
-                sideLength
-                    .disabled(document.value("_filmFrame")?.stringValue != "Custom")
+                if document.value("overscan_active")?.boolValue == true {
+                    Text(T("Frame size follows Film Edge.", "画幅尺寸由「片边」中的底片规格决定。", "畫幅尺寸由「片邊」中的底片規格決定。"))
+                        .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
+                } else {
+                    choice(Copy.filmFormat, "_filmFrame", MobileProcessContract.frames.map { ($0.id, $0.id == "Custom" ? T("Custom", "自定", "自定") : $0.id) })
+                    choice(T("Size Basis", "尺寸基准", "尺寸基準"), "_filmSide", [("short", T("Short", "短边", "短邊")), ("long", T("Long", "长边", "長邊"))])
+                    choice(T("Length Unit", "长度单位", "長度單位"), "_sideUnit", [("mm", "mm"), ("cm", "cm"), ("inch", "inch")])
+                    sideLength
+                        .disabled(document.value("_filmFrame")?.stringValue != "Custom")
+                }
                 section(T("Grain & Halation", "颗粒与光晕", "顆粒與光暈"))
                 flag(Copy.grain, "grain_active")
                 Group {
@@ -176,46 +190,73 @@ struct ProcessControls: View {
             case .filmEdge:
                 section(T("Film Edge", "片边", "片邊"))
                 flag(Copy.filmEdge, "overscan_active")
-                choice(Copy.edgeFormat, "overscan_format", [("135", "135"), ("135_half", T("135 half-frame", "135 半格", "135 半格")), ("120_645", "645"), ("120_6x6", "6×6"), ("120_6x7", "6×7"), ("120_6x8", "6×8"), ("120_6x9", "6×9"), ("135_full_67", T("135 Full Width 6×7", "135 全宽 6×7", "135 全寬 6×7")), ("135_xpan", "XPan"), ("120_6x12", "6×12"), ("120_6x17", "6×17")])
-                choice(Copy.edgeRendering, "overscan_mode", [("strip", T("Film strip", "胶片条", "膠片條")), ("filed", T("Filed carrier", "打磨片夹", "打磨片夾"))])
-                choice(Copy.edgeGate, "overscan_gate", [("auto", T("Auto", "自动", "自動")), ("square", T("Square", "方角", "方角")), ("rounded", T("Rounded", "圆角", "圓角")), ("eared", T("Eared", "耳形", "耳形")), ("shouldered", T("Shouldered", "肩形", "肩形")), ("kicked", T("Kicked", "偏角", "偏角"))])
-                choice(Copy.edgeHoles, "overscan_holes", [("white", T("White", "白", "白")), ("black", T("Black", "黑", "黑"))])
-                number(Copy.edgeFrameNumber, "overscan_frame_number", 0...99)
-                number(Copy.edgeFog, "overscan_fog", 0...4)
-                number(Copy.edgeLeaks, "overscan_leaks", 0...4)
-                if document.value("overscan_format")?.stringValue?.hasPrefix("120_") != true {
-                    number(T("Sprocket Wear", "齿孔磨损", "齒孔磨損"), "overscan_perf_wear", 0...1)
-                    number(T("Sprocket Rim Light", "齿孔亮边", "齒孔亮邊"), "overscan_perf_rim", 0...2)
-                    number(T("Sprocket Halo", "齿孔柔晕", "齒孔柔暈"), "overscan_perf_halo", 0...2)
-                    Button(T("Shuffle Sprocket Light", "更换齿孔漏光", "更換齒孔漏光")) { document.setDiscrete("overscan_perf_seed_light", .double(Double(Int.random(in: 1...999999)))) }
+                let format = document.value("overscan_format")?.stringValue ?? "135"
+                let full = format == "135_full_67"
+                let central = full && document.value("_fullScan")?.stringValue == "center24"
+                let showEdge = document.value("overscan_active")?.boolValue == true
+                let perforated = !format.hasPrefix("120_")
+                if showEdge {
+                    choice(Copy.edgeFormat, "overscan_format", [("135", "135"), ("135_half", T("135 half-frame", "135 半格", "135 半格")), ("120_645", "645"), ("120_6x6", "6×6"), ("120_6x7", "6×7"), ("120_6x8", "6×8"), ("120_6x9", "6×9"), ("135_full_67", T("135 Full Width 6×7", "135 全宽 6×7", "135 全寬 6×7")), ("135_xpan", "XPan"), ("120_6x12", "6×12"), ("120_6x17", "6×17")])
+                    if full {
+                        choice(T("Scan Area", "扫描范围", "掃描範圍"), "_fullScan", [("strip", T("Full Strip", "完整片宽", "完整片寬")), ("center24", T("Central 24 mm", "中央 24 mm", "中央 24 mm"))])
+                    } else {
+                        choice(Copy.edgeRendering, "overscan_mode", [("strip", T("Film strip", "胶片条", "膠片條")), ("filed", T("Filed carrier", "打磨片夹", "打磨片夾"))])
+                        choice(Copy.edgeGate, "overscan_gate", [("auto", T("Auto", "自动", "自動")), ("square", T("Square", "方角", "方角")), ("rounded", T("Rounded", "圆角", "圓角")), ("eared", T("Eared", "耳形", "耳形")), ("shouldered", T("Shouldered", "肩形", "肩形")), ("kicked", T("Kicked", "偏角", "偏角"))])
+                    }
+                    if perforated && !central {
+                        choice(Copy.edgeHoles, "overscan_holes", [("white", T("White", "白", "白")), ("black", T("Black", "黑", "黑"))])
+                    }
+                    if !central {
+                        number(Copy.edgeFrameNumber, "overscan_frame_number", 0...99)
+                    }
+                    number(Copy.edgeFog, "overscan_fog", 0...4)
+                    number(T("Edge Leaks", "边缘漏光", "邊緣漏光"), "overscan_leaks", 0...4)
+                    if perforated && !central {
+                        number(T("Sprocket Wear", "齿孔磨损", "齒孔磨損"), "overscan_perf_wear", 0...1)
+                        number(T("Sprocket Rim Light", "齿孔亮边", "齒孔亮邊"), "overscan_perf_rim", 0...2)
+                        number(T("Sprocket Halo", "齿孔柔晕", "齒孔柔暈"), "overscan_perf_halo", 0...2)
+                        Button(T("Shuffle Sprocket Light", "更换齿孔漏光", "更換齒孔漏光")) { document.setDiscrete("overscan_perf_seed_light", .double(Double(Int.random(in: 1...999999)))) }
+                            .disabled((document.value("overscan_perf_rim")?.doubleValue ?? 0) == 0 && (document.value("overscan_perf_halo")?.doubleValue ?? 0) == 0)
+                    }
+                    if !central && (full || document.value("overscan_mode")?.stringValue != "filed") {
+                        choice(Copy.edgeCarrier, "overscan_carrier", [("none", T("None", "无", "無")), ("black", T("Black", "黑色", "黑色")), ("open", T("Open", "透光", "透光"))])
+                    }
+                    HStack {
+                        Button(Copy.edgeBody) { document.setDiscrete("overscan_camera_seed", .double(Double(Int.random(in: 1...999)))) }
+                        Spacer()
+                        Button(Copy.edgeAdvance) { document.setDiscrete("overscan_frame_seed", .double(Double(Int.random(in: 1...999999)))) }
+                    }.font(EditorDesign.parameter).frame(minHeight: EditorDesign.hitSize).buttonStyle(.borderless)
                 }
-                number(T("Full-frame Leak", "全片漏光", "全片漏光"), "overscan_wide_light", 0...2)
-                if (document.value("overscan_wide_light")?.doubleValue ?? 0) > 0 {
-                    number(T("Leak Angle · °", "漏光方向 · °", "漏光方向 · °"), "overscan_wide_angle", 0...360)
-                    number(T("Leak Reach", "漏光侵入范围", "漏光侵入範圍"), "overscan_wide_depth", 0...1)
-                    number(T("Leak Softness", "漏光柔化", "漏光柔化"), "overscan_wide_soft", 0...1)
-                    Button(T("Shuffle Full-frame Leak", "更换全片漏光", "更換全片漏光")) { document.setDiscrete("overscan_wide_seed", .double(Double(Int.random(in: 1...999999)))) }
+                if MobileFilmGate.supportsDate(format, edge: showEdge) {
+                    section(Copy.dateBack)
+                    flag(T("Date Exposure", "日期曝光", "日期曝光"), "date_imprint_active")
+                    if document.value("date_imprint_active")?.boolValue == true {
+                        if !showEdge && (document.value("date_imprint_placement")?.stringValue == "rebate" || document.value("date_imprint_style")?.stringValue == "data") {
+                            Text(T("Show the film edge to see inter-frame printing.", "开启显示片边才能看到片间打印。", "開啟顯示片邊才能看到片間列印。"))
+                                .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
+                        }
+                        text(T("Date Text", "日期文字", "日期文字"), "date_imprint_text")
+                        choice(T("Date Style", "日期样式", "日期樣式"), "date_imprint_style", [("lcd", T("LCD", "数码管", "數碼管")), ("dots", T("Dot matrix", "点阵", "點陣")), ("data", T("Data back", "数据后背", "數據後背"))].filter { showEdge || $0.0 != "data" || document.value("date_imprint_style")?.stringValue == "data" })
+                        number(T("Date Exposure · EV", "日期曝光 · EV", "日期曝光 · EV"), "date_imprint_ev", -2...8)
+                        number(T("Date Size", "日期尺寸", "日期尺寸"), "date_imprint_size", 0.4...3)
+                        if document.value("date_imprint_style")?.stringValue != "data" {
+                            choice(T("Date Format", "日期格式", "日期格式"), "_dateOrder", [("japan", T("Y · M · D", "年 · 月 · 日", "年 · 月 · 日")), ("us", T("M · D · Y", "月 · 日 · 年", "月 · 日 · 年"))])
+                            if showEdge {
+                                flag(T("Also print capture data", "同时打印拍摄数据", "同時列印拍攝數據"), "_dateWithData")
+                            }
+                            if perforated && (showEdge || document.value("date_imprint_placement")?.stringValue == "rebate") {
+                                choice(T("Date Position", "日期位置", "日期位置"), "date_imprint_placement", [("frame", T("In frame", "画面内", "畫面內")), ("rebate", T("Film Edge", "片边", "片邊"))])
+                                if document.value("date_imprint_placement")?.stringValue != "rebate" {
+                                    choice(T("Date Corner", "日期角落", "日期角落"), "date_imprint_corner", [("br", T("Bottom right", "右下", "右下")), ("bl", T("Bottom left", "左下", "左下")), ("tr", T("Top right", "右上", "右上")), ("tl", T("Top left", "左上", "左上"))])
+                                    number(T("Horizontal Inset · mm", "水平边距 · mm", "水平邊距 · mm"), "date_imprint_inset_x", 0...30)
+                                    number(T("Vertical Inset · mm", "垂直边距 · mm", "垂直邊距 · mm"), "date_imprint_inset_y", 0...30)
+                                }
+                            }
+                        }
+                        Text(T("Empty text uses the photo's EXIF capture date, and nothing is printed when there is none. A 120 date needs the rebate, and panoramic formats have no date back.", "未填文字时使用照片的 EXIF 拍摄日期；无拍摄日期时不打印。120 日期需要片边，全景画幅不支持日期背。", "未填文字時使用照片的 EXIF 拍攝日期；無拍攝日期時不列印。120 日期需要片邊，全景畫幅不支援日期背。"))
+                            .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText).fixedSize(horizontal: false, vertical: true).padding(.vertical, 8)
+                    }
                 }
-                choice(Copy.edgeCarrier, "overscan_carrier", [("none", T("None", "无", "無")), ("black", T("Black", "黑色", "黑色")), ("open", T("Open", "透光", "透光"))])
-                HStack {
-                    Button(Copy.edgeBody) { document.setDiscrete("overscan_camera_seed", .double(Double(Int.random(in: 1...999)))) }
-                    Spacer()
-                    Button(Copy.edgeAdvance) { document.setDiscrete("overscan_frame_seed", .double(Double(Int.random(in: 1...999999)))) }
-                }.font(EditorDesign.parameter).frame(minHeight: EditorDesign.hitSize).buttonStyle(.borderless)
-                section(Copy.dateBack)
-                flag(T("Date Exposure", "日期曝光", "日期曝光"), "date_imprint_active")
-                text(T("Date Text", "日期文字", "日期文字"), "date_imprint_text")
-                choice(T("Date Style", "日期样式", "日期樣式"), "date_imprint_style", [("lcd", T("LCD", "数码管", "數碼管")), ("dots", T("Dot matrix", "点阵", "點陣")), ("data", T("Data back", "数据后背", "數據後背"))])
-                number(T("Date Exposure · EV", "日期曝光 · EV", "日期曝光 · EV"), "date_imprint_ev", -2...8)
-                number(T("Date Size", "日期尺寸", "日期尺寸"), "date_imprint_size", 0.4...3)
-                choice(T("Date Format", "日期格式", "日期格式"), "_dateOrder", [("japan", T("Y · M · D", "年 · 月 · 日", "年 · 月 · 日")), ("us", T("M · D · Y", "月 · 日 · 年", "月 · 日 · 年"))])
-                flag(T("Also print capture data", "同时打印拍摄数据", "同時列印拍攝數據"), "_dateWithData")
-                choice(T("Date Position", "日期位置", "日期位置"), "date_imprint_placement", [("frame", T("In frame", "画面内", "畫面內")), ("rebate", T("Film Edge", "片边", "片邊"))])
-                choice(T("Date Corner", "日期角落", "日期角落"), "date_imprint_corner", [("br", T("Bottom right", "右下", "右下")), ("bl", T("Bottom left", "左下", "左下")), ("tr", T("Top right", "右上", "右上")), ("tl", T("Top left", "左上", "左上"))])
-                number(T("Horizontal Inset · mm", "水平边距 · mm", "水平邊距 · mm"), "date_imprint_inset_x", 0...30)
-                number(T("Vertical Inset · mm", "垂直边距 · mm", "垂直邊距 · mm"), "date_imprint_inset_y", 0...30)
-                Text(T("Empty text uses the photo's EXIF capture date, and nothing is printed when there is none. A 120 date needs the rebate, and panoramic formats have no date back.", "未填文字时使用照片的 EXIF 拍摄日期；无拍摄日期时不打印。120 日期需要片边，全景画幅不支持日期背。", "未填文字時使用照片的 EXIF 拍攝日期；無拍攝日期時不列印。120 日期需要片邊，全景畫幅不支援日期背。"))
-                    .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText).fixedSize(horizontal: false, vertical: true).padding(.vertical, 8)
             case .geometry:
                 section(T("Composition", "构图", "構圖"))
                 MobileCropControls(document: document)

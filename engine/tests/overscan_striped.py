@@ -16,6 +16,8 @@ def main():
     args = parser.parse_args()
     engine = spk.Engine(args.dylib)
     cases = [
+        (350, 695, dict(overscan_active=True, overscan_format="135_full_67", overscan_mode="center24")),
+        (231, 360, dict(overscan_wide_light=1.0, overscan_wide_angle=90)),
         (556, 280, dict(overscan_active=True, overscan_format="135_full_67", overscan_perf_wear=1,
                         overscan_perf_rim=1, overscan_perf_halo=1, overscan_wide_light=1,
                         overscan_wide_angle=63, overscan_wide_seed=703)),

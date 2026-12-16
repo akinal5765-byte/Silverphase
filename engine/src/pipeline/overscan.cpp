@@ -510,7 +510,7 @@ bool Pipeline::overscan_layout(uint32_t frame_w, uint32_t frame_h, std::string& 
     const OverscanParams& o = params_.film_render.overscan;
     const Format* fmt = find_format(o.format);
     if (!fmt) { error = "overscan: unknown format '" + o.format + "' (" + kFormatNames + ")"; return false; }
-    if (o.mode != "strip" && o.mode != "filed") { error = "overscan: unknown mode '" + o.mode + "' (strip, filed)"; return false; }
+    if (o.mode != "strip" && o.mode != "filed" && !(o.format == "135_full_67" && o.mode == "center24")) { error = "overscan: unknown mode '" + o.mode + "' (strip, filed)"; return false; }
     bool family_ok = o.gate == "auto";
     for (const char* f : kGateFamilies) family_ok = family_ok || o.gate == f;
     if (!family_ok) { error = "overscan: unknown gate '" + o.gate + "' (auto, square, rounded, eared, shouldered, kicked)"; return false; }
@@ -619,7 +619,7 @@ bool Pipeline::overscan_layout(uint32_t frame_w, uint32_t frame_h, std::string& 
 
     // --- canvas ------------------------------------------------------------
     double margin_along, t_lo, t_hi;
-    if (o.mode == "strip") {
+    if (fullStrip || o.mode == "strip") {
         // 135 full frame advances 8 perforations (38 mm) for a 36 mm gate: ~1 mm
         // a side shows. Half frame advances 4 (19 mm) for 18 mm: ~0.5 mm a side.
         margin_along = fmt->perforated ? (fmt->along < 20.0 ? rc.uni(0.40, 0.50) : rc.uni(0.75, 0.95))
@@ -640,7 +640,12 @@ bool Pipeline::overscan_layout(uint32_t frame_w, uint32_t frame_h, std::string& 
     }
     if (fullStrip) {
         margin_along = 0;
-        if (o.mode == "filed") { t_lo = 0; t_hi = L.film_w; }
+        // Scan the same exposed strip through a central 24 mm aperture.
+        // Keep the 35 mm gate, pitch and light coordinates unchanged.
+        if (o.mode == "center24") {
+            t_lo = (L.film_w - 24.0) * 0.5;
+            t_hi = t_lo + 24.0;
+        }
     }
     const uint32_t m_px = uint32_t(std::lround(margin_along / L.px));
     const uint32_t along_px = uint32_t(L.vertical ? frame_h : frame_w) + 2 * m_px;
@@ -2108,7 +2113,7 @@ bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
         }
     }
     const bool date_only = !overscan_wanted() && di.active;
-    if (!overscan_wanted() && !date_only) { out = in; return true; }
+    if (!overscan_wanted() && !date_only && params_.film_render.overscan.wide_light <= 0) { out = in; return true; }
     Timer t(this, "filming.expose.overscan");
     frame_w_mm_ = in.w * pixel_size_um_ / 1000.0;
     frame_h_mm_ = in.h * pixel_size_um_ / 1000.0;
@@ -2135,7 +2140,7 @@ bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
                              gpu::Arg::buf(canvas.buf)},
                             canvas.pixels(), error)) return false;
     } else {
-        // The date alone, on the frame: an identity layout over the frame.
+        // Dates and full-frame leaks share the unframed raster.
         overscan_ = OverscanLayout{};
         OverscanLayout& L = overscan_;
         L.px = pixel_size_um_ / 1000.0;
@@ -2150,8 +2155,22 @@ bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
         canvas.h = in.h; canvas.w = in.w; canvas.c = 3;
         canvas.buf = gpu_->alloc(canvas.bytes(), error);
         if (!canvas.buf) return false;
-        double s[3] = {1, 1, 1}, z[3] = {0, 0, 0};
-        if (!blur_.affine(in, s, z, canvas, error)) return false;
+        if (params_.film_render.overscan.wide_light > 0) {
+            const double front[3] = {1, 1, 1};
+            light_weights(*colour_, *blob_, film_sensitivity_edge_, params_.film.info.reference_illuminant,
+                          2800.0, false, front, L.fog_rgb);
+            std::vector<float> P;
+            overscan_params_block(P);
+            auto pb = gpu_->upload(P.data(), P.size() * sizeof(float), error);
+            const uint32_t size[] = {in.w, in.h};
+            if (!pb || !gpu_->dispatch("spk_wide_exposure",
+                    {gpu::Arg::buf(in.buf), gpu::Arg::buf(pb), gpu::Arg::inline_bytes(size, 2),
+                     gpu::Arg::buf(canvas.buf)}, in.pixels(), error)) return false;
+            if (!di.active) { out = canvas; return true; }
+        } else {
+            double s[3] = {1, 1, 1}, z[3] = {0, 0, 0};
+            if (!blur_.affine(in, s, z, canvas, error)) return false;
+        }
     }
 
     // Each group with the layout it is rasterised through: a pair without a

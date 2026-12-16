@@ -27,7 +27,8 @@ enum MobileProcessContract {
         "overscan_perf_rim": .double(0),
         "overscan_perf_halo": .double(0),
         "overscan_perf_seed_light": .double(1),
-        "overscan_wide_light": .double(0),
+        "_fullScan": .string("strip"), "_wideEnabled": .bool(false),
+        "overscan_wide_light": .double(0.7),
         "overscan_wide_angle": .double(0),
         "overscan_wide_depth": .double(0.65),
         "overscan_wide_soft": .double(0.5),
@@ -71,6 +72,11 @@ enum MobileProcessContract {
         // A persisted wire-only strength describes an explicit legacy recipe.
         return (recipe["scanner_sharpening_amount"]?.doubleValue ?? 0) > 0
     }
+    static func wideEnabled(_ recipe: [String: WireValue]) -> Bool {
+        recipe["_wideEnabled"]?.boolValue ?? (recipe["overscan_active"]?.boolValue == true &&
+            (recipe["overscan_wide_light"]?.doubleValue ?? 0) > 0)
+    }
+
     static func wire(_ recipe: [String: WireValue], aspect: Double) throws -> [String: WireValue] {
         var values = try loaded.get().wire
         values.merge(recipe.filter { !$0.key.hasPrefix("_") }) { _, new in new }
@@ -114,6 +120,12 @@ enum MobileProcessContract {
         }
         // Off stages still show their desktop defaults before first activation.
         for (key, value) in clientDefaults where !key.hasPrefix("_") && values[key] == nil { values[key] = value }
+        values["overscan_wide_light"] = .double(wideEnabled(recipe) ? number("overscan_wide_light", 0.7) : 0)
+        if recipe["overscan_format"]?.stringValue == "135_full_67" {
+            values["overscan_mode"] = .string(recipe["_fullScan"]?.stringValue == "center24" ? "center24" : "strip")
+            values["overscan_gate"] = .string("square")
+        }
+        if values["overscan_mode"]?.stringValue != "strip" { values["overscan_carrier"] = .string("none") }
         return values
     }
 }

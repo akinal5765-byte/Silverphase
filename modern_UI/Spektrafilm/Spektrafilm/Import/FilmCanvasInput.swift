@@ -99,6 +99,7 @@ extension FilmCanvasInput {
                 let frame = try ImageDecoder.engineFrame(from: picture, device: device)
                 var fields = params.fullDelta
                 fields["overscan_active"] = .bool(false)
+                fields["overscan_wide_light"] = .double(0)
                 fields["date_imprint_active"] = .bool(false)
                 fields["overscan_pair"] = .bool(false)
                 fields["auto_exposure"] = .bool(false)

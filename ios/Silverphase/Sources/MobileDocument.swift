@@ -798,6 +798,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         renderTask?.cancel(); engine.workGate.cancel(); busy = true
         let url = url(for: photo)
         var sampling = photo.recipe
+        sampling["_wideEnabled"] = .bool(false)
         sampling["overscan_active"] = .bool(false); sampling["date_imprint_active"] = .bool(false)
         renderTask = Task {
             do {
@@ -889,6 +890,10 @@ final class MobileOriginalExport: Identifiable, Sendable {
 
     func value(_ key: String) -> WireValue? {
         func raw(_ key: String) -> WireValue? { current?.recipe[key] ?? pendingDefaultValues[key] ?? resolved[key] ?? MobileProcessContract.clientDefaults[key] ?? MobileProcessContract.defaults[key] }
+        if key == "_wideEnabled" { return .bool(MobileProcessContract.wideEnabled(current?.recipe ?? [:])) }
+        if ["overscan_wide_light", "overscan_mode", "overscan_carrier", "overscan_gate"].contains(key) {
+            return current?.recipe[key] ?? MobileProcessContract.clientDefaults[key]
+        }
         if key == MobileCameraPrep.exposure { return .double(MobileCameraPrep.totalExposure(current?.recipe ?? [:])) }
         if key == MobileCameraPrep.match { return .bool(MobileCameraPrep.enabled(current?.recipe ?? [:])) }
         if key == "_meter" { return .string(raw("auto_exposure")?.boolValue == false ? "custom" : raw("auto_exposure_method")?.stringValue ?? "center_weighted") }
@@ -944,6 +949,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 photo.recipe[MobileFilmDamageRecipe.atlasVersion] = .string(MobileFilmDamageRecipe.version(photo.recipe).rawValue)
             }
 #endif
+            if key == "overscan_active", photo.recipe["_wideEnabled"] == nil, photo.recipe["overscan_wide_light"] != nil {
+                photo.recipe["_wideEnabled"] = .bool(MobileProcessContract.wideEnabled(photo.recipe))
+            }
             photo.recipe[key] = value
             if key == "_filmFrame" || key == "_filmSide" {
                 let name = photo.recipe["_filmFrame"]?.stringValue ?? "135"
@@ -1041,11 +1049,11 @@ final class MobileOriginalExport: Identifiable, Sendable {
         let keys: [String]
         switch stage {
         case .camera: keys = ["_temperature", "_tint", "_whiteBalancePreset", "_lens", "camera_filter", "camera_diffusion_active", "camera_diffusion_family", "camera_diffusion_strength", "camera_diffusion_range", "_placementHighlight", "_placementShadow"] + MobileProcessContract.cameraToneKeys + [MobileCameraPrep.match] + MobileCameraPrep.resultKeys
-        case .film: keys = ["film_colour_active", "auto_exposure", "auto_exposure_method", "exposure_compensation_ev", MobileSimulationSize.key, "film_format_mm", "_filmFrame", "_filmSide", "_sideLengthMM", "_sideUnit", "grain_active", "grain_sublayers_active", "_grainAmount", "grain_amount", "grain_size_scale", "_grainSoftness", "grain_softness", "halation_active", "antihalation_mode", "halation_headroom_ev", "halation_amount", "halation_scatter_amount"]
+        case .film: keys = Array(MobileClipboardItem.wideLeak.keys) + ["film_colour_active", "auto_exposure", "auto_exposure_method", "exposure_compensation_ev", MobileSimulationSize.key, "film_format_mm", "_filmFrame", "_filmSide", "_sideLengthMM", "_sideUnit", "grain_active", "grain_sublayers_active", "_grainAmount", "grain_amount", "grain_size_scale", "_grainSoftness", "grain_softness", "halation_active", "antihalation_mode", "halation_headroom_ev", "halation_amount", "halation_scatter_amount"]
         case .development: keys = ["density_curve_gamma", "dir_couplers_active", "dir_couplers_amount"]
         case .print: keys = ["_printBrightnessStops", "print_exposure", "print_contrast", "_paperGrade", "y_filter_shift", "m_filter_shift", "preflash_exposure", "_printEffects", "enlarger_diffusion_active", "enlarger_diffusion_family", "enlarger_diffusion_strength", "enlarger_diffusion_range"]
         case .output: keys = ["_scannerActive", "_scannerStrength", "scanner_sharpening_amount", "glare_active", "glare_amount", "extended_dynamic_range"]
-        case .filmEdge: keys = Array(MobileProcessContract.clientDefaults.keys.filter { $0.hasPrefix("overscan_") || $0.hasPrefix("date_imprint_") || $0.hasPrefix("_date") }) + ["overscan_active", "date_imprint_active"]
+        case .filmEdge: keys = Array(MobileProcessContract.clientDefaults.keys.filter { ($0.hasPrefix("overscan_") && !$0.hasPrefix("overscan_wide_")) || $0 == "_fullScan" || $0.hasPrefix("date_imprint_") || $0.hasPrefix("_date") }) + ["overscan_active", "date_imprint_active"]
         case .geometry: edit { $0.geometry = MobileGeometry() }; return
         }
         edit { photo in
@@ -1068,7 +1076,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
     }
     func reset() { edit { $0.recipe = [:]; $0.geometry = MobileGeometry() } }
     private func invalidateNativeGeometry(from before: MobilePhoto, to after: MobilePhoto) {
-        if before.geometry != after.geometry || [MobileSimulationSize.key, "overscan_active", "overscan_format", "overscan_mode", "overscan_gate", "overscan_carrier", "overscan_camera_seed", "date_imprint_active", "_lens"].contains(where: { before.recipe[$0] != after.recipe[$0] }) {
+        if before.geometry != after.geometry || [MobileSimulationSize.key, "overscan_active", "overscan_format", "overscan_mode", "_fullScan", "overscan_gate", "overscan_carrier", "overscan_camera_seed", "date_imprint_active", "_lens"].contains(where: { before.recipe[$0] != after.recipe[$0] }) {
             nativeCanvasSize = .zero; nativeCanvasSizeIsExact = false
         }
     }

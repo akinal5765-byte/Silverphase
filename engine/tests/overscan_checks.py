@@ -532,6 +532,30 @@ def main():
         check("zero wide leak ignores pattern", np.array_equal(original, render(e, img, dict(
             overscan_active=True, overscan_wide_light=0, overscan_wide_seed=999, overscan_wide_angle=45))))
 
+        for colour in (True, False):
+            bare = dict(overscan_active=False, film_colour_active=colour)
+            leak = dict(bare, overscan_wide_light=1.0, overscan_format="135_full_67")
+            raw = frame(579, 413)
+            base = render(e, raw, bare)
+            lit = render(e, raw, leak)
+            check("standalone leak preserves raster and changes exposure", lit.shape == base.shape
+                  and not np.array_equal(base, lit))
+            check("hidden edge settings do not leak through", np.array_equal(lit, render(e, raw,
+                  dict(leak, overscan_perf_rim=2, overscan_leaks=4, overscan_fog=4, overscan_format="135"))))
+            check("date and standalone leak coexist", not np.array_equal(lit, render(e, raw,
+                  dict(leak, date_imprint_active=True, date_imprint_text="26 12 16"))))
+        full = dict(overscan_active=True, overscan_format="135_full_67", overscan_carrier="black")
+        raw = frame(695, 350)
+        check("full width ignores filed gate and shape", np.array_equal(render(e, raw, full),
+              render(e, raw, dict(full, overscan_mode="filed", overscan_gate="shouldered"))))
+
+        for w, h in [(695, 350), (350, 695)]:
+            raw = frame(w, h)
+            centre = render(e, raw, dict(full, overscan_mode="center24"))
+            check("central 24 mm respects film orientation", centre.shape[:2] ==
+                  ((240, 695) if w > h else (695, 240)), str(centre.shape))
+            check("central scan excludes carrier and holes", np.array_equal(centre, render(e, raw,
+                  dict(full, overscan_mode="center24", overscan_holes="black", overscan_carrier="open"))))
         # --- the panoramic long formats and the carrier (answer sheet C1-C7) ---
         for fmt, (gl, gs), film_w in (("135_xpan", (65.0, 24.0), 35.0), ("120_6x12", (112.0, 56.0), 61.0),
                                       ("120_6x17", (168.0, 56.0), 61.0)):

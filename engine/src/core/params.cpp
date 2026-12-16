@@ -694,6 +694,7 @@ bool digest(Params& p, const Json& neutral_filters, std::string& error) {
 
     if (p.debug.lut_mode) {
         p.film_render.overscan.active = false;
+        p.film_render.overscan.wide_light = 0;
         p.film_render.overscan.pair = false;
         p.film_render.date_imprint.active = false;
         p.debug.deactivate_spatial_effects = true;

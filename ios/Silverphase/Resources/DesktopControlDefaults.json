@@ -129,6 +129,7 @@
     "halation_scatter_amount" : 1,
     "m_filter_shift" : 0,
     "overscan_active" : false,
+    "overscan_wide_light" : 0,
     "preflash_exposure" : 0,
     "print_contrast" : 1,
     "print_exposure" : 1,

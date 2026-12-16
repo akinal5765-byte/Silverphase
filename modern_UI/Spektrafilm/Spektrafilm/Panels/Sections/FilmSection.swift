@@ -174,29 +174,47 @@ struct FilmSection: View {
                                     range: -4...4, snap: 1 / 3, format: { String(format: "%+.2f EV", $0) })
                     }
                 }
-                InspectorSubblock(title: T("Frame", "画幅", "畫幅"), menu: { AnyView(formatMenu) }) {
+                InspectorSubblock(title: T("Full-frame Leak", "全片漏光", "全片漏光")) {
                     RailRows {
-                        // `title: { $0.id }` — a film format is `135`, `120`, `APS`
-                        // and so on, which the spec keeps as they are. Only the
-                        // row's label is translated.
-                        // **No `fill: false`.** It asked for a 107 pt pill at the
-                        // trailing edge, and Modern ignores it (`FormatPicker`'s
-                        // `fillsControlColumn`): a 344 pt panel's controls share
-                        // one left edge and one right edge, so a row that stopped
-                        // two thirds of the way across read as an unfinished one.
-                        PillMenu(label: L(.filmFormat), options: FilmFrame.all, title: { $0.id },
-                                 selection: Binding(get: { session.filmFrame },
-                                                    set: { session.setFilmFrame($0) }),
-                                 trailingBadge: { $0.isCine })
-                        PillMenu(label: L(.filmFormatSide), options: FilmSide.allCases, title: { L($0.key) },
-                                 selection: Binding(get: { session.filmSide },
-                                                    set: { session.setFilmSide($0) }))
-                        UnitField(label: L(.filmFormatSideLength),
-                                  value: Binding(get: { session.params.sideLengthMM },
-                                                 set: { session.setSideLengthMM($0) }),
-                                  unit: unit,
-                                  enabled: isCustom,
-                                  reason: L(.reasonNonCustomSideLength))
+                        ToggleRow(label: T("Enable Leak", "启用全片漏光", "啟用全片漏光"), isOn: edge(\.wideEnabled))
+                        if session.params.filmEdge.wideEnabled {
+                            ScrubSlider(label: T("Strength", "强度", "強度"), value: edge(\.wideLight), range: 0...2, zero: 0.7)
+                            ScrubSlider(label: T("Leak Angle · °", "漏光方向 · °", "漏光方向 · °"), value: edge(\.wideAngle), range: 0...360, zero: 0)
+                            ScrubSlider(label: T("Leak Reach", "漏光侵入范围", "漏光侵入範圍"), value: edge(\.wideDepth), range: 0...1, zero: 0.65)
+                            ScrubSlider(label: T("Leak Softness", "漏光柔化", "漏光柔化"), value: edge(\.wideSoft), range: 0...1, zero: 0.5)
+                            Button(T("Shuffle Full-frame Leak", "更换全片漏光", "更換全片漏光")) { var p = session.params; p.filmEdge.wideSeed = Double.random(in: 1...999999).rounded(); session.params = p }
+                        }
+                    }
+                }
+                if session.params.filmEdge.effective {
+                    RailRows {
+                        Text(T("Frame size follows Film Edge.", "画幅尺寸由「片边」中的画幅决定。", "畫幅尺寸由「片邊」中的畫幅決定。"))
+                    }
+                } else {
+                    InspectorSubblock(title: T("Frame", "画幅", "畫幅"), menu: { AnyView(formatMenu) }) {
+                        RailRows {
+                            // `title: { $0.id }` — a film format is `135`, `120`, `APS`
+                            // and so on, which the spec keeps as they are. Only the
+                            // row's label is translated.
+                            // **No `fill: false`.** It asked for a 107 pt pill at the
+                            // trailing edge, and Modern ignores it (`FormatPicker`'s
+                            // `fillsControlColumn`): a 344 pt panel's controls share
+                            // one left edge and one right edge, so a row that stopped
+                            // two thirds of the way across read as an unfinished one.
+                            PillMenu(label: L(.filmFormat), options: FilmFrame.all, title: { $0.id },
+                                     selection: Binding(get: { session.filmFrame },
+                                                        set: { session.setFilmFrame($0) }),
+                                     trailingBadge: { $0.isCine })
+                            PillMenu(label: L(.filmFormatSide), options: FilmSide.allCases, title: { L($0.key) },
+                                     selection: Binding(get: { session.filmSide },
+                                                        set: { session.setFilmSide($0) }))
+                            UnitField(label: L(.filmFormatSideLength),
+                                      value: Binding(get: { session.params.sideLengthMM },
+                                                     set: { session.setSideLengthMM($0) }),
+                                      unit: unit,
+                                      enabled: isCustom,
+                                      reason: L(.reasonNonCustomSideLength))
+                        }
                     }
                 }
                 InspectorSubblock(title: T("Grain & Halation", "颗粒与光晕", "顆粒與光暈"),
@@ -273,6 +291,11 @@ struct FilmSection: View {
         .onChange(of: session.selection) { _, _ in showsSimulationSize = false }
     }
 
+    private func edge<V>(_ path: WritableKeyPath<FilmEdgeSettings, V>) -> Binding<V> {
+        Binding(get: { session.params.filmEdge[keyPath: path] }, set: {
+            var p = session.params; p.filmEdge[keyPath: path] = $0; session.params = p
+        })
+    }
     private func effect<V>(_ kp: WritableKeyPath<EffectStrengths, V>) -> Binding<V> {
         Binding(get: { session.params.effects[keyPath: kp] },
                 set: { var p = session.params; p.effects[keyPath: kp] = $0; session.params = p })

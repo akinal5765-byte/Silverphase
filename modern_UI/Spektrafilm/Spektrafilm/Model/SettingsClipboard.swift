@@ -133,7 +133,7 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
     @MainActor var help: String {
         switch self {
         case .camera: T("Prep tone, white balance, lens filters and scene placement. The target fits its own scene.", "入片影调、白平衡、镜头滤镜与场景安置；目标照片按自身画面重新拟合。", "入片影調、白平衡、鏡頭濾鏡與場景安置；目標照片按自身畫面重新擬合。")
-        case .film: T("Film stock, metering, film exposure, format, grain, halation and scatter.", "胶片型号、测光、胶片曝光、画幅、颗粒、光晕与散射。", "膠片型號、測光、膠片曝光、畫幅、顆粒、光暈與散射。")
+        case .film: T("Film stock, metering, film exposure, full-frame leak, format, grain, halation and scatter.", "胶片型号、测光、胶片曝光、全片漏光、画幅、颗粒、光晕与散射。", "膠片型號、測光、膠片曝光、全片漏光、畫幅、顆粒、光暈與散射。")
         case .development: T("Development contrast and colour separation.", "显影反差与色彩分离。", "顯影反差與色彩分離。")
         case .print: T("Paper/output mode, print exposure, filter pack, preflash and enlarger diffusion.", "相纸与输出模式、印相曝光、滤色、预闪及柔光放大。", "相紙與輸出模式、印相曝光、濾色、預閃及柔光放大。")
         case .output: T("Scan sharpening, print glare and highlight expansion.", "扫描锐化、印相眩光与高光层次保留。", "掃描銳化、印相眩光與高光層次保留。")
@@ -190,6 +190,7 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
     case filmColour
     case filmMetering
     case filmExposure
+    case wideLeak
     case filmFormat
     case filmEdge
     case dateBack
@@ -220,7 +221,7 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .lensFilter, .whiteBalance, .cameraDiffusion, .scenePlacement, .legacyTone,
              .matchCameraPreview, .prepExposure, .prepBrights, .prepDarks, .prepContrast,
              .prepLift, .prepGain, .prepDetail, .prepVibrance, .prepSaturation: .camera
-        case .filmStock, .filmColour, .filmMetering, .filmExposure, .filmFormat, .grain, .halation, .scatter: .film
+        case .filmStock, .filmColour, .filmMetering, .filmExposure, .wideLeak, .filmFormat, .grain, .halation, .scatter: .film
         case .developmentContrast, .colourSeparation: .development
         case .paperProfile, .paperGrade, .printExposure, .printYellow, .printMagenta, .preflash, .printContrast, .enlargerDiffusion: .print
         case .hdr, .glare, .scannerSharpening: .output
@@ -254,9 +255,13 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .filmStock: ["params.filmStock"]
         case .filmColour: ["params.filmColourActive"]
         case .filmMetering: ["params.autoExposure", "params.autoExposureMethod"]
+        case .wideLeak: ["params.filmEdge.wideEnabled", "params.filmEdge.wideLight", "params.filmEdge.wideAngle", "params.filmEdge.wideDepth", "params.filmEdge.wideSoft", "params.filmEdge.wideSeed"]
         case .filmExposure: ["params.exposureCompensationEV"]
         case .filmFormat: ["params.filmFormatMM", "params.filmFrame", "params.filmSide", "params.sideLengthMM"]
-        case .filmEdge: ["params.filmEdge"]
+        case .filmEdge:
+            ["active", "format", "view", "gate", "carrier", "holes", "cameraSeed", "frameSeed",
+             "frameNumber", "fog", "perfWear", "perfRim", "perfHalo", "perfSeed", "centerScan",
+             "leaks", "edgeText", "customLabel", "fNumber", "framing", "pair", "seeded"].map { "params.filmEdge." + $0 }
         case .dateBack: ["params.dateBack"]
         case .grain: ["params.grainActive", "params.grainSizeScale", "params.grainSoftness", "params.effects.grain", "params.effects.grainLayered"]
         case .halation: ["params.halationActive", "params.halationAmount", "params.halationHeadroom", "params.antihalationMode"]
@@ -305,6 +310,7 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .filmStock: T("Film Stock", "胶片型号", "底片型號")
         case .filmColour: FilmSection.Copy.filmColour
         case .filmMetering: L(.cameraMetering)
+        case .wideLeak: T("Full-frame Leak", "全片漏光", "全片漏光")
         case .filmExposure: L(.filmExposure)
         case .filmFormat: L(.filmFormat)
         case .filmEdge: FilmEdgeSection.Copy.edge
@@ -450,8 +456,10 @@ struct SettingsClip: Equatable, Sendable {
         }
         if items.contains(.filmEdge) {
             out.params.filmEdge = s.params.filmEdge
+            out.params.filmEdge.copyWideLeak(from: target.params.filmEdge)
             out.params.filmEdge.framing = target.params.filmEdge.framing
         }
+        if items.contains(.wideLeak) { out.params.filmEdge.copyWideLeak(from: s.params.filmEdge) }
         if items.contains(.dateBack) {
             out.params.dateBack = s.params.dateBack
             out.params.dateBack.framing = target.params.dateBack.framing

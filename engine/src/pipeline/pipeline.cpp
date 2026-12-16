@@ -662,7 +662,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
     }
 
     built_ = true;
-    node_count_ += (params_.film_render.overscan.active || params_.film_render.date_imprint.active) ? 1 : 0;
+    node_count_ += (params_.film_render.overscan.active || params_.film_render.date_imprint.active || params_.film_render.overscan.wide_light > 0) ? 1 : 0;
     node_count_ += params_.film_render.overscan.active ? 2 : 0;
     if (!params_.film_render.colour_active) {
         node_count_ = 1 + (params_.io.input_cctf_decoding ? 1 : 0)
@@ -672,7 +672,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
             + (params_.camera.exposure_compensation_ev != 0.0 ? 1 : 0)
             + (params_.film_render.halation.active ? 2 : 0)
             + (params_.film_render.grain.active ? 1 : 0)
-            + (overscan_wanted() ? 2 : (params_.film_render.date_imprint.active ? 1 : 0))
+            + (overscan_wanted() ? 2 : ((params_.film_render.date_imprint.active || params_.film_render.overscan.wide_light > 0) ? 1 : 0))
             + (params_.io.output_cctf_encoding ? 1 : 0);
     }
     return true;

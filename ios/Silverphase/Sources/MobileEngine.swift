@@ -161,6 +161,7 @@ actor MobileEngine {
         for key in ["overscan_active", "date_imprint_active", "grain_active", "glare_active", "extended_dynamic_range"] {
             neutral[key] = .bool(false)
         }
+        neutral["_wideEnabled"] = .bool(false)
         let settings = neutral
         let mp = MobilePreviewPolicy.megapixels(edge: CameraBrightnessFit.edge, aspect: metadata.aspect)
         return try await CameraBrightnessFit.fit(reference) { ev in
@@ -245,7 +246,7 @@ actor MobileEngine {
                 return !["_interactivePreview", "_interactiveEdge"].contains(key) && recipe[key] == nil
             }
             let filmChanged = appliedRecipe["film_stock"] != recipe["film_stock"]
-            let decodeChanged = [MobileInputColor.rawDecodeSharpeningKey, "_temperature", "_tint", "_lens", "overscan_active", "overscan_format", "date_imprint_active", MobileSimulationSize.key].contains { appliedRecipe[$0] != recipe[$0] } || (decodeInfo["_draft"]?.boolValue == true && recipe["_interactivePreview"]?.boolValue != true)
+            let decodeChanged = [MobileInputColor.rawDecodeSharpeningKey, "_temperature", "_tint", "_lens", "overscan_active", "overscan_format", "date_imprint_active", "date_imprint_style", "date_imprint_placement", MobileSimulationSize.key].contains { appliedRecipe[$0] != recipe[$0] } || (decodeInfo["_draft"]?.boolValue == true && recipe["_interactivePreview"]?.boolValue != true)
             if sourceURL != url || openedMP != megapixels || session == nil || removedOverride || filmChanged || decodeChanged || ((presentation || recipe[MobileSimulationSize.key] != nil) && appliedGeometry != geometry) {
                 // Gallery discards each decoded photo/session, not the
                 // independent engine's Metal pipelines and material cache.
@@ -531,6 +532,7 @@ actor MobileEngine {
         guard let device else { throw MobileFailure.message(TDetached("No Metal device", "缺少 Metal 设备", "缺少 Metal 設備")) }
         var unframed = recipe
         unframed[MobileSimulationSize.key] = nil
+        unframed["_wideEnabled"] = .bool(false); unframed["overscan_wide_light"] = .double(0)
         unframed["overscan_active"] = .bool(false); unframed["date_imprint_active"] = .bool(false)
         let input = try decode(url: url, megapixels: megapixels, device: device, recipe: unframed, geometry: MobileGeometry())
         return try canvasImage(input.original)

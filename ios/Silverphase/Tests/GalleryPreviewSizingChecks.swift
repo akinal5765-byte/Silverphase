@@ -23,6 +23,18 @@ import CoreGraphics
             } ?? extent
         }
         precondition(gate(full, ["date_imprint_active": .bool(true)]).size == full)
+        let leak: [String: ParamValue] = ["_wideEnabled": .bool(true), "overscan_wide_light": .double(1)]
+        precondition(!MobileFilmGate.presents(leak) && gate(full, leak).size == full)
+        for format in ["135_xpan", "135_full_67", "120_6x12", "120_6x17"] {
+            precondition(!MobileFilmGate.supportsDate(format, edge: true))
+        }
+        precondition(!MobileFilmGate.supportsDate("120_645", edge: false))
+        precondition(MobileFilmGate.supportsDate("120_645", edge: true))
+        precondition(MobileFilmGate.supportsDate("135_half", edge: false))
+        var strip: [String: ParamValue] = ["overscan_active": .bool(true), "overscan_format": .string("135_full_67")]
+        let exposure = gate(full, strip)
+        strip["_fullScan"] = .string("center24")
+        precondition(gate(full, strip) == exposure)
         let square: [String: ParamValue] = ["overscan_active": .bool(true), "overscan_format": .string("120_6x6")]
         precondition(gate(full, square) == CGRect(x: 1000, y: 0, width: 4000, height: 4000))
         precondition(gate(CGSize(width: 3000, height: 4500), square).size == CGSize(width: 3000, height: 3000))
