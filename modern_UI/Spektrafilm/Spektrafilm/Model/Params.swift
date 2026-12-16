@@ -385,7 +385,7 @@ struct CameraTone: Codable, Equatable, Sendable {
 struct FilmParams: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case filmStock, printStock, exposureCompensationEV, autoExposureMethod, autoExposure, cameraTone
-        case filmStrength, filmColourActive, filmFormatMM, filmFrame, filmSide, sideLengthMM, grainActive, grainSizeScale, halationActive
+        case filmConcentration, filmStrength, filmColourActive, filmFormatMM, filmFrame, filmSide, sideLengthMM, grainActive, grainSizeScale, halationActive
         case filmImageLongEdge
         case grainSoftness
         case cameraDiffusion, cameraDiffusionStrength, cameraDiffusionRange
@@ -462,6 +462,7 @@ struct FilmParams: Codable, Equatable, Sendable {
     var filmSide: String = FilmSide.short.rawValue
     var sideLengthMM: Double = 24
     var filmStrength: Double = 100
+    var filmConcentration: Double = 100
     var filmColourActive: Bool = true
     var prepEV: Double { rendersFilmColour ? cameraTone.effectivePrepExposure : (cameraTone.prepExposure ?? 0).clamped(to: -3...3) }
     var rendersFilmColour: Bool { filmColourActive && filmStrength > 0 }
@@ -661,6 +662,7 @@ struct FilmParams: Codable, Equatable, Sendable {
         filmSide = try c.decode(String.self, forKey: .filmSide)
         sideLengthMM = try c.decode(Double.self, forKey: .sideLengthMM)
         filmStrength = (try c.decodeIfPresent(Double.self, forKey: .filmStrength) ?? 100).clamped(to: 0...100)
+        filmConcentration = (try c.decodeIfPresent(Double.self, forKey: .filmConcentration) ?? 100).clamped(to: 0...150)
         filmColourActive = try c.decodeIfPresent(Bool.self, forKey: .filmColourActive) ?? true
         grainActive = try c.decode(Bool.self, forKey: .grainActive)
         grainSizeScale = try c.decodeIfPresent(Double.self, forKey: .grainSizeScale) ?? 1
@@ -738,6 +740,7 @@ struct FilmParams: Codable, Equatable, Sendable {
             ("film_format_mm", .double(wireFilmFormatMM), .shoot),
             ("film_strength", .double(filmStrength.clamped(to: 0...100)), .print),
             ("film_match_ev", .double(mixesFilm ? cameraTone.cameraExposureBaseline : 0), .print),
+            ("film_concentration", .double(filmConcentration.clamped(to: 0...150)), .print),
             ("film_colour_active", .bool(rendersFilmColour), .shoot),
             ("grain_active", .bool(grainActive), .shoot),
             ("grain_sublayers_active", .bool(grainActive && effects.grainLayered && !usesUpstreamBlackWhite), .shoot),

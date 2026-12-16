@@ -115,6 +115,7 @@
     "extended_dynamic_range" : true,
     "film_strength" : 100,
     "film_match_ev" : 0,
+    "film_concentration" : 100,
     "film_colour_active" : true,
     "film_format_mm" : 36,
     "film_stock" : "kodak_portra_400",

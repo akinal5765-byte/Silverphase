@@ -17,6 +17,7 @@ enum MobileProcessContract {
     static var frames: [Frame] { (try? loaded.get().ui.frames) ?? [] }
     static let clientDefaults: [String: WireValue] = [
         "film_strength": .double(100),
+        "film_concentration": .double(100),
         "film_colour_active": .bool(true),
         "_grainAmount": .double(1), "_grainSoftness": .double(1), "_scannerActive": .bool(false), "_scannerStrength": .double(1),
         "_filmFrame": .string("135"), "_filmSide": .string("short"), "_sideLengthMM": .double(24), "_sideUnit": .string("mm"),

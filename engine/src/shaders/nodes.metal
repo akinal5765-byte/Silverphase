@@ -298,6 +298,30 @@ inline float cctf_encode_mode(float v, uint mode) {
 // auto-exposure gain multiplied into gamma-encoded data is not the same as
 // gain-then-decode -- for ProPhoto's 1.8 the effective gain is g**1.8, which
 // silently mis-exposed every encoded input.
+kernel void spk_colour_concentration(device const float* src [[buffer(0)]],
+                                     constant float4& p [[buffer(1)]],
+                                     constant uint& n [[buffer(2)]],
+                                     device float* dst [[buffer(3)]],
+                                     uint i [[thread_position_in_grid]]) {
+    if (i >= n) return;
+    const float3 rgb = float3(src[3*i], src[3*i+1], src[3*i+2]);
+    const float Y = dot(rgb, p.xyz) / (p.x + p.y + p.z);
+    const float3 chroma = rgb - Y;
+    // Scale all three components by the same factor. Stop at the first
+    // channel boundary without clipping headroom already in the scan.
+    float gain = p.w;
+    if (gain > 1.f) {
+        const float low = min(chroma.x, min(chroma.y, chroma.z));
+        const float high = max(chroma.x, max(chroma.y, chroma.z));
+        if (low < 0.f) gain = min(gain, max(1.f, -Y / low));
+        if (high > 0.f) gain = min(gain, max(1.f, (1.f - Y) / high));
+    }
+    const float3 result = Y + gain * chroma;
+    dst[3*i] = result.x;
+    dst[3*i+1] = result.y;
+    dst[3*i+2] = result.z;
+}
+
 kernel void spk_cctf_decode(device const float* x [[buffer(0)]],
                             device const uint* meta [[buffer(1)]],
                             device float* out [[buffer(2)]],

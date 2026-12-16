@@ -499,6 +499,7 @@ final class ParamsTests: XCTestCase {
         let known: Set<String> = ["overscan_active", "overscan_wide_light", "date_imprint_active", "scene_latitude_split", "scene_latitude_b_active", "camera_filter", "film_stock", "print_stock", "exposure_compensation_ev", "film_format_mm",
                                   "film_strength",
                                   "film_match_ev",
+                                  "film_concentration",
                                   "film_colour_active",
                                   "grain_active", "grain_sublayers_active", "grain_size_scale", "grain_softness",
                                   "camera_tone_highlights", "camera_tone_shadows", "camera_tone_whites", "camera_tone_blacks",

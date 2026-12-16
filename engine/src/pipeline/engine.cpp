@@ -1149,6 +1149,7 @@ bool render_companion(spk_session* session, const Image& source,
     auto* engine = session->engine;
     Params params = session->params;
     params.film_render.colour_active = !params.film_render.colour_active;
+    params.film_render.concentration = 100;
     if (!params.film_render.colour_active) {
         params.camera.auto_exposure = false;
         params.camera.prep_exposure_ev = std::clamp(params.camera.prep_exposure_ev - params.film_render.match_ev, -3.0, 3.0);

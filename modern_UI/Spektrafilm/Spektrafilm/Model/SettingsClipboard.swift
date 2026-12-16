@@ -253,7 +253,7 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .prepSaturation: ["params.cameraTone.prepSaturation"]
         case .scenePlacement: ["params.sceneLatitude", "placementNeedsFit"]
         case .filmStock: ["params.filmStock"]
-        case .filmColour: ["params.filmStrength", "params.filmColourActive"]
+        case .filmColour: ["params.filmConcentration", "params.filmStrength", "params.filmColourActive"]
         case .filmMetering: ["params.autoExposure", "params.autoExposureMethod"]
         case .wideLeak: ["params.filmEdge.wideEnabled", "params.filmEdge.wideLight", "params.filmEdge.wideAngle", "params.filmEdge.wideDepth", "params.filmEdge.wideSoft", "params.filmEdge.wideSeed"]
         case .filmExposure: ["params.exposureCompensationEV"]
@@ -435,6 +435,7 @@ struct SettingsClip: Equatable, Sendable {
         }
         if items.contains(.filmColour) {
             out.params.filmStrength = s.params.filmStrength
+            out.params.filmConcentration = s.params.filmConcentration
             out.params.filmColourActive = s.params.filmColourActive
         }
         if items.contains(.filmMetering) {

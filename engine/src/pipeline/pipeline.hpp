@@ -696,6 +696,7 @@ private:
     bool node_edr(const Image& in, Image& out, std::string& error);
     bool node_gamut_compress(const Image& in, Image& out, std::string& error);
     bool node_scanner_blur(const Image& in, Image& out, std::string& error);
+    bool node_concentration(const Image& in, Image& out, std::string& error);
     bool node_unsharp(const Image& in, Image& out, std::string& error);
     bool node_cctf(const Image& in, Image& out, std::string& error);
 

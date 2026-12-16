@@ -189,7 +189,7 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .cameraDiffusion: ["camera_diffusion_active", "camera_diffusion_family", "camera_diffusion_strength", "camera_diffusion_range"]
         case .legacyPlacement: ["_placementHighlight", "_placementShadow"]
         case .filmStock: ["film_stock"]
-        case .filmColour: ["film_colour_active", "film_strength"]
+        case .filmColour: ["film_colour_active", "film_concentration", "film_strength"]
         case .metering: ["auto_exposure", "auto_exposure_method"]
         case .filmExposure: ["exposure_compensation_ev"]
         case .filmFormat: ["film_format_mm", "_filmFrame", "_filmSide", "_sideLengthMM", "_sideUnit"]

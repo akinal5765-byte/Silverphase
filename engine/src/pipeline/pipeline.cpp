@@ -2080,6 +2080,19 @@ bool Pipeline::node_unsharp(const Image& in, Image& out, std::string& error) {
     return blur_.lincomb(in, blurred, a, b, out, error);
 }
 
+bool Pipeline::node_concentration(const Image& in, Image& out, std::string& error) {
+    Timer t(this, "scanning.colour_concentration");
+    Mat3 m;
+    if (!colour_->matrix_RGB_to_XYZ(params_.io.output_color_space, nullptr, "CAT02", m, error) ||
+        !alloc_like(in, out, error)) return false;
+    const float settings[] = {float(m.m[1][0]), float(m.m[1][1]), float(m.m[1][2]),
+                              float(params_.film_render.concentration / 100.)};
+    const uint32_t n = uint32_t(in.pixels());
+    return gpu_->dispatch("spk_colour_concentration",
+        {gpu::Arg::buf(in.buf), gpu::Arg::inline_bytes(settings, 4),
+         gpu::Arg::inline_bytes(&n, 1), gpu::Arg::buf(out.buf)}, n, error);
+}
+
 bool Pipeline::node_cctf(const Image& in, Image& out, std::string& error) {
     if (!params_.io.output_cctf_encoding) { out = in; return true; }
     Timer t(this, "scanning.cctf");
@@ -2346,6 +2359,9 @@ bool Pipeline::print_scan_finish(const Chain& in, Chain& out, std::string& error
     Image cur = in.cur, next;
     SPK_NODE(node_scanner_blur(cur, next, error)); cur = next;
     SPK_NODE(node_unsharp(cur, next, error)); cur = next;
+    if (params_.film_render.concentration != 100) {
+        SPK_NODE(node_concentration(cur, next, error)); cur = next;
+    }
     out = in;
     out.cur = cur;
     return true;

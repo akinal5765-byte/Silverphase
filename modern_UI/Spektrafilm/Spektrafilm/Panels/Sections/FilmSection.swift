@@ -165,6 +165,11 @@ struct FilmSection: View {
                                                set: { var p = session.params; p.filmStrength = $0; session.params = p }),
                                 range: 0...100, zero: 100, snap: 1, format: { String(format: "%.0f%%", $0) },
                                 disabled: !session.params.filmColourActive || session.digitalIntermediateActive)
+                    ScrubSlider(label: T("Colour Concentration · %", "色彩浓度 · %", "色彩濃度 · %"),
+                                value: Binding(get: { session.params.filmConcentration },
+                                               set: { var p = session.params; p.filmConcentration = $0; session.params = p }),
+                                range: 0...150, zero: 100, snap: 1, format: { String(format: "%.0f%%", $0) },
+                                disabled: !session.params.rendersFilmColour || session.digitalIntermediateActive)
                     if !session.params.rendersFilmColour {
                         Text(T("Manual exposure, grain, halation, leaks, borders and surface damage remain available.",
                                "仍可使用手动曝光、颗粒、光晕、漏光、片边、灰尘和划痕。",
