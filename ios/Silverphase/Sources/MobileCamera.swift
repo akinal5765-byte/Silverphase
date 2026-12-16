@@ -129,6 +129,9 @@ struct MobileCameraView: View {
     @State private var levelRoll: Double?
     @State private var deviceQuarterTurn = 0.0
     @State private var updatedCaptureFormat: MobileCaptureFormat?
+    @State private var showingAperture = false
+    @State private var automaticAperture: Float?
+    @State private var updatingAperture = false
     @State private var updatingCaptureMode = false
     @State private var measuredCapturePose: MobileCameraCapturePose?
 #if SILVERPHASE_APP
@@ -294,7 +297,8 @@ struct MobileCameraView: View {
         true
 #endif
     }
-    private var ready: Bool {
+    private var ready: Bool { cameraAvailable && !updatingAperture }
+    private var cameraAvailable: Bool {
 #if SILVERPHASE_APP
         guard !nativeSceneInterrupted && !nativeScenePausedCapture else { return false }
 #else
@@ -358,7 +362,18 @@ struct MobileCameraView: View {
     // including the lens row. The flat and tabletop grips re-use it as a unit.
     private var captureControls: some View {
         VStack(spacing: 8) {
-            if let configuration { finderControls(configuration) }
+            if let configuration {
+                ZStack {
+                    if showingAperture, configuration.apertureStops.count >= 2 {
+                        apertureControls(configuration)
+                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                    } else {
+                        finderControls(configuration)
+                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    }
+                }
+                .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: showingAperture)
+            }
             captureDock()
         }
     }
@@ -965,6 +980,9 @@ struct MobileCameraView: View {
             Spacer()
             HStack(spacing: 4) {
                 if let configuration { formatMenu(configuration) }
+                if let configuration, !configuration.apertureStops.isEmpty {
+                    apertureButton(configuration)
+                }
                 flashMenu
                 meteringMenu
                 compositionMenu
@@ -1193,7 +1211,7 @@ struct MobileCameraView: View {
         .buttonStyle(.plain)
         .modifier(ChromeSurface(radius: 34, interactive: true))
         .disabled(!ready)
-        .opacity(ready || capturing ? 1 : 0.45)
+        .opacity(cameraAvailable || capturing ? 1 : 0.45)
         .accessibilityLabel(T("Take Photo", "拍照", "拍照"))
         .accessibilityIdentifier("camera.shutter")
     }
@@ -1249,6 +1267,7 @@ struct MobileCameraView: View {
     }
 
     private func setFilmPicker(_ visible: Bool) {
+        if visible { showingAperture = false }
         if visible != showingFilms { filmPreviewSelection.reset() }
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) { showingFilms = visible }
     }
@@ -1314,7 +1333,9 @@ struct MobileCameraView: View {
 #endif
     private var previewHardwareShutterEnabled: Bool {
 #if SILVERPHASE_APP
-        ready && !showingFilms
+        // Keep the hardware interaction installed while the iris moves.
+        // takePhoto still checks ready before it starts a capture.
+        cameraAvailable && !showingFilms
 #else
         // Register on the live viewfinder, including while its first frame arrives.
         true
@@ -1629,12 +1650,11 @@ struct MobileCameraView: View {
 
     private func levelPresentation(for roll: Double) -> MobileCameraLevelPresentation {
 #if SILVERPHASE_APP
-        if pinsFoldedControls {
-            return .folded(roll: roll, deviceQuarterTurn: deviceQuarterTurn,
-                           finderRotation: focusRotation)
+        if followsInterface && !usesFullOuterAperture {
+            return .legacy(roll: roll, toolRotation: finderToolRotation)
         }
 #endif
-        return .legacy(roll: roll, toolRotation: finderToolRotation)
+        return .finder(roll: roll, deviceQuarterTurn: deviceQuarterTurn, finderRotation: focusRotation)
     }
 
     private var compositionGuides: some View {
@@ -1664,8 +1684,7 @@ struct MobileCameraView: View {
                         .rotationEffect(.degrees(pose.aligned ? 0 : pose.needleRotation))
                     Capsule().fill(.white.opacity(0.60)).frame(width: 18, height: 2)
                 }
-                .rotationEffect(.degrees(pose.baseRotation))
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: pose.baseRotation)
+                .modifier(CameraControlOrientation(rotation: pose.baseRotation, animated: !reduceMotion))
                 .shadow(color: .black.opacity(0.7), radius: 1)
             }
         }
@@ -1696,6 +1715,150 @@ struct MobileCameraView: View {
         }
     }
 
+    private func apertureButton(_ current: MobileCameraConfiguration) -> some View {
+        Button {
+            showingAperture.toggle()
+        } label: {
+            Group {
+                if let stop = current.aperture {
+                    Text(apertureTitle(stop))
+                        .modifier(AdjustmentNumberTransition(value: Double(stop), fractionDigits: 2))
+                        .font(.caption2.monospaced().weight(.semibold))
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                } else {
+                    Image(systemName: "camera.aperture")
+                }
+            }
+            .foregroundStyle(showingAperture || current.aperture != nil ? MobileStyle.accent : Color.white)
+            .modifier(controlOrientation)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(T("Aperture", "光圈", "光圈"))
+        .accessibilityValue(current.aperture.map(apertureTitle) ?? T("Auto", "自动", "自動"))
+        .accessibilityIdentifier("camera.aperture")
+        .disabled(!cameraAvailable || focusLocked || showingFilms)
+    }
+
+    private func apertureTitle(_ stop: Float) -> String {
+        "ƒ/" + stop.formatted(.number.precision(.fractionLength(1...2)))
+    }
+
+    private func apertureControls(_ current: MobileCameraConfiguration) -> some View {
+        let automatic = T("Auto", "自动", "自動")
+        return HStack(spacing: 4) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { selectAperture(nil) }
+            } label: {
+                Text(automatic)
+                    .font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                    .foregroundStyle(current.aperture == nil ? MobileStyle.accent : Color.white)
+                    .modifier(controlOrientation)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityIdentifier("camera.aperture.auto")
+            .accessibilityAddTraits(current.aperture == nil ? .isSelected : [])
+            apertureRuler(current)
+                .accessibilityLabel(T("Aperture", "光圈", "光圈"))
+                .accessibilityValue(current.aperture.map(apertureTitle) ?? automatic)
+                .accessibilityIdentifier("camera.aperture.ruler")
+            Button { showingAperture = false } label: {
+                Image(systemName: "checkmark")
+                    .modifier(controlOrientation)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(T("Done", "完成", "完成"))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white)
+        .frame(maxWidth: Self.dockContentWidth)
+        .modifier(ChromeSurface(radius: 22, interactive: true))
+        .padding(.horizontal, 12)
+        .disabled(!cameraAvailable || focusLocked)
+    }
+
+    private func apertureRuler(_ current: MobileCameraConfiguration) -> some View {
+        let stops = current.apertureStops
+        let low = stops[0], high = stops[stops.count - 1]
+        // Interpolate logarithmically between nominal full stops. Using a single
+        // sqrt(2) ratio would put the pointer at f/2.83 instead of f/2.8.
+        func position(_ number: Float) -> Double {
+            let n = Double(min(high, max(low, number)))
+            let octave = floor(log2(n))
+            let base = exp2(octave)
+            let middle = Double(Float(1.4)) * base
+            if n < middle {
+                return 2 * octave + log(n / base) / log(middle / base)
+            }
+            return 2 * octave + 1 + log(n / middle) / log(2 * base / middle)
+        }
+        func apply(_ position: Double) {
+            let octave = floor(position / 2)
+            let base = exp2(octave)
+            let middle = Double(Float(1.4)) * base
+            let offset = position - 2 * octave
+            let n = offset < 1 ? base * pow(middle / base, offset)
+                               : middle * pow(2 * base / middle, offset - 1)
+            selectAperture(min(high, max(low, Float(n))))
+        }
+        let binding = Binding<Double>(get: {
+            position(configuration?.aperture ?? automaticAperture ?? low)
+        }, set: apply)
+
+        return ToolTickRuler(value: binding, range: position(low)...position(high), keyMarks: [],
+                             anchor: 0, marksBounds: false, height: 44, step: 0.25, resolution: 0.00001,
+                             onPreview: apply, onDragging: { _ in }, onEnd: {},
+                             onReset: { selectAperture(nil) })
+            // Center the bottom-aligned 22 pt pointer without moving the 44 pt gesture area.
+            .visualEffect { content, proxy in
+                content.offset(y: (22 - proxy.size.height) / 2)
+            }
+            .task(id: current.aperture == nil && !updatingAperture) {
+                // Start the relative drag at the camera's automatic setting.
+                guard current.aperture == nil, !updatingAperture else { return }
+                let number = await camera.currentLensAperture()
+                guard !Task.isCancelled, let number, number.isFinite, number > 0 else { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                    automaticAperture = number
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityAdjustableAction { direction in
+                let number = current.aperture ?? automaticAperture ?? low
+                switch direction {
+                case .increment: selectAperture(min(high, number + 0.01))
+                case .decrement: selectAperture(max(low, number - 0.01))
+                @unknown default: break
+                }
+            }
+    }
+
+    private func selectAperture(_ stop: Float?) {
+        guard cameraAvailable, !focusLocked, let current = configuration, current.aperture != stop else { return }
+        // Update the indicator immediately. Keep one hardware request in flight
+        // and read only the newest target when its first frame has arrived.
+        configuration?.aperture = stop
+        guard !updatingAperture else { return }
+        updatingAperture = true
+        let selectedLens = lens
+        Task {
+            defer { updatingAperture = false }
+            var confirmed = current.aperture
+            while let target = configuration, target.apertureSession == current.apertureSession,
+                  target.aperture != confirmed {
+                let applied = await camera.setAperture(target.aperture, lens: selectedLens)
+                guard configuration?.apertureSession == current.apertureSession else { return }
+                guard applied else {
+                    configuration?.aperture = confirmed
+                    failure = T("Could not change the aperture. Try again.", "无法调整光圈，请重试。", "無法調整光圈，請重試。")
+                    return
+                }
+                confirmed = target.aperture
+            }
+        }
+    }
+
     private var flashMenu: some View {
         let title = T("Flash", "闪光灯", "閃光燈")
         return topMenu(title, id: "camera.flash", value: flashTitle(flash)) {
@@ -1721,7 +1884,7 @@ struct MobileCameraView: View {
     }
 
     private func updateCapturePreferences(raw: Bool, lowResolution: Bool) {
-        guard !switching, !portraitMode, !updatingCaptureMode, !shotInProgress,
+        guard !switching, !portraitMode, !updatingAperture, !updatingCaptureMode, !shotInProgress,
               raw != prefersRAW || lowResolution != prefers12MP else { return }
         updatingCaptureMode = true
         if prefersRAW != raw { prefersRAW = raw }
@@ -1800,36 +1963,34 @@ struct MobileCameraView: View {
 
     private var focusIndicator: some View {
         let orientation = CameraControlOrientation(rotation: focusRotation, animated: !reduceMotion)
-        let swapsAxes = abs(focusRotation.remainder(dividingBy: 180)) == 90
         return GeometryReader { geometry in
             let size = geometry.size
             Color.clear.keyframeAnimator(initialValue: CGFloat(1), trigger: focusFeedbackID) { content, scale in
                 content.overlay {
                     if let focusPoint {
-                        let horizontalInset: CGFloat = swapsAxes ? 60 : 56
-                        let verticalInset: CGFloat = swapsAxes ? 56 : 60
-                        let insetX = min(horizontalInset, size.width / 2)
-                        let insetY = min(verticalInset, size.height / 2)
-                        ZStack(alignment: .top) {
+                        let insetX = min(76, size.width / 2)
+                        let insetY = min(76, size.height / 2)
+                        let x = min(max(focusPoint.x * size.width, insetX), size.width - insetX)
+                        let y = min(max(focusPoint.y * size.height, insetY), size.height - insetY)
+                        // Rotate the portrait layout as one unit around the focus point.
+                        ZStack {
                             RoundedRectangle(cornerRadius: 5)
                                 .strokeBorder(MobileStyle.accent, lineWidth: 1.5)
                                 .frame(width: 56, height: 56)
-                                .overlay(alignment: .trailing) {
-                                    if !focusLocked {
-                                        let range = MobileCameraRecipe.exposureCompensationRange
-                                        let travel = exposure >= 0 ? range.upperBound : -range.lowerBound
-                                        let offset = travel > 0 ? -CGFloat(exposure / travel) * 22 : 0
-                                        ZStack {
-                                            if draggingExposure {
-                                                Capsule().fill(.white.opacity(0.5)).frame(width: 1, height: 44)
-                                            }
-                                            Image(systemName: "sun.max.fill")
-                                                .font(.caption)
-                                                .offset(y: offset)
-                                        }
-                                        .offset(x: 18)
+                            if !focusLocked {
+                                let range = MobileCameraRecipe.exposureCompensationRange
+                                let travel = exposure >= 0 ? range.upperBound : -range.lowerBound
+                                let offset = travel > 0 ? -CGFloat(exposure / travel) * 22 : 0
+                                ZStack {
+                                    if draggingExposure {
+                                        Capsule().fill(.white.opacity(0.5)).frame(width: 1, height: 44)
                                     }
+                                    Image(systemName: "sun.max.fill")
+                                        .font(.caption)
+                                        .offset(y: offset)
                                 }
+                                .offset(x: 62)
+                            }
                             if focusLocked {
                                 Label(T("AE/AF lock", "自动曝光／自动对焦锁定", "自動曝光／自動對焦鎖定"), systemImage: "lock.fill")
                                     .font(.caption2.weight(.semibold))
@@ -1837,7 +1998,7 @@ struct MobileCameraView: View {
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 3)
                                     .background(.black.opacity(0.60), in: Capsule())
-                                    .offset(y: -24)
+                                    .offset(y: -42)
                                     .transition(.scale(scale: 0.85).combined(with: .opacity))
                             } else if draggingExposure {
                                 Text(exposure.formatted(.number.sign(strategy: .always(includingZero: false))
@@ -1848,17 +2009,16 @@ struct MobileCameraView: View {
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 3)
                                     .background(.black.opacity(0.60), in: Capsule())
-                                    .offset(y: -24)
+                                    .offset(y: -62)
                                     .transition(.opacity)
                             }
                         }
                         .foregroundStyle(MobileStyle.accent)
-                        .scaleEffect(reduceMotion ? 1 : scale)
                         .modifier(orientation)
+                        .scaleEffect(reduceMotion ? 1 : scale)
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: focusLocked)
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: draggingExposure)
-                        .position(x: min(max(focusPoint.x * size.width, insetX), size.width - insetX),
-                                  y: min(max(focusPoint.y * size.height, insetY), size.height - insetY))
+                        .position(x: x, y: y)
                     }
                 }
             } keyframes: { _ in
@@ -1873,6 +2033,7 @@ struct MobileCameraView: View {
     private func focus(at point: CGPoint, devicePoint: CGPoint, lock: Bool) {
         guard ready, !showingFilms else { return }
         focusPoint = point
+        if lock { showingAperture = false }
         focusLocked = lock
         focusFeedbackID += 1
         camera.focus(at: devicePoint, lens: lens, lock: lock)
@@ -1961,6 +2122,8 @@ struct MobileCameraView: View {
 #endif
             let available = try await camera.start(lens: lens, portrait: portraitMode, prefersRAW: prefersRAW, prefers12MP: prefers12MP, frontFraming: frontFraming)
             guard !Task.isCancelled, canRunCamera else { return }
+            showingAperture = false
+            automaticAperture = nil
             configuration = available
             updatedCaptureFormat = nil
             if !available.flashModes.contains(flash) { flash = .off }

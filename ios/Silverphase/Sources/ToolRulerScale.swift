@@ -27,8 +27,9 @@ enum ToolRulerScale {
     }
     struct Tick { let value: Double; let major: Bool }
     static func ticks(in visible: ClosedRange<Double>, range: ClosedRange<Double>, step: Double,
-                      anchor: Double, keyMarks: [Double]) -> [Tick] {
-        let marks = Array(Set(([range.lowerBound, range.upperBound, anchor] + keyMarks).filter { range.contains($0) }))
+                      anchor: Double, keyMarks: [Double], marksBounds: Bool = true) -> [Tick] {
+        let bounds = marksBounds ? [range.lowerBound, range.upperBound] : []
+        let marks = Array(Set((bounds + [anchor] + keyMarks).filter { range.contains($0) }))
         let first = Int(ceil(max(range.lowerBound, visible.lowerBound) / step - 1e-9))
         let last = Int(floor(min(range.upperBound, visible.upperBound) / step + 1e-9))
         let major = majorStep(minor: step)
