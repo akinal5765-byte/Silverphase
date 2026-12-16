@@ -19,7 +19,7 @@ struct ScanOutputSection: View {
                      blockTitle: T("Scan Rendering", "扫描呈现", "掃描呈現"),
                      menu: { AnyView(resetItem) }) {
             VStack(spacing: 0) {
-                scanControls
+                scanControls.disabled(!session.params.rendersFilmColour)
 #if SILVERPHASE_FILM_DAMAGE_LAB
                 FilmDamageSection(session: session)
 #endif

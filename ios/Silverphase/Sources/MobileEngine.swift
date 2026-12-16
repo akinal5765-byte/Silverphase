@@ -311,7 +311,7 @@ actor MobileEngine {
 #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--audit-export-legacy-work") { needsLatitude = true }
 #endif
-            if needsLatitude {
+            if needsLatitude && MobileProcessContract.rendersFilmColour(recipe) {
             galleryTrace?.mark("scene latitude start")
             defer { galleryTrace?.mark("scene latitude end") }
             let request = String(decoding: try JSONEncoder().encode(["highlight_pull_back": h, "shadow_pull_back": sh]), as: UTF8.self)

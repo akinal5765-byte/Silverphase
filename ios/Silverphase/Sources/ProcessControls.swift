@@ -67,18 +67,20 @@ struct ProcessControls: View {
         VStack(alignment: .leading, spacing: 0) {
             switch stage {
             case .camera:
-                if let latitude = document.latitude {
-                    Text(materialPair).font(EditorDesign.panelSummary).foregroundStyle(MobileStyle.secondaryText).padding(.top, 8).padding(.bottom, 12)
-                    MobileLatitudeGraph(latitude: latitude).padding(.bottom, 8)
-                } else {
-                    Text(document.busy ? T("Measuring the latitude of this film and paper…", "正在测量当前胶片与相纸的宽容度…", "正在測量目前膠片與相紙的寬容度…") : T("No latitude measurement is available for this pairing", "当前组合的宽容度测量不可用", "目前組合的寬容度測量不可用"))
-                        .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText).frame(maxWidth: .infinity, minHeight: 64)
-                }
-                if (document.value("_placementHighlight")?.doubleValue ?? 0) > 0 ||
-                    (document.value("_placementShadow")?.doubleValue ?? 0) > 0 {
-                    Button(T("Clear old scene placement", "清除旧场景置位", "清除舊場景置位")) {
-                        document.resetKeys(["_placementHighlight", "_placementShadow"])
-                    }.buttonStyle(.plain).font(EditorDesign.parameter).frame(minHeight: EditorDesign.hitSize)
+                if usesColour {
+                    if let latitude = document.latitude {
+                        Text(materialPair).font(EditorDesign.panelSummary).foregroundStyle(MobileStyle.secondaryText).padding(.top, 8).padding(.bottom, 12)
+                        MobileLatitudeGraph(latitude: latitude).padding(.bottom, 8)
+                    } else {
+                        Text(document.busy ? T("Measuring the latitude of this film and paper…", "正在测量当前胶片与相纸的宽容度…", "正在測量目前膠片與相紙的寬容度…") : T("No latitude measurement is available for this pairing", "当前组合的宽容度测量不可用", "目前組合的寬容度測量不可用"))
+                            .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText).frame(maxWidth: .infinity, minHeight: 64)
+                    }
+                    if (document.value("_placementHighlight")?.doubleValue ?? 0) > 0 ||
+                        (document.value("_placementShadow")?.doubleValue ?? 0) > 0 {
+                        Button(T("Clear old scene placement", "清除旧场景置位", "清除舊場景置位")) {
+                            document.resetKeys(["_placementHighlight", "_placementShadow"])
+                        }.buttonStyle(.plain).font(EditorDesign.parameter).frame(minHeight: EditorDesign.hitSize)
+                    }
                 }
                 prepControls
                 section(Copy.whiteBalance)
@@ -102,16 +104,18 @@ struct ProcessControls: View {
                         HStack { Text(T("Lens Correction", "镜头校正", "鏡頭校正")).foregroundStyle(MobileStyle.secondaryText); Spacer(); Image(systemName: document.value("_lens")?.boolValue == true ? "checkmark.square.fill" : "square") }.font(EditorDesign.parameter).frame(minHeight: 44)
                     }.buttonStyle(.plain)
                 }
-                choice(Copy.colourFilter, "camera_filter", [("", T("Off", "关闭", "關閉")), ("w8", T("No. 8 · Yellow", "8号 · 黄", "8號 · 黃")), ("w11", T("No. 11 · Yellow-Green", "11号 · 黄绿", "11號 · 黃綠")), ("w12", T("No. 12 · Deep Yellow", "12号 · 深黄", "12號 · 深黃")), ("w15", T("No. 15 · Deep Yellow", "15号 · 深黄", "15號 · 深黃")), ("w21", T("No. 21 · Orange", "21号 · 橙", "21號 · 橙")), ("w25", T("No. 25 · Red", "25号 · 红", "25號 · 紅")), ("w47", T("No. 47 · Blue", "47号 · 蓝", "47號 · 藍")), ("w58", T("No. 58 · Green", "58号 · 绿", "58號 · 綠"))])
-                diffusion(Copy.cameraDiffusion, prefix: "camera")
+                if usesColour {
+                    choice(Copy.colourFilter, "camera_filter", [("", T("Off", "关闭", "關閉")), ("w8", T("No. 8 · Yellow", "8号 · 黄", "8號 · 黃")), ("w11", T("No. 11 · Yellow-Green", "11号 · 黄绿", "11號 · 黃綠")), ("w12", T("No. 12 · Deep Yellow", "12号 · 深黄", "12號 · 深黃")), ("w15", T("No. 15 · Deep Yellow", "15号 · 深黄", "15號 · 深黃")), ("w21", T("No. 21 · Orange", "21号 · 橙", "21號 · 橙")), ("w25", T("No. 25 · Red", "25号 · 红", "25號 · 紅")), ("w47", T("No. 47 · Blue", "47号 · 蓝", "47號 · 藍")), ("w58", T("No. 58 · Green", "58号 · 绿", "58號 · 綠"))])
+                    diffusion(Copy.cameraDiffusion, prefix: "camera")
+                }
             case .film:
                 flag(Copy.filmColour, "film_colour_active")
-                if document.value("film_colour_active")?.boolValue == false {
+                if !usesColour {
                     Text(T("Grain, halation and film edge still work without a film or paper look.", "不套用胶片或相纸色调，仍可独立使用颗粒、光晕和片边。", "不套用膠片或相紙色調，仍可獨立使用顆粒、光暈和片邊。"))
                         .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
                 }
                 section(T("Metering & Exposure", "测光与曝光", "測光與曝光"))
-                choice(Copy.metering, "_meter", MobileMeteringMode.allCases.map { ($0.rawValue, $0.title) })
+                choice(Copy.metering, "_meter", MobileMeteringMode.allCases.map { ($0.rawValue, $0.title) }).disabled(!usesColour)
                 number(Copy.filmExposure, "exposure_compensation_ev", MobileCameraRecipe.exposureCompensationRange)
                 section(T("Full-frame Leak", "全片漏光", "全片漏光"))
                 flag(T("Enable Leak", "启用全片漏光", "啟用全片漏光"), "_wideEnabled")
@@ -151,39 +155,51 @@ struct ProcessControls: View {
                     number(Copy.scatter, "halation_scatter_amount", 0...1)
                 }.disabled(document.value("halation_active")?.boolValue == false)
             case .development:
-                section(T("Negative Response", "负片响应", "負片響應"))
-                number(Copy.developmentContrast, "density_curve_gamma", 0.5...1.5)
-                flag(Copy.dirEffect, "dir_couplers_active").disabled(filmIsMonochrome)
-                number(T("Couplers Strength", "成色剂强度", "成色劑強度"), "dir_couplers_amount", 0...1.4)
-                    .disabled(document.value("dir_couplers_active")?.boolValue == false || filmIsMonochrome)
-            case .print:
-                flag(T("Scan Film Directly", "直接扫描胶片", "直接掃描膠片"), "scan_film")
-                flag(T("Digital Intermediate", "数字中间片", "數位中間片"), "digital_intermediate")
-                if document.value("scan_film")?.boolValue != true && document.value("digital_intermediate")?.boolValue != true {
-                    section(T("Exposure & Filtration", "曝光与滤色", "曝光與濾色"))
-                    printBrightness
-                    number(Copy.paperContrast, "print_contrast", 0.7...1.3)
-                    if document.value("print_stock")?.stringValue == "ilford_multigrade_iv_rc" {
-                        paperGrades
-                    } else {
-                        number(Copy.yellow, "y_filter_shift", -50...50)
-                        number(Copy.magenta, "m_filter_shift", -50...50)
-                    }
-                    flag(Copy.printEffects, "_printEffects")
-                    number(Copy.preflash, "preflash_exposure", 0...0.05, entryRange: 0...1).disabled(document.value("_printEffects")?.boolValue == false)
-                    diffusion(Copy.enlargerDiffusion, prefix: "enlarger")
+                if usesColour {
+                    section(T("Negative Response", "负片响应", "負片響應"))
+                    number(Copy.developmentContrast, "density_curve_gamma", 0.5...1.5)
+                    flag(Copy.dirEffect, "dir_couplers_active").disabled(filmIsMonochrome)
+                    number(T("Couplers Strength", "成色剂强度", "成色劑強度"), "dir_couplers_amount", 0...1.4)
+                        .disabled(document.value("dir_couplers_active")?.boolValue == false || filmIsMonochrome)
                 } else {
-                    Text(T("Direct scan and Digital Intermediate bypass the paper print.", "直接扫描与数字中间片绕过相纸印相。", "直接掃描與數位中間片繞過相紙印相。")).font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText).padding(.vertical, 8)
+                    Text(T("Enable Film Colour and raise simulation strength to use this stage.", "开启胶片色彩并提高模拟强度后可使用此工序。", "開啟膠片色彩並提高模擬強度後可使用此工序。")).font(EditorDesign.help)
+                }
+            case .print:
+                if usesColour {
+                    flag(T("Scan Film Directly", "直接扫描胶片", "直接掃描膠片"), "scan_film").disabled(positive || diActive)
+                    flag(T("Digital Intermediate", "数字中间片", "數位中間片"), "digital_intermediate").disabled(positive || document.value("scan_film")?.boolValue == true)
+                    if !positive && document.value("scan_film")?.boolValue != true && document.value("digital_intermediate")?.boolValue != true {
+                        section(T("Exposure & Filtration", "曝光与滤色", "曝光與濾色"))
+                        printBrightness
+                        number(Copy.paperContrast, "print_contrast", 0.7...1.3)
+                        if document.value("print_stock")?.stringValue == "ilford_multigrade_iv_rc" {
+                            paperGrades
+                        } else {
+                            number(Copy.yellow, "y_filter_shift", -50...50)
+                            number(Copy.magenta, "m_filter_shift", -50...50)
+                        }
+                        flag(Copy.printEffects, "_printEffects")
+                        number(Copy.preflash, "preflash_exposure", 0...0.05, entryRange: 0...1).disabled(document.value("_printEffects")?.boolValue == false)
+                        diffusion(Copy.enlargerDiffusion, prefix: "enlarger")
+                    } else {
+                        Text(T("Direct scan and Digital Intermediate bypass the paper print.", "直接扫描与数字中间片绕过相纸印相。", "直接掃描與數位中間片繞過相紙印相。")).font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText).padding(.vertical, 8)
+                    }
+                } else {
+                    Text(T("Enable Film Colour and raise simulation strength to use this stage.", "开启胶片色彩并提高模拟强度后可使用此工序。", "開啟膠片色彩並提高模擬強度後可使用此工序。")).font(EditorDesign.help)
                 }
             case .output:
-                section(T("Scan Rendering", "扫描呈现", "掃描呈現"))
-                flag(Copy.scannerSharpening, "_scannerActive").disabled(diActive)
-                number(Copy.scannerStrength, "_scannerStrength", 0...2)
-                    .disabled(diActive || document.value("_scannerActive")?.boolValue == false)
-                flag(Copy.paperGlare, "glare_active").disabled(printBypassed)
-                number(Copy.paperGlareStrength, "glare_amount", 0...4)
-                    .disabled(printBypassed || document.value("glare_active")?.boolValue == false)
-                flag(Copy.highlightExpansion, "extended_dynamic_range").disabled(printBypassed || paperIsMonochrome)
+                if usesColour {
+                    section(T("Scan Rendering", "扫描呈现", "掃描呈現"))
+                    flag(Copy.scannerSharpening, "_scannerActive").disabled(diActive)
+                    number(Copy.scannerStrength, "_scannerStrength", 0...2)
+                        .disabled(diActive || document.value("_scannerActive")?.boolValue == false)
+                    flag(Copy.paperGlare, "glare_active").disabled(printBypassed)
+                    number(Copy.paperGlareStrength, "glare_amount", 0...4)
+                        .disabled(printBypassed || document.value("glare_active")?.boolValue == false)
+                    flag(Copy.highlightExpansion, "extended_dynamic_range").disabled(printBypassed || paperIsMonochrome)
+                } else {
+                    Text(T("Enable Film Colour and raise simulation strength to use this stage.", "开启胶片色彩并提高模拟强度后可使用此工序。", "開啟膠片色彩並提高模擬強度後可使用此工序。")).font(EditorDesign.help)
+                }
 #if SILVERPHASE_FILM_DAMAGE_LAB
                 filmDamageControls
 #endif
@@ -337,10 +353,10 @@ struct ProcessControls: View {
     }
     private var prepControls: some View {
         let range = MobileProcessContract.cameraToneRange
-        let baseline = document.current?.recipe[MobileCameraPrep.baseline]?.doubleValue
+        let baseline = usesColour ? document.current?.recipe[MobileCameraPrep.baseline]?.doubleValue : nil
         return Group {
             section(T("Prep Tone", "入片影调", "入片影調"))
-            if document.canMatchCameraBrightness {
+            if usesColour && document.canMatchCameraBrightness {
                 flag(Copy.matchCameraPreview, MobileCameraPrep.match)
                 if let status = document.cameraBrightnessStatus {
                     Text(status).font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
@@ -379,8 +395,10 @@ struct ProcessControls: View {
         }
     }
 
+    private var usesColour: Bool { MobileProcessContract.rendersFilmColour(document.current?.recipe ?? [:]) }
+    private var positive: Bool { document.value("film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true }
     private var diActive: Bool { document.value("digital_intermediate")?.boolValue == true && document.value("scan_film")?.boolValue != true }
-    private var printBypassed: Bool { diActive || document.value("scan_film")?.boolValue == true }
+    private var printBypassed: Bool { positive || diActive || document.value("scan_film")?.boolValue == true }
     private var paperIsMonochrome: Bool { document.value("print_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isMonochrome == true }
     private var sideLength: some View {
         let unit = document.value("_sideUnit")?.stringValue ?? "mm"

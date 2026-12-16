@@ -64,12 +64,12 @@ struct RightPanel: View {
                 VStack(spacing: 0) {
                     switch session.inspectorStage {
                     case .camera:
-                        LatitudeSection(session: session)
+                        LatitudeSection(session: session).disabled(!session.params.rendersFilmColour)
                         if session.halfFramePair != nil { HalfFramePairSection(session: session) }
                         CameraSection(session: session)
                     case .film: FilmSection(session: session, part: .params)
-                    case .development: DevelopmentSection(session: session)
-                    case .print: PrintProfileSection(session: session, part: .params)
+                    case .development: DevelopmentSection(session: session).disabled(!session.params.rendersFilmColour)
+                    case .print: PrintProfileSection(session: session, part: .params).disabled(!session.params.rendersFilmColour)
                     case .output: ScanOutputSection(session: session)
                     case .filmEdge: FilmEdgeSection(session: session)
                     case .geometry:

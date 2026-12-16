@@ -861,7 +861,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
     // Await the result before preview or export. The caller's cancellation and
     // the original recipe guard keep late results from overwriting edits.
     private func resolveCameraBrightness(_ photo: MobilePhoto, using renderer: MobileEngine) async throws -> MobilePhoto {
-        guard MobileCameraPrep.enabled(photo.recipe), photo.recipe["digital_intermediate"]?.boolValue != true,
+        guard MobileProcessContract.rendersFilmColour(photo.recipe), MobileCameraPrep.enabled(photo.recipe), photo.recipe["digital_intermediate"]?.boolValue != true,
               photo.recipe[MobileCameraPrep.baseline] == nil, photo.recipe[MobileCameraPrep.failure] == nil else { return photo }
         let source = url(for: photo)
         let type = photo.sourceTypeIdentifier.flatMap(UTType.init) ?? UTType(filenameExtension: source.pathExtension)

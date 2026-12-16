@@ -27,7 +27,7 @@ struct CameraSection: View {
                      menu: { session.halfFramePair == nil ? AnyView(toneMenu) : AnyView(legacyToneMenu) }) {
             if session.halfFramePair == nil {
                 RailRows {
-                    if session.canMatchCameraBrightness { cameraBrightnessRow }
+                    if session.params.rendersFilmColour && session.canMatchCameraBrightness { cameraBrightnessRow }
                     prepExposureRow
                     prepRow(Copy.prepBrights, \.localBrights,
                             help: T("Adjusts local bright areas while retaining texture.", "调整局部亮部，保留纹理。", "調整局部亮部，保留紋理。"))
@@ -75,31 +75,33 @@ struct CameraSection: View {
                                             set: { session.setLensCorrection($0) }),
                               enabled: session.halfFramePair == nil && session.lensCorrectionEnabled,
                               reason: session.lensCorrectionReason)
-                    PillMenu(label: Copy.lensFilter, options: CameraFilterChoice.allCases,
-                             title: { $0.title },
-                             selection: Binding(get: { session.params.cameraFilter },
-                                                set: { var p = session.params; p.cameraFilter = $0; session.params = p }))
-                    .help(T("Wratten lens filters shape the light before film exposure. Exposure loss is compensated automatically; colour films retain the filter's colour cast.",
-                            "Wratten 镜头滤镜在胶片曝光前改变入射光谱，并自动补偿曝光损失；彩色胶片会保留滤镜色偏。", "Wratten 鏡頭濾鏡在膠片曝光前改變入射光譜，並自動補償曝光損失；彩色膠片會保留濾鏡色偏。"))
-                    PillMenu(label: L(.cameraDiffusion), options: DiffusionChoice.allCases,
-                             title: { $0.title },
-                             selection: Binding(
-                                get: { DiffusionChoice(rawValue: session.params.cameraDiffusion) ?? .off },
-                                set: { var p = session.params; p.cameraDiffusion = $0.rawValue; session.params = p }))
-                    .help(L(.lensFilterHelp))
-                    ScrubSlider(label: L(.lensFilterStrength),
-                                value: Binding(get: { session.params.cameraDiffusionStrength },
-                                               set: { var p = session.params; p.cameraDiffusionStrength = $0; session.params = p }),
-                                range: 0.125...2, zero: 0.5, snap: 0.125,
-                                format: { String(format: "%.3g", $0) },
-                                disabled: session.params.cameraDiffusion == "off")
-                    ScrubSlider(label: L(.lensHaloRange),
-                                value: Binding(get: { session.params.cameraDiffusionRange },
-                                               set: { var p = session.params; p.cameraDiffusionRange = $0; session.params = p }),
-                                range: 0.5...2, zero: 1, snap: 0.1,
-                                format: { String(format: "%.1f×", $0) },
-                                disabled: session.params.cameraDiffusion == "off")
-                    .help(L(.lensHaloRangeHelp))
+                    Group {
+                        PillMenu(label: Copy.lensFilter, options: CameraFilterChoice.allCases,
+                                 title: { $0.title },
+                                 selection: Binding(get: { session.params.cameraFilter },
+                                                    set: { var p = session.params; p.cameraFilter = $0; session.params = p }))
+                        .help(T("Wratten lens filters shape the light before film exposure. Exposure loss is compensated automatically; colour films retain the filter's colour cast.",
+                                "Wratten 镜头滤镜在胶片曝光前改变入射光谱，并自动补偿曝光损失；彩色胶片会保留滤镜色偏。", "Wratten 鏡頭濾鏡在膠片曝光前改變入射光譜，並自動補償曝光損失；彩色膠片會保留濾鏡色偏。"))
+                        PillMenu(label: L(.cameraDiffusion), options: DiffusionChoice.allCases,
+                                 title: { $0.title },
+                                 selection: Binding(
+                                    get: { DiffusionChoice(rawValue: session.params.cameraDiffusion) ?? .off },
+                                    set: { var p = session.params; p.cameraDiffusion = $0.rawValue; session.params = p }))
+                        .help(L(.lensFilterHelp))
+                        ScrubSlider(label: L(.lensFilterStrength),
+                                    value: Binding(get: { session.params.cameraDiffusionStrength },
+                                                   set: { var p = session.params; p.cameraDiffusionStrength = $0; session.params = p }),
+                                    range: 0.125...2, zero: 0.5, snap: 0.125,
+                                    format: { String(format: "%.3g", $0) },
+                                    disabled: session.params.cameraDiffusion == "off")
+                        ScrubSlider(label: L(.lensHaloRange),
+                                    value: Binding(get: { session.params.cameraDiffusionRange },
+                                                   set: { var p = session.params; p.cameraDiffusionRange = $0; session.params = p }),
+                                    range: 0.5...2, zero: 1, snap: 0.1,
+                                    format: { String(format: "%.1f×", $0) },
+                                    disabled: session.params.cameraDiffusion == "off")
+                        .help(L(.lensHaloRangeHelp))
+                    }.disabled(!session.params.rendersFilmColour)
                 }
             }
         }
@@ -129,7 +131,7 @@ struct CameraSection: View {
 
     private var matchedExposureReadout: String? {
         let tone = session.params.cameraTone
-        guard session.canMatchCameraBrightness, tone.matchesCameraBrightness == true else { return nil }
+        guard session.params.rendersFilmColour && session.canMatchCameraBrightness, tone.matchesCameraBrightness == true else { return nil }
         let message = session.cameraBrightnessMessage
         if !message.isEmpty { return message }
         guard let match = tone.matchedCameraExposure else { return nil }
@@ -146,13 +148,13 @@ struct CameraSection: View {
 
     private var prepExposureRow: some View {
         let tone = session.params.cameraTone
-        let match = session.canMatchCameraBrightness && tone.matchesCameraBrightness == true
+        let match = session.params.rendersFilmColour && session.canMatchCameraBrightness && tone.matchesCameraBrightness == true
             ? tone.matchedCameraExposure : nil
         return ScrubSlider(label: Copy.prepExposure,
                            sublabel: matchedExposureReadout,
-                           value: Binding(get: { session.params.cameraTone.effectivePrepExposure }, set: { total in
+                           value: Binding(get: { session.params.prepEV }, set: { total in
                                var params = session.params
-                               let offset = total - params.cameraTone.cameraExposureBaseline
+                               let offset = total - (params.rendersFilmColour ? params.cameraTone.cameraExposureBaseline : 0)
                                params.cameraTone.prepExposure = abs(offset) < 1e-9 ? nil : offset
                                session.params = params
                            }),
@@ -162,7 +164,7 @@ struct CameraSection: View {
     }
 
     private var prepExposureHelp: String {
-        if session.canMatchCameraBrightness && session.params.cameraTone.matchesCameraBrightness == true {
+        if session.params.rendersFilmColour && session.canMatchCameraBrightness && session.params.cameraTone.matchesCameraBrightness == true {
             return T("Shows the applied exposure. The orange tick marks the matched starting exposure.",
                      "显示实际入片曝光。滑杆内的橙色短线标记匹配后的起始曝光。",
                      "顯示實際入片曝光。滑桿內的橘色短線標記調整後的起始曝光。")

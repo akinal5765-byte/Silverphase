@@ -94,6 +94,7 @@ enum MobileProcessContract {
         let upstreamBW = ownGrain(film) != 1
         let scan = positive || values["scan_film"]?.boolValue == true
         let di = values["film_colour_active"]?.boolValue != false && !scan && values["digital_intermediate"]?.boolValue == true
+        if !rendersFilmColour(recipe) { values["auto_exposure"] = .bool(false); values["scene_latitude_active"] = .bool(false) }
         values["scan_film"] = .bool(scan)
         values["digital_intermediate"] = .bool(di)
         values["digital_intermediate_blue_compensation"] = .bool(di && bool("_diBlue", false))
@@ -147,7 +148,7 @@ enum MobileCameraPrep {
     static func enabled(_ recipe: [String: WireValue]) -> Bool { recipe[match]?.boolValue == true }
 
     static func startingExposure(_ recipe: [String: WireValue]) -> Double {
-        enabled(recipe) ? (recipe[baseline]?.doubleValue ?? 0).clamped(to: range) : 0
+        MobileProcessContract.rendersFilmColour(recipe) && enabled(recipe) ? (recipe[baseline]?.doubleValue ?? 0).clamped(to: range) : 0
     }
 
     static func totalExposure(_ recipe: [String: WireValue]) -> Double {

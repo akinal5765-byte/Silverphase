@@ -462,6 +462,7 @@ struct FilmParams: Codable, Equatable, Sendable {
     var filmSide: String = FilmSide.short.rawValue
     var sideLengthMM: Double = 24
     var filmColourActive: Bool = true
+    var prepEV: Double { rendersFilmColour ? cameraTone.effectivePrepExposure : (cameraTone.prepExposure ?? 0).clamped(to: -3...3) }
     var rendersFilmColour: Bool { filmColourActive }
     var grainActive: Bool = true
     /// Relative particle diameter; 1 retains the existing emulsion model.
@@ -713,7 +714,7 @@ struct FilmParams: Codable, Equatable, Sendable {
             ("camera_tone_blacks", .double(cameraTone.blacks.clamped(to: CameraTone.range)), .shoot),
             ("camera_local_tone_brights", .double((cameraTone.localBrights ?? 0).clamped(to: CameraTone.range)), .shoot),
             ("camera_local_tone_darks", .double((cameraTone.localDarks ?? 0).clamped(to: CameraTone.range)), .shoot),
-            ("camera_prep_exposure_ev", .double(rendersFilmColour ? cameraTone.effectivePrepExposure : (cameraTone.prepExposure ?? 0).clamped(to: -3...3)), .shoot),
+            ("camera_prep_exposure_ev", .double(prepEV), .shoot),
             ("camera_prep_contrast", .double((cameraTone.prepContrast ?? 0).clamped(to: CameraTone.range)), .shoot),
             ("camera_prep_lift", .double((cameraTone.prepLift ?? 0).clamped(to: CameraTone.range)), .shoot),
             ("camera_prep_gain", .double((cameraTone.prepGain ?? 0).clamped(to: CameraTone.range)), .shoot),
@@ -730,7 +731,7 @@ struct FilmParams: Codable, Equatable, Sendable {
         fields += [
             // Sent always, unlike the method: it has a default here and the
             // default is the engine's, so a legacy frame is unchanged by it.
-            ("auto_exposure", .bool(autoExposure), .shoot),
+            ("auto_exposure", .bool(rendersFilmColour && autoExposure), .shoot),
             ("film_format_mm", .double(wireFilmFormatMM), .shoot),
             ("film_colour_active", .bool(filmColourActive), .shoot),
             ("grain_active", .bool(grainActive), .shoot),
@@ -775,7 +776,7 @@ struct FilmParams: Codable, Equatable, Sendable {
             // Off under the Digital Intermediate (RFC-028): placement fits a
             // scene into a paper's range, and the DI keeps the film's whole
             // one. The pull-backs stay in the sidecar for when a paper returns.
-            ("scene_latitude_active", .bool(sceneLatitude.active && !(digitalIntermediate && !scanFilm)), .shoot),
+            ("scene_latitude_active", .bool(rendersFilmColour && sceneLatitude.active && !(digitalIntermediate && !scanFilm)), .shoot),
             ("scene_latitude_norm", .string(sceneLatitude.norm), .shoot),
             ("scene_latitude_highlight_knee", .double(sceneLatitude.highlightKnee), .shoot),
             ("scene_latitude_highlight_room", .double(sceneLatitude.highlightRoom), .shoot),

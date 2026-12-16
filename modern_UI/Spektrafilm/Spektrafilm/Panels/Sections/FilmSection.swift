@@ -160,6 +160,12 @@ struct FilmSection: View {
             VStack(alignment: .leading, spacing: 0) {
                 RailRows {
                     ToggleRow(label: Copy.filmColour, isOn: param(\.filmColourActive))
+                    if !session.params.rendersFilmColour {
+                        Text(T("Manual exposure, grain, halation, leaks, borders and surface damage remain available.",
+                               "仍可使用手动曝光、颗粒、光晕、漏光、片边、灰尘和划痕。",
+                               "仍可使用手動曝光、顆粒、光暈、漏光、片邊、灰塵和刮痕。"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 InspectorSubblock(title: T("Metering & Exposure", "测光与曝光", "測光與曝光"),
                                   menu: { AnyView(exposureMenu) }) {
@@ -167,7 +173,7 @@ struct FilmSection: View {
                         PillMenu(label: L(.cameraMetering), options: AEMethod.offered, title: { L($0.key) },
                                  selection: Binding(get: { session.aeMethod },
                                                     set: { session.aeMethod = $0 }))
-                            .disabled(session.halfFramePair != nil)
+                            .disabled(!session.params.rendersFilmColour || session.halfFramePair != nil)
                         ScrubSlider(label: L(.filmExposure),
                                     value: Binding(get: { session.params.exposureCompensationEV },
                                                    set: { var p = session.params; p.exposureCompensationEV = $0; session.params = p }),
