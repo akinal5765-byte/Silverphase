@@ -110,6 +110,9 @@ enum Exporter {
         defer { PerformanceTrace.end("Export", trace) }
         guard let source = session.selection else { throw ExportError.nothingOpen }
         let format = recipe.format
+        guard format != .di || (session.params.rendersFilmColour && !session.filmIsPositive) else {
+            throw ExportError.needsNegative
+        }
         // The directory is created here rather than while *describing* a
         // destination: this is the only place that can tell the user it could
         // not be, and a recipe pointed at an unmounted volume must say so
@@ -803,9 +806,13 @@ enum Exporter {
     }
 
     enum ExportError: Error, LocalizedError {
-        case nothingOpen, noPixels, write(URL), directory(URL, String), colourSpace(String)
+        case needsNegative, nothingOpen, noPixels, write(URL), directory(URL, String), colourSpace(String)
         var errorDescription: String? {
             switch self {
+            case .needsNegative:
+                TDetached("Digital Intermediate needs a simulated negative. Use TIFF or JPEG for the current image.",
+                          "数字中间片需要模拟负片。请用 TIFF 或 JPEG 导出当前画面。",
+                          "數位中間片需要模擬負片。請用 TIFF 或 JPEG 匯出目前畫面。")
             case .nothingOpen:
                 TDetached("Nothing is open.", "没有打开的图像。", "沒有開啟的影像。")
             case .noPixels:

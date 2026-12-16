@@ -1,4 +1,5 @@
 import CryptoKit
+import CoreImage
 import Foundation
 import ImageIO
 import Metal
@@ -138,6 +139,48 @@ final class RealPhotoValidationTests: XCTestCase {
         }
         XCTAssertEqual(try digest(original), record.sha256, "validation must never edit the source photo")
     }
+    func testNeutralRAWExportMatchesDisplay() async throws {
+        let (session, original, copy, record) = try await develop("raw-high-resolution")
+        defer { session.endBatchExport() }
+        var params = session.params
+        params.halationActive = false
+        params.filmColourActive = false
+        session.params = params
+        // Export immediately to exercise the pending source change.
+        let sid = await session.ensureDeveloped()
+        XCTAssertNotNil(sid)
+        let decoded = try XCTUnwrap(session.decoded)
+        let output = try await export(session, source: copy, format: .tiff)
+        let file = try XCTUnwrap(CIImage(contentsOf: output, options: [.applyOrientationProperty: true]))
+        XCTAssertEqual(file.extent.size, decoded.pixelSize)
+        let ctx = CIContext()
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        func sample(_ image: CIImage) -> [UInt8] {
+            let scale = 256 / max(image.extent.width, image.extent.height)
+            let small = image.transformed(by: .init(translationX: -image.extent.minX, y: -image.extent.minY))
+                .transformed(by: .init(scaleX: scale, y: scale))
+            let bounds = CGRect(x: 0, y: 0, width: floor(small.extent.width), height: floor(small.extent.height))
+            var bytes = [UInt8](repeating: 0, count: Int(bounds.width * bounds.height) * 4)
+            bytes.withUnsafeMutableBytes {
+                ctx.render(small, toBitmap: $0.baseAddress!, rowBytes: Int(bounds.width) * 4,
+                           bounds: bounds, format: .RGBA8, colorSpace: space)
+            }
+            return bytes
+        }
+        let actual = sample(file)
+        func distance(_ image: CIImage) -> Double {
+            let expected = sample(image)
+            guard expected.count == actual.count else { return .infinity }
+            var sum = 0
+            for i in actual.indices where i % 4 != 3 { sum += abs(Int(actual[i]) - Int(expected[i])) }
+            return Double(sum) / (Double(actual.count / 4) * 3)
+        }
+        let error = distance(decoded.display)
+        print("Neutral TIFF mean RGB error in Display P3 (8-bit): \(error), linear reference: \(distance(decoded.linear))")
+        XCTAssertLessThan(error, 3)
+        XCTAssertEqual(try digest(original), record.sha256)
+    }
+
     func testStandardRAWReprintsAndExportsFullSizeTIFFAndJPEG() async throws {
         try await validate("raw-standard", exportFiles: true)
     }

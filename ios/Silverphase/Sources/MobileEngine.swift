@@ -624,6 +624,14 @@ actor MobileEngine {
         try autoreleasepool {
         defer { close() }
         traceExport("export.prepare")
+        if options.format == .di {
+            let positive = recipe["film_stock"]?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true
+            guard MobileProcessContract.rendersFilmColour(recipe), !positive else {
+                throw MobileFailure.message(TDetached("Digital Intermediate needs a simulated negative. Use TIFF or JPEG for the current image.",
+                    "数字中间片需要模拟负片。请用 TIFF 或 JPEG 导出当前画面。",
+                    "數位中間片需要模擬負片。請用 TIFF 或 JPEG 匯出目前畫面。"))
+            }
+        }
         let metadata = MobileImageMetadata.read(url)
         let simulationSize = try MobileSimulationSize.workingSize(in: recipe, geometry: geometry, aspect: metadata.aspect)
         let mp = simulationSize.map(MobileSimulationSize.megapixels)
@@ -645,6 +653,10 @@ actor MobileEngine {
             additionalBytes = 16 * mp * 1_000_000 + 16 * 1_024 * 1_024
         }
 #endif
+        if MobileProcessContract.mixesFilm(recipe) {
+            // Second linear RGB result plus RAW display buffer during decode.
+            additionalBytes += (metadata.isRaw ? 28.0 : 12.0) * mp * 1_000_000
+        }
         let allowance = (mp * bytesPerPixel + 600) * 1_000_000 + additionalBytes
         guard Double(os_proc_available_memory()) > allowance else {
             if simulationSize != nil {
@@ -656,6 +668,9 @@ actor MobileEngine {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         do {
             var exportRecipe = recipe
+            for key in ["_interactivePreview", "_galleryPreview", "_repairPhotoPreviewEdges", "_interactiveEdge"] {
+                exportRecipe[key] = nil
+            }
             exportRecipe["_exporting"] = .bool(true)
             exportRecipe["_keepExportSession"] = .bool(options.format == .di)
             exportRecipe["_exportTargetSpace"] = .string(options.colorSpace.rawValue)
