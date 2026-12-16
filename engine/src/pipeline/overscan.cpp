@@ -59,7 +59,10 @@ enum OsP : int {
     P_LEAKS = 200,          // up to kMaxLeaks x (s, side, amp, sigma_s, sigma_t)
     P_PAIR_ADV = 260,       // > 0: the same gate exposed again this far along (a half-frame pair)
     P_FULL_STRIP = 261, P_PERF_WEAR = 262,
-    P_COUNT = 263
+    P_PERF_RIM = 263,
+    P_PERF_HALO = 264,
+    P_PERF_SEED_LIGHT = 265,
+    P_COUNT = 266
 };
 constexpr int kMaxLeaks = 12;
 // How far past each long edge of the film a strip scan reaches, mm.
@@ -831,6 +834,9 @@ void Pipeline::overscan_params_block(std::vector<float>& P) const {
     P[P_CARRIER] = L.carrier_none ? 2.0f : (L.carrier_open ? 1.0f : 0.0f);   // 2: no carrier, the film runs on
     P[P_FULL_STRIP] = L.format == "135_full_67" ? 1.0f : 0.0f;
     P[P_PERF_WEAR] = float(params_.film_render.overscan.perf_wear);
+    P[P_PERF_RIM] = float(params_.film_render.overscan.perf_rim);
+    P[P_PERF_HALO] = float(params_.film_render.overscan.perf_halo);
+    P[P_PERF_SEED_LIGHT] = float(params_.film_render.overscan.perf_seed_light);
     P[P_PAIR_ADV] = float(L.pair_adv);
     for (int c = 0; c < 3; ++c) P[P_LIGHT_R + c] = float(L.light_rgb[c]);
     P[P_PERF_SEED] = float(L.perf_seed); P[P_LIGHT_FALL] = float(L.light_fall); P[P_LIGHT_DIR] = float(L.light_dir);

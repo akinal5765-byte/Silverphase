@@ -67,6 +67,9 @@ struct FilmEdgeSection: View {
                 ScrubSlider(label: T("Edge Fog", "边缘灰雾", "邊緣灰霧"), value: edge(\.fog), range: 0...4, zero: 1)
                 ScrubSlider(label: T("Light Leaks", "漏光", "漏光"), value: edge(\.leaks), range: 0...4)
                 if session.params.filmEdge.format.isPerforated { ScrubSlider(label: T("Sprocket Wear", "齿孔磨损", "齒孔磨損"), value: edge(\.perfWear), range: 0...1, zero: 0) }
+                if session.params.filmEdge.format.isPerforated { ScrubSlider(label: T("Sprocket Rim Light", "齿孔亮边", "齒孔亮邊"), value: edge(\.perfRim), range: 0...2, zero: 0) }
+                if session.params.filmEdge.format.isPerforated { ScrubSlider(label: T("Sprocket Halo", "齿孔柔晕", "齒孔柔暈"), value: edge(\.perfHalo), range: 0...2, zero: 0) }
+                if session.params.filmEdge.format.isPerforated { Button(T("Shuffle Sprocket Light", "更换齿孔漏光", "更換齒孔漏光")) { var p = session.params; p.filmEdge.perfSeed = Double.random(in: 1...999999).rounded(); session.params = p } }
                 HStack {
                     Button(T("Another Body", "更换机身", "更換機身")) { var p = session.params; p.filmEdge.cameraSeed = Int.random(in: 1...999); session.params = p }
                     Button(T("Advance Film", "重新过片", "重新過片")) { var p = session.params; p.filmEdge.frameSeed = Int.random(in: 1...999999); session.params = p }

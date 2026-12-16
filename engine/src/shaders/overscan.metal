@@ -33,7 +33,10 @@ enum : uint {
     P_LEAKS = 200,          // up to 12 x (s, side, amp, sigma_s, sigma_t)
     P_PAIR_ADV = 260,       // > 0: the same gate exposed again this far along (a half-frame pair)
     P_FULL_STRIP = 261, P_PERF_WEAR = 262,
-    P_COUNT = 263
+    P_PERF_RIM = 263,
+    P_PERF_HALO = 264,
+    P_PERF_SEED_LIGHT = 265,
+    P_COUNT = 266
 };
 constant uint kQStride = 10u;
 
@@ -143,6 +146,8 @@ static float3 sample_frame(device const float* f, float fx, float fy, uint fw, u
     return mix(mix(a, b, ax), mix(c, d, ax), ay);
 }
 
+static float perf_sdf(float2 st, device const float* P, thread uint& hole);
+
 // ① + ② + the fog of ③: raw exposure on the film canvas.
 template <bool neutral>
 static void overscan_canvas(device const float* frame, device const float* P,
@@ -197,6 +202,20 @@ static void overscan_canvas(device const float* frame, device const float* P,
             const float dd = P[b + 1u] < 0.5f ? d_top : d_bot;
             const float ds = st.x - P[b];
             fog += P[b + 2u] * exp(-ds * ds / (2.0f * P[b + 3u] * P[b + 3u])) * exp(-dd / P[b + 4u]);
+        }
+        // Two independently weighted scales of stray light on the emulsion.
+        if (P[P_PERFORATED] > 0 && min(d_top, d_bot) < 9.0f &&
+            (P[P_PERF_RIM] > 0 || P[P_PERF_HALO] > 0)) {
+            uint hole;
+            const float distanceMM = perf_sdf(st, P, hole);
+            const float d = max(0.0f, distanceMM);
+            const uint pattern = hash_u(uint(P[P_PERF_SEED_LIGHT]) ^ hole);
+            const float contact = 0.12f + 0.88f * value_noise(st.x * 0.83f + st.y, pattern);
+            const float rimWidth = max(0.06f, 0.5f * P[P_PX]);
+            const float rim = exp(-0.5f * d * d / (rimWidth * rimWidth)) * (0.06f / rimWidth);
+            const float halo = exp(-0.5f * d * d / 0.64f);
+            fog += smoothstep(-P[P_PX], 0.0f, distanceMM) * contact *
+                   (0.68f * P[P_PERF_RIM] * rim + 0.14f * P[P_PERF_HALO] * halo);
         }
         e += fog * float3(P[P_FOG_R], P[P_FOG_G], P[P_FOG_B]);
     }

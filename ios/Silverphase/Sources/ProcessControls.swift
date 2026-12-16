@@ -184,6 +184,9 @@ struct ProcessControls: View {
                 number(Copy.edgeFog, "overscan_fog", 0...4)
                 number(Copy.edgeLeaks, "overscan_leaks", 0...4)
                 if document.value("overscan_format")?.stringValue?.hasPrefix("120_") != true { number(T("Sprocket Wear", "齿孔磨损", "齒孔磨損"), "overscan_perf_wear", 0...1) }
+                if document.value("overscan_format")?.stringValue?.hasPrefix("120_") != true { number(T("Sprocket Rim Light", "齿孔亮边", "齒孔亮邊"), "overscan_perf_rim", 0...2) }
+                if document.value("overscan_format")?.stringValue?.hasPrefix("120_") != true { number(T("Sprocket Halo", "齿孔柔晕", "齒孔柔暈"), "overscan_perf_halo", 0...2) }
+                if document.value("overscan_format")?.stringValue?.hasPrefix("120_") != true { Button(T("Shuffle Sprocket Light", "更换齿孔漏光", "更換齒孔漏光")) { document.setDiscrete("overscan_perf_seed_light", .double(Double(Int.random(in: 1...999999)))) } }
                 choice(Copy.edgeCarrier, "overscan_carrier", [("none", T("None", "无", "無")), ("black", T("Black", "黑色", "黑色")), ("open", T("Open", "透光", "透光"))])
                 HStack {
                     Button(Copy.edgeBody) { document.setDiscrete("overscan_camera_seed", .double(Double(Int.random(in: 1...999)))) }

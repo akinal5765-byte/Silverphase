@@ -165,6 +165,9 @@ const SchemaField kFields[] = {
     {"overscan_frame_seed",      "film_render.overscan.frame_seed",       I, SHOOT, true, 0.0, 2147483647.0, false},
     {"overscan_fog",             "film_render.overscan.fog",              F, SHOOT, true, 0.0, 4.0, false},
     {"overscan_perf_wear", "film_render.overscan.perf_wear", F, SHOOT, true, 0.0, 1.0, false},
+    {"overscan_perf_rim", "film_render.overscan.perf_rim", F, SHOOT, true, 0.0, 2.0, false},
+    {"overscan_perf_halo", "film_render.overscan.perf_halo", F, SHOOT, true, 0.0, 2.0, false},
+    {"overscan_perf_seed_light", "film_render.overscan.perf_seed_light", F, SHOOT, true, 0.0, 999999.0, false},
     {"overscan_leaks",           "film_render.overscan.leaks",            F, SHOOT, true, 0.0, 4.0, false},
     {"overscan_edge_text",       "film_render.overscan.edge_text",        S, SHOOT, false, 0, 0, false},
     {"overscan_f_number",        "film_render.overscan.f_number",         F, SHOOT, true, 0.0, 64.0, false},
@@ -282,6 +285,9 @@ double* float_slot(Params& p, const std::string& path) {
     if (path == "print_render.glare.amount") return &p.print_render.glare.amount;
     if (path == "film_render.overscan.fog") return &p.film_render.overscan.fog;
     if (path == "film_render.overscan.perf_wear") return &p.film_render.overscan.perf_wear;
+    if (path == "film_render.overscan.perf_rim") return &p.film_render.overscan.perf_rim;
+    if (path == "film_render.overscan.perf_halo") return &p.film_render.overscan.perf_halo;
+    if (path == "film_render.overscan.perf_seed_light") return &p.film_render.overscan.perf_seed_light;
     if (path == "film_render.overscan.leaks") return &p.film_render.overscan.leaks;
     if (path == "film_render.overscan.f_number") return &p.film_render.overscan.f_number;
     if (path == "film_render.date_imprint.exposure_ev") return &p.film_render.date_imprint.exposure_ev;

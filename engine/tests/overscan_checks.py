@@ -506,6 +506,18 @@ def main():
         check("wear: unperforated strip unchanged", np.array_equal(render(e, medium, base120),
               render(e, medium, {**effect, **base120})))
 
+        effect = dict(overscan_active=True, overscan_perf_rim=1.0, overscan_perf_halo=1.0)
+        original = render(e, img, dict(overscan_active=True))
+        changed = render(e, img, effect)
+        diff = np.abs(changed.astype(float) - original).mean(-1)
+        centre = diff[len(diff)//3:2*len(diff)//3]
+        check("sprocket light: repeatable and visible", np.array_equal(changed, render(e, img, effect))
+              and diff.max() > 500 and centre.mean() < 1, str((diff.max(), centre.mean())))
+        medium = frame(695, 560)
+        base120 = dict(overscan_active=True, overscan_format="120_6x7")
+        check("sprocket light: unperforated strip unchanged", np.array_equal(render(e, medium, base120),
+              render(e, medium, {**effect, **base120})))
+
         # --- the panoramic long formats and the carrier (answer sheet C1-C7) ---
         for fmt, (gl, gs), film_w in (("135_xpan", (65.0, 24.0), 35.0), ("120_6x12", (112.0, 56.0), 61.0),
                                       ("120_6x17", (168.0, 56.0), 61.0)):
