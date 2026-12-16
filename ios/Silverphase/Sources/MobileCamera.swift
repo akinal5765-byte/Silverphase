@@ -1650,12 +1650,11 @@ struct MobileCameraView: View {
 
     private func levelPresentation(for roll: Double) -> MobileCameraLevelPresentation {
 #if SILVERPHASE_APP
-        if pinsFoldedControls {
-            return .folded(roll: roll, deviceQuarterTurn: deviceQuarterTurn,
-                           finderRotation: focusRotation)
+        if followsInterface && !usesFullOuterAperture {
+            return .legacy(roll: roll, toolRotation: finderToolRotation)
         }
 #endif
-        return .legacy(roll: roll, toolRotation: finderToolRotation)
+        return .finder(roll: roll, deviceQuarterTurn: deviceQuarterTurn, finderRotation: focusRotation)
     }
 
     private var compositionGuides: some View {
@@ -1685,8 +1684,7 @@ struct MobileCameraView: View {
                         .rotationEffect(.degrees(pose.aligned ? 0 : pose.needleRotation))
                     Capsule().fill(.white.opacity(0.60)).frame(width: 18, height: 2)
                 }
-                .rotationEffect(.degrees(pose.baseRotation))
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: pose.baseRotation)
+                .modifier(CameraControlOrientation(rotation: pose.baseRotation, animated: !reduceMotion))
                 .shadow(color: .black.opacity(0.7), radius: 1)
             }
         }
@@ -1781,27 +1779,41 @@ struct MobileCameraView: View {
     }
 
     private func apertureRuler(_ current: MobileCameraConfiguration) -> some View {
-        // The caller requires both endpoints. Normalise in exposure stops so
-        // equal finger travel always produces the same change in exposure.
         let stops = current.apertureStops
         let low = stops[0], high = stops[stops.count - 1]
-        let span = log2(Double(high) / Double(low))
+        // Interpolate logarithmically between nominal full stops. Using a single
+        // sqrt(2) ratio would put the pointer at f/2.83 instead of f/2.8.
         func position(_ number: Float) -> Double {
-            let bounded = min(high, max(low, number))
-            return log2(Double(bounded) / Double(low)) / span
+            let n = Double(min(high, max(low, number)))
+            let octave = floor(log2(n))
+            let base = exp2(octave)
+            let middle = Double(Float(1.4)) * base
+            if n < middle {
+                return 2 * octave + log(n / base) / log(middle / base)
+            }
+            return 2 * octave + 1 + log(n / middle) / log(2 * base / middle)
         }
-        func apply(_ fraction: Double) {
-            let number = Float(Double(low) * exp2(fraction * span))
-            selectAperture(min(high, max(low, number)))
+        func apply(_ position: Double) {
+            let octave = floor(position / 2)
+            let base = exp2(octave)
+            let middle = Double(Float(1.4)) * base
+            let offset = position - 2 * octave
+            let n = offset < 1 ? base * pow(middle / base, offset)
+                               : middle * pow(2 * base / middle, offset - 1)
+            selectAperture(min(high, max(low, Float(n))))
         }
         let binding = Binding<Double>(get: {
             position(configuration?.aperture ?? automaticAperture ?? low)
         }, set: apply)
 
-        return ToolTickRuler(value: binding, range: 0...1, keyMarks: stops.map(position), anchor: 0,
-                             height: 44, step: 1.0 / 40, resolution: 0.00001,
+        return ToolTickRuler(value: binding, range: position(low)...position(high), keyMarks: [],
+                             anchor: 0, marksBounds: false, height: 44, step: 0.25, resolution: 0.00001,
                              onPreview: apply, onDragging: { _ in }, onEnd: {},
                              onReset: { selectAperture(nil) })
+            // Center the bottom-aligned 22 pt pointer without moving the 44 pt gesture area.
+            .visualEffect { content, proxy in
+                content.offset(y: (22 - proxy.size.height) / 2)
+            }
             .task(id: current.aperture == nil && !updatingAperture) {
                 // Start the relative drag at the camera's automatic setting.
                 guard current.aperture == nil, !updatingAperture else { return }
@@ -1951,36 +1963,34 @@ struct MobileCameraView: View {
 
     private var focusIndicator: some View {
         let orientation = CameraControlOrientation(rotation: focusRotation, animated: !reduceMotion)
-        let swapsAxes = abs(focusRotation.remainder(dividingBy: 180)) == 90
         return GeometryReader { geometry in
             let size = geometry.size
             Color.clear.keyframeAnimator(initialValue: CGFloat(1), trigger: focusFeedbackID) { content, scale in
                 content.overlay {
                     if let focusPoint {
-                        let horizontalInset: CGFloat = swapsAxes ? 60 : 56
-                        let verticalInset: CGFloat = swapsAxes ? 56 : 60
-                        let insetX = min(horizontalInset, size.width / 2)
-                        let insetY = min(verticalInset, size.height / 2)
-                        ZStack(alignment: .top) {
+                        let insetX = min(76, size.width / 2)
+                        let insetY = min(76, size.height / 2)
+                        let x = min(max(focusPoint.x * size.width, insetX), size.width - insetX)
+                        let y = min(max(focusPoint.y * size.height, insetY), size.height - insetY)
+                        // Rotate the portrait layout as one unit around the focus point.
+                        ZStack {
                             RoundedRectangle(cornerRadius: 5)
                                 .strokeBorder(MobileStyle.accent, lineWidth: 1.5)
                                 .frame(width: 56, height: 56)
-                                .overlay(alignment: .trailing) {
-                                    if !focusLocked {
-                                        let range = MobileCameraRecipe.exposureCompensationRange
-                                        let travel = exposure >= 0 ? range.upperBound : -range.lowerBound
-                                        let offset = travel > 0 ? -CGFloat(exposure / travel) * 22 : 0
-                                        ZStack {
-                                            if draggingExposure {
-                                                Capsule().fill(.white.opacity(0.5)).frame(width: 1, height: 44)
-                                            }
-                                            Image(systemName: "sun.max.fill")
-                                                .font(.caption)
-                                                .offset(y: offset)
-                                        }
-                                        .offset(x: 18)
+                            if !focusLocked {
+                                let range = MobileCameraRecipe.exposureCompensationRange
+                                let travel = exposure >= 0 ? range.upperBound : -range.lowerBound
+                                let offset = travel > 0 ? -CGFloat(exposure / travel) * 22 : 0
+                                ZStack {
+                                    if draggingExposure {
+                                        Capsule().fill(.white.opacity(0.5)).frame(width: 1, height: 44)
                                     }
+                                    Image(systemName: "sun.max.fill")
+                                        .font(.caption)
+                                        .offset(y: offset)
                                 }
+                                .offset(x: 62)
+                            }
                             if focusLocked {
                                 Label(T("AE/AF lock", "自动曝光／自动对焦锁定", "自動曝光／自動對焦鎖定"), systemImage: "lock.fill")
                                     .font(.caption2.weight(.semibold))
@@ -1988,7 +1998,7 @@ struct MobileCameraView: View {
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 3)
                                     .background(.black.opacity(0.60), in: Capsule())
-                                    .offset(y: -24)
+                                    .offset(y: -42)
                                     .transition(.scale(scale: 0.85).combined(with: .opacity))
                             } else if draggingExposure {
                                 Text(exposure.formatted(.number.sign(strategy: .always(includingZero: false))
@@ -1999,17 +2009,16 @@ struct MobileCameraView: View {
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 3)
                                     .background(.black.opacity(0.60), in: Capsule())
-                                    .offset(y: -24)
+                                    .offset(y: -62)
                                     .transition(.opacity)
                             }
                         }
                         .foregroundStyle(MobileStyle.accent)
-                        .scaleEffect(reduceMotion ? 1 : scale)
                         .modifier(orientation)
+                        .scaleEffect(reduceMotion ? 1 : scale)
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: focusLocked)
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: draggingExposure)
-                        .position(x: min(max(focusPoint.x * size.width, insetX), size.width - insetX),
-                                  y: min(max(focusPoint.y * size.height, insetY), size.height - insetY))
+                        .position(x: x, y: y)
                     }
                 }
             } keyframes: { _ in

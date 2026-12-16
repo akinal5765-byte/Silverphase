@@ -12,6 +12,7 @@ struct ToolTickRuler: View {
     let range: ClosedRange<Double>
     let keyMarks: [Double]
     let anchor: Double
+    var marksBounds = true
     var orientation: Orientation = .horizontal
     var height: CGFloat = 44
     var step: Double? = nil
@@ -23,7 +24,7 @@ struct ToolTickRuler: View {
     var onReset: () -> Void
 
     var body: some View {
-        AnimatedToolRuler(value: $value, range: range, anchor: anchor, keyMarks: keyMarks, orientation: orientation, height: height, commitsWhileDragging: false, tickStep: step, resolution: resolution, referenceValue: referenceValue,
+        AnimatedToolRuler(value: $value, range: range, anchor: anchor, marksBounds: marksBounds, keyMarks: keyMarks, orientation: orientation, height: height, commitsWhileDragging: false, tickStep: step, resolution: resolution, referenceValue: referenceValue,
                           onPreview: onPreview, onDragging: onDragging, onEnd: onEnd, onReset: onReset)
     }
 }
@@ -33,6 +34,7 @@ private struct AnimatedToolRuler: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
     let anchor: Double
+    var marksBounds = true
     let keyMarks: [Double]
     var orientation: ToolTickRuler.Orientation = .horizontal
     var height: CGFloat = 44
@@ -60,7 +62,7 @@ private struct AnimatedToolRuler: View {
 
     var body: some View {
         ToolRulerMarks(value: displayedValue + overscroll, range: range, spacing: spacing, unitsPerTick: unitsPerTick,
-                            anchor: anchor, keyMarks: keyMarks, referenceValue: referenceValue,
+                            anchor: anchor, marksBounds: marksBounds, keyMarks: keyMarks, referenceValue: referenceValue,
                             highlightDirection: highlightDirection, highlightStrength: highlightStrength,
                             orientation: orientation)
             .frame(width: orientation == .vertical ? 26 : nil,
@@ -101,7 +103,6 @@ private struct AnimatedToolRuler: View {
         let displacement = orientation == .horizontal ? translation.width : translation.height
         let proposed = (dragStart ?? value) - Double(displacement) / spacing * unitsPerTick
         let clamped = ToolRulerScale.quantized(proposed, in: range, resolution: resolution)
-        // Every tool has 40 intervals across 480 pt; only the numeric step changes.
         if abs(clamped - displayedValue) > 0.0001 {
             highlightDirection = clamped > displayedValue ? 1 : -1
             highlightStrength = 1
@@ -174,6 +175,7 @@ private struct ToolRulerMarks: View, Animatable {
     let spacing: Double
     let unitsPerTick: Double
     let anchor: Double
+    var marksBounds = true
     let keyMarks: [Double]
     let referenceValue: Double?
     let highlightDirection: Double
@@ -192,7 +194,7 @@ private struct ToolRulerMarks: View, Animatable {
             let length = orientation == .horizontal ? size.width : size.height
             let center = length / 2
             let half = (Double(length) / (2 * spacing) + 1) * unitsPerTick
-            let ticks = ToolRulerScale.ticks(in: (value - half)...(value + half), range: range, step: unitsPerTick, anchor: anchor, keyMarks: keyMarks)
+            let ticks = ToolRulerScale.ticks(in: (value - half)...(value + half), range: range, step: unitsPerTick, anchor: anchor, keyMarks: keyMarks, marksBounds: marksBounds)
             for tick in ticks {
                 let x = center + (tick.value - value) / unitsPerTick * spacing
                 let major = tick.major

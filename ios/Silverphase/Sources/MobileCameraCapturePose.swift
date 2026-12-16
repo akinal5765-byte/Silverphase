@@ -99,7 +99,7 @@ enum MobileCameraFocusOrientation {
     }
 }
 
-/// The folded outer viewfinder's level uses the same window-space pose
+/// The rotating viewfinder level uses the same window-space pose
 /// as its focus tools. Its moving needle represents tilt in that pose,
 /// so crossing the quarter-turn hysteresis threshold does not add a turn.
 struct MobileCameraLevelPresentation {
@@ -108,7 +108,7 @@ struct MobileCameraLevelPresentation {
 
     var aligned: Bool { abs(needleRotation) < 1.5 }
 
-    static func folded(roll: Double, deviceQuarterTurn: Double, finderRotation: Double) -> Self {
+    static func finder(roll: Double, deviceQuarterTurn: Double, finderRotation: Double) -> Self {
         Self(baseRotation: finderRotation,
              needleRotation: -(roll - deviceQuarterTurn).remainder(dividingBy: 360))
     }

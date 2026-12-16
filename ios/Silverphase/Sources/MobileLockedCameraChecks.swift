@@ -629,7 +629,7 @@ enum MobileLockedCameraChecks {
                     for tilt in [-6.0, 0, 6] {
                         // Core Motion emits a wrapped roll, including the ±180° crossing.
                         let roll = (device + tilt).remainder(dividingBy: 360)
-                        let level = MobileCameraLevelPresentation.folded(roll: roll, deviceQuarterTurn: device,
+                        let level = MobileCameraLevelPresentation.finder(roll: roll, deviceQuarterTurn: device,
                                                                          finderRotation: finder)
                         try require(level.baseRotation == finder && level.needleRotation == -tilt
                                     && level.aligned == (tilt == 0),
@@ -638,7 +638,7 @@ enum MobileLockedCameraChecks {
                 }
             }
             for turn in [0.0, 90] {
-                let before = MobileCameraLevelPresentation.folded(roll: 52, deviceQuarterTurn: turn, finderRotation: -turn)
+                let before = MobileCameraLevelPresentation.finder(roll: 52, deviceQuarterTurn: turn, finderRotation: -turn)
                 try require(before.baseRotation + before.needleRotation == -52,
                             "A folded finder quarter-turn must not also turn the gravity-based needle")
             }
