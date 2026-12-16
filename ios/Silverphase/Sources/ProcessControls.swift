@@ -176,7 +176,7 @@ struct ProcessControls: View {
             case .filmEdge:
                 section(T("Film Edge", "片边", "片邊"))
                 flag(Copy.filmEdge, "overscan_active")
-                choice(Copy.edgeFormat, "overscan_format", [("135", "135"), ("135_half", T("135 half-frame", "135 半格", "135 半格")), ("120_645", "645"), ("120_6x6", "6×6"), ("120_6x7", "6×7"), ("120_6x8", "6×8"), ("120_6x9", "6×9"), ("135_xpan", "XPan"), ("120_6x12", "6×12"), ("120_6x17", "6×17")])
+                choice(Copy.edgeFormat, "overscan_format", [("135", "135"), ("135_half", T("135 half-frame", "135 半格", "135 半格")), ("120_645", "645"), ("120_6x6", "6×6"), ("120_6x7", "6×7"), ("120_6x8", "6×8"), ("120_6x9", "6×9"), ("135_full_67", T("135 Full Width 6×7", "135 全宽 6×7", "135 全寬 6×7")), ("135_xpan", "XPan"), ("120_6x12", "6×12"), ("120_6x17", "6×17")])
                 choice(Copy.edgeRendering, "overscan_mode", [("strip", T("Film strip", "胶片条", "膠片條")), ("filed", T("Filed carrier", "打磨片夹", "打磨片夾"))])
                 choice(Copy.edgeGate, "overscan_gate", [("auto", T("Auto", "自动", "自動")), ("square", T("Square", "方角", "方角")), ("rounded", T("Rounded", "圆角", "圓角")), ("eared", T("Eared", "耳形", "耳形")), ("shouldered", T("Shouldered", "肩形", "肩形")), ("kicked", T("Kicked", "偏角", "偏角"))])
                 choice(Copy.edgeHoles, "overscan_holes", [("white", T("White", "白", "白")), ("black", T("Black", "黑", "黑"))])

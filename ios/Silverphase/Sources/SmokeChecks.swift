@@ -900,7 +900,7 @@ enum MobileSmokeChecks {
             let edgeReset = try await engine.render(url: source, recipe: base)
             try require(edgeReset.image.width == first.image.width && edgeReset.image.height == first.image.height, "关闭片边未恢复原画幅")
             checks.append("6x6 film gate crops source before exposure, edge expands rendered canvas and disabling restores frame")
-            for format in ["135", "135_half", "120_645", "135_xpan"] {
+            for format in ["135", "135_half", "120_645", "135_xpan", "135_full_67"] {
                 edgeRecipe["overscan_format"] = .string(format)
                 let turnedEdge = try await engine.render(url: source, recipe: edgeRecipe, geometry: MobileGeometry(quarterTurns: 1, aspect: 0))
                 try require(turnedEdge.original.height > turnedEdge.original.width, "片门没有保留旋转后的纵向输入")

@@ -58,7 +58,7 @@ enum OsP : int {
     P_CARRIER = 199,
     P_LEAKS = 200,          // up to kMaxLeaks x (s, side, amp, sigma_s, sigma_t)
     P_PAIR_ADV = 260,       // > 0: the same gate exposed again this far along (a half-frame pair)
-    P_COUNT = 261
+    P_FULL_STRIP = 261, P_COUNT = 262
 };
 constexpr int kMaxLeaks = 12;
 // How far past each long edge of the film a strip scan reaches, mm.
@@ -118,11 +118,12 @@ constexpr Format kFormats[] = {
     // XPan, a GX617 and a Linhof 617 strip are measured. The XPan advances 14
     // perforations (66.5 mm) for its 65 mm gate, counted off the perforations
     // (C8), so the 135 phase and advance error hold.
+    {"135_full_67", 35.0, 35.0, 69.5, true, "square"},
     {"135_xpan", 35.0, 24.0, 65.0, true, "square"},
     {"120_6x12", 61.0, 56.0, 112.0, false, "square"},
     {"120_6x17", 61.0, 56.0, 168.0, false, "square"},
 };
-constexpr const char* kFormatNames = "135, 135_half, 120_645, 120_6x6, 120_6x7, 120_6x8, 120_6x9, 135_xpan, 120_6x12, 120_6x17";
+constexpr const char* kFormatNames = "135, 135_half, 120_645, 120_6x6, 120_6x7, 120_6x8, 120_6x9, 135_xpan, 135_full_67, 120_6x12, 120_6x17";
 constexpr const char* kGateFamilies[] = {"square", "rounded", "eared", "shouldered", "kicked"};
 const Format* find_format(const std::string& name) {
     for (const Format& f : kFormats) if (name == f.name) return &f;
@@ -560,7 +561,8 @@ bool Pipeline::overscan_layout(uint32_t frame_w, uint32_t frame_h, std::string& 
     // middle (reference_film/120: rebates of 2.26/3.28, 2.48/2.60, 2.51/2.99,
     // 2.4/3.1 and 1.9/2.64 mm); a 135 gate is held by the perforations.
     const double t_off = (fmt->perforated ? rc.uni(-0.10, 0.10) : rc.uni(-0.45, 0.45)) + rf.normal() * 0.025;
-    L.gate_t0 = 0.5 * (L.film_w - L.gate_across) + t_off;
+    const bool fullStrip = L.format == "135_full_67";
+    L.gate_t0 = 0.5 * (L.film_w - L.gate_across) + (fullStrip ? 0.0 : t_off);
     L.gate_s0 = 0.0;
     for (int side = 0; side < 4; ++side)
         for (int k = 0; k < 3; ++k) {
@@ -587,7 +589,7 @@ bool Pipeline::overscan_layout(uint32_t frame_w, uint32_t frame_h, std::string& 
             }
             family = fams[size_t(rg.uni(0.0, double(fams.size()))) % fams.size()];
         }
-        gate_shape(L, family, fmt->perforated, rg);
+        if (!fullStrip) gate_shape(L, family, fmt->perforated, rg);
     }
     L.holes_light = o.holes == "white";
     L.carrier_open = o.carrier == "open";
@@ -627,6 +629,10 @@ bool Pipeline::overscan_layout(uint32_t frame_w, uint32_t frame_h, std::string& 
         margin_along = 0.9 + rf.uni(-0.1, 0.1);
         t_lo = L.gate_t0 - 1.1; t_hi = L.gate_t0 + L.gate_across + 1.1;
     }
+    if (fullStrip) {
+        margin_along = 0;
+        if (o.mode == "filed") { t_lo = 0; t_hi = L.film_w; }
+    }
     const uint32_t m_px = uint32_t(std::lround(margin_along / L.px));
     const uint32_t along_px = uint32_t(L.vertical ? frame_h : frame_w) + 2 * m_px;
     const uint32_t across_px = uint32_t(std::lround((t_hi - t_lo) / L.px));
@@ -645,7 +651,9 @@ bool Pipeline::overscan_layout(uint32_t frame_w, uint32_t frame_h, std::string& 
     const double half_along = 0.5 * along_px * L.px;
     const double tilt_lim = std::min(0.35, std::asin(std::min(1.0, 0.27 / half_along)) * 180.0 / M_PI);
     L.scan_rot = std::clamp(rf.normal() * 0.14, -tilt_lim, tilt_lim) * M_PI / 180.0;
-    const double ds = rf.normal() * 0.08, dt = rf.normal() * 0.06;
+    double ds = rf.normal() * 0.08, dt = rf.normal() * 0.06;
+    // No unexposed border to absorb scanner tilt or translation.
+    if (fullStrip) L.scan_rot = ds = dt = 0.0;
     const double cu = 0.5 * L.canvas_w * L.px, cv = 0.5 * L.canvas_h * L.px;
     const double c = std::cos(L.scan_rot), sn = std::sin(L.scan_rot);
     // canvas (u, v) -> film (s, t): the scan rotation R, then for a vertical film
@@ -820,6 +828,7 @@ void Pipeline::overscan_params_block(std::vector<float>& P) const {
     P[P_ROUGH_AMP] = float(L.rough_amp); P[P_ROUGH_PERIOD] = float(L.rough_period); P[P_ROUGH_SEED] = float(L.rough_seed);
     P[P_HOLES_LIGHT] = L.holes_light ? 1.0f : 0.0f;
     P[P_CARRIER] = L.carrier_none ? 2.0f : (L.carrier_open ? 1.0f : 0.0f);   // 2: no carrier, the film runs on
+    P[P_FULL_STRIP] = L.format == "135_full_67" ? 1.0f : 0.0f;
     P[P_PAIR_ADV] = float(L.pair_adv);
     for (int c = 0; c < 3; ++c) P[P_LIGHT_R + c] = float(L.light_rgb[c]);
     P[P_PERF_SEED] = float(L.perf_seed); P[P_LIGHT_FALL] = float(L.light_fall); P[P_LIGHT_DIR] = float(L.light_dir);

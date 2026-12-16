@@ -223,7 +223,7 @@ actor MobileEngine {
                 let format = delta["overscan_format"]?.stringValue ?? "135"
                 let face = delta["date_imprint_style"]?.stringValue ?? "lcd"
                 let edge = delta["overscan_active"]?.boolValue == true
-                let panoramic = ["135_xpan", "120_6x12", "120_6x17"].contains(format)
+                let panoramic = ["135_full_67", "135_xpan", "120_6x12", "120_6x17"].contains(format)
                 let needsEdge = format.hasPrefix("120_") || face == "data" || delta["date_imprint_placement"]?.stringValue == "rebate"
                 delta["date_imprint_active"] = .bool(!panoramic && (!needsEdge || edge))
                 let custom = recipe["date_imprint_text"]?.stringValue ?? ""

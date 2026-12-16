@@ -40,7 +40,7 @@ struct FilmEdgeSection: View {
             RailRows {
                 ToggleRow(label: Copy.edge, isOn: edge(\.active))
                 PillMenu(label: T("Format", "画幅", "畫幅"), options: FilmEdgeFormat.allCases,
-                         title: { $0 == .f135Half ? T("135 · Half-frame", "135 · 半格", "135 · 半格") : $0 == .xpan ? "135 · XPan" : $0.rawValue.replacingOccurrences(of: "120_", with: "120 · ") }, selection: edge(\.format))
+                         title: { $0 == .f135Half ? T("135 · Half-frame", "135 · 半格", "135 · 半格") : $0 == .fullWidth ? T("135 · Full Width 6×7", "135 · 全宽 6×7", "135 · 全寬 6×7") : $0 == .xpan ? "135 · XPan" : $0.rawValue.replacingOccurrences(of: "120_", with: "120 · ") }, selection: edge(\.format))
                     .disabled(session.halfFramePair != nil)
                 PillMenu(label: T("View", "范围", "範圍"), options: FilmEdgeView.allCases,
                          title: { $0 == .strip ? T("Full Strip", "完整片宽", "完整片寬") : T("Filed Gate", "画框边缘", "畫框邊緣") }, selection: edge(\.view))

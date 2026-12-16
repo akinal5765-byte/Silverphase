@@ -32,7 +32,7 @@ enum : uint {
     P_CARRIER = 199,
     P_LEAKS = 200,          // up to 12 x (s, side, amp, sigma_s, sigma_t)
     P_PAIR_ADV = 260,       // > 0: the same gate exposed again this far along (a half-frame pair)
-    P_COUNT = 261
+    P_FULL_STRIP = 261, P_COUNT = 262
 };
 constant uint kQStride = 10u;
 
@@ -80,6 +80,8 @@ static float sd_quad(float2 p, device const float* q) {
 // camera's low-frequency wobble (three harmonics, vanishing at the corners).
 // Signed distance, negative inside, in mm.
 static float gate_sdf(float2 st, device const float* P) {
+    // A 6×7 aperture exposes the entire 35 mm strip. film_alpha cuts the holes.
+    if (P[P_FULL_STRIP] > 0.5f) return -1.0f;
     const float hw = 0.5f * P[P_GW], hh = 0.5f * P[P_GH];
     const float ds = st.x - (P[P_GS0] + hw), dt = st.y - (P[P_GT0] + hh);
     const float r = ds > 0.0f ? (dt > 0.0f ? P[P_GATE_R + 2u] : P[P_GATE_R + 1u])

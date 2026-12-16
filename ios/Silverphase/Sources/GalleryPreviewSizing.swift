@@ -10,6 +10,7 @@ enum MobileFilmGate {
         case "120_6x7": (69.5, 56)
         case "120_6x8": (76, 56)
         case "120_6x9": (84, 56)
+        case "135_full_67": (69.5, 35)
         case "135_xpan": (65, 24)
         case "120_6x12": (112, 56)
         case "120_6x17": (168, 56)

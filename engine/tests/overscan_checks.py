@@ -482,6 +482,18 @@ def main():
             # the lcd face at size 3 is ~3.9 mm tall and ~26 mm wide: all of it in the 36 x 24 frame
             check(f"the date at {name} stays inside the frame", len(xs) > 500 and xs.max() < 1200 - 2 and ys.max() < 800 - 2
                   and (xs.max() - xs.min()) * px > 6.0, f"{len(xs)} px, x {xs.min() if len(xs) else -1}-{xs.max() if len(xs) else -1}")
+        for w, h in [(1390, 700), (700, 1390)]:
+            full = dict(overscan_active=True, overscan_format="135_full_67", overscan_holes="black")
+            scene = frame(w, h)
+            bright = render(e, scene, full)
+            dark = render(e, scene * 0.05, full)
+            band = (bright.astype(float) - dark)[:,:,:3].mean(-1)
+            if h > w:
+                band = band.T
+            check(f"full-width {w}: scene reaches both perforation rows", bright.shape[:2] == (h, w)
+                  and all(np.median(row) > 1000 and np.mean(abs(row) < 10) > 0.2
+                          for row in (band[68], band[-69])), str(bright.shape))
+
         # --- the panoramic long formats and the carrier (answer sheet C1-C7) ---
         for fmt, (gl, gs), film_w in (("135_xpan", (65.0, 24.0), 35.0), ("120_6x12", (112.0, 56.0), 61.0),
                                       ("120_6x17", (168.0, 56.0), 61.0)):
