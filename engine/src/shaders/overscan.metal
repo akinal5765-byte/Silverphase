@@ -498,16 +498,21 @@ kernel void spk_pack_film_edge_composite(device const float* picture [[buffer(0)
                                          device const float* P [[buffer(2)]],
                                          device const uint* meta [[buffer(3)]],
                                          device ushort* out [[buffer(4)]],
+                                         constant float& weight [[buffer(5)]],
                                          uint i [[thread_position_in_grid]]) {
     if (i >= meta[0]) return;
     const uint x = i % meta[1], y = i / meta[1];
-    const float2 st = canvas_to_film(float(x), float(y), P);
-    float2 gate = st;
-    if (P[P_PAIR_ADV] > 0.0f && gate.x > P[P_GS0] + 0.5f * (P[P_GW] + P[P_PAIR_ADV])) {
-        gate.x -= P[P_PAIR_ADV];
+    float amount = 1.f;
+    if (meta[3]) {
+        const float2 st = canvas_to_film(float(x), float(y), P);
+        float2 gate = st;
+        if (P[P_PAIR_ADV] > 0.0f && gate.x > P[P_GS0] + 0.5f * (P[P_GW] + P[P_PAIR_ADV])) {
+            gate.x -= P[P_PAIR_ADV];
+        }
+        amount = penumbra(gate_sdf(gate, P), P[P_PENUMBRA]);
+        if (amount > 0.0f) amount *= film_alpha(st, P);
     }
-    float amount = penumbra(gate_sdf(gate, P), P[P_PENUMBRA]);
-    if (amount > 0.0f) amount *= film_alpha(st, P);
+    amount *= weight;
     const uint k = 3u * i, target = 4u * (y * meta[2] + x);
     for (uint c = 0; c < 3u; ++c) {
         const float v = amount == 0.0f ? edge[k + c] :

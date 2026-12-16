@@ -160,6 +160,11 @@ struct FilmSection: View {
             VStack(alignment: .leading, spacing: 0) {
                 RailRows {
                     ToggleRow(label: Copy.filmColour, isOn: param(\.filmColourActive))
+                    ScrubSlider(label: T("Simulation Strength · %", "模拟强度 · %", "模擬強度 · %"),
+                                value: Binding(get: { session.params.filmStrength },
+                                               set: { var p = session.params; p.filmStrength = $0; session.params = p }),
+                                range: 0...100, zero: 100, snap: 1, format: { String(format: "%.0f%%", $0) },
+                                disabled: !session.params.filmColourActive || session.digitalIntermediateActive)
                     if !session.params.rendersFilmColour {
                         Text(T("Manual exposure, grain, halation, leaks, borders and surface damage remain available.",
                                "仍可使用手动曝光、颗粒、光晕、漏光、片边、灰尘和划痕。",

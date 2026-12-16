@@ -127,7 +127,7 @@ final class Session: CanvasHost {
             ? Double(size.width/size.height) : nil
         let matchesScan = !CommandLine.arguments.contains("--film-damage-proof-legacy-optics")
         let knownStock = catalog.stock(params.filmStock) != nil
-        let canUse135 = matchesScan && params.filmFrame == "135" && params.filmColourActive
+        let canUse135 = matchesScan && params.filmFrame == "135" && params.rendersFilmColour
             && knownStock && !filmIsMonochrome
         let args = CommandLine.arguments
         let dustLook = args.firstIndex(of: "--film-damage-proof-super8-look")
@@ -142,7 +142,7 @@ final class Session: CanvasHost {
             .flatMap { args.indices.contains($0+1) ? Float(args[$0+1]) : nil }
             .flatMap { $0.isFinite ? max(0, min(0.74, $0)) : nil }
         let canUseSuper8Reversal = matchesScan && params.filmFrame == "Super 8"
-            && params.filmColourActive && knownStock && filmIsPositive && !filmIsMonochrome
+            && params.rendersFilmColour && knownStock && filmIsPositive && !filmIsMonochrome
         return .init(settings: damage, format: params.filmFrame, longMM: long, uprightAspect: uprightAspect,
                      restrained135: !CommandLine.arguments.contains("--film-damage-proof-keep-135-highlights"),
                      scanned135: canUse135 ? (filmIsPositive ? .colorReversal : .colorNegative) : nil,
@@ -164,7 +164,7 @@ final class Session: CanvasHost {
               var p = newValue
               resolveFilmPresentation(&p)
               let sizeChanged = old.filmImageLongEdge != p.filmImageLongEdge
-              let colourChanged = old.rendersFilmColour != p.rendersFilmColour
+              let colourChanged = old.rendersFilmColour != p.rendersFilmColour || old.mixesFilm != p.mixesFilm
               let inputChanged = colourChanged || sizeChanged || old.filmEdge.effective != p.filmEdge.effective || old.filmEdge.format != p.filmEdge.format || old.filmPresentationActive != p.filmPresentationActive || (halfFramePair != nil && p.delta(from: old).layers.contains(.shoot))
               guard !inputChanged || halfFramePair != nil || validateFilmImageSize(p, geometry: geometry) else { return }
               pushUndo()
@@ -2738,7 +2738,20 @@ final class Session: CanvasHost {
                     if let inputSize, d.rawPreviewEdge == nil {
                         image = FilmCanvasInput.resize(image, to: inputSize)
                     }
-                    return (frame: try ImageDecoder.engineFrame(from: image, device: device, maxEdge: d.rawPreviewEdge), params: prepared)
+                    var primary = try ImageDecoder.engineFrame(from: image, device: device, maxEdge: d.rawPreviewEdge)
+                    if p.mixesFilm && (d.isRAW || pair != nil) {
+                        var neutral = p
+                        neutral.filmColourActive = false
+                        var base = FilmCanvasInput.image(d, params: neutral, geometry: g)
+                        if let pair {
+                            base = try await FilmCanvasInput.exposePair(d, pair: pair, params: neutral, device: device).image
+                        }
+                        if let inputSize, d.rawPreviewEdge == nil { base = FilmCanvasInput.resize(base, to: inputSize) }
+                        let other = try ImageDecoder.engineFrame(from: base, device: device, maxEdge: d.rawPreviewEdge)
+                        guard other.width == primary.width, other.height == primary.height else { throw FilmCanvasInput.SizeError.limits }
+                        primary.neutralBuffer = other.buffer
+                    }
+                    return (frame: primary, params: prepared)
                 }.value
                 clock.lap("frame")
                 guard selection == url, !Task.isCancelled else { return nil }
@@ -3770,7 +3783,7 @@ final class Session: CanvasHost {
     }
 
     private var cameraBrightnessNeedsMatch: Bool {
-        canMatchCameraBrightness && params.cameraTone.needsCameraBrightnessMatch
+        params.rendersFilmColour && canMatchCameraBrightness && params.cameraTone.needsCameraBrightnessMatch
     }
 
     private var cameraBrightnessRequest = UUID()
@@ -4309,7 +4322,7 @@ final class Session: CanvasHost {
             (previous.params.filmImageLongEdge != nil &&
              (current.geometry.crop.width != previous.geometry.crop.width ||
               current.geometry.crop.height != previous.geometry.crop.height)) ||
-            current.params.rendersFilmColour != previous.params.rendersFilmColour ||
+            current.params.rendersFilmColour != previous.params.rendersFilmColour || current.params.mixesFilm != previous.params.mixesFilm ||
             current.params.filmEdge.effective != previous.params.filmEdge.effective || current.params.filmEdge.format != previous.params.filmEdge.format || current.params.filmPresentationActive != previous.params.filmPresentationActive || ((previous.params.filmPresentationActive) && current.geometry != previous.geometry) {
             previewSoft = true
             scheduleReopen()
@@ -4432,7 +4445,7 @@ final class Session: CanvasHost {
              next.geometry.crop.height != previous.geometry.crop.height)
         let mustReopen = next.decode != previous.decode || resized ||
             next.params.filmPresentationActive != previous.params.filmPresentationActive ||
-            next.params.rendersFilmColour != previous.params.rendersFilmColour ||
+            next.params.rendersFilmColour != previous.params.rendersFilmColour || next.params.mixesFilm != previous.params.mixesFilm ||
             next.params.filmEdge.effective != previous.params.filmEdge.effective ||
             next.params.filmEdge.format != previous.params.filmEdge.format ||
             next.params.engineFramingKey != previous.params.engineFramingKey

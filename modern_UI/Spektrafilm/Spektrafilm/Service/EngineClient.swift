@@ -729,6 +729,14 @@ actor EngineClient {
             .init("ms", openMs),
         ])
         guard let handle else { throw ClientError.engine(lastError()) }
+        if let base = frame.neutralBuffer {
+            image.buffer = Unmanaged.passUnretained(base).toOpaque()
+            guard withExtendedLifetime(base, { spk_set_neutral_source(handle, &image) }) == SPK_OK else {
+                if let reply { spk_string_free(reply) }
+                spk_session_release(handle)
+                throw ClientError.engine(lastError())
+            }
+        }
         session = handle
         let decoded: OpenResponse = try decode(reply, as: OpenResponse.self)
         sessionID = decoded.sessionID

@@ -385,7 +385,7 @@ struct CameraTone: Codable, Equatable, Sendable {
 struct FilmParams: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case filmStock, printStock, exposureCompensationEV, autoExposureMethod, autoExposure, cameraTone
-        case filmColourActive, filmFormatMM, filmFrame, filmSide, sideLengthMM, grainActive, grainSizeScale, halationActive
+        case filmStrength, filmColourActive, filmFormatMM, filmFrame, filmSide, sideLengthMM, grainActive, grainSizeScale, halationActive
         case filmImageLongEdge
         case grainSoftness
         case cameraDiffusion, cameraDiffusionStrength, cameraDiffusionRange
@@ -461,9 +461,11 @@ struct FilmParams: Codable, Equatable, Sendable {
     var filmFrame: String = "135"
     var filmSide: String = FilmSide.short.rawValue
     var sideLengthMM: Double = 24
+    var filmStrength: Double = 100
     var filmColourActive: Bool = true
     var prepEV: Double { rendersFilmColour ? cameraTone.effectivePrepExposure : (cameraTone.prepExposure ?? 0).clamped(to: -3...3) }
-    var rendersFilmColour: Bool { filmColourActive }
+    var rendersFilmColour: Bool { filmColourActive && filmStrength > 0 }
+    var mixesFilm: Bool { rendersFilmColour && filmStrength < 100 && !(digitalIntermediate && !scanFilm) }
     var grainActive: Bool = true
     /// Relative particle diameter; 1 retains the existing emulsion model.
     var grainSizeScale: Double = 1
@@ -535,7 +537,7 @@ struct FilmParams: Codable, Equatable, Sendable {
     /// with no film scan in front of it. The film's polarity lives in the
     /// catalogue, so the caller supplies it.
     func digitalIntermediateActive(filmIsPositive: Bool) -> Bool {
-        filmColourActive && digitalIntermediate && !scanFilm && !filmIsPositive
+        rendersFilmColour && digitalIntermediate && !scanFilm && !filmIsPositive
     }
     /// RFC-028 §10: the optional blue-sector correction of the DI's colour
     /// step. An app setting (Settings ▸ Rendering), off by default by the
@@ -658,6 +660,7 @@ struct FilmParams: Codable, Equatable, Sendable {
         filmFrame = try c.decode(String.self, forKey: .filmFrame)
         filmSide = try c.decode(String.self, forKey: .filmSide)
         sideLengthMM = try c.decode(Double.self, forKey: .sideLengthMM)
+        filmStrength = (try c.decodeIfPresent(Double.self, forKey: .filmStrength) ?? 100).clamped(to: 0...100)
         filmColourActive = try c.decodeIfPresent(Bool.self, forKey: .filmColourActive) ?? true
         grainActive = try c.decode(Bool.self, forKey: .grainActive)
         grainSizeScale = try c.decodeIfPresent(Double.self, forKey: .grainSizeScale) ?? 1
@@ -733,7 +736,9 @@ struct FilmParams: Codable, Equatable, Sendable {
             // default is the engine's, so a legacy frame is unchanged by it.
             ("auto_exposure", .bool(rendersFilmColour && autoExposure), .shoot),
             ("film_format_mm", .double(wireFilmFormatMM), .shoot),
-            ("film_colour_active", .bool(filmColourActive), .shoot),
+            ("film_strength", .double(filmStrength.clamped(to: 0...100)), .print),
+            ("film_match_ev", .double(mixesFilm ? cameraTone.cameraExposureBaseline : 0), .print),
+            ("film_colour_active", .bool(rendersFilmColour), .shoot),
             ("grain_active", .bool(grainActive), .shoot),
             ("grain_sublayers_active", .bool(grainActive && effects.grainLayered && !usesUpstreamBlackWhite), .shoot),
             ("grain_size_scale", .double(grainSizeScale), .shoot),
@@ -794,9 +799,9 @@ struct FilmParams: Codable, Equatable, Sendable {
             // RFC-028. The DI is sent always, like the rest (off is the
             // paper, exactly). The blue compensation only while the DI is on,
             // so the Settings switch cannot move any other frame's stamp.
-            ("digital_intermediate", .bool(filmColourActive && digitalIntermediate), .print),
+            ("digital_intermediate", .bool(rendersFilmColour && digitalIntermediate), .print),
             ("digital_intermediate_blue_compensation",
-             .bool(filmColourActive && digitalIntermediate && FilmParams.diBlueCompensation), .print),
+             .bool(rendersFilmColour && digitalIntermediate && FilmParams.diBlueCompensation), .print),
         ]
         // The selected Multigrade pack; supplied by the caller, not the profile.
         if multigradePrinting {

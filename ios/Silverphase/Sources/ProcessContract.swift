@@ -16,6 +16,7 @@ enum MobileProcessContract {
     static var defaults: [String: WireValue] { (try? loaded.get().wire) ?? [:] }
     static var frames: [Frame] { (try? loaded.get().ui.frames) ?? [] }
     static let clientDefaults: [String: WireValue] = [
+        "film_strength": .double(100),
         "film_colour_active": .bool(true),
         "_grainAmount": .double(1), "_grainSoftness": .double(1), "_scannerActive": .bool(false), "_scannerStrength": .double(1),
         "_filmFrame": .string("135"), "_filmSide": .string("short"), "_sideLengthMM": .double(24), "_sideUnit": .string("mm"),
@@ -78,7 +79,12 @@ enum MobileProcessContract {
     }
 
     static func rendersFilmColour(_ recipe: [String: WireValue]) -> Bool {
-        recipe["film_colour_active"]?.boolValue != false
+        recipe["film_colour_active"]?.boolValue != false && (recipe["film_strength"]?.doubleValue ?? 100) > 0
+    }
+
+    static func mixesFilm(_ recipe: [String: WireValue]) -> Bool {
+        rendersFilmColour(recipe) && (recipe["film_strength"]?.doubleValue ?? 100) < 100 &&
+            !(recipe["digital_intermediate"]?.boolValue == true && recipe["scan_film"]?.boolValue != true)
     }
 
     static func wire(_ recipe: [String: WireValue], aspect: Double) throws -> [String: WireValue] {
@@ -93,6 +99,8 @@ enum MobileProcessContract {
         let monoPaper = StockCatalog.shared.stock(paper)?.isMonochrome == true
         let upstreamBW = ownGrain(film) != 1
         let scan = positive || values["scan_film"]?.boolValue == true
+        values["film_colour_active"] = .bool(rendersFilmColour(recipe))
+        values["film_match_ev"] = .double(mixesFilm(recipe) ? MobileCameraPrep.startingExposure(recipe) : 0)
         let di = values["film_colour_active"]?.boolValue != false && !scan && values["digital_intermediate"]?.boolValue == true
         if !rendersFilmColour(recipe) { values["auto_exposure"] = .bool(false); values["scene_latitude_active"] = .bool(false) }
         values["scan_film"] = .bool(scan)

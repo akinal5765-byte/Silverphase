@@ -2273,18 +2273,21 @@ bool Pipeline::node_overscan_light(const Image& in, Image& out, std::string& err
 bool Pipeline::pack_film_edge_composite(const Image& picture, const Image& scanned_edge,
                                         uint32_t stride, const gpu::BufferRef& dest,
                                         std::string& error) {
-    if (!overscan_.valid || picture.w != overscan_.canvas_w || picture.h != overscan_.canvas_h ||
+    const bool framed = params_.film_render.overscan.active;
+    if ((framed && (!overscan_.valid || picture.w != overscan_.canvas_w || picture.h != overscan_.canvas_h)) ||
         scanned_edge.w != picture.w || scanned_edge.h != picture.h) {
         error = "overscan: picture and scanned edge must share one gate layout";
         return false;
     }
     std::vector<float> P;
-    overscan_params_block(P);
+    if (framed) overscan_params_block(P);
+    else P.push_back(0.f);
     auto layout = gpu_->upload(P.data(), P.size() * sizeof(float), error);
-    const uint32_t meta[3] = {uint32_t(picture.pixels()), picture.w, stride};
+    const float weight = params_.film_render.colour_active ? float(1.0 - params_.film_render.strength / 100.0) : 1.f;
+    const uint32_t meta[4] = {uint32_t(picture.pixels()), picture.w, stride, uint32_t(framed)};
     return layout && gpu_->dispatch("spk_pack_film_edge_composite",
                         {gpu::Arg::buf(picture.buf), gpu::Arg::buf(scanned_edge.buf),
-                         gpu::Arg::buf(layout), gpu::Arg::inline_bytes(meta, 3), gpu::Arg::buf(dest)},
+                         gpu::Arg::buf(layout), gpu::Arg::inline_bytes(meta, 4), gpu::Arg::buf(dest), gpu::Arg::inline_bytes(&weight, 1)},
                         picture.pixels(), error);
 }
 

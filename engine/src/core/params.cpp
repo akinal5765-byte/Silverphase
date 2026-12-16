@@ -52,6 +52,8 @@ const SchemaField kFields[] = {
     {"halation_amount",          "film_render.halation.halation_amount",  F, SHOOT, true, 0.0, 4.0, false},
     {"antihalation_mode",        "film_render.halation.antihalation_mode", S, SHOOT, false, 0, 0, false},
     {"halation_boost_ev",        "film_render.halation.boost_ev",         F, SHOOT, true, 0.0, 8.0, false},
+    {"film_strength", "film_render.strength", F, PRINT, true, 0, 100, false},
+    {"film_match_ev", "film_render.match_ev", F, PRINT, true, -3, 3, false},
     {"film_colour_active",       "film_render.colour_active",             B, SHOOT, false, 0, 0, false},
     {"grain_active",             "film_render.grain.active",              B, SHOOT, false, 0, 0, false},
     {"grain_sublayers_active",   "film_render.grain.sublayers_active",    B, SHOOT, false, 0, 0, false},
@@ -251,6 +253,8 @@ double* float_slot(Params& p, const std::string& path) {
     if (path == "film_render.halation.headroom_ev") return &p.film_render.halation.headroom_ev;
     if (path == "film_render.halation.halation_amount") return &p.film_render.halation.halation_amount;
     if (path == "film_render.halation.boost_ev") return &p.film_render.halation.boost_ev;
+    if (path == "film_render.strength") return &p.film_render.strength;
+    if (path == "film_render.match_ev") return &p.film_render.match_ev;
     if (path == "film_render.grain.size_scale") return &p.film_render.grain.size_scale;
     if (path == "camera.diffusion_filter.strength") return &p.camera.diffusion_filter.strength;
     if (path == "enlarger.diffusion_filter.strength") return &p.enlarger.diffusion_filter.strength;

@@ -64,6 +64,10 @@ def main():
             session.set_params({"film_colour_active": False})
             clean, _ = session.render("full", reprint=True)
             np.testing.assert_allclose(clean[:, :, :3] / 65535.0, source, rtol=0, atol=2e-4)
+            session.set_params({"film_colour_active": True, "film_strength": 50})
+            half, _ = session.render("full", reprint=True)
+            np.testing.assert_allclose(half, (clean.astype(float) + on) / 2, atol=1)
+            session.set_params({"film_colour_active": False, "film_strength": 100})
             session.set_params({"print_contrast": 1.3, "auto_exposure": True})
             ignored, _ = session.render("full", reprint=True)
             assert np.array_equal(ignored, clean), "paper contrast/auto meter affected neutral base"

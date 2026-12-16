@@ -110,6 +110,8 @@ struct ProcessControls: View {
                 }
             case .film:
                 flag(Copy.filmColour, "film_colour_active")
+                number(T("Simulation Strength · %", "模拟强度 · %", "模擬強度 · %"), "film_strength", 0...100, fractionDigits: 0)
+                    .disabled(diActive || document.value("film_colour_active")?.boolValue == false)
                 if !usesColour {
                     Text(T("Grain, halation and film edge still work without a film or paper look.", "不套用胶片或相纸色调，仍可独立使用颗粒、光晕和片边。", "不套用膠片或相紙色調，仍可獨立使用顆粒、光暈和片邊。"))
                         .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
@@ -397,7 +399,7 @@ struct ProcessControls: View {
 
     private var usesColour: Bool { MobileProcessContract.rendersFilmColour(document.current?.recipe ?? [:]) }
     private var positive: Bool { document.value("film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true }
-    private var diActive: Bool { document.value("digital_intermediate")?.boolValue == true && document.value("scan_film")?.boolValue != true }
+    private var diActive: Bool { usesColour && document.value("digital_intermediate")?.boolValue == true && document.value("scan_film")?.boolValue != true }
     private var printBypassed: Bool { positive || diActive || document.value("scan_film")?.boolValue == true }
     private var paperIsMonochrome: Bool { document.value("print_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isMonochrome == true }
     private var sideLength: some View {

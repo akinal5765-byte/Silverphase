@@ -174,6 +174,7 @@ struct spk_session {
     //
     // `spk_open` is documented not to retain the caller's pointer, so exactly
     // one copy is unavoidable; this makes that copy the upload.
+    Image neutral_source;
     Image source;
 
     Params params;
@@ -1142,12 +1143,16 @@ bool materialise(spk_session* session, const Image& rgb, spk_result* out, std::s
 
 // Preserve the legacy print/scan for the ribbon outside the exposed gate.
 // The neutral and legacy results never share a cached intermediate: one is
-// RGB and the other film density. The extra pass is only for neutral + edge.
-bool render_neutral_film_edge(spk_session* session, const Image& source,
+// RGB and the other film density. Partial simulations use the same gate with a fractional weight.
+bool render_companion(spk_session* session, const Image& source,
                               Image& edge, std::string& error) {
     auto* engine = session->engine;
     Params params = session->params;
-    params.film_render.colour_active = true;
+    params.film_render.colour_active = !params.film_render.colour_active;
+    if (!params.film_render.colour_active) {
+        params.camera.auto_exposure = false;
+        params.camera.prep_exposure_ev = std::clamp(params.camera.prep_exposure_ev - params.film_render.match_ev, -3.0, 3.0);
+    }
     // The normal output is RGB; a Cineon density plane is not a film edge.
     params.io.digital_intermediate = false;
     Pipeline pipeline(engine->gpu, &engine->colour, &engine->blob, &engine->setup_cache);
@@ -1220,13 +1225,26 @@ spk_status render_tier(spk_session* session, const char* tier_name, bool use_rep
     if (ok) ok = run_print_for(session, negative, rgb, &session->progress, error);
     Image edge;
     const bool preserve_edge = !session->params.film_render.colour_active && session->params.film_render.overscan.active;
+    const auto& film = session->params.film_render;
+    const bool blend = film.colour_active && film.strength < 100 && !session->params.io.digital_intermediate;
+    if (ok && blend) {
+        negative = Image{};
+        session->progress.done = false;
+        Image neutral = tier_source;
+        if (session->neutral_source.valid()) {
+            ok = downscale(gpu, session->neutral_source, tier_long_edge(session->params, *tier), neutral, error)
+                 && gpu->flush(error);
+        }
+        if (ok) ok = render_companion(session, neutral, edge, error);
+        if (ok) std::swap(rgb, edge); // composite expects neutral first
+    }
     if (ok && preserve_edge) {
         negative = Image{};
         session->progress.done = false;
-        ok = render_neutral_film_edge(session, tier_source, edge, error);
+        ok = render_companion(session, tier_source, edge, error);
     }
     if (ok) ok = materialise(session, rgb, out, error,
-                             preserve_edge ? &edge : nullptr, session->pipeline.get());
+                             (preserve_edge || blend) ? &edge : nullptr, session->pipeline.get());
     gpu->end_frame();
 
     if (!ok) {
@@ -1834,7 +1852,7 @@ spk_status spk_render_digital_intermediate(spk_session* session, spk_result* out
     return SPK_OK;
 }
 
-spk_status spk_replace_device_frame(spk_session* session, const spk_device_image* input) {
+static spk_status store_device_frame(spk_session* session, const spk_device_image* input, bool neutral) {
     g_error.clear();
     if (!session || !input || !input->buffer) {
         g_error = "session or buffer is null";
@@ -1854,7 +1872,7 @@ spk_status spk_replace_device_frame(spk_session* session, const spk_device_image
     Image rgb;
     rgb.w = input->width; rgb.h = input->height; rgb.c = 3;
     auto borrowed = gpu->borrow(input->buffer, size_t(rgb.pixels()) * input->channels * sizeof(float), error);
-    if (borrowed) rgb.buf = gpu->alloc(rgb.bytes(), error);
+    if (borrowed) rgb.buf = neutral ? gpu->alloc_file_backed(rgb.bytes(), error) : gpu->alloc(rgb.bytes(), error);
     const uint32_t meta[2] = {uint32_t(rgb.pixels()), input->channels};
     const bool ok = borrowed && rgb.buf &&
         gpu->dispatch("spk_take_rgb", {gpu::Arg::buf(borrowed), gpu::Arg::inline_bytes(meta, 2),
@@ -1862,6 +1880,11 @@ spk_status spk_replace_device_frame(spk_session* session, const spk_device_image
         gpu->flush(error);
     gpu->end_frame();
     if (!ok) { g_error = error; return SPK_ERR_GPU; }
+    if (neutral) {
+        session->neutral_source = std::move(rgb);
+        return SPK_OK;
+    }
+    session->neutral_source = Image{};
     session->source = std::move(rgb);
     session->tiers.clear();
     session->meter = spk_session::Meter{};
@@ -1870,6 +1893,14 @@ spk_status spk_replace_device_frame(spk_session* session, const spk_device_image
     session->mask_field.clear();
     session->progress = Progress{};
     return SPK_OK;
+}
+
+spk_status spk_replace_device_frame(spk_session* session, const spk_device_image* input) {
+    return store_device_frame(session, input, false);
+}
+
+spk_status spk_set_neutral_source(spk_session* session, const spk_device_image* input) {
+    return store_device_frame(session, input, true);
 }
 
 spk_status spk_set_params(spk_session* session, const char* params_delta_json, char** out_json) {
