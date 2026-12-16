@@ -119,6 +119,8 @@ struct MobileCameraConfiguration: @unchecked Sendable {
     let alternateLenses: [MobileCameraLens: MobileCameraLens]
     let hasFrontCamera: Bool
     let hasPortraitCamera: Bool
+    let apertureStops: [Float]
+    var aperture: Float?
     let flashModes: [AVCaptureDevice.FlashMode]
 }
 
@@ -148,6 +150,7 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
     private var captureDelegate: StillCaptureDelegate?
     private var input: AVCaptureDeviceInput?
     private var activeLens: MobileCameraLens?
+    private var aperture: Float?
     private var focusRequest = 0
     private var portraitCapture = false
     private var prefersRAW = MobileCameraRecipe.defaultPrefersRAW
@@ -437,7 +440,9 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             }
         }
         if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
-        if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
+        // Keep the selected stop across crops of the same physical camera.
+        if activeLens?.physicalLens != lens.physicalLens { aperture = nil }
+        applyExposure(on: device)
         activeLens = lens
     }
 
@@ -541,7 +546,63 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             alternateLenses: alternates,
             hasFrontCamera: devices[.front] != nil,
             hasPortraitCamera: activeLens.flatMap(portraitDevice(for:)) != nil,
+            apertureStops: apertureStops(on: device), aperture: aperture,
             flashModes: device.hasFlash ? [.off, .auto, .on].filter(output.supportedFlashModes.contains) : [.off])
+    }
+
+    private func apertureStops(on device: AVCaptureDevice) -> [Float] {
+        guard #available(iOS 27, *), !portraitCapture,
+              device.isExposureModeSupported(.continuousAutoExposure),
+              device.isExposureModeSupported(.custom) else { return [] }
+        let format = device.activeFormat
+        guard format.minLensAperture < format.maxLensAperture else { return [] }
+        let stops = Set(format.recommendedLensApertureStops + [format.minLensAperture, format.maxLensAperture])
+        return stops.filter { stop in
+            stop > 0 && stop.isFinite && stop >= format.minLensAperture && stop <= format.maxLensAperture &&
+                format.supportsExposureModeCustom(lensAperture: stop, duration: AVCaptureDevice.autoExposureDuration,
+                                                  iso: AVCaptureDevice.autoISO)
+        }.sorted()
+    }
+
+    // Called on the session queue with the device locked. A tap changes the
+    // metering point, so restore aperture priority even after an AE/AF lock.
+    private func applyExposure(on device: AVCaptureDevice, completion: (@Sendable (Bool) -> Void)? = nil) {
+        if #available(iOS 27, *), let aperture, apertureStops(on: device).contains(aperture) {
+            device.setExposureModeCustom(lensAperture: aperture, duration: AVCaptureDevice.autoExposureDuration,
+                                         iso: AVCaptureDevice.autoISO) { _ in completion?(true) }
+        } else {
+            let automatic = aperture == nil
+            aperture = nil
+            let supported = device.isExposureModeSupported(.continuousAutoExposure)
+            if supported { device.exposureMode = .continuousAutoExposure }
+            completion?(automatic && supported)
+        }
+    }
+
+    func setAperture(_ stop: Float?, lens: MobileCameraLens) async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                guard self.session.isRunning, !self.session.isInterrupted, self.activeLens == lens,
+                      self.captureDelegate == nil, let device = self.input?.device else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                do {
+                    try device.lockForConfiguration()
+                    defer { device.unlockForConfiguration() }
+                    if let stop, !self.apertureStops(on: device).contains(stop) {
+                        continuation.resume(returning: false)
+                        return
+                    }
+                    self.aperture = stop
+                    self.applyExposure(on: device) { applied in
+                        continuation.resume(returning: applied)
+                    }
+                } catch {
+                    continuation.resume(returning: false)
+                }
+            }
+        }
     }
 
     func focus(at point: CGPoint, lens: MobileCameraLens, lock: Bool) {
@@ -557,7 +618,7 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
                 }
                 if device.isExposurePointOfInterestSupported, device.isExposureModeSupported(.continuousAutoExposure) {
                     device.exposurePointOfInterest = point
-                    device.exposureMode = .continuousAutoExposure
+                    self.applyExposure(on: device)
                 }
                 if lock { self.finishFocusLock(request: self.focusRequest, attempts: 10) }
             } catch {

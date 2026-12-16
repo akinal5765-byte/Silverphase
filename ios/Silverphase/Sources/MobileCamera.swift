@@ -129,6 +129,7 @@ struct MobileCameraView: View {
     @State private var levelRoll: Double?
     @State private var deviceQuarterTurn = 0.0
     @State private var updatedCaptureFormat: MobileCaptureFormat?
+    @State private var updatingAperture = false
     @State private var updatingCaptureMode = false
     @State private var measuredCapturePose: MobileCameraCapturePose?
 #if SILVERPHASE_APP
@@ -300,7 +301,7 @@ struct MobileCameraView: View {
 #else
         guard !sessionInterrupted else { return false }
 #endif
-        return configuration != nil && previewing && !switching && !updatingCaptureMode && switchFrame == nil && !shotInProgress && canRunCamera
+        return configuration != nil && previewing && !switching && !updatingAperture && !updatingCaptureMode && switchFrame == nil && !shotInProgress && canRunCamera
     }
 
 #if SILVERPHASE_APP
@@ -965,6 +966,9 @@ struct MobileCameraView: View {
             Spacer()
             HStack(spacing: 4) {
                 if let configuration { formatMenu(configuration) }
+                if let configuration, !configuration.apertureStops.isEmpty {
+                    apertureMenu(configuration)
+                }
                 flashMenu
                 meteringMenu
                 compositionMenu
@@ -1696,6 +1700,52 @@ struct MobileCameraView: View {
         }
     }
 
+    private func apertureMenu(_ current: MobileCameraConfiguration) -> some View {
+        let title = T("Aperture", "光圈", "光圈")
+        let automatic = T("Auto", "自动", "自動")
+        let value = current.aperture.map(apertureTitle) ?? automatic
+        return topMenu(title, id: "camera.aperture", value: value) {
+            Picker(title, selection: Binding<Float?>(get: { configuration?.aperture }, set: selectAperture)) {
+                Text(automatic).tag(nil as Float?)
+                ForEach(current.apertureStops, id: \.self) { stop in
+                    Text(apertureTitle(stop)).tag(Optional(stop))
+                }
+            }
+        } label: {
+            if current.aperture == nil {
+                Image(systemName: "camera.aperture").foregroundStyle(.white)
+            } else {
+                Text(value)
+                    .font(.caption2.monospaced().weight(.semibold))
+                    .foregroundStyle(MobileStyle.accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .frame(width: 44)
+            }
+        }
+        .disabled(!ready || focusLocked)
+    }
+
+    private func apertureTitle(_ stop: Float) -> String {
+        "ƒ/" + stop.formatted(.number.precision(.fractionLength(1...2)))
+    }
+
+    private func selectAperture(_ stop: Float?) {
+        guard ready, !focusLocked, configuration?.aperture != stop else { return }
+        let selectedLens = lens
+        updatingAperture = true
+        Task {
+            defer { updatingAperture = false }
+            let applied = await camera.setAperture(stop, lens: selectedLens)
+            guard lens == selectedLens, !switching, configuration != nil else { return }
+            if applied {
+                configuration?.aperture = stop
+            } else {
+                failure = T("Could not change the aperture. Try again.", "无法调整光圈，请重试。", "無法調整光圈，請重試。")
+            }
+        }
+    }
+
     private var flashMenu: some View {
         let title = T("Flash", "闪光灯", "閃光燈")
         return topMenu(title, id: "camera.flash", value: flashTitle(flash)) {
@@ -1721,7 +1771,7 @@ struct MobileCameraView: View {
     }
 
     private func updateCapturePreferences(raw: Bool, lowResolution: Bool) {
-        guard !switching, !portraitMode, !updatingCaptureMode, !shotInProgress,
+        guard !switching, !portraitMode, !updatingAperture, !updatingCaptureMode, !shotInProgress,
               raw != prefersRAW || lowResolution != prefers12MP else { return }
         updatingCaptureMode = true
         if prefersRAW != raw { prefersRAW = raw }
