@@ -27,6 +27,8 @@ struct MobileLibrary: View {
     @State private var capturedGridTiles: [UUID: CGRect] = [:]
     @State private var detailEditor: LibraryEditorRequest?
     @State private var detailCopy: MobileSettingsCopyRequest?
+    @State private var detailOriginalIDs: [UUID] = []
+    @State private var originalIDs: [UUID] = []
     @State private var detailExport: LibraryExportRequest?
     @State private var detailInfo: MobilePhoto?
     @State private var detailDelete: MobilePhoto?
@@ -208,6 +210,7 @@ struct MobileLibrary: View {
                     document.openEditor(request.firstID, ids: request.ids ?? [request.firstID])
                 }
         }
+        .modifier(OriginalFileSharing(document: document, ids: $originalIDs))
         .sheet(item: $copyRequest) { MobileCopySettingsSheet(document: document, request: $0) }
         .sheet(item: $exportRequest) { request in
             exportPage(request) { exportRequest = nil }
@@ -342,13 +345,16 @@ struct MobileLibrary: View {
                           onPullDismiss: dismissDetail,
                           onEdit: { detailEditor = LibraryEditorRequest(firstID: $0.id, ids: nil) },
                           onExport: { detailExport = LibraryExportRequest(ids: [$0.id]) },
+                          onExportOriginal: { detailOriginalIDs = [$0.id] },
                           onInfo: { detailInfo = $0 },
                           onCopy: { detailCopy = MobileSettingsCopyRequest(source: $0, items: document.copyItems) },
                           onDelete: { detailDelete = $0 })
+        .disabled(document.isInteractionLocked)
         .fullScreenCover(item: $detailEditor, onDismiss: { document.closeEditor() }) { editor in
             MobileEditor(document: document, batchIDs: nil, returnToLibrary: { detailEditor = nil })
                 .task { document.openEditor(editor.firstID, ids: [editor.firstID]) }
         }
+        .modifier(OriginalFileSharing(document: document, ids: $detailOriginalIDs))
         .sheet(item: $detailInfo) { photo in infoPage(photo) }
         .sheet(item: $detailExport) { export in exportPage(export) { detailExport = nil } }
         .sheet(item: $detailCopy) { MobileCopySettingsSheet(document: document, request: $0) }
@@ -601,6 +607,7 @@ struct MobileLibrary: View {
             action(T("Paste edits", "粘贴编辑项", "貼上編輯項"), "doc.on.clipboard",
                    attributes: document.settingsClipboard == nil ? [.disabled] : []) { document.pasteSettings(to: [photo.id]) },
             action(T("Export", "导出", "匯出"), "square.and.arrow.up") { exportRequest = LibraryExportRequest(ids: [photo.id]) },
+            action(T("Export Originals", "导出原始文件", "匯出原始檔案"), "square.and.arrow.up.on.square") { originalIDs = [photo.id] },
             rating,
             action(T("Pick", "保留", "保留"), "flag.fill") { document.markPhotos([photo.id], flag: "pick") },
             action(T("Reject", "淘汰", "淘汰"), "flag.slash") { document.markPhotos([photo.id], flag: "reject") },
@@ -781,6 +788,9 @@ struct MobileLibrary: View {
             }.disabled(selected.count != 1)
             Button(T("Paste to \(selected.count) selected", "粘贴到所选 \(selected.count) 张", "貼到所選 \(selected.count) 張"), systemImage: "doc.on.doc") { document.pasteSettings() }
                 .disabled(document.settingsClipboard == nil)
+            Button(T("Export Originals", "导出原始文件", "匯出原始檔案"), systemImage: "square.and.arrow.up.on.square") {
+                originalIDs = selected.map(\.id)
+            }.accessibilityIdentifier("library.export-originals")
             ratingMenu(ids: document.selectedPhotoIDs)
             Button(T("Remove from Library", "从图库删除", "從圖庫刪除"), systemImage: "trash", role: .destructive) { requestDeletion(document.selectedPhotoIDs) }
         } label: {
@@ -838,6 +848,31 @@ private struct LibraryEditorRequest: Identifiable {
     let firstID: UUID
     let ids: [UUID]?
 }
+// Each presentation owns its sheet, including the camera's full-screen review.
+private struct OriginalFileSharing: ViewModifier {
+    let document: MobileDocument
+    @Binding var ids: [UUID]
+    @State private var batch: MobileOriginalExport?
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: ids) {
+                guard !ids.isEmpty else { return }
+                defer { ids = [] }
+                do {
+                    batch = try await document.prepareOriginalExport(ids: ids)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    document.error = error.localizedDescription
+                }
+            }
+            .sheet(item: $batch) { files in
+                ActivitySheet(urls: files.urls, originals: files)
+            }
+    }
+}
+
 private struct LibraryExportRequest: Identifiable { let id = UUID(); let ids: [UUID] }
 
 /// Duo's shared rail owns vertical placement; iPad and older phones use the

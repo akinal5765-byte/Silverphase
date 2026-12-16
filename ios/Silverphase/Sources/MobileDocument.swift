@@ -52,6 +52,45 @@ struct MobilePhoto: Codable, Identifiable {
     }
 }
 
+/// Only this batch's private copies may be handed to share extensions.
+final class MobileOriginalExport: Identifiable, Sendable {
+    let id = UUID()
+    let urls: [URL]
+    private let folder: URL
+
+    fileprivate init(folder: URL, urls: [URL]) {
+        self.folder = folder
+        self.urls = urls
+    }
+
+    deinit {
+        let directory = folder
+        DispatchQueue.global(qos: .utility).async {
+            try? FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    // The library stores UUID filenames. Use the import name, but respect
+    // extensions corrected by the RAW importer and never accept path components.
+    static func filename(_ name: String, source: URL, used: inout Set<String>) -> String {
+        let leaf = (name as NSString).lastPathComponent
+        let ext = source.pathExtension
+        let original = (leaf as NSString).pathExtension
+        let suffix = ext.isEmpty || ext.lowercased() == original.lowercased() ? original : ext
+        var stem = (leaf as NSString).deletingPathExtension
+        if stem.isEmpty || stem.hasPrefix(".") || stem == "/" { stem = "Original" }
+        let ending = suffix.isEmpty ? "" : "." + suffix
+        var index = 1
+        while true {
+            let tail = (index == 1 ? "" : "-\(index)") + ending
+            while !stem.isEmpty && stem.utf8.count + tail.utf8.count > 255 { stem.removeLast() }
+            let candidate = stem + tail
+            if used.insert(candidate.lowercased()).inserted { return candidate }
+            index += 1
+        }
+    }
+}
+
 @MainActor @Observable final class MobileDocument {
     let preferences = MobilePreferences()
     var exportRecipe = UserDefaults.standard.data(forKey: "mobile.export.current").flatMap { try? JSONDecoder().decode(MobileExportRecipe.self, from: $0) } ?? MobileExportRecipe() {
@@ -1671,6 +1710,41 @@ struct MobilePhoto: Codable, Identifiable {
             queuePreviewClose()
         }
     }
+    func prepareOriginalExport(ids: [UUID]) async throws -> MobileOriginalExport? {
+        guard active, !isInteractionLocked, !delivering, !ids.isEmpty else { return nil }
+        let selected = Set(ids)
+        let targets = photos.filter { selected.contains($0.id) }
+        guard targets.count == selected.count else { throw CocoaError(.fileNoSuchFile) }
+
+        operation = MobileOperationProgress(kind: .exporting, stage: .writing, total: targets.count)
+        defer { operation = nil }
+        let folder = URL.temporaryDirectory.appendingPathComponent("Originals-" + UUID().uuidString, isDirectory: true)
+        var used = Set<String>()
+        var urls = [URL]()
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            for (index, photo) in targets.enumerated() {
+                try Task.checkCancellation()
+                let source = url(for: photo)
+                let name = MobileOriginalExport.filename(photo.name, source: source, used: &used)
+                let destination = folder.appendingPathComponent(name)
+                operation?.index = index + 1
+                operation?.filename = name
+                try await Task.detached(priority: .userInitiated) {
+                    try FileManager.default.copyItem(at: source, to: destination)
+                }.value
+                urls.append(destination)
+            }
+            try Task.checkCancellation()
+            return MobileOriginalExport(folder: folder, urls: urls)
+        } catch {
+            await Task.detached {
+                try? FileManager.default.removeItem(at: folder)
+            }.value
+            throw error
+        }
+    }
+
     func export(_ format: MobileExportFormat, destination: MobileExportDestination = .share, ids: [UUID]? = nil) {
         guard active, !isInteractionLocked, !busy, !delivering else { return }
         finishDevelopment()

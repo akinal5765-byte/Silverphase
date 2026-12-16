@@ -20,6 +20,7 @@ struct MobilePhotoDetail: View {
     let onPullDismiss: () -> Void
     let onEdit: (MobilePhoto) -> Void
     let onExport: (MobilePhoto) -> Void
+    let onExportOriginal: (MobilePhoto) -> Void
     let onInfo: (MobilePhoto) -> Void
     let onCopy: (MobilePhoto) -> Void
     let onDelete: (MobilePhoto) -> Void
@@ -660,6 +661,9 @@ struct MobilePhotoDetail: View {
                 filmUnavailable = false; originalUnavailable = false
                 nativeZoomCommand += 1
             }.accessibilityIdentifier("photo-detail.native-zoom")
+            Button(T("Export Originals", "导出原始文件", "匯出原始檔案"), systemImage: "square.and.arrow.up.on.square") {
+                onExportOriginal(photo)
+            }.accessibilityIdentifier("photo-detail.export-original")
             Button(T("Copy edits", "复制编辑项", "複製編輯項"), systemImage: "doc.on.doc") { onCopy(photo) }
             Button(T("Paste edits", "粘贴编辑项", "貼上編輯項"), systemImage: "doc.on.clipboard") {
                 document.pasteSettings(to: [photo.id])
