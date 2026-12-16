@@ -183,6 +183,7 @@ struct ProcessControls: View {
                 number(Copy.edgeFrameNumber, "overscan_frame_number", 0...99)
                 number(Copy.edgeFog, "overscan_fog", 0...4)
                 number(Copy.edgeLeaks, "overscan_leaks", 0...4)
+                if document.value("overscan_format")?.stringValue?.hasPrefix("120_") != true { number(T("Sprocket Wear", "齿孔磨损", "齒孔磨損"), "overscan_perf_wear", 0...1) }
                 choice(Copy.edgeCarrier, "overscan_carrier", [("none", T("None", "无", "無")), ("black", T("Black", "黑色", "黑色")), ("open", T("Open", "透光", "透光"))])
                 HStack {
                     Button(Copy.edgeBody) { document.setDiscrete("overscan_camera_seed", .double(Double(Int.random(in: 1...999)))) }

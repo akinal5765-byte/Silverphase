@@ -32,7 +32,8 @@ enum : uint {
     P_CARRIER = 199,
     P_LEAKS = 200,          // up to 12 x (s, side, amp, sigma_s, sigma_t)
     P_PAIR_ADV = 260,       // > 0: the same gate exposed again this far along (a half-frame pair)
-    P_FULL_STRIP = 261, P_COUNT = 262
+    P_FULL_STRIP = 261, P_PERF_WEAR = 262,
+    P_COUNT = 263
 };
 constant uint kQStride = 10u;
 
@@ -328,7 +329,23 @@ kernel void spk_overscan_film_present(device const float* cmy [[buffer(0)]],
     const uint i = tid.x;
     if (i >= n[0]) return;
     const uint cw = uint(P[P_CW]);
-    const float a = film_alpha(canvas_to_film(float(i % cw), float(i / cw), P), P);
+    const float2 st = canvas_to_film(float(i % cw), float(i / cw), P);
+    float a = film_alpha(st, P);
+    // Abrasion removes emulsion, before the scan chooses a backing colour.
+    const float edgeMM = min(st.y, P[P_FILM_W] - st.y);
+    if (P[P_PERF_WEAR] > 0 && P[P_PERFORATED] > 0 && edgeMM < 5.5f && a > 0) {
+        uint hole;
+        const float d = perf_sdf(st, P, hole);
+        const uint row = uint(P[P_PERF_SEED]) ^ (st.y < 6 ? 0x391Au : 0xB641u);
+        const float px = P[P_PX];
+        const float contact = smoothstep(0.35f, 0.8f, value_noise(5.0f * st.x + 9.0f * st.y, hole));
+        const float rim = contact * saturate((0.055f - abs(d)) / px + 0.5f);
+        // Broken guide-rail scuff along the transport axis, independent of scan DPI.
+        const float rail = 5.02f + 0.24f * value_noise(st.x * 0.13f, row);
+        const float line = saturate((0.016f - abs(edgeMM - rail)) / px + 0.5f)
+                         * min(1.0f, 0.032f / px) * value_noise(st.x * 1.7f, row ^ 71u);
+        a *= 1.0f - P[P_PERF_WEAR] * (0.78f * rim + 0.42f * line);
+    }
     const float3 c = float3(cmy[3u * i], cmy[3u * i + 1u], cmy[3u * i + 2u]);
     const float3 hole = float3(P[P_HOLE_C], P[P_HOLE_M], P[P_HOLE_Y]);
     const float3 r3 = a * c + (1.0f - a) * hole;

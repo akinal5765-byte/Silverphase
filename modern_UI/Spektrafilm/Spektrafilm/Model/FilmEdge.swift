@@ -114,6 +114,7 @@ struct FilmEdgeSettings: Codable, Equatable, Sendable {
     /// (`Session.seedFilmEdge`), so a roll reads 1, 2, 3… untouched.
     var frameNumber = 0
     var fog = 1.0                  // 0…4
+    var perfWear = 0.0
     var leaks = 0.0                // 0…4
     /// The stock's edge print, resolved by the session from the stock in use.
     /// Desktop prints the real name (answer B16).
@@ -162,6 +163,7 @@ struct FilmEdgeSettings: Codable, Equatable, Sendable {
         frameSeed = try c.decodeIfPresent(Int.self, forKey: .frameSeed) ?? d.frameSeed
         frameNumber = try c.decodeIfPresent(Int.self, forKey: .frameNumber) ?? d.frameNumber
         fog = try c.decodeIfPresent(Double.self, forKey: .fog) ?? d.fog
+        perfWear = try c.decodeIfPresent(Double.self, forKey: .perfWear) ?? d.perfWear
         leaks = try c.decodeIfPresent(Double.self, forKey: .leaks) ?? d.leaks
         edgeText = try c.decodeIfPresent(String.self, forKey: .edgeText) ?? d.edgeText
         if let label = try? c.decodeIfPresent(String.self, forKey: .customLabel) {
@@ -240,6 +242,7 @@ struct FilmEdgeSettings: Codable, Equatable, Sendable {
             ("overscan_frame_seed", .double(Double(frameSeed.clamped(to: Self.seedRange))), .shoot),
             ("overscan_frame_number", .double(Double(frameNumber.clamped(to: Self.frameNumberRange))), .shoot),
             ("overscan_fog", .double(fog.clamped(to: Self.fogRange)), .shoot),
+            ("overscan_perf_wear", .double(perfWear.clamped(to: 0...1)), .shoot),
             ("overscan_leaks", .double(leaks.clamped(to: Self.leaksRange)), .shoot),
             ("overscan_edge_text", .string(customLabel.flatMap(Self.printableLabel) ?? edgeText), .shoot),
             ("overscan_f_number", .double(fNumber.clamped(to: 0...64)), .shoot),

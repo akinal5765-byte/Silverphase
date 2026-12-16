@@ -66,6 +66,7 @@ struct FilmEdgeSection: View {
                             "最多 10 個字元：A–Z、數字、空格和 + - . /。清空後恢復底片名稱。"))
                 ScrubSlider(label: T("Edge Fog", "边缘灰雾", "邊緣灰霧"), value: edge(\.fog), range: 0...4, zero: 1)
                 ScrubSlider(label: T("Light Leaks", "漏光", "漏光"), value: edge(\.leaks), range: 0...4)
+                if session.params.filmEdge.format.isPerforated { ScrubSlider(label: T("Sprocket Wear", "齿孔磨损", "齒孔磨損"), value: edge(\.perfWear), range: 0...1, zero: 0) }
                 HStack {
                     Button(T("Another Body", "更换机身", "更換機身")) { var p = session.params; p.filmEdge.cameraSeed = Int.random(in: 1...999); session.params = p }
                     Button(T("Advance Film", "重新过片", "重新過片")) { var p = session.params; p.filmEdge.frameSeed = Int.random(in: 1...999999); session.params = p }

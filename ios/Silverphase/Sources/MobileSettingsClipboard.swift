@@ -221,7 +221,7 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .edgeFormat: ["overscan_format"]
         case .edgeRendering: ["overscan_mode"]
         case .edgeGate: ["overscan_gate"]
-        case .edgeHoles: ["overscan_holes"]
+        case .edgeHoles: ["overscan_perf_wear", "overscan_holes"]
         case .edgeCarrier: ["overscan_carrier"]
         case .edgeFrameNumber: ["overscan_frame_number"]
         case .edgeFog: ["overscan_fog"]

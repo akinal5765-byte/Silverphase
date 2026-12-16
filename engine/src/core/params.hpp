@@ -164,6 +164,7 @@ struct OverscanParams {
     int camera_seed = 1;
     int frame_seed = 1;
     double fog = 1.0;                // edge fog from the spool, 0 = none
+    double perf_wear = 0.0;
     double leaks = 0.0;              // spool light leaks, 0 = none
     std::string edge_text;           // the manufacturer's edge print; the app decides real vs display names
     double f_number = 0.0;           // EXIF; sets the gate penumbra. 0 = unknown (f/5.6 assumed)

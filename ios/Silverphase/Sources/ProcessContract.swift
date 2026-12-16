@@ -23,6 +23,7 @@ enum MobileProcessContract {
         "_printEffects": .bool(true), "_printBrightnessStops": .double(0), "_diBlue": .bool(false),
         "overscan_format": .string("135"), "overscan_mode": .string("strip"), "overscan_gate": .string("auto"),
         "overscan_holes": .string("white"), "overscan_carrier": .string("none"), "overscan_fog": .double(1),
+        "overscan_perf_wear": .double(0),
         "overscan_leaks": .double(0), "overscan_frame_number": .double(0), "overscan_camera_seed": .double(1), "overscan_frame_seed": .double(1),
         "date_imprint_style": .string("lcd"), "date_imprint_text": .string(""), "date_imprint_placement": .string("frame"),
         "date_imprint_corner": .string("br"), "date_imprint_ev": .double(3.5), "date_imprint_size": .double(1),
