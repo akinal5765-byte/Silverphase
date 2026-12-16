@@ -124,10 +124,10 @@ struct MobileTetherWiFiCardBrowser: View {
                         Section {
                             if MobileSonyCameraLink.enabled {
                                 Button(T("Add Sony Camera", "添加索尼相机", "加入 Sony 相機")) { card.connectSony(reuse: false) }
-                                    .disabled(card.connecting || scenePhase != .active)
+                                    .disabled(card.connecting || card.savingCurrentFile || scenePhase != .active)
                                     .accessibilityIdentifier("tether.sony-add")
                                 Button(T("Reconnect Sony Camera", "重连索尼相机", "重新連線 Sony 相機")) { card.connectSony(reuse: true) }
-                                    .disabled(card.connecting || scenePhase != .active)
+                                    .disabled(card.connecting || card.savingCurrentFile || scenePhase != .active)
                                     .accessibilityIdentifier("tether.sony-reconnect")
                             } else {
                             TextField(T("Camera IPv4 address", "相机 IPv4 地址", "相機 IPv4 位址"), text: $host)
@@ -142,6 +142,8 @@ struct MobileTetherWiFiCardBrowser: View {
                             }
                             if card.connecting {
                                 ProgressView(card.connectionStage ?? T("Connecting…", "正在连接…", "正在連線…"))
+                            } else if MobileSonyCameraLink.enabled && MobileSonyConnectionGate.shared.draining {
+                                ProgressView(T("Disconnecting camera…", "正在断开相机…", "正在中斷相機連線…"))
                             }
                         } header: {
                             Text(T("Experimental Wi-Fi Direct", "试验性 Wi-Fi 直连", "實驗性 Wi-Fi 直連"))
@@ -536,7 +538,12 @@ struct MobileTetherWiFiCardBrowser: View {
 final class MobileTetherWiFiCardState {
     private(set) var connecting = false
     private(set) var connectionStage: String?
-    @ObservationIgnored private lazy var sony = MobileSonyCameraLink()
+    @ObservationIgnored private var sony: MobileSonyCameraLink?
+    deinit {
+        // A scene can be discarded while a detail cover hides its browser.
+        if let sony { Task { @MainActor in sony.disconnect() } }
+    }
+
     private(set) var connected = false
     private(set) var loadingPage = false
     private(set) var pageRevision = 0
@@ -661,19 +668,23 @@ final class MobileTetherWiFiCardState {
         guard !connecting, !connected, !savingCurrentFile else { return }
         connecting = true
         error = nil
+        generation = UUID()
         let id = generation
         worker = Task { [weak self] in
-            guard let self else { return }
+            guard let self, self.isCurrent(id) else { return }
             do {
-                let link = self.sony
+                // A late picker/BLE callback must only ever reach its original attempt.
+                let link = MobileSonyCameraLink()
+                self.sony = link
                 let candidate = try await link.connect(reuse: reuse, progress: { stage in
                     if self.isCurrent(id) { self.connectionStage = stage }
                 }, onLoss: { [weak self] in
-                    guard let self, self.isCurrent(id) else { return }
+                    // The watch task cancels itself as part of reporting a loss.
+                    guard let self, self.generation == id else { return }
                     self.disconnect()
                     self.error = T("The camera disconnected.", "相机连接已断开。", "相機已中斷連線。")
                 })
-                guard self.isCurrent(id) else { await candidate.close(); return }
+                guard self.isCurrent(id) else { link.disconnect(); return }
                 self.session = candidate
                 self.connecting = false
                 self.connected = true
@@ -684,6 +695,7 @@ final class MobileTetherWiFiCardState {
                 self.pump()
             } catch {
                 guard self.isCurrent(id) else { return }
+                self.sony = nil
                 self.connecting = false
                 self.worker = nil
                 MobileSonyCameraTrace.record("connection stage failed", error: error)
@@ -733,9 +745,11 @@ final class MobileTetherWiFiCardState {
 #if targetEnvironment(simulator)
         simulatorFixture = false
 #endif
-        worker?.cancel()
+        // Let a short read finish so CloseSession can use a clean command stream.
+        // Session.close bounds the wait. Cancel pending setup and imports immediately.
+        if sony == nil || session == nil || importing { worker?.cancel() }
         worker = nil
-        if MobileSonyCameraLink.enabled { sony.disconnect() }
+        if let sony { sony.disconnect(); self.sony = nil }
         else if let session { Task { await session.close() } }
         connectionStage = nil
         pageRevision = 0

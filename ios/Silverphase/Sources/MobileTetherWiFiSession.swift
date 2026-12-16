@@ -65,6 +65,7 @@ actor MobileTetherWiFiSession {
     private var eventPump: Task<Void, Never>?
     private var transaction: UInt32 = 0
     private var busy = false
+    private var closing = false
     private(set) var closed = false
 
     private var modernSony = false
@@ -130,9 +131,9 @@ actor MobileTetherWiFiSession {
         }
     }
 
-    private func activate(_ deadline: DispatchTime, sony: Bool) async throws {
+    private func startEventPump() {
         eventPump = Task.detached {
-            [event, command] in
+            [weak self, event] in
             do {
                 while !Task.isCancelled {
                     let deadline = DispatchTime.now() + .seconds(900)
@@ -147,10 +148,13 @@ actor MobileTetherWiFiSession {
                     }
                 }
             } catch {
-                event.cancel()
-                command.cancel()
+                await self?.stop()
             }
         }
+    }
+
+    private func activate(_ deadline: DispatchTime, sony: Bool) async throws {
+        startEventPump()
         if sony {
             do {
                 try await initializeSony()
@@ -195,8 +199,19 @@ actor MobileTetherWiFiSession {
     }
 
     private func sonyFetch(_ time: UInt64, count: UInt32, deadline: DispatchTime) async throws -> MobileSonyCardCatalog.Batch {
-        let data = try await request(.sonyList, parameters: Self.parts(time) + [count, 1, sonyDateIndex ? 1 : 0],
+        // Only a failed wire transaction can desynchronize the date query.
+        // Local catalogue limits below leave the next transaction usable.
+        let data: Data
+        do {
+            data = try await request(.sonyList, parameters: Self.parts(time) + [count, 1, sonyDateIndex ? 1 : 0],
                                      limit: 2 * 1024 * 1024, deadline: deadline)
+        } catch let Failure.operationRejected(code) {
+            if code == 0x2003 || code == 0x2004 || code == 0x201e { stop() }
+            throw Failure.operationRejected(code)
+        } catch {
+            stop()
+            throw error
+        }
         let batch = try MobileSonyCardCatalog.parse(data, localTime: sonyDateIndex)
         guard sonyIdentity == nil || sonyIdentity == batch.identity else { throw Failure.changed }
         sonyIdentity = batch.identity
@@ -402,8 +417,14 @@ actor MobileTetherWiFiSession {
     }
 
     func close() async {
-        // Close a quiet session cleanly so cameras can accept the next client.
-        // An in-flight operation must instead retire both channels immediately.
+        guard !closed, !closing else { return }
+        closing = true
+        // Never interleave CloseSession with a data phase. Give an almost
+        // finished grid read a chance to complete, then abort a stalled stream.
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(600))
+        while busy, !closed, !Task.isCancelled, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
         if !closed, !busy, sessionOpen {
             busy = true
             _ = try? await request(.closeSession, limit: 0, deadline: .now() + .seconds(1))
@@ -412,6 +433,7 @@ actor MobileTetherWiFiSession {
     }
 
     private func stop() {
+        guard !closed else { return }
         closed = true
         eventPump?.cancel()
         eventPump = nil
@@ -423,12 +445,12 @@ actor MobileTetherWiFiSession {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(25))
         while busy {
-            guard !closed else { throw Failure.disconnected }
+            guard !closed, !closing else { throw Failure.disconnected }
             guard clock.now < deadline else { throw Failure.busy }
             try await Task.sleep(for: .milliseconds(20))
         }
         try Task.checkCancellation()
-        guard !closed else { throw Failure.disconnected }
+        guard !closed, !closing else { throw Failure.disconnected }
         busy = true
     }
 

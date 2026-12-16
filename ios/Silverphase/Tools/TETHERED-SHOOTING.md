@@ -161,6 +161,30 @@ from the Camera Lab app data container with `devicectl device copy from`.
 The bounded trace contains stages, counts, and error domain/code only.
 It contains no camera or network identifiers, file names, or image data.
 
+#### Reconnect and two-phone handoff checks
+
+Run these checks on the same Sony v4 camera and card with both phones on the
+same Camera Lab build. Keep other camera apps closed for the first pass.
+For each successful connection require a fresh card page, a full preview and
+one original matching the card. A joined hotspot alone is insufficient.
+
+1. Add the camera on phone A. Disconnect while thumbnails are loading and tap
+   Reconnect immediately. Repeat after leaving and reopening the import page.
+2. Disconnect A, wait for the disconnect indicator to clear, and add the camera
+   on B. Disconnect B and reconnect A. Repeat A → B → A three times without
+   restarting the camera or app, forgetting the pairing or using another app.
+3. Break the link while idle and again while requesting a preview. Verify that
+   the browser leaves the stale catalogue, then reconnect. Cancel an iOS join
+   and try again using the existing pairing.
+4. Repeat with a manually joined camera network. Check the app leaves the
+   existing configuration alone. If the first phone remains on the hotspot,
+   record that separately from the PTP disconnect result.
+
+Record the first failed stage from both logs, including any release timeout
+or handshake retry. A release timeout is an unconfirmed handoff. The local
+gate coordinates windows on a single phone and cannot release another
+phone's Bluetooth or Wi-Fi connection.
+
 The Camera Library shares the local library's native UICollectionView,
 raster cells, selection gesture, photo shape and thumbnail size controls.
 The small, oriented browsing rendition is not necessarily the photo's

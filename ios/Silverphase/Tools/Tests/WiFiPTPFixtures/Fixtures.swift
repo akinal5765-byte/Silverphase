@@ -91,9 +91,20 @@ func sonyHandshake(version: String = "4.0") -> Data {
         let quiet = MobileTetherWiFiSession.fixture(result(0))
         await quiet.fixtureMarkOpen()
         await quiet.close()
+        await quiet.close()
         let closedOps = await quiet.fixtureCommands()
         check(closedOps == [0x1003], "quiet session closes without data phase")
         await fails { _ = try await quiet.nextPage() }
+        let broken = MobileTetherWiFiSession.fixture(result(0))
+        await broken.fixtureMarkOpen()
+        await broken.fixtureLoseEventChannel()
+        for _ in 0..<100 {
+            if await broken.closed { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        check(await broken.closed, "event EOF closes an otherwise idle session")
+        await broken.close()
+        check(await broken.fixtureCommands().isEmpty, "never reuse the failed command stream")
         let raw = Data([0x49,0x49,0x2a,0])
         let selected=first[0]
         let thumb=Data([0xff,0xd8,0xff])
@@ -136,6 +147,10 @@ func sonyHandshake(version: String = "4.0") -> Data {
         let byDate = MobileTetherWiFiSession.fixture(sonyHandshake() + transfer(9, sonyList(localCreated: dateBucket + 5000)))
         try await byDate.fixtureInitializeSony()
         let selectedDay = Calendar(identifier: .gregorian).date(from: DateComponents(year: 1970, month: 1, day: 3))!
+        let dateEOF = MobileTetherWiFiSession.fixture(sonyHandshake())
+        try await dateEOF.fixtureInitializeSony()
+        await fails { _ = try await dateEOF.photos(on: selectedDay) }
+        check(await dateEOF.closed, "date query EOF retires the transport")
         let dated = try await byDate.photos(on: selectedDay) ?? []
         let dateOps = await byDate.fixtureCommands()
         check(dated.count == 2 && dated[0].cameraDay?.day == 3 && dateOps.last == 0x923c,

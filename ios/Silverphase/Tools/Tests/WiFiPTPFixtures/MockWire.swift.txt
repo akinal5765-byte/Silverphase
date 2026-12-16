@@ -36,6 +36,7 @@ extension MobileTetherWiFiSession {
         .init(command: .init(packets), event: .init(Data()))
     }
     func fixtureMarkOpen() { sessionOpen = true }
+    func fixtureLoseEventChannel() { startEventPump() } // Empty event wire returns EOF.
     func fixtureInitializeSony() async throws { try await initializeSony() }
     func fixtureCommands() -> [UInt16] {
         command.lock.withLock { command.sent.compactMap {

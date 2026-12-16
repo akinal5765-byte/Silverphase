@@ -1,5 +1,6 @@
 #if SILVERPHASE_APP && DEBUG
 import Foundation
+import Observation
 import OSLog
 
 enum MobileSonyWiFiState: UInt8 {
@@ -26,6 +27,38 @@ enum MobileSonyWiFiAssociation {
         // Nil can mean iOS withheld the SSID, not that the current Wi-Fi is safe.
         guard let current, !expected.isEmpty else { return false }
         return current.utf8.elementsEqual(expected.utf8)
+    }
+}
+
+/// A browser can disappear while its old link is still releasing iOS resources.
+/// Only queue behind teardown. Never displace another window's live connection.
+@MainActor
+@Observable
+final class MobileSonyConnectionGate {
+    static let shared = MobileSonyConnectionGate()
+    private var owner: UUID?
+    private(set) var draining = false
+
+    func claim(_ id: UUID) async throws -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(12))
+        while draining {
+            guard ContinuousClock.now < deadline else { return false }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try Task.checkCancellation()
+        guard owner == nil else { return false }
+        owner = id
+        return true
+    }
+
+    func retire(_ id: UUID) {
+        if owner == id { draining = true }
+    }
+
+    func release(_ id: UUID) {
+        guard owner == id else { return }
+        owner = nil
+        draining = false
     }
 }
 

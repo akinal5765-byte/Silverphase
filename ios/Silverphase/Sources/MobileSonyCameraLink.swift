@@ -52,21 +52,16 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
     private var waitingFor: CBUUID?
     private var network: String?
     private var ownsNetworkConfiguration = false
-    private var running = false
+    private let attempt = UUID()
+    private var waitingForDisconnect = false
+    private var checkingConfiguration = false
+    private var configurationRemoved = false
     private var cancelled = false
     private var monitor: NWPathMonitor?
     private var gateway: String?
     private var wifiWatch: Task<Void, Never>?
     private var activeWiFiSession: MobileTetherWiFiSession?
     private var onLoss: (@MainActor () -> Void)?
-
-    override init() {
-        super.init()
-        guard Self.enabled else { return }
-        accessories.activate(on: .main) { [weak self] event in
-            MainActor.assumeIsolated { self?.handle(event) }
-        }
-    }
 
     static var enabled: Bool {
         #if SILVERPHASE_SONY_CAMERA_LAB
@@ -79,32 +74,40 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
     func connect(reuse: Bool, progress: (String) -> Void,
                  onLoss: @escaping @MainActor () -> Void) async throws -> MobileTetherWiFiSession {
         guard Self.enabled else { throw Failure.unavailable }
-        guard !running, activeWiFiSession == nil else { throw Failure.busy }
-        running = true
-        cancelled = false
+        let gate = MobileSonyConnectionGate.shared
+        if gate.draining {
+            progress(T("Closing previous camera session", "正在关闭上次连接", "正在關閉上次連線"))
+        }
+        guard try await gate.claim(attempt) else { throw Failure.busy }
         var succeeded = false
         defer {
-            running = false
-            if !succeeded { cleanup() }
+            if !succeeded { retire(nil) }
         }
+        try check()
         self.onLoss = onLoss
+        accessories.activate(on: .main) { [weak self] event in
+            MainActor.assumeIsolated { self?.handle(event) }
+        }
         MobileSonyCameraTrace.record(reuse ? "reconnect requested" : "pair requested")
         progress(T("Waiting for camera permission", "等待相机授权", "等待相機授權"))
         try await wait(seconds: 6) { activated }
         let camera: UUID
-        if reuse, let saved = UserDefaults.standard.string(forKey: "SonyLabAccessory"),
-           let uuid = UUID(uuidString: saved), isAuthorized(uuid) {
+        let saved = UserDefaults.standard.string(forKey: "SonyLabAccessory").flatMap { UUID(uuidString: $0) }
+        let previous = saved.flatMap { isAuthorized($0) ? $0 : nil }
+        if reuse, let uuid = previous {
             camera = uuid
         } else {
             camera = try await choose()
         }
         selected = camera
         guard isAuthorized(camera) else { throw Failure.accessory }
-        UserDefaults.standard.set(camera.uuidString, forKey: "SonyLabAccessory")
+        // Keep a first pairing retryable even if the following Wi-Fi prompt is declined.
+        // Don't replace a working reconnect target with a failed second camera.
+        if previous == nil { UserDefaults.standard.set(camera.uuidString, forKey: "SonyLabAccessory") }
         MobileSonyCameraTrace.record("accessory authorized")
         progress(T("Connecting over Bluetooth", "连接相机蓝牙", "連接相機藍牙"))
-        let central = manager ?? CBCentralManager(delegate: self, queue: .main,
-                                                   options: [CBCentralManagerOptionShowPowerAlertKey: false])
+        let central = CBCentralManager(delegate: self, queue: .main,
+                                       options: [CBCentralManagerOptionShowPowerAlertKey: false])
         manager = central
         try await wait(seconds: 12) { central.state == .poweredOn }
         guard let peripheral = central.retrievePeripherals(withIdentifiers: [camera]).first else { throw Failure.bluetooth }
@@ -213,7 +216,8 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
         try check()
         let pathMonitor = NWPathMonitor(requiredInterfaceType: .wifi)
         monitor = pathMonitor
-        pathMonitor.pathUpdateHandler = { [weak self] path in
+        pathMonitor.pathUpdateHandler = { [weak self, weak pathMonitor] path in
+            guard let pathMonitor else { return }
             let candidate = path.status == .satisfied ? path.gateways.compactMap { endpoint -> String? in
                 guard case let .hostPort(host, _) = endpoint, case let .ipv4(address) = host else { return nil }
                 let value = "\(address)"
@@ -233,6 +237,7 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
         let deadline = ContinuousClock.now.advanced(by: .seconds(25))
         var everAssociated = false
         var lastMatch: Bool?
+        var retriedHandshake = false
         while ContinuousClock.now < deadline {
             try check()
             let joined = await NEHotspotNetwork.fetchCurrent()
@@ -247,16 +252,32 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
                 guard gateway == host else { continue }
                 MobileSonyCameraTrace.record("camera network and route ready")
                 progress(T("Opening camera card session", "打开索尼读卡会话", "開啟 Sony 讀卡連線"))
-                let session = try await MobileTetherWiFiSession.connectSony(host: host, clientID: Self.clientID)
+                let session: MobileTetherWiFiSession
+                do {
+                    session = try await MobileTetherWiFiSession.connectSony(host: host, clientID: Self.clientID)
+                } catch {
+                    try check()
+                    // A departing client can leave the camera briefly unavailable.
+                    // Return through SSID and route verification before a fresh socket pair.
+                    guard !retriedHandshake, Self.transientHandshake(error),
+                          ContinuousClock.now.advanced(by: .seconds(1)) < deadline else { throw error }
+                    retriedHandshake = true
+                    MobileSonyCameraTrace.record("retrying camera handshake once", error: error)
+                    try await Task.sleep(for: .milliseconds(900))
+                    continue
+                }
                 do {
                     try check()
                     guard await MobileSonyWiFiAssociation.matches(NEHotspotNetwork.fetchCurrent()?.ssid, expected: ssid),
                           gateway == host else { throw Failure.wifi }
                     try check()
+                    guard !(await session.closed) else { throw MobileTetherWiFiSession.Failure.disconnected }
+                    try check()
                 } catch {
-                    await session.close()
+                    await Task { await session.close() }.value
                     throw error
                 }
+                UserDefaults.standard.set(camera.uuidString, forKey: "SonyLabAccessory")
                 activeWiFiSession = session
                 MobileSonyCameraTrace.record("camera card session opened")
                 wifiWatch = Task { @MainActor [weak self] in
@@ -264,6 +285,12 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
                     while !Task.isCancelled {
                         try? await Task.sleep(for: .seconds(1))
                         guard let self, !Task.isCancelled, self.activeWiFiSession === session else { return }
+                        if await session.closed {
+                            guard !Task.isCancelled, self.activeWiFiSession === session else { return }
+                            MobileSonyCameraTrace.record("camera transport closed")
+                            self.lost()
+                            return
+                        }
                         let current = await NEHotspotNetwork.fetchCurrent()?.ssid
                         guard !Task.isCancelled, self.activeWiFiSession === session else { return }
                         misses = (current == nil || MobileSonyWiFiAssociation.matches(current, expected: ssid)) && self.gateway == host ? 0 : misses + 1
@@ -279,6 +306,17 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
         throw everAssociated ? Failure.noGateway : Failure.notAssociated
     }
 
+    private static func transientHandshake(_ error: any Error) -> Bool {
+        if let network = error as? NWError, case let .posix(code) = network {
+            return code == .ECONNRESET || code == .ECONNREFUSED
+        }
+        guard let failure = error as? MobileTetherWiFiSession.Failure else { return false }
+        switch failure {
+        case .disconnected, .operationRejected(0x2019), .operationRejected(0x201e): return true
+        default: return false
+        }
+    }
+
     private func wifiState(_ id: CBUUID) async throws -> (state: MobileSonyWiFiState, reason: UInt8)? {
         guard let item = characteristics[id], item.properties.contains(.read) else { return nil }
         do { return MobileSonyWiFiState.parse(try await exchange(id)) }
@@ -290,7 +328,9 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
     }
 
     func disconnect() {
+        guard !cancelled else { return }
         cancelled = true
+        MobileSonyConnectionGate.shared.retire(attempt)
         finish(.failure(CancellationError()))
         if let picker {
             self.picker = nil
@@ -298,38 +338,74 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
         }
         if let session = activeWiFiSession {
             activeWiFiSession = nil
-            running = true
-            Task { @MainActor in
-                await session.close()
-                self.cleanup()
-                self.running = false
-            }
-        } else if !running { cleanup() }
+            retire(session)
+        }
+        // During setup, connect's defer owns retirement, including a late apply result.
     }
 
     private func lost() {
+        guard !cancelled else { return }
         let notify = onLoss
         disconnect()
         notify?()
     }
 
-    private func cleanup() {
+    private func retire(_ session: MobileTetherWiFiSession?) {
+        cancelled = true
+        MobileSonyConnectionGate.shared.retire(attempt)
+        onLoss = nil
         wifiWatch?.cancel()
         wifiWatch = nil
         monitor?.cancel()
         monitor = nil
         gateway = nil
+        // This task must survive cancellation or destruction of the presenting view.
+        Task { @MainActor in
+            if let session { await session.close() }
+            await self.releaseRadio()
+            MobileSonyConnectionGate.shared.release(self.attempt)
+        }
+    }
+
+    private func releaseRadio() async {
+        accessories.invalidate()
+        peer?.delegate = nil
+        if let peer, let manager, manager.state == .poweredOn, peer.state != .disconnected {
+            waitingForDisconnect = true
+            manager.cancelPeripheralConnection(peer)
+        }
         if let network, ownsNetworkConfiguration {
             NEHotspotConfigurationManager.shared.removeConfiguration(forSSID: network)
         }
+        // Both system requests are asynchronous. Bound the wait even if iOS
+        // withholds a callback (for example when Bluetooth powers off).
+        let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+        while ContinuousClock.now < deadline {
+            if ownsNetworkConfiguration, !configurationRemoved, !checkingConfiguration, let network {
+                checkingConfiguration = true
+                NEHotspotConfigurationManager.shared.getConfiguredSSIDs { [weak self] names in
+                    let removed = !names.contains { $0.utf8.elementsEqual(network.utf8) }
+                    Task { @MainActor [weak self] in
+                        self?.configurationRemoved = removed
+                        self?.checkingConfiguration = false
+                    }
+                }
+            }
+            if !waitingForDisconnect && (!ownsNetworkConfiguration || configurationRemoved) { break }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        if waitingForDisconnect || (ownsNetworkConfiguration && !configurationRemoved) {
+            MobileSonyCameraTrace.record("camera release confirmation timed out")
+        } else {
+            MobileSonyCameraTrace.record("camera link released")
+        }
         network = nil
         ownsNetworkConfiguration = false
-        let prior = peer
         peer = nil
-        if let prior { manager?.cancelPeripheralConnection(prior) }
+        manager?.delegate = nil
+        manager = nil
         characteristics = [:]
         selected = nil
-        onLoss = nil
     }
 
     private static var clientID: UUID {
@@ -381,6 +457,7 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
     }
 
     private func handle(_ event: ASAccessoryEvent) {
+        guard !cancelled else { return }
         switch event.eventType {
         case .activated: activated = true
         case .accessoryAdded where picker != nil: selected = event.accessory?.bluetoothIdentifier
@@ -432,22 +509,23 @@ final class MobileSonyCameraLink: NSObject, @preconcurrency CBCentralManagerDele
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        if central.state != .poweredOn { waitingForDisconnect = false }
         if selected != nil, central.state == .poweredOff { lost() }
     }
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: (any Error)?) {
-        if peer === peripheral { lost() }
+        if peer === peripheral { waitingForDisconnect = false; lost() }
     }
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: (any Error)?) {
-        if peer === peripheral { lost() }
+        if peer === peripheral { waitingForDisconnect = false; lost() }
     }
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: (any Error)?) {
-        if peer === peripheral, error == nil, let service = peripheral.services?.first(where: { $0.uuid == Self.service }) {
+        if !cancelled, peer === peripheral, error == nil, let service = peripheral.services?.first(where: { $0.uuid == Self.service }) {
             peripheral.discoverCharacteristics([Self.characteristic("CC06"), Self.characteristic("CC07"),
                                                 Self.characteristic("CC08"), Self.characteristic("CC09")], for: service)
         }
     }
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: (any Error)?) {
-        if peer === peripheral, error == nil {
+        if !cancelled, peer === peripheral, error == nil {
             for item in service.characteristics ?? [] { characteristics[item.uuid] = item }
         }
     }

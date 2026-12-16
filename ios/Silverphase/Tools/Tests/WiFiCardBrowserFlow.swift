@@ -54,7 +54,9 @@ actor MobileTetherWiFiSession {
 }
 @MainActor final class MobileSonyCameraLink {
     static var enabled: Bool { false }
+    static var lastLoss: (@MainActor () -> Void)?
     func connect(reuse: Bool, progress: (String) -> Void, onLoss: @escaping @MainActor () -> Void) async throws -> MobileTetherWiFiSession {
+        Self.lastLoss = onLoss
         progress("Test connection")
         return MobileTetherWiFiSession()
     }
@@ -170,7 +172,30 @@ actor MobileTetherWiFiSession {
         state.disconnect()
     }
 
+    @MainActor static func checkSonyReconnect() async {
+        let state = MobileTetherWiFiCardState()
+        state.connectSony(reuse: false)
+        await spinUntil { state.connected && state.photos.count == 3 }
+        guard let stale = MobileSonyCameraLink.lastLoss else { preconditionFailure() }
+        state.disconnect()
+        state.connectSony(reuse: true)
+        await spinUntil { state.connected && state.photos.count == 3 }
+        stale()
+        precondition(state.connected && state.error == nil)
+        // A watch cancelling itself while reporting loss must still reset the UI.
+        await Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            MobileSonyCameraLink.lastLoss?()
+        }.value
+        precondition(!state.connected && !state.connecting && state.photos.isEmpty && state.error != nil)
+        state.connectSony(reuse: true)
+        await spinUntil { state.connected && state.photos.count == 3 }
+        state.disconnect()
+        MobileSonyCameraLink.lastLoss = nil
+    }
+
     @MainActor static func main() async {
+        await checkSonyReconnect()
         checkSonyGridRaster()
         await checkSparseFormatPages()
         await checkFatalTransferDisconnect()
