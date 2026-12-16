@@ -119,6 +119,7 @@ struct MobileCameraConfiguration: @unchecked Sendable {
     let alternateLenses: [MobileCameraLens: MobileCameraLens]
     let hasFrontCamera: Bool
     let hasPortraitCamera: Bool
+    let apertureSession = UUID()
     let apertureStops: [Float]
     var aperture: Float?
     let flashModes: [AVCaptureDevice.FlashMode]
@@ -555,19 +556,27 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
               device.isExposureModeSupported(.continuousAutoExposure),
               device.isExposureModeSupported(.custom) else { return [] }
         let format = device.activeFormat
-        guard format.minLensAperture < format.maxLensAperture else { return [] }
-        let stops = Set(format.recommendedLensApertureStops + [format.minLensAperture, format.maxLensAperture])
-        return stops.filter { stop in
-            stop > 0 && stop.isFinite && stop >= format.minLensAperture && stop <= format.maxLensAperture &&
-                format.supportsExposureModeCustom(lensAperture: stop, duration: AVCaptureDevice.autoExposureDuration,
-                                                  iso: AVCaptureDevice.autoISO)
-        }.sorted()
+        let low = format.minLensAperture, high = format.maxLensAperture
+        guard low < high, supportsAperture(low, on: device), supportsAperture(high, on: device) else { return [] }
+        // Recommended stops are ruler markings, not the set of allowed values.
+        return Set(format.recommendedLensApertureStops.filter { $0 > low && $0 < high } + [low, high]).sorted()
+    }
+
+    private func supportsAperture(_ value: Float, on device: AVCaptureDevice) -> Bool {
+        guard #available(iOS 27, *), !portraitCapture, value.isFinite, value > 0,
+              device.isExposureModeSupported(.custom), device.isExposureModeSupported(.continuousAutoExposure)
+        else { return false }
+        let format = device.activeFormat
+        return format.minLensAperture < format.maxLensAperture &&
+            value >= format.minLensAperture && value <= format.maxLensAperture &&
+            format.supportsExposureModeCustom(lensAperture: value, duration: AVCaptureDevice.autoExposureDuration,
+                                              iso: AVCaptureDevice.autoISO)
     }
 
     // Called on the session queue with the device locked. A tap changes the
     // metering point, so restore aperture priority even after an AE/AF lock.
     private func applyExposure(on device: AVCaptureDevice, completion: (@Sendable (Bool) -> Void)? = nil) {
-        if #available(iOS 27, *), let aperture, apertureStops(on: device).contains(aperture) {
+        if #available(iOS 27, *), let aperture, supportsAperture(aperture, on: device) {
             device.setExposureModeCustom(lensAperture: aperture, duration: AVCaptureDevice.autoExposureDuration,
                                          iso: AVCaptureDevice.autoISO) { _ in completion?(true) }
         } else {
@@ -590,7 +599,7 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
                 do {
                     try device.lockForConfiguration()
                     defer { device.unlockForConfiguration() }
-                    if let stop, !self.apertureStops(on: device).contains(stop) {
+                    if let stop, !self.supportsAperture(stop, on: device) {
                         continuation.resume(returning: false)
                         return
                     }

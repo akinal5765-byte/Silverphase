@@ -129,6 +129,7 @@ struct MobileCameraView: View {
     @State private var levelRoll: Double?
     @State private var deviceQuarterTurn = 0.0
     @State private var updatedCaptureFormat: MobileCaptureFormat?
+    @State private var showingAperture = false
     @State private var updatingAperture = false
     @State private var updatingCaptureMode = false
     @State private var measuredCapturePose: MobileCameraCapturePose?
@@ -295,13 +296,14 @@ struct MobileCameraView: View {
         true
 #endif
     }
-    private var ready: Bool {
+    private var ready: Bool { cameraAvailable && !updatingAperture }
+    private var cameraAvailable: Bool {
 #if SILVERPHASE_APP
         guard !nativeSceneInterrupted && !nativeScenePausedCapture else { return false }
 #else
         guard !sessionInterrupted else { return false }
 #endif
-        return configuration != nil && previewing && !switching && !updatingAperture && !updatingCaptureMode && switchFrame == nil && !shotInProgress && canRunCamera
+        return configuration != nil && previewing && !switching && !updatingCaptureMode && switchFrame == nil && !shotInProgress && canRunCamera
     }
 
 #if SILVERPHASE_APP
@@ -359,7 +361,13 @@ struct MobileCameraView: View {
     // including the lens row. The flat and tabletop grips re-use it as a unit.
     private var captureControls: some View {
         VStack(spacing: 8) {
-            if let configuration { finderControls(configuration) }
+            if let configuration {
+                if showingAperture, configuration.apertureStops.count >= 2 {
+                    apertureControls(configuration)
+                } else {
+                    finderControls(configuration)
+                }
+            }
             captureDock()
         }
     }
@@ -967,7 +975,7 @@ struct MobileCameraView: View {
             HStack(spacing: 4) {
                 if let configuration { formatMenu(configuration) }
                 if let configuration, !configuration.apertureStops.isEmpty {
-                    apertureMenu(configuration)
+                    apertureButton(configuration)
                 }
                 flashMenu
                 meteringMenu
@@ -1197,7 +1205,7 @@ struct MobileCameraView: View {
         .buttonStyle(.plain)
         .modifier(ChromeSurface(radius: 34, interactive: true))
         .disabled(!ready)
-        .opacity(ready || capturing ? 1 : 0.45)
+        .opacity(cameraAvailable || capturing ? 1 : 0.45)
         .accessibilityLabel(T("Take Photo", "拍照", "拍照"))
         .accessibilityIdentifier("camera.shutter")
     }
@@ -1253,6 +1261,7 @@ struct MobileCameraView: View {
     }
 
     private func setFilmPicker(_ visible: Bool) {
+        if visible { showingAperture = false }
         if visible != showingFilms { filmPreviewSelection.reset() }
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) { showingFilms = visible }
     }
@@ -1318,7 +1327,9 @@ struct MobileCameraView: View {
 #endif
     private var previewHardwareShutterEnabled: Bool {
 #if SILVERPHASE_APP
-        ready && !showingFilms
+        // Keep the hardware interaction installed while the iris moves.
+        // takePhoto still checks ready before it starts a capture.
+        cameraAvailable && !showingFilms
 #else
         // Register on the live viewfinder, including while its first frame arrives.
         true
@@ -1700,48 +1711,88 @@ struct MobileCameraView: View {
         }
     }
 
-    private func apertureMenu(_ current: MobileCameraConfiguration) -> some View {
-        let title = T("Aperture", "光圈", "光圈")
-        let automatic = T("Auto", "自动", "自動")
-        let value = current.aperture.map(apertureTitle) ?? automatic
-        return topMenu(title, id: "camera.aperture", value: value) {
-            Picker(title, selection: Binding<Float?>(get: { configuration?.aperture }, set: selectAperture)) {
-                Text(automatic).tag(nil as Float?)
-                ForEach(current.apertureStops, id: \.self) { stop in
-                    Text(apertureTitle(stop)).tag(Optional(stop))
+    private func apertureButton(_ current: MobileCameraConfiguration) -> some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.18)) { showingAperture.toggle() }
+        } label: {
+            Group {
+                if let stop = current.aperture {
+                    Text(apertureTitle(stop))
+                        .font(.caption2.monospaced().weight(.semibold))
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                } else {
+                    Image(systemName: "camera.aperture")
                 }
             }
-        } label: {
-            if current.aperture == nil {
-                Image(systemName: "camera.aperture").foregroundStyle(.white)
-            } else {
-                Text(value)
-                    .font(.caption2.monospaced().weight(.semibold))
-                    .foregroundStyle(MobileStyle.accent)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .frame(width: 44)
-            }
+            .foregroundStyle(showingAperture || current.aperture != nil ? MobileStyle.accent : Color.white)
+            .modifier(controlOrientation)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
         }
-        .disabled(!ready || focusLocked)
+        .buttonStyle(.plain)
+        .accessibilityLabel(T("Aperture", "光圈", "光圈"))
+        .accessibilityValue(current.aperture.map(apertureTitle) ?? T("Auto", "自动", "自動"))
+        .accessibilityIdentifier("camera.aperture")
+        .disabled(!cameraAvailable || focusLocked || showingFilms)
     }
 
     private func apertureTitle(_ stop: Float) -> String {
         "ƒ/" + stop.formatted(.number.precision(.fractionLength(1...2)))
     }
 
+    private func apertureControls(_ current: MobileCameraConfiguration) -> some View {
+        let automatic = T("Auto", "自动", "自動")
+        return HStack(spacing: 4) {
+            Button { selectAperture(nil) } label: {
+                Text(automatic)
+                    .font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                    .foregroundStyle(current.aperture == nil ? MobileStyle.accent : Color.white)
+                    .modifier(controlOrientation)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityIdentifier("camera.aperture.auto")
+            .accessibilityAddTraits(current.aperture == nil ? .isSelected : [])
+            CameraApertureRuler(stops: current.apertureStops, value: current.aperture,
+                                orientation: controlOrientation, select: selectAperture)
+                .accessibilityLabel(T("Aperture", "光圈", "光圈"))
+                .accessibilityValue(current.aperture.map(apertureTitle) ?? automatic)
+                .accessibilityIdentifier("camera.aperture.ruler")
+            Button { showingAperture = false } label: {
+                Image(systemName: "checkmark")
+                    .modifier(controlOrientation)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(T("Done", "完成", "完成"))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white)
+        .frame(maxWidth: Self.dockContentWidth)
+        .modifier(ChromeSurface(radius: 22, interactive: true))
+        .padding(.horizontal, 12)
+        .disabled(!cameraAvailable || focusLocked)
+    }
+
     private func selectAperture(_ stop: Float?) {
-        guard ready, !focusLocked, configuration?.aperture != stop else { return }
-        let selectedLens = lens
+        guard cameraAvailable, !focusLocked, let current = configuration, current.aperture != stop else { return }
+        // Update the indicator immediately. Keep one hardware request in flight
+        // and read only the newest target when its first frame has arrived.
+        configuration?.aperture = stop
+        guard !updatingAperture else { return }
         updatingAperture = true
+        let selectedLens = lens
         Task {
             defer { updatingAperture = false }
-            let applied = await camera.setAperture(stop, lens: selectedLens)
-            guard lens == selectedLens, !switching, configuration != nil else { return }
-            if applied {
-                configuration?.aperture = stop
-            } else {
-                failure = T("Could not change the aperture. Try again.", "无法调整光圈，请重试。", "無法調整光圈，請重試。")
+            var confirmed = current.aperture
+            while let target = configuration, target.apertureSession == current.apertureSession,
+                  target.aperture != confirmed {
+                let applied = await camera.setAperture(target.aperture, lens: selectedLens)
+                guard configuration?.apertureSession == current.apertureSession else { return }
+                guard applied else {
+                    configuration?.aperture = confirmed
+                    failure = T("Could not change the aperture. Try again.", "无法调整光圈，请重试。", "無法調整光圈，請重試。")
+                    return
+                }
+                confirmed = target.aperture
             }
         }
     }
@@ -1923,6 +1974,7 @@ struct MobileCameraView: View {
     private func focus(at point: CGPoint, devicePoint: CGPoint, lock: Bool) {
         guard ready, !showingFilms else { return }
         focusPoint = point
+        if lock { showingAperture = false }
         focusLocked = lock
         focusFeedbackID += 1
         camera.focus(at: devicePoint, lens: lens, lock: lock)
@@ -2011,6 +2063,7 @@ struct MobileCameraView: View {
 #endif
             let available = try await camera.start(lens: lens, portrait: portraitMode, prefersRAW: prefersRAW, prefers12MP: prefers12MP, frontFraming: frontFraming)
             guard !Task.isCancelled, canRunCamera else { return }
+            showingAperture = false
             configuration = available
             updatedCaptureFormat = nil
             if !available.flashModes.contains(flash) { flash = .off }
@@ -2284,6 +2337,71 @@ struct MobileCameraView: View {
         }.value
     }
 #endif
+}
+
+// Equal distances represent equal exposure changes. Never snap a drag
+// to the recommended stops: those only drive labels and tactile feedback.
+private struct CameraApertureRuler: View {
+    let stops: [Float]
+    let value: Float?
+    let orientation: CameraControlOrientation
+    let select: (Float?) -> Void
+
+    private var low: Float { stops[0] }
+    private var high: Float { stops[stops.count - 1] }
+
+    private func position(_ stop: Float) -> CGFloat {
+        CGFloat(log2(stop / low) / log2(high / low))
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let span = max(1, proxy.size.width - 32)
+            ZStack(alignment: .topLeading) {
+                ForEach(0..<41, id: \.self) { index in
+                    let fraction = CGFloat(index) / 40
+                    if !stops.contains(where: { abs(position($0) - fraction) * span < 3 }) {
+                        Rectangle().fill(.white.opacity(0.5))
+                            .frame(width: 1, height: 7)
+                            .position(x: 16 + fraction * span, y: 14)
+                    }
+                }
+                ForEach(stops, id: \.self) { stop in
+                    let x = 16 + position(stop) * span
+                    Rectangle().fill(.white).frame(width: 1, height: 14)
+                        .position(x: x, y: 11)
+                    Text(stop.formatted(.number.precision(.fractionLength(1...2))))
+                        .font(.system(size: 10, weight: .medium).monospacedDigit())
+                        .modifier(orientation)
+                        .position(x: x, y: 31)
+                }
+                if let value {
+                    Capsule().fill(MobileStyle.accent).frame(width: 3, height: 19)
+                        .position(x: 16 + position(value) * span, y: 11)
+                }
+            }
+            .frame(width: proxy.size.width, height: 44)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                let fraction = min(1, max(0, (drag.location.x - 16) / span))
+                let target = low * pow(high / low, Float(fraction))
+                select(fraction == 0 ? low : fraction == 1 ? high : min(high, max(low, target)))
+            })
+        }
+        .frame(height: 44)
+        .sensoryFeedback(.selection, trigger: value) { old, new in
+            guard let old, let new else { return false }
+            return stops.contains { (old < $0 && new >= $0) || (old > $0 && new <= $0) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: select(min(high, value.map { $0 + 0.01 } ?? low))
+            case .decrement: select(max(low, value.map { $0 - 0.01 } ?? high))
+            @unknown default: break
+            }
+        }
+    }
 }
 
 // A screw-in optical filter: the outer ring surrounds the glass and its reflections.
