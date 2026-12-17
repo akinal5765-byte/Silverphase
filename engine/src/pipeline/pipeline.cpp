@@ -1967,7 +1967,9 @@ bool Pipeline::node_digital_scan(const Image& in, Image& out, std::string& error
     const uint32_t n[] = {uint32_t(in.pixels())};
     // Mismatched research/regular metallibs must fail by name, never read
     // calibration data past the end of a regular wedge.
-#if defined(SILVERPHASE_VIRTUAL_SCAN_STUDY) && SILVERPHASE_VIRTUAL_SCAN_STUDY
+#if defined(SILVERPHASE_VIRTUAL_NEGATIVE_PROBE) && SILVERPHASE_VIRTUAL_NEGATIVE_PROBE
+    const char* kernel = "spk_virtual_negative_probe";
+#elif defined(SILVERPHASE_VIRTUAL_SCAN_STUDY) && SILVERPHASE_VIRTUAL_SCAN_STUDY
     const char* kernel = "spk_virtual_scan";
 #else
     const char* kernel = "spk_digital_scan";

@@ -555,7 +555,11 @@ inline float3 virtual_scan_fade(float3 c, float sat, float value) {
     return value * (1.f + delta);
 }
 
+#if defined(SILVERPHASE_VIRTUAL_NEGATIVE_PROBE) && SILVERPHASE_VIRTUAL_NEGATIVE_PROBE
+kernel void spk_virtual_negative_probe(device const float* density [[buffer(0)]],
+#else
 kernel void spk_virtual_scan(device const float* density [[buffer(0)]],
+#endif
 #else
 kernel void spk_digital_scan(device const float* density [[buffer(0)]],
 #endif
@@ -576,6 +580,12 @@ kernel void spk_digital_scan(device const float* density [[buffer(0)]],
         chroma = virtual_scan_chroma(chroma, wedge + uint(p[19]) + 1u);
 #endif
     float3 rgb = ref.w * chroma * float3(p[21],p[22],p[23]);
+#if defined(SILVERPHASE_VIRTUAL_NEGATIVE_PROBE) && SILVERPHASE_VIRTUAL_NEGATIVE_PROBE
+    // Test-only floating readout. Captures the actual #108 kernel before
+    // contrast, the display shoulder, gamut limiting and output encoding.
+    out[j] = rgb.x; out[j+1] = rgb.y; out[j+2] = rgb.z;
+    return;
+#endif
     const float y = max(dot(rgb, float3(.2126f,.7152f,.0722f)), 1e-10f);
     const float peak = max(rgb.x,max(rgb.y,rgb.z));
     const float low = min(rgb.x,min(rgb.y,rgb.z));

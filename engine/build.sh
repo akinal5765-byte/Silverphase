@@ -7,6 +7,7 @@
 #   engine/build.sh tests      the setup/schema and print-calibration drivers
 #   engine/build.sh metallib   just the kernels
 #   engine/build.sh virtual-scan  isolated research dylib + resources; never staged into the app
+#   engine/build.sh virtual-negative-probe  test-only exact density tap
 #
 # bash, and arrays throughout, because the repository path contains a space
 # ("Summer 2026") and every unquoted expansion of a path list is a build that
@@ -169,6 +170,18 @@ bundle_resources() {
 }
 
 case "${1:-all}" in
+  virtual-negative-probe)
+    out="$out/virtual-negative-probe"
+    resources="$out/resources"
+    mkdir -p "$resources"
+    rsync -a --delete --exclude=spektrafilm.metallib "$here/resources/" "$resources/"
+    cxxflags+=(-DSILVERPHASE_VIRTUAL_SCAN_STUDY=1 -DSILVERPHASE_VIRTUAL_NEGATIVE_PROBE=1)
+    math_flags+=(-DSILVERPHASE_VIRTUAL_SCAN_STUDY=1 -DSILVERPHASE_VIRTUAL_NEGATIVE_PROBE=1
+                 -fmodules-cache-path="$out/modules")
+    build_metallib
+    build_objects
+    "$CXX" "${cxxflags[@]}" "${includes[@]}" -dynamiclib "$here/tests/virtual_negative_probe.cpp"       "${objects[@]}" "${frameworks[@]}" -o "$out/libvirtual_negative_probe.dylib"
+    echo "probe      -> $out/libvirtual_negative_probe.dylib" ;;
   virtual-scan)
     out="$out/virtual-scan"
     resources="$out/resources"
@@ -183,5 +196,5 @@ case "${1:-all}" in
   tests)    build_tests ;;
   bundle)   build_metallib; bundle_resources ;;
   all)      build_metallib; build_lib; build_dylib; build_tests; bundle_resources ;;
-  *) echo "usage: build.sh [all|lib|dylib|tests|metallib|bundle|virtual-scan]" >&2; exit 2 ;;
+  *) echo "usage: build.sh [all|lib|dylib|tests|metallib|bundle|virtual-scan|virtual-negative-probe]" >&2; exit 2 ;;
 esac
