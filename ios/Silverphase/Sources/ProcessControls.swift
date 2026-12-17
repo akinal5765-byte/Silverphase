@@ -444,10 +444,10 @@ struct ProcessControls: View {
 
     private var usesColour: Bool { MobileProcessContract.rendersFilmColour(document.current?.recipe ?? [:]) }
     private var positive: Bool { document.value("film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true }
-    private var diActive: Bool { usesColour && document.value("digital_intermediate")?.boolValue == true && document.value("scan_film")?.boolValue != true }
-    private var digitalActive: Bool { !positive && document.value("_darkroom")?.stringValue == "digital" }
+    private var diActive: Bool { usesColour && document.darkroomRoute == .cineon }
+    private var digitalActive: Bool { document.darkroomRoute == .digital }
     private var routeOptions: [(String, String)] {
-        let route = DarkroomRoute(rawValue: document.value("_darkroom")?.stringValue ?? "") ?? .paper
+        let route = document.darkroomRoute
         return route.choices(positive: positive).map { mode in
             switch mode {
             case .paper: (mode.rawValue, T("Optical Print", "光学印放", "光學印放"))
@@ -472,7 +472,7 @@ struct ProcessControls: View {
                 .fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
         }
     }
-    private var printBypassed: Bool { positive || digitalActive || diActive || document.value("scan_film")?.boolValue == true }
+    private var printBypassed: Bool { !document.darkroomRoute.usesPaper }
     private var paperIsMonochrome: Bool { document.value("print_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isMonochrome == true }
     private var sideLength: some View {
         let unit = document.value("_sideUnit")?.stringValue ?? "mm"

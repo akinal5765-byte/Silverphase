@@ -885,6 +885,15 @@ final class MobileOriginalExport: Identifiable, Sendable {
         return matched
     }
 
+    var darkroomRoute: DarkroomRoute {
+        let recipe = current?.recipe ?? [:]
+        let stock = recipe["film_stock"]?.stringValue ?? MobileProcessContract.defaults["film_stock"]?.stringValue
+        return DarkroomRoute.resolve(direct: stock.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true ||
+                                        recipe["scan_film"]?.boolValue == true,
+                                     cineon: recipe["digital_intermediate"]?.boolValue == true,
+                                     digital: recipe["digital_scan"]?.boolValue == true)
+    }
+
     func value(_ key: String) -> WireValue? {
         func raw(_ key: String) -> WireValue? { current?.recipe[key] ?? pendingDefaultValues[key] ?? resolved[key] ?? MobileProcessContract.clientDefaults[key] ?? MobileProcessContract.defaults[key] }
         if key == "film_colour_active" || key == "film_strength" {
@@ -899,15 +908,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         if DigitalScan.keys.contains(key) || key == "digital_scan" {
             return current?.recipe[key] ?? MobileProcessContract.defaults[key]
         }
-        if key == "_darkroom" {
-            if raw("film_stock")?.stringValue.flatMap({ StockCatalog.shared.stock($0) })?.isPositive == true {
-                return .string(DarkroomRoute.direct.rawValue)
-            }
-            let route = DarkroomRoute.resolve(direct: current?.recipe["scan_film"]?.boolValue == true,
-                                              cineon: current?.recipe["digital_intermediate"]?.boolValue == true,
-                                              digital: current?.recipe["digital_scan"]?.boolValue == true)
-            return .string(route.rawValue)
-        }
+        if key == "_darkroom" { return .string(darkroomRoute.rawValue) }
         if key == "_meter" {
             let recipe = current?.recipe ?? [:]
             if MobileCameraPrep.enabled(recipe) { return .string(recipe["auto_exposure"]?.boolValue == false ? EditorMeter.original : EditorMeter.legacy) }

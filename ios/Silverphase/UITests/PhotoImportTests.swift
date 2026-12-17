@@ -1766,6 +1766,11 @@ final class PhotoImportTests: XCTestCase {
         let paper = app.buttons["materials.stock.kodak_portra_endura"]
         let method = app.buttons["editor.darkroom.method"]
         XCTAssertTrue(method.waitForExistence(timeout: 10))
+        if ProcessInfo.processInfo.environment["PAPER_WIDE"] == "1" {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width > app.frame.height }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 8), .completed, "Landscape proof needs a genuinely wide viewport")
+        }
         let ordinaryPhone = entry.exists
         let compactDuo = !ordinaryPhone && toggle.exists
         let initialLabel = ordinaryPhone ? entry.label : ""
@@ -1780,18 +1785,17 @@ final class PhotoImportTests: XCTestCase {
                 XCTAssertFalse(browser.exists, "Returning must not forcibly open the compact Duo picker")
             } else {
                 XCTAssertTrue(browser.waitForExistence(timeout: 4))
-                if !paper.waitForExistence(timeout: 3) {
-                    // A lazy horizontal shelf only exposes onscreen cards.
-                    let shelf = browser.scrollViews["materials.stock-scroll"].firstMatch
-                    if shelf.exists {
-                        for _ in 0..<5 where !paper.exists { shelf.swipeLeft() }
-                    }
+                let shelf = browser.scrollViews["materials.stock-scroll"].firstMatch
+                XCTAssertTrue(shelf.exists)
+                let visiblePaper = NSPredicate { _, _ in
+                    paper.exists && paper.isHittable && shelf.frame.intersection(paper.frame).width > 24
                 }
-                if !paper.exists {
+                let rendered = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: visiblePaper, object: nil)], timeout: 5)
+                if rendered != .completed {
                     let screen = XCTAttachment(screenshot: app.screenshot())
                     screen.name = "Optical paper restoration failure"; screen.lifetime = .keepAlways; add(screen)
                 }
-                XCTAssertTrue(paper.exists, "The original paper must still be on the restored shelf:\n" + app.debugDescription)
+                XCTAssertEqual(rendered, .completed, "Optical must render the selected paper in the row's hittable bounds, not just its header")
                 XCTAssertEqual(paper.value as? String, "Selected")
             }
         }
@@ -1806,17 +1810,37 @@ final class PhotoImportTests: XCTestCase {
             item.tap()
             XCTAssertEqual(method.value as? String, name)
         }
-        checkOpticalPaper()
-        for cycle in 1...2 {
-            select("Digital Scan (Beta)")
+        let film = app.processStage("film")
+        func returnFromFilm(deepScroll: Bool = false) {
+            film.tap()
+            if deepScroll && !ordinaryPhone && !compactDuo {
+                let shelf = browser.scrollViews["materials.stock-scroll"].firstMatch
+                if shelf.waitForExistence(timeout: 4) {
+                    for _ in 0..<5 { shelf.swipeLeft(velocity: .fast) }
+                }
+            }
+            darkroom.tap()
+            XCTAssertTrue(method.waitForExistence(timeout: 6))
+        }
+        let modes = ["Digital Scan (Beta)", "Direct Film Scan", "Digital Scan (Beta)", "Direct Film Scan"]
+        for (index, mode) in modes.enumerated() {
+            returnFromFilm(deepScroll: index.isMultiple(of: 2))
+            checkOpticalPaper()
+            if index == 0 {
+                let screen = XCTAttachment(screenshot: app.screenshot()); screen.name = "Visible Optical papers after Film"
+                screen.lifetime = .keepAlways; add(screen)
+            }
+            select(mode)
+            returnFromFilm()
+            XCTAssertEqual(method.value as? String, mode)
             XCTAssertTrue(browser.waitForNonExistence(timeout: 4))
             XCTAssertFalse(toggle.exists)
             if ordinaryPhone {
                 XCTAssertTrue(entry.exists)
                 XCTAssertFalse(entry.isEnabled, "The compact entry must not react to taps or gestures")
             }
-            if cycle == 1 {
-                let screen = XCTAttachment(screenshot: app.screenshot()); screen.name = "Digital Scan without paper picker"
+            if index < 2 {
+                let screen = XCTAttachment(screenshot: app.screenshot()); screen.name = mode + " without paper picker"
                 screen.lifetime = .keepAlways; add(screen)
             }
             select("Optical Print")

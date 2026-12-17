@@ -3396,6 +3396,8 @@ final class Session: CanvasHost {
     /// than printed. The catalogue has carried `type` since it was generated
     /// and nothing read it until now.
     var filmIsPositive: Bool { catalog.stock(params.filmStock)?.isPositive ?? false }
+    var effectiveDarkroomRoute: DarkroomRoute { filmIsPositive ? .direct : params.darkroomRoute }
+
     var filmIsMonochrome: Bool { catalog.stock(params.filmStock)?.isMonochrome ?? false }
     var paperIsMonochrome: Bool { catalog.stock(params.printStock)?.isMonochrome ?? false }
 

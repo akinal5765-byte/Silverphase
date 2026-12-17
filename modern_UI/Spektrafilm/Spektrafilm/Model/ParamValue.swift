@@ -34,6 +34,10 @@ enum ParamValue: Codable, Equatable, Sendable, CustomStringConvertible {
 enum DarkroomRoute: String, CaseIterable, Sendable {
     case paper, digital, direct, cineon
 
+    /// Only the enlarger makes a print on paper. Direct (including forced
+    /// reversal), digital positive and legacy Cineon never consume a paper.
+    var usesPaper: Bool { self == .paper }
+
     static var offersDigitalScan: Bool {
 #if SILVERPHASE_DIGITAL_SCAN_LAB
         true

@@ -539,7 +539,7 @@ private struct SelectedFrameTile: View {
 struct FilmChoiceStrip: View {
     @Bindable var session: Session
     @AppStorage("ui2.materialBrowser.tab") private var preferredTab: MaterialBrowserTab = .film
-    var paperUnavailable: Bool { session.params.darkroomRoute == .digital && !session.filmIsPositive }
+    var paperUnavailable: Bool { !session.effectiveDarkroomRoute.usesPaper }
     func visibleTab(preferring tab: MaterialBrowserTab) -> MaterialBrowserTab { paperUnavailable ? .film : tab }
     private var tab: MaterialBrowserTab { visibleTab(preferring: preferredTab) }
     @State private var filter: MaterialBrowserFilter = .all
@@ -594,6 +594,7 @@ struct FilmChoiceStrip: View {
                     }
                     .background(HorizontalStripWheelBridge())
                 }
+                .id(tab)
                 .frame(height: Theme.Metric.browserContentHeight)
                 .overlay {
                     if choices.isEmpty {

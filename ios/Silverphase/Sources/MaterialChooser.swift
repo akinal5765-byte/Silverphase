@@ -39,7 +39,7 @@ struct MaterialChooser: View {
     var locksMaterialKind = false
     var grid = false
     @State private var wantsPaper = false
-    private var paperUnavailable: Bool { document.value("_darkroom")?.stringValue == DarkroomRoute.digital.rawValue }
+    private var paperUnavailable: Bool { !document.darkroomRoute.usesPaper }
     private var paper: Bool { wantsPaper && !paperUnavailable }
     @State private var query = ""
     @State private var searching = false
@@ -143,20 +143,33 @@ struct MaterialChooser: View {
                         }.accessibilityIdentifier("materials.vertical-list")
                     } else {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 8) { materialItems() }.padding(.horizontal, EditorDesign.cardInset)
+                            Group {
+                                if paper {
+                                    // The bundled paper catalog is finite. Materialize its row
+                                    // immediately, even if the long Film shelf was scrolled deep.
+                                    HStack(spacing: 8) { materialItems() }
+                                } else {
+                                    LazyHStack(spacing: 8) { materialItems() }
+                                }
+                            }.padding(.horizontal, EditorDesign.cardInset)
                         }.frame(height: EditorDesign.cardHeight)
                     }
                 }.clipped()
                 .accessibilityIdentifier("materials.stock-scroll")
-                .onChange(of: paper) { _, _ in reveal(proxy) }
                 .onChange(of: filter) { _, _ in reveal(proxy) }
                 .onAppear { reveal(proxy) }
             }
+            // A Film shelf and a Paper shelf never share a UIKit scroll
+            // offset or lazy-view cache. Preserve the header/focus separately.
+            .id(paper)
         }
         .padding(.vertical, EditorDesign.cardInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .disabled(document.current == nil || document.delivering)
-        .onChange(of: startsWithPaper) { _, value in wantsPaper = value; filter = .all }
+        .onChange(of: startsWithPaper) { _, value in
+            wantsPaper = value
+            filter = .all; searching = false; query = ""
+        }
         .onChange(of: paperUnavailable) { _, unavailable in
             // Do not erase the tab intent as the hidden shelf animates out.
             // Repeated Digital → Optical restores Paper, not Film.
@@ -296,7 +309,7 @@ struct PhoneMaterialModule: View {
     @State private var snapRevision = 0
 
     private var noColour: Bool { !paper && document.value("film_colour_active")?.boolValue == false }
-    private var digitalBypassesPaper: Bool { paper && document.value("_darkroom")?.stringValue == DarkroomRoute.digital.rawValue }
+    private var bypassesPaper: Bool { paper && !document.darkroomRoute.usesPaper }
     private var controlsAvailable: Bool {
         document.current != nil && !document.delivering && !document.isInteractionLocked
     }
@@ -306,9 +319,6 @@ struct PhoneMaterialModule: View {
     }
     private var positive: Bool {
         document.value("film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true
-    }
-    private var bypassesPaper: Bool {
-        paper && (positive || document.value("_darkroom")?.stringValue != "paper")
     }
     private var name: String {
         if noColour { return MobileFilmColourChoice.title }
@@ -327,13 +337,14 @@ struct PhoneMaterialModule: View {
         return [kind, stock.speedLabel].compactMap { $0 }.joined(separator: " · ")
     }
     @ViewBuilder var body: some View {
-        if digitalBypassesPaper {
-            Button {} label: { inactivePaperEntry(title: T("No Print Profile", "不使用相纸", "不使用相紙"), detail: name) }
-                .buttonStyle(.plain)
-                .disabled(true)
-                .accessibilityIdentifier(entryID)
-        } else if paper && positive {
-            inactivePaperEntry(title: name, detail: subtitle)
+        if bypassesPaper {
+            Button {} label: {
+                inactivePaperEntry(title: T("No Print Profile", "不使用相纸", "不使用相紙"),
+                                   detail: document.darkroomRoute == .direct ? subtitle : name)
+            }
+            .buttonStyle(.plain)
+            .disabled(true)
+            .accessibilityIdentifier(entryID)
         } else {
             deckEntry
         }
@@ -341,11 +352,7 @@ struct PhoneMaterialModule: View {
 
     private var choices: [PhoneMaterialChoice] {
         if paper {
-            let route = DarkroomRoute(rawValue: document.value("_darkroom")?.stringValue ?? "") ?? .paper
-            var extras: [PhoneMaterialChoice] = []
-            if route == .direct { extras.append(.noPaper) }
-            if route == .cineon { extras.append(.digitalIntermediate) }
-            if DarkroomRoute.offersDigitalScan || route == .digital { extras.append(.digitalScan) }
+            let extras: [PhoneMaterialChoice] = DarkroomRoute.offersDigitalScan ? [.digitalScan] : []
             return extras + StockCatalog.shared.papers.map(PhoneMaterialChoice.stock)
         }
         return [.noColour] + StockCatalog.shared.filmsForPicker.map(PhoneMaterialChoice.stock)
@@ -428,7 +435,7 @@ struct PhoneMaterialModule: View {
     }
 
     private func moveDeck(delta: CGFloat, velocity: CGFloat, width: CGFloat, finished: Bool) {
-        guard controlsAvailable, !digitalBypassesPaper else { drag = 0; return }
+        guard controlsAvailable, !bypassesPaper else { drag = 0; return }
         let pitch = max(1, PhoneMaterialDeck.coverWidth(for: width) * 0.89)
         let shift = -delta / pitch
         if finished {
@@ -445,17 +452,14 @@ struct PhoneMaterialModule: View {
     }
 
     private func settleDeck(by steps: Int) {
-        guard controlsAvailable, !digitalBypassesPaper, !(paper && positive) else { drag = 0; return }
+        guard controlsAvailable, !bypassesPaper else { drag = 0; return }
         let oldIndex = selectedIndex
         let available = choices
         let next = min(available.count - 1, max(0, oldIndex + steps))
         if next != oldIndex {
             switch available[next] {
             case .noColour: document.setFilm(nil)
-            case .noPaper: document.setPaper(nil)
             case .digitalScan: document.setDiscrete("_darkroom", .string("digital"))
-            case .digitalIntermediate:
-                document.setDiscrete("_darkroom", .string("cineon"))
             case .stock(let material):
                 if paper { document.setPaper(material) } else { document.setFilm(material) }
             }
@@ -478,7 +482,7 @@ struct PhoneMaterialModule: View {
 }
 
 private enum PhoneMaterialChoice {
-    case stock(Stock), noColour, noPaper, digitalIntermediate, digitalScan
+    case stock(Stock), noColour, digitalScan
 
     var material: Stock? {
         if case .stock(let stock) = self { return stock }
@@ -487,18 +491,14 @@ private enum PhoneMaterialChoice {
     var symbol: String {
         switch self {
         case .noColour: "film"
-        case .noPaper: "scanner"
         case .digitalScan: "film.circle"
-        case .digitalIntermediate: "film.stack"
         case .stock(let stock): stock.isPaper ? "photo" : "film"
         }
     }
     @MainActor var fallbackTitle: String {
         switch self {
         case .noColour: MobileFilmColourChoice.shortTitle
-        case .noPaper: T("No Print Profile", "不使用相纸", "不使用相紙")
         case .digitalScan: T("Digital Scan (Beta)", "数字冲扫（实验）", "數位沖掃（實驗）")
-        case .digitalIntermediate: "Cineon Log"
         case .stock(let stock): stock.displayName
         }
     }

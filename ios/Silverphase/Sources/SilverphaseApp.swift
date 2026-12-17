@@ -348,7 +348,7 @@ struct MobileEditor: View {
     private var usesIPadToolbar: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     private var darkroomPaperUnavailable: Bool {
-        stage == .print && document.value("_darkroom")?.stringValue == DarkroomRoute.digital.rawValue
+        stage == .print && !document.darkroomRoute.usesPaper
     }
 
     // Wide layouts may restore their existing strip when Optical Print

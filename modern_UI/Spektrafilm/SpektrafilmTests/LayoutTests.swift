@@ -65,21 +65,39 @@ final class LayoutTests: XCTestCase {
             add(screenshot)
         }
         XCTAssertTrue(session.modernFilmChooserActive)
-        for cycle in 0..<2 {
+        for (cycle, route) in [DarkroomRoute.digital, .direct, .digital, .direct].enumerated() {
             XCTAssertFalse(strip.paperUnavailable)
             XCTAssertEqual(strip.visibleTab(preferring: .paper), .paper)
             if cycle == 0 { capture("macOS optical paper strip") }
-            session.selectDigitalScan()
+            session.selectInspectorStage(.print)
+            if route == .digital { session.selectDigitalScan() } else { session.selectScanFilm() }
+            session.selectInspectorStage(.film)
+            XCTAssertEqual(session.effectiveDarkroomRoute, route)
             XCTAssertTrue(strip.paperUnavailable)
             XCTAssertEqual(strip.visibleTab(preferring: .paper), .film)
             XCTAssertTrue(session.modernFilmChooserActive, "Film browsing must remain available")
             XCTAssertEqual(session.params.printStock, initial.printStock)
-            if cycle == 0 { capture("macOS digital film strip") }
+            if cycle < 2 { capture("macOS " + route.rawValue + " film strip") }
             session.selectPrintStock(session.params.printStock)
             XCTAssertFalse(strip.paperUnavailable)
             XCTAssertEqual(session.params.printStock, initial.printStock)
             XCTAssertEqual(session.params.darkroomRoute, .paper)
         }
+        var legacy = initial
+        legacy.digitalIntermediate = true
+        legacy.scanFilm = true
+        session.params = legacy
+        XCTAssertEqual(session.effectiveDarkroomRoute, .direct, "A stale Cineon bit cannot reintroduce paper or hide the direct method")
+        XCTAssertTrue(strip.paperUnavailable)
+        legacy = initial; legacy.darkroomRoute = .cineon
+        session.params = legacy
+        XCTAssertTrue(strip.paperUnavailable)
+        legacy = initial
+        legacy.filmStock = "kodak_ektachrome_100"
+        legacy.darkroomRoute = .digital
+        session.params = legacy
+        XCTAssertEqual(session.effectiveDarkroomRoute, .direct, "Reversal is direct even with stored negative flags")
+        XCTAssertTrue(strip.paperUnavailable)
     }
 
     func testSelectingAnInspectorStageReplacesModernExportInsteadOfFoldingTheRail() {
