@@ -54,7 +54,12 @@ enum MobileCameraLookChecks {
             let missed = try midpoint(before.image)
             let developed = try await document.developCameraPhoto(shutterSnapshot, animate: true)
             let matched = developed.presentation
-            try require(matched.animation != nil, "This negative must produce the actual darkroom animation assets")
+            guard let animation = matched.animation, let finishedPrint = matched.image.dataProvider?.data else {
+                throw MobileFailure.message("This negative must produce the actual darkroom animation assets")
+            }
+            let endpoint = try animation.auditFrame(1)
+            try require(endpoint == finishedPrint as Data, "The actual Metal animation endpoint differs from the fitted P3 print")
+            evidence["animationEndpoint"] = "byte-identical to the fitted P3 reveal"
             guard let fit = document.libraryPhoto(withID: shutterSnapshot.id)?.recipe[MobileCameraPrep.baseline]?.doubleValue else {
                 let cause = document.current?.recipe[MobileCameraPrep.failure]?.stringValue ?? "not attempted"
                 throw MobileFailure.message("Post-shutter animation did not resolve a brightness fit: " + cause)
