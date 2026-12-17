@@ -157,6 +157,14 @@ struct ProcessControls: View {
                     } else if let only = routeOptions.first {
                         section(only.1)
                     }
+                    if document.value("_darkroom")?.stringValue == DarkroomRoute.direct.rawValue {
+                        Text(positive
+                             ? T("Scans the positive directly without paper.", "直接扫描正像，不经相纸。", "直接掃描正像，不經相紙。")
+                             : T("Scans the negative without inversion. Any film mask is retained.",
+                                 "直接扫描负像，不反转；若有色罩则保留。", "直接掃描負像，不反轉；若有色罩則保留。"))
+                            .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
+                    }
                     if digitalActive {
                         digitalControls
                     } else if !printBypassed {
@@ -446,7 +454,7 @@ struct ProcessControls: View {
             case .digital: (mode.rawValue, T("Digital Scan (Beta)", "数字冲扫（实验）", "數位沖掃（實驗）"))
             case .direct: (mode.rawValue, positive
                 ? T("Reversal Scan", "反转片直扫", "反轉片直掃")
-                : T("Negative Scan (No Inversion)", "负片直扫（不反转）", "負片直掃（不反轉）"))
+                : T("Direct Film Scan", "胶片直扫", "膠片直掃"))
             case .cineon: (mode.rawValue, T("Legacy Cineon", "旧版 Cineon", "舊版 Cineon"))
             }
         }

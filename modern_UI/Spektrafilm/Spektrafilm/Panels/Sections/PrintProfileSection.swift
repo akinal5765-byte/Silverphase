@@ -136,7 +136,7 @@ struct PrintProfileSection: View {
         case .digital: T("Digital Scan (Beta)", "数字冲扫（实验）", "數位沖掃（實驗）")
         case .direct: filmIsPositive
             ? T("Reversal Scan", "反转片直扫", "反轉片直掃")
-            : T("Negative Scan (No Inversion)", "负片直扫（不反转）", "負片直掃（不反轉）")
+            : T("Direct Film Scan", "胶片直扫", "膠片直掃")
         case .cineon: T("Legacy Cineon", "旧版 Cineon", "舊版 Cineon")
         }
     }
@@ -193,6 +193,14 @@ struct PrintProfileSection: View {
                     } else {
                         Text(routeTitle(route))
                     }
+                }
+                if route == .direct {
+                    Text(filmIsPositive
+                         ? T("Scans the positive directly without paper.", "直接扫描正像，不经相纸。", "直接掃描正像，不經相紙。")
+                         : T("Scans the negative without inversion. Any film mask is retained.",
+                             "直接扫描负像，不反转；若有色罩则保留。", "直接掃描負像，不反轉；若有色罩則保留。"))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if route == .digital { scanControls }
             }

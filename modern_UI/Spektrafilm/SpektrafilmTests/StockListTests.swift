@@ -174,11 +174,12 @@ final class StockListTests: XCTestCase {
         XCTAssertFalse(paper.contains { $0.id == MaterialBrowserChoice.diID || $0.id == MaterialBrowserChoice.scanID })
     }
 
-    func testDarkroomChoicesKeepLegacyRoutesForExistingEditsOnly() {
-        let negative: [DarkroomRoute] = DarkroomRoute.offersDigitalScan ? [.paper, .digital] : [.paper]
+    func testDarkroomChoicesDistinguishDirectScanAndPreserveLegacyCineon() {
+        let lab = DarkroomRoute.offersDigitalScan
+        let negative: [DarkroomRoute] = lab ? [.paper, .digital, .direct] : [.paper]
         XCTAssertEqual(DarkroomRoute.paper.choices(positive: false), negative)
-        XCTAssertEqual(DarkroomRoute.digital.choices(positive: false), [.paper, .digital])
-        XCTAssertEqual(DarkroomRoute.direct.choices(positive: false), negative + [.direct])
+        XCTAssertEqual(DarkroomRoute.digital.choices(positive: false), lab ? negative : [.paper, .digital])
+        XCTAssertEqual(DarkroomRoute.direct.choices(positive: false), lab ? negative : [.paper, .direct])
         XCTAssertEqual(DarkroomRoute.cineon.choices(positive: false), negative + [.cineon])
         for previous in DarkroomRoute.allCases {
             XCTAssertEqual(previous.choices(positive: true), [.direct])

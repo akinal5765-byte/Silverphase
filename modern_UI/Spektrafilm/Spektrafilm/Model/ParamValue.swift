@@ -45,7 +45,11 @@ enum DarkroomRoute: String, CaseIterable, Sendable {
     func choices(positive: Bool) -> [Self] {
         if positive { return [.direct] }
         var options: [Self] = [.paper]
-        if Self.offersDigitalScan || self == .digital { options.append(.digital) }
+        if Self.offersDigitalScan {
+            options += [.digital, .direct]
+        }
+        // Non-Lab builds still show a previously saved route. Cineon
+        // remains an export/intermediate and does not become a new look.
         if !options.contains(self) { options.append(self) }
         return options
     }
