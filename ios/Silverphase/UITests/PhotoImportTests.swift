@@ -1720,14 +1720,18 @@ final class PhotoImportTests: XCTestCase {
             for _ in 0..<3 where !method.isHittable { panel.swipeUp() }
         }
         XCTAssertTrue(method.isHittable); method.tap()
-        let screen = XCTAttachment(screenshot: app.screenshot()); screen.name = "Darkroom method menu"; screen.lifetime = .keepAlways; add(screen)
         let options = ["english": ["Digital Scan (Beta)", "Direct Film Scan"], "simplifiedChinese": ["数字冲扫（实验）", "胶片直扫"],
                        "german": ["Digitalscan (Beta)", "Film direkt scannen"]]
         if let titles = options[language] {
             for (index, title) in titles.enumerated() {
                 if index > 0 { method.tap() }
                 let option = app.buttons[title].firstMatch
-                XCTAssertTrue(option.waitForExistence(timeout: 3), app.debugDescription); option.tap()
+                XCTAssertTrue(option.waitForExistence(timeout: 3), app.debugDescription)
+                if index == 0 {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.7)) // Capture the menu after its glass animation.
+                    let screen = XCTAttachment(screenshot: app.screenshot()); screen.name = "Darkroom method menu"; screen.lifetime = .keepAlways; add(screen)
+                }
+                option.tap()
                 XCTAssertEqual(method.value as? String, title)
             }
         }
