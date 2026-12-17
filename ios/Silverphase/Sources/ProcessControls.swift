@@ -156,13 +156,13 @@ struct ProcessControls: View {
                 }.disabled(document.value("halation_active")?.boolValue == false)
             case .print:
                 if usesColour {
-                    developmentControls
                     if routeOptions.count > 1 {
                         section(T("Imaging Process", "成像工艺", "成像工藝"))
-                        choice(T("Method", "方式", "方式"), "_darkroom", routeOptions)
+                        choice(T("Method", "方式", "方式"), "_darkroom", routeOptions, identifier: "editor.darkroom.method")
                     } else if let only = routeOptions.first {
-                        section(only.1)
+                        section(only.1).accessibilityIdentifier("editor.darkroom.fixed")
                     }
+                    developmentControls
                     if document.value("_darkroom")?.stringValue == DarkroomRoute.direct.rawValue {
                         Text(positive
                              ? T("Scans the positive directly without paper.", "直接扫描正像，不经相纸。", "直接掃描正像，不經相紙。")
@@ -544,12 +544,15 @@ struct ProcessControls: View {
                     }
                 } label: {
                     HStack(spacing: 6) {
-                        Text(options.first { $0.0 == value }?.1 ?? value).font(EditorDesign.selectedValue).lineLimit(1)
+                        Text(options.first { $0.0 == value }?.1 ?? value)
+                            .font(EditorDesign.selectedValue).fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.leading)
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .medium))
                     }.font(EditorDesign.parameter).frame(maxWidth: .infinity, minHeight: EditorDesign.hitSize)
-                }.accessibilityLabel(title).modifier(ProcessChoiceIdentifier(identifier: identifier)).tint(.primary)
-            }.frame(height: EditorDesign.hitSize)
+                }.accessibilityLabel(title).accessibilityValue(options.first { $0.0 == value }?.1 ?? value)
+                    .modifier(ProcessChoiceIdentifier(identifier: identifier)).tint(.primary)
+            }.frame(minHeight: EditorDesign.hitSize)
         }
     }
 }

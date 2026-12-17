@@ -1,0 +1,3 @@
+// Explicit local experiment. Neither the standard project configuration
+// nor its App Store archive includes this file. No change to bundle IDs.
+OTHER_SWIFT_FLAGS = $(inherited) -DSILVERPHASE_DIGITAL_SCAN_LAB

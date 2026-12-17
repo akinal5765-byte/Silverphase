@@ -442,3 +442,7 @@ export date and sequence number, with a live preview from the first export
 target. Choices follow the displayed order with underscores and retain at least
 one component. Stored recipe compatibility is preserved; a custom legacy naming
 rule stays active until the user changes a choice. Template syntax is internal.
+
+## Local digital darkroom preview
+
+From the repo root, add `-xcconfig ios/Silverphase/Config/DigitalScanPreview.xcconfig` to an iOS `xcodebuild build` or `test` command. This opt-in **does not change the bundle ID**: use a simulator or a separately backed-up test device. Do not use this config for App Store archives. Standard builds only show existing saved routes; a new negative uses optical print. In this preview, open Darkroom → Imaging Process → Method to choose optical print, experimental digital scan, or direct film scan. Reversal films scan directly; no false dropdown. The RAW/file type does not determine film polarity.
