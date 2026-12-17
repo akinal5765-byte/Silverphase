@@ -1700,7 +1700,7 @@ final class PhotoImportTests: XCTestCase {
     }
 
     @MainActor func testDarkroomMethodOnEligibleNegative() throws {
-        XCUIDevice.shared.orientation = ProcessInfo.processInfo.environment["DARKROOM_LANDSCAPE"] == "1" ? .landscapeLeft : .portrait
+        XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture"]
         let language = ProcessInfo.processInfo.environment["DARKROOM_LANGUAGE"] ?? "english"
@@ -1712,6 +1712,11 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(edit.waitForExistence(timeout: 12)); edit.tap()
         let tab = app.processStage("print")
         XCTAssertTrue(tab.waitForExistence(timeout: 20)); tab.tap()
+        if ProcessInfo.processInfo.environment["DARKROOM_LANDSCAPE"] == "1" {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width > app.frame.height }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 8), .completed, "Do not mistake a rotated device for an actual wide app window")
+        }
         let method = app.buttons["editor.darkroom.method"]
 #if SILVERPHASE_DIGITAL_SCAN_LAB
         XCTAssertTrue(method.waitForExistence(timeout: 10))
