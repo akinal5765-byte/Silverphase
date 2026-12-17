@@ -174,15 +174,13 @@ struct PrintProfileSection: View {
         VStack(alignment: .leading, spacing: 0) {
             DevelopmentSection(session: session)
             PanelSection(T("Darkroom", "暗房", "暗房"), key: "darkroomRoute",
-                         blockTitle: T("Process", "成像工艺", "成像工藝"), menu: { AnyView(Group {
-                if route == .digital {
-                    Button(T("Reset Digital Scan", "重置数字冲扫", "重置數位沖掃")) {
-                        var p = session.params
-                        p.digitalScan = DigitalScan(enabled: true)
-                        session.params = p
-                    }
-                }
-            }) }) {
+                         blockTitle: T("Process", "成像工艺", "成像工藝"), menu: route == .digital ? {
+                AnyView(Button(T("Reset Digital Scan", "重置数字冲扫", "重置數位沖掃")) {
+                    var p = session.params
+                    p.digitalScan = DigitalScan(enabled: true)
+                    session.params = p
+                })
+            } : nil) {
                 RailRows {
                     let choices = route.choices(positive: filmIsPositive)
                     if choices.count > 1 {
@@ -205,7 +203,7 @@ struct PrintProfileSection: View {
                      menu: { AnyView(menu) }) {
             VStack(alignment: .leading, spacing: 0) {
                 RailRows {
-                    ScrubSlider(label: L(.printExposure), sublabel: "stops · brighter +",
+                    ScrubSlider(label: L(.printExposure), sublabel: T("stops · brighter +", "档 · 正值更亮", "檔 · 正值更亮"),
                                 value: Binding(get: { session.params.printBrightnessStops },
                                                set: { var p = session.params; p.printBrightnessStops = $0; session.params = p }),
                                 range: -3...3, snap: 0.25,

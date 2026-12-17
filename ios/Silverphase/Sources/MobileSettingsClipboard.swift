@@ -29,9 +29,9 @@ enum MobileClipboardGroup: String, CaseIterable, Identifiable, Sendable {
     @MainActor var detail: String {
         switch self {
         case .camera:
-            T("Exposure, basic tone, white balance, filters and scene placement.", "曝光、基础影调、白平衡、滤镜与场景置位。", "曝光、基礎影調、白平衡、濾鏡與場景置位。")
+            T("Metering, exposure, basic tone, white balance, filters and scene placement.", "测光、曝光、基础影调、白平衡、滤镜与场景置位。", "測光、曝光、基礎影調、白平衡、濾鏡與場景置位。")
         case .film:
-            T("Film stock, metering, physical frame, grain, halation and scatter.", "胶片型号、测光、物理画幅、颗粒、光晕与散射。", "膠片型號、測光、物理畫幅、顆粒、光暈與散射。")
+            T("Film stock, strength, emulsion, film size, grain and halation.", "胶片型号、模拟强度、乳剂特性、胶片尺寸、颗粒与光晕。", "膠片型號、模擬強度、乳劑特性、膠片尺寸、顆粒與光暈。")
         case .development:
             ProcessControls.Copy.developmentContrast
         case .print:
@@ -158,7 +158,8 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .matchCameraPreview, .prepExposure, .brights, .darks, .contrast,
              .lift, .gain, .midtones, .colourBoost, .saturation,
              .legacyTone, .whiteBalance, .colourFilter, .cameraDiffusion, .legacyPlacement: .camera
-        case .filmStock, .filmColour, .metering, .filmExposure, .filmFormat,
+        case .metering, .filmExposure: .camera
+        case .filmStock, .filmColour, .filmFormat,
              .grain, .halation, .scatter: .film
         case .developmentContrast: .development
         case .dirEffect: .film

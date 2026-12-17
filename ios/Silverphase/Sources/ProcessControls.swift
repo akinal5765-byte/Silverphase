@@ -120,9 +120,9 @@ struct ProcessControls: View {
                         .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
                 }
                 if usesColour && !filmIsMonochrome { emulsionControls }
-                section(T("Frame", "画幅", "畫幅"))
+                section(T("Physical Film Size", "胶片物理尺寸", "膠片物理尺寸"))
                 if document.value("overscan_active")?.boolValue == true {
-                    Text(T("Frame size follows the format in Film Appearance.", "画幅尺寸由「胶片外观」中的画幅决定。", "畫幅尺寸由「膠片外觀」中的畫幅決定。"))
+                    Text(T("Film size follows Film Appearance → Film Edge → Format.", "胶片尺寸跟随「胶片外观 → 片边 → 画幅」。", "膠片尺寸跟隨「膠片外觀 → 片邊 → 畫幅」。"))
                         .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
                 } else {
                     choice(Copy.filmFormat, "_filmFrame", MobileProcessContract.frames.map { ($0.id, $0.id == "Custom" ? T("Custom", "自定", "自定") : $0.id) })
@@ -183,7 +183,7 @@ struct ProcessControls: View {
                             .disabled(document.value("_scannerActive")?.boolValue == false)
                     }
                 } else {
-                    Text(T("Enable Film Colour and raise simulation strength to use this stage.", "开启胶片色彩并提高模拟强度后可使用此工序。", "開啟膠片色彩並提高模擬強度後可使用此工序。")).font(EditorDesign.help)
+                    Text(T("Enable Film Colour and raise simulation strength to use this stage.", "在「胶片」中开启胶片色彩，并将模拟强度调至 0 以上即可使用暗房。", "在「膠片」中開啟膠片色彩，並將模擬強度調至 0 以上即可使用暗房。")).font(EditorDesign.help)
                 }
             case .filmEdge:
                 section(T("Film Edge", "片边", "片邊"))

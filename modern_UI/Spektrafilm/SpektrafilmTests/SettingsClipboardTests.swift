@@ -2,10 +2,18 @@
 //  no engine and no file: `SettingsClip.applied(to:)` is Sidecar in, Sidecar
 //  out, and everything a paste *means* is decided there.
 
+import AppKit
 import XCTest
 
 final class SettingsClipboardTests: XCTestCase {
     @MainActor func testProcessGroupsReuseInspectorTitlesAndOrder() {
+        XCTAssertEqual(ClipboardItem.filmMetering.group, .camera)
+        XCTAssertEqual(ClipboardItem.filmExposure.group, .camera)
+        let symbols = InspectorStage.allCases.map { $0.symbol }
+        XCTAssertEqual(Set(symbols).count, symbols.count)
+        for name in symbols {
+            XCTAssertNotNil(NSImage(systemSymbolName: name, accessibilityDescription: nil), name)
+        }
         let groups: [ClipboardGroup] = [.camera, .film, .print, .filmEdge]
         let stages: [InspectorStage] = [.camera, .film, .print, .filmEdge]
         XCTAssertEqual(Array(ClipboardGroup.topLevel.prefix(groups.count)), groups)
@@ -21,7 +29,7 @@ final class SettingsClipboardTests: XCTestCase {
         XCTAssertEqual(ClipboardGroup.fromStored(["filmAndPaper"]), [.film, .filmEdge, .print, .output])
         XCTAssertEqual(ClipboardGroup.fromStored(["filmEffects"]), [.camera, .film, .filmEdge, .development])
         XCTAssertEqual(ClipboardGroup.fromStored(["printEffects"]), [.print, .output])
-        XCTAssertEqual(ClipboardGroup.fromStored(["exposure", "whiteBalance", "scenePlacement"]), [.camera, .film, .filmEdge, .print])
+        XCTAssertEqual(ClipboardGroup.fromStored(["exposure", "whiteBalance", "scenePlacement"]), [.camera, .print])
         XCTAssertEqual(ClipboardGroup.fromStored(["output", "development", "unknown"]), [.output, .development])
     }
 
@@ -331,7 +339,7 @@ final class SettingsClipboardTests: XCTestCase {
             XCTAssertFalse(diff.isEmpty, "\(g.rawValue) pasted nothing")
             // The one field outside a group a paste may touch: Exposure clears
             // the report of the old meter.
-            let allowed = g == .film ? ["solvedEV"] : []
+            let allowed = g == .camera ? ["solvedEV"] : []
             for path in diff where !g.paths.contains(where: { owned(path, by: $0) }) && !allowed.contains(path) {
                 XCTFail("pasting \(g.rawValue) changed \(path), which it does not own")
             }
@@ -446,14 +454,17 @@ final class SettingsClipboardTests: XCTestCase {
     }
 
     func testExposureClearsTheReportOnlyWhenTheMeterChanges() {
-        let changedMeter = SettingsClip(groups: [.film], settings: source(), sourceName: "src").applied(to: target())
+        let filmOnly = SettingsClip(groups: [.film], settings: source(), sourceName: "src").applied(to: target())
+        XCTAssertEqual(filmOnly.solvedEV, target().solvedEV)
+        XCTAssertEqual(filmOnly.params.exposureCompensationEV, target().params.exposureCompensationEV)
+        let changedMeter = SettingsClip(groups: [.camera], settings: source(), sourceName: "src").applied(to: target())
         XCTAssertNil(changedMeter.solvedEV, "the old meter's report survived a change of meter")
         XCTAssertEqual(changedMeter.params.exposureCompensationEV, 1.5)
 
         var sameMeter = source()
         sameMeter.params.autoExposure = true
         sameMeter.params.autoExposureMethod = FilmParams().autoExposureMethod
-        let kept = SettingsClip(groups: [.film], settings: sameMeter, sourceName: "src").applied(to: target())
+        let kept = SettingsClip(groups: [.camera], settings: sameMeter, sourceName: "src").applied(to: target())
         XCTAssertEqual(kept.solvedEV, 0.4, "the report was dropped although the meter is the same")
     }
 

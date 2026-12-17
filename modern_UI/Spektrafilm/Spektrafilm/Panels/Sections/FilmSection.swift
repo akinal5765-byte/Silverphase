@@ -202,10 +202,10 @@ struct FilmSection: View {
                 }
                 if session.params.filmEdge.effective {
                     RailRows {
-                        Text(T("Frame size follows the format in Film Appearance.", "画幅尺寸由「胶片外观」中的画幅决定。", "畫幅尺寸由「膠片外觀」中的畫幅決定。"))
+                        Text(T("Film size follows Film Appearance → Film Edge → Format.", "胶片尺寸跟随「胶片外观 → 片边 → 画幅」。", "膠片尺寸跟隨「膠片外觀 → 片邊 → 畫幅」。"))
                     }
                 } else {
-                    InspectorSubblock(title: T("Frame", "画幅", "畫幅"), menu: { AnyView(formatMenu) }) {
+                    InspectorSubblock(title: T("Physical Film Size", "胶片物理尺寸", "膠片物理尺寸"), menu: { AnyView(formatMenu) }) {
                         RailRows {
                             // `title: { $0.id }` — a film format is `135`, `120`, `APS`
                             // and so on, which the spec keeps as they are. Only the

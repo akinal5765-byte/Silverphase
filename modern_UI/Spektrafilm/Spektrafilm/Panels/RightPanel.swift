@@ -34,17 +34,17 @@ enum InspectorStage: String, CaseIterable, Identifiable {
         case .film: L(.sectionFilm)
         case .print: T("Darkroom", "暗房", "暗房")
         case .filmEdge: T("Film Appearance", "胶片外观", "膠片外觀")
-        case .geometry: T("Geometry", "构图", "構圖")
+        case .geometry: T("Crop", "构图", "構圖")
         }
     }
 
     var symbol: String {
         switch self {
-        case .camera: "camera.aperture"
+        case .camera: "camera"
         case .film: "film"
-        case .print: "photo.on.rectangle.angled"
-        case .filmEdge: "rectangle.dashed"
-        case .geometry: "aspectratio"
+        case .print: "flask"
+        case .filmEdge: "photo.artframe"
+        case .geometry: "crop"
         }
     }
 }
@@ -65,7 +65,14 @@ struct RightPanel: View {
                         if session.halfFramePair != nil { HalfFramePairSection(session: session) }
                         CameraSection(session: session)
                     case .film: FilmSection(session: session, part: .params)
-                    case .print: PrintProfileSection(session: session, part: .params).disabled(!session.params.rendersFilmColour)
+                    case .print:
+                        if session.params.rendersFilmColour {
+                            PrintProfileSection(session: session, part: .params)
+                        } else {
+                            Text(T("Enable Film Colour and raise simulation strength to use this stage.", "在「胶片」中开启胶片色彩，并将模拟强度调至 0 以上即可使用暗房。", "在「膠片」中開啟膠片色彩，並將模擬強度調至 0 以上即可使用暗房。"))
+                                .font(.callout).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     case .filmEdge: FilmEdgeSection(session: session)
                     case .geometry:
                         if session.halfFramePair == nil { CropSection(session: session) } else { HalfFramePairSection(session: session) }

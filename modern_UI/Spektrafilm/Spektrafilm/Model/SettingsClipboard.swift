@@ -37,7 +37,7 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
     static func fromStored(_ names: [String]) -> Set<ClipboardGroup> {
         let legacy: [String: Set<ClipboardGroup>] = [
             "filmAndPaper": [.film, .print, .output],
-            "exposure": [.film, .print], "whiteBalance": [.camera, .print],
+            "exposure": [.camera, .print], "whiteBalance": [.camera, .print],
             "filmEffects": [.camera, .film, .development],
             "printEffects": [.print, .output], "scenePlacement": [.camera],
         ]
@@ -77,7 +77,7 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
     /// field fails that test until someone decides which it is.
     var items: [ClipboardItem] {
         if self == .camera {
-            return [.basicExposure, .basicContrast, .basicHighlights, .basicShadows, .basicWhites, .basicBlacks,
+            return [.filmMetering, .filmExposure, .basicExposure, .basicContrast, .basicHighlights, .basicShadows, .basicWhites, .basicBlacks,
                     .matchCameraPreview, .prepExposure, .prepBrights, .prepDarks,
                     .prepContrast, .prepLift, .prepGain, .prepDetail, .prepVibrance,
                     .prepSaturation, .legacyTone, .whiteBalance, .lensFilter,
@@ -135,8 +135,8 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
 
     @MainActor var help: String {
         switch self {
-        case .camera: T("Exposure, basic tone, white balance, lens filters and scene placement. The target fits its own scene.", "曝光、基础影调、白平衡、镜头滤镜与场景安置；目标照片按自身画面重新拟合。", "曝光、基礎影調、白平衡、鏡頭濾鏡與場景安置；目標照片按自身畫面重新擬合。")
-        case .film: T("Film stock, metering, format, grain, halation and scatter.", "胶片型号、测光、画幅、颗粒、光晕与散射。", "膠片型號、測光、畫幅、顆粒、光暈與散射。")
+        case .camera: T("Metering, exposure, basic tone, white balance, lens filters and scene placement. The target fits its own scene.", "测光、曝光、基础影调、白平衡、镜头滤镜与场景安置；目标照片按自身画面重新拟合。", "測光、曝光、基礎影調、白平衡、鏡頭濾鏡與場景安置；目標照片按自身畫面重新擬合。")
+        case .film: T("Film stock, strength, emulsion, film size, grain and halation.", "胶片型号、模拟强度、乳剂特性、胶片尺寸、颗粒与光晕。", "膠片型號、模擬強度、乳劑特性、膠片尺寸、顆粒與光暈。")
         case .development: L(.developmentContrast)
         case .print: T("Paper/output mode, print exposure, filter pack, preflash and enlarger diffusion.", "相纸与输出模式、印相曝光、滤色、预闪及柔光放大。", "相紙與輸出模式、印相曝光、濾色、預閃及柔光放大。")
         case .output: T("Scan sharpening, print glare and highlight expansion.", "扫描锐化、印相眩光与高光层次保留。", "掃描銳化、印相眩光與高光層次保留。")
@@ -226,7 +226,8 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .lensFilter, .whiteBalance, .cameraDiffusion, .scenePlacement, .legacyTone,
              .matchCameraPreview, .prepExposure, .prepBrights, .prepDarks, .prepContrast,
              .prepLift, .prepGain, .prepDetail, .prepVibrance, .prepSaturation: .camera
-        case .filmStock, .filmColour, .filmMetering, .filmExposure, .filmFormat, .grain, .halation, .scatter: .film
+        case .filmMetering, .filmExposure: .camera
+        case .filmStock, .filmColour, .filmFormat, .grain, .halation, .scatter: .film
         case .developmentContrast: .development
         case .colourSeparation: .film
         case .paperProfile, .paperGrade, .printExposure, .printYellow, .printMagenta, .preflash, .printContrast, .enlargerDiffusion: .print

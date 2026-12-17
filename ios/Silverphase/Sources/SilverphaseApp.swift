@@ -296,11 +296,11 @@ enum MobileStage: String, CaseIterable, Identifiable {
     }
     var symbol: String {
         switch self {
-        case .camera: "camera.aperture"
+        case .camera: "camera"
         case .film: "film"
-        case .print: "photo.on.rectangle.angled"
-        case .geometry: "aspectratio"
-        case .filmEdge: "rectangle.dashed"
+        case .print: "flask"
+        case .geometry: "crop"
+        case .filmEdge: "photo.artframe"
         }
     }
 }
