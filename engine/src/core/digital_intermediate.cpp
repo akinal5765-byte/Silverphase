@@ -7,6 +7,9 @@
 #include "latitude_fit.hpp"   // slm::kMidgray
 #include "printing.hpp"
 #include "spectral.hpp"
+#if defined(SILVERPHASE_VIRTUAL_SCAN_STUDY) && SILVERPHASE_VIRTUAL_SCAN_STUDY
+#include "virtual_scan.hpp"
+#endif
 
 namespace spk {
 
@@ -271,6 +274,12 @@ bool digital_scan_constants(const Colour& colour, const Blob& blob, const Params
         out.matrix.m[c][1] -= a + b;
         out.matrix.m[c][2] += b;
     }
+#if defined(SILVERPHASE_VIRTUAL_SCAN_STUDY) && SILVERPHASE_VIRTUAL_SCAN_STUDY
+    if (!virtual_scan::calibrate(patch, slm::kMidgray, out)) {
+        error = "Virtual scan: no stable colour fit for " + params.film.info.stock;
+        return false;
+    }
+#endif
     return true;
 }
 

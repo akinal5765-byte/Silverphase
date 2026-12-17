@@ -476,7 +476,13 @@ bool Pipeline::build(const Params& params, std::string& error) {
         const auto& io = params_.io;
         const double warm = film.info.is_monochrome() ? 0 : io.scan_warmth * 0.005;
         const double tint = film.info.is_monochrome() ? 0 : io.scan_tint * 0.005;
+#if defined(SILVERPHASE_VIRTUAL_SCAN_STUDY) && SILVERPHASE_VIRTUAL_SCAN_STUDY
+        double p[27] = {};
+        // Only an accepted colour fit appends coefficients to the wedge.
+        p[26] = scan.wedge.size() > 4 * scan.count ? 1. : 0.;
+#else
         double p[26] = {};
+#endif
         scan.matrix.to_row_major(p);
         scan.to_output.to_row_major(p + 9);
         p[18] = scan.scale;
@@ -488,7 +494,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
         p[24] = std::exp2(io.scan_contrast / 100.);
         p[25] = 0.42 - io.scan_softness * 0.002;
         baked_.scan_wedge = gpu_->upload_persistent_f32(scan.wedge.data(), scan.wedge.size(), error);
-        baked_.scan_params = gpu_->upload_persistent_f32(p, 26, error);
+        baked_.scan_params = gpu_->upload_persistent_f32(p, std::size(p), error);
         if (!baked_.scan_wedge || !baked_.scan_params) return false;
     } else if (bypass_paper_) {
         if (!di_constants(*colour_, *blob_, params_, tc_lut_host_, baked_.tc_lut_side, tc_b_host_,
@@ -1959,7 +1965,14 @@ bool Pipeline::node_digital_scan(const Image& in, Image& out, std::string& error
     Timer t(this, "scanning.digital_scan");
     if (!alloc_like(in, out, error)) return false;
     const uint32_t n[] = {uint32_t(in.pixels())};
-    return gpu_->dispatch("spk_digital_scan",
+    // Mismatched research/regular metallibs must fail by name, never read
+    // calibration data past the end of a regular wedge.
+#if defined(SILVERPHASE_VIRTUAL_SCAN_STUDY) && SILVERPHASE_VIRTUAL_SCAN_STUDY
+    const char* kernel = "spk_virtual_scan";
+#else
+    const char* kernel = "spk_digital_scan";
+#endif
+    return gpu_->dispatch(kernel,
                           {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.scan_wedge),
                            gpu::Arg::buf(baked_.scan_params), gpu::Arg::inline_bytes(n, 1),
                            gpu::Arg::buf(out.buf)}, in.pixels(), error);

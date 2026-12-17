@@ -6,6 +6,7 @@
 #   engine/build.sh dylib      the shared library the ctypes parity harness loads
 #   engine/build.sh tests      the setup/schema and print-calibration drivers
 #   engine/build.sh metallib   just the kernels
+#   engine/build.sh virtual-scan  isolated research dylib + resources; never staged into the app
 #
 # bash, and arrays throughout, because the repository path contains a space
 # ("Summer 2026") and every unquoted expansion of a path list is a build that
@@ -30,6 +31,7 @@ set -euo pipefail
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 out="$here/build"
+resources="$here/resources"
 mkdir -p "$out"
 
 CXX=${CXX:-clang++}
@@ -91,8 +93,8 @@ build_metallib() {
   if [[ ${#airs[@]} -eq 0 ]]; then echo "no shaders yet"; return 0; fi
   xcrun -sdk macosx metallib "${airs[@]}" -o "$out/spektrafilm.metallib"
   check_metallib_target "$out/spektrafilm.metallib"
-  cp "$out/spektrafilm.metallib" "$here/resources/spektrafilm.metallib"
-  echo "metallib   -> $here/resources/spektrafilm.metallib"
+  cp "$out/spektrafilm.metallib" "$resources/spektrafilm.metallib"
+  echo "metallib   -> $resources/spektrafilm.metallib"
 }
 
 objects=()
@@ -167,11 +169,19 @@ bundle_resources() {
 }
 
 case "${1:-all}" in
+  virtual-scan)
+    out="$out/virtual-scan"
+    resources="$out/resources"
+    mkdir -p "$resources"
+    rsync -a --delete --exclude=spektrafilm.metallib "$here/resources/" "$resources/"
+    cxxflags+=(-DSILVERPHASE_VIRTUAL_SCAN_STUDY=1)
+    math_flags+=(-DSILVERPHASE_VIRTUAL_SCAN_STUDY=1)
+    build_metallib; build_dylib ;;
   metallib) build_metallib ;;
   lib)      build_metallib; build_lib ;;
   dylib)    build_metallib; build_dylib ;;
   tests)    build_tests ;;
   bundle)   build_metallib; bundle_resources ;;
   all)      build_metallib; build_lib; build_dylib; build_tests; bundle_resources ;;
-  *) echo "usage: build.sh [all|lib|dylib|tests|metallib|bundle]" >&2; exit 2 ;;
+  *) echo "usage: build.sh [all|lib|dylib|tests|metallib|bundle|virtual-scan]" >&2; exit 2 ;;
 esac
