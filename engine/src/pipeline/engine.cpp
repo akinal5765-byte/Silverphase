@@ -468,40 +468,44 @@ bool downscale(gpu::Gpu* gpu, const Image& src, uint32_t max_size, Image& out, s
     const uint32_t ow = std::max(1u, uint32_t(double(src.w) * scale));
     const double factors[2] = {double(src.h) / double(oh), double(src.w) / double(ow)};
 
-    Image cur = src;
+    // The bilinear sampler needs exactly two source rows per output row.
+    // Filter just those rows, in bounded batches, instead of keeping two
+    // source-sized RGB32 planes alive for every preview and exposure meter.
+    // The vertical FIR still reads the entire source (not a cropped halo).
+    gpu::BufferRef weights[2];
+    uint32_t radius[2];
     for (int axis = 0; axis < 2; ++axis) {
         const double sigma = std::max(0.0, (factors[axis] - 1.0) / 2.0);
-        Vec weights;
-        const size_t radius = gaussian_kernel_1d(sigma, 4.0, weights);
-        if (radius == 0) continue;
-        std::vector<float> table(3 * weights.size());
-        for (int c = 0; c < 3; ++c)
-            for (size_t i = 0; i < weights.size(); ++i)
-                table[size_t(c) * weights.size() + i] = float(weights[i]);
-        gpu::BufferRef w = gpu->upload(table.data(), table.size() * sizeof(float), error);
-        const float ones[3] = {1.0f, 1.0f, 1.0f};
-        gpu::BufferRef wt = gpu->upload(ones, sizeof ones, error);
-        Image next;
-        next.h = cur.h; next.w = cur.w; next.c = 3;
-        next.buf = gpu->alloc(cur.bytes(), error);
-        if (!w || !wt || !next.buf) return false;
-        // accumulate = 1 with acc = the input and weight 1 makes the pass
-        // `acc + 1 * conv`, which is not what is wanted -- so the prefilter
-        // uses accumulate = 0 and runs one axis at a time.
-        const uint32_t meta[6] = {cur.h, cur.w, uint32_t(radius), uint32_t(axis), 0u, 1u};
-        if (!gpu->dispatch("spk_sep_fir_acc",
-                           {gpu::Arg::buf(cur.buf), gpu::Arg::buf(w), gpu::Arg::buf(cur.buf),
-                            gpu::Arg::buf(wt), gpu::Arg::inline_bytes(meta, 6), gpu::Arg::buf(next.buf)},
-                           cur.pixels(), error)) return false;
-        cur = next;
+        Vec kernel;
+        radius[axis] = uint32_t(gaussian_kernel_1d(sigma, 4.0, kernel));
+        // Same coefficients for all three channels. A zero-radius axis is
+        // copied, not convolved; the table still holds a valid single one.
+        std::vector<float> table(kernel.begin(), kernel.end());
+        weights[axis] = gpu->upload(table.data(), table.size() * sizeof(float), error);
+        if (!weights[axis]) return false;
     }
     out.h = oh; out.w = ow; out.c = 3;
     out.buf = gpu->alloc(out.bytes(), error);
     if (!out.buf) return false;
-    const uint32_t meta[4] = {cur.h, cur.w, oh, ow};
-    return gpu->dispatch("spk_zoom_bilinear_mirror",
-                         {gpu::Arg::buf(cur.buf), gpu::Arg::inline_bytes(meta, 4), gpu::Arg::buf(out.buf)},
-                         out.pixels(), error);
+
+    // Hold the same scratch through all ordered dispatches. Do not return
+    // a buffer to the pending pool per batch, or wait on the CPU per batch.
+    const uint32_t batch = std::min(oh, 128u);
+    auto rows = gpu->alloc(size_t(2) * batch * src.w * 3 * sizeof(float), error);
+    if (!rows) return false;
+    for (uint32_t y = 0; y < oh; y += batch) {
+        const uint32_t count = std::min(batch, oh - y);
+        const uint32_t meta[] = {src.h, src.w, oh, ow, y, count, radius[0], radius[1]};
+        if (!gpu->dispatch("spk_preview_rows",
+                           {gpu::Arg::buf(src.buf), gpu::Arg::buf(weights[0]),
+                            gpu::Arg::inline_bytes(meta, 8), gpu::Arg::buf(rows)},
+                           size_t(2) * count * src.w, error) ||
+            !gpu->dispatch("spk_preview_zoom",
+                           {gpu::Arg::buf(rows), gpu::Arg::buf(weights[1]),
+                            gpu::Arg::inline_bytes(meta, 8), gpu::Arg::buf(out.buf)},
+                           size_t(count) * ow, error)) return false;
+    }
+    return true;
 }
 
 }  // namespace
