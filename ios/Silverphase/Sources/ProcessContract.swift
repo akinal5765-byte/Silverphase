@@ -16,6 +16,8 @@ enum MobileProcessContract {
     static var defaults: [String: WireValue] { (try? loaded.get().wire) ?? [:] }
     static var frames: [Frame] { (try? loaded.get().ui.frames) ?? [] }
     static let clientDefaults: [String: WireValue] = [
+        "film_strength": .double(100),
+        "film_concentration": .double(100),
         "film_colour_active": .bool(true),
         "_grainAmount": .double(1), "_grainSoftness": .double(1), "_scannerActive": .bool(false), "_scannerStrength": .double(1),
         "_filmFrame": .string("135"), "_filmSide": .string("short"), "_sideLengthMM": .double(24), "_sideUnit": .string("mm"),
@@ -23,11 +25,24 @@ enum MobileProcessContract {
         "_printEffects": .bool(true), "_printBrightnessStops": .double(0), "_diBlue": .bool(false),
         "overscan_format": .string("135"), "overscan_mode": .string("strip"), "overscan_gate": .string("auto"),
         "overscan_holes": .string("white"), "overscan_carrier": .string("none"), "overscan_fog": .double(1),
+        "overscan_perf_wear": .double(0),
+        "overscan_perf_rim": .double(0),
+        "overscan_perf_halo": .double(0),
+        "overscan_perf_seed_light": .double(1),
+        "_fullScan": .string("strip"), "_wideEnabled": .bool(false),
+        "overscan_wide_light": .double(0.7),
+        "overscan_wide_angle": .double(0),
+        "overscan_wide_depth": .double(0.65),
+        "overscan_wide_soft": .double(0.5),
+        "overscan_wide_seed": .double(1),
         "overscan_leaks": .double(0), "overscan_frame_number": .double(0), "overscan_camera_seed": .double(1), "overscan_frame_seed": .double(1),
         "date_imprint_style": .string("lcd"), "date_imprint_text": .string(""), "date_imprint_placement": .string("frame"),
         "date_imprint_corner": .string("br"), "date_imprint_ev": .double(3.5), "date_imprint_size": .double(1),
         "date_imprint_inset_x": .double(3), "date_imprint_inset_y": .double(2.4),
     ]
+    static let developmentKeys = ["density_curve_gamma"]
+    static let emulsionKeys = ["dir_couplers_active", "dir_couplers_amount"]
+    static let basicToneKeys = ["basic_contrast", "basic_highlights", "basic_shadows", "basic_whites", "basic_blacks"]
     static let legacyToneKeys = [
         "camera_tone_highlights", "camera_tone_shadows", "camera_tone_whites", "camera_tone_blacks",
     ]
@@ -36,10 +51,13 @@ enum MobileProcessContract {
         "camera_prep_contrast", "camera_prep_lift", "camera_prep_gain", "camera_prep_detail",
         "camera_prep_vibrance", "camera_prep_saturation",
     ]
-    static let cameraToneKeys = legacyToneKeys + prepToneKeys
+    static let cameraToneKeys = ["basic_exposure_ev"] + basicToneKeys + legacyToneKeys + prepToneKeys
     static let cameraToneRange = -100.0...100.0
 
     static let steps: [String: Double] = [
+        "basic_exposure_ev": 0.05, "basic_contrast": 1, "basic_highlights": 1,
+        "basic_shadows": 1, "basic_whites": 1, "basic_blacks": 1,
+        "scan_exposure_ev": 0.05, "scan_warmth": 1, "scan_tint": 1, "scan_contrast": 1, "scan_softness": 1,
         "camera_prep_exposure_ev": 0.05, "_temperature": 100, "_tint": 5, "exposure_compensation_ev": 1.0 / 3,
         "_grainAmount": 0.1, "grain_size_scale": 0.1, "_grainSoftness": 0.1,
         "halation_headroom_ev": 0.1, "halation_amount": 0.1, "halation_scatter_amount": 0.1, "density_curve_gamma": 0.05,
@@ -62,10 +80,24 @@ enum MobileProcessContract {
         // A persisted wire-only strength describes an explicit legacy recipe.
         return (recipe["scanner_sharpening_amount"]?.doubleValue ?? 0) > 0
     }
+    static func wideEnabled(_ recipe: [String: WireValue]) -> Bool {
+        recipe["_wideEnabled"]?.boolValue ?? (recipe["overscan_active"]?.boolValue == true &&
+            (recipe["overscan_wide_light"]?.doubleValue ?? 0) > 0)
+    }
+
+    static func rendersFilmColour(_ recipe: [String: WireValue]) -> Bool {
+        recipe["film_colour_active"]?.boolValue != false && (recipe["film_strength"]?.doubleValue ?? 100) > 0
+    }
+
+    static func mixesFilm(_ recipe: [String: WireValue]) -> Bool {
+        rendersFilmColour(recipe) && (recipe["film_strength"]?.doubleValue ?? 100) < 100 &&
+            !(recipe["digital_intermediate"]?.boolValue == true && recipe["scan_film"]?.boolValue != true)
+    }
+
     static func wire(_ recipe: [String: WireValue], aspect: Double) throws -> [String: WireValue] {
         var values = try loaded.get().wire
         values.merge(recipe.filter { !$0.key.hasPrefix("_") }) { _, new in new }
-        values[MobileCameraPrep.exposure] = .double(MobileCameraPrep.totalExposure(recipe))
+        values[MobileCameraPrep.exposure] = .double(rendersFilmColour(recipe) ? MobileCameraPrep.totalExposure(recipe) : (recipe[MobileCameraPrep.exposure]?.doubleValue ?? 0).clamped(to: MobileCameraPrep.range))
         func number(_ key: String, _ fallback: Double) -> Double { recipe[key]?.doubleValue ?? fallback }
         func bool(_ key: String, _ fallback: Bool) -> Bool { recipe[key]?.boolValue ?? fallback }
         let film = values["film_stock"]?.stringValue ?? "kodak_portra_400"
@@ -74,8 +106,17 @@ enum MobileProcessContract {
         let monoPaper = StockCatalog.shared.stock(paper)?.isMonochrome == true
         let upstreamBW = ownGrain(film) != 1
         let scan = positive || values["scan_film"]?.boolValue == true
+        values["film_colour_active"] = .bool(rendersFilmColour(recipe))
+        values["film_match_ev"] = .double(mixesFilm(recipe) ? MobileCameraPrep.startingExposure(recipe) : 0)
         let di = values["film_colour_active"]?.boolValue != false && !scan && values["digital_intermediate"]?.boolValue == true
+        if !rendersFilmColour(recipe) { values["auto_exposure"] = .bool(false); values["scene_latitude_active"] = .bool(false) }
         values["scan_film"] = .bool(scan)
+        let digital = rendersFilmColour(recipe) && !scan && !di && bool("digital_scan", false)
+        if !scan && !bool("digital_intermediate", false) && bool("digital_scan", false) && number("film_strength", 100) <= 0 {
+            values["grain_active"] = .bool(false)
+            values["halation_active"] = .bool(false)
+        }
+        values["digital_scan"] = .bool(digital)
         values["digital_intermediate"] = .bool(di)
         values["digital_intermediate_blue_compensation"] = .bool(di && bool("_diBlue", false))
         values["grain_amount"] = .double(min(2, number("_grainAmount", recipe["grain_amount"]?.doubleValue.map { $0 / ownGrain(film) } ?? 1) * ownGrain(film)))
@@ -84,17 +125,17 @@ enum MobileProcessContract {
         values["scanner_sharpening_amount"] = .double(!di && scanSharpeningEnabled(recipe) ? 0.7 * number("_scannerStrength", number("scanner_sharpening_amount", 0.7) / 0.7) : 0)
         if let stops = recipe["_printBrightnessStops"]?.doubleValue { values["print_exposure"] = .double(pow(2, -stops)) }
         let effects = bool("_printEffects", true)
-        values["glare_active"] = .bool(!scan && !di && effects && values["glare_active"]?.boolValue == true)
+        values["glare_active"] = .bool(!scan && !di && !digital && effects && values["glare_active"]?.boolValue == true)
         if !effects { values["preflash_exposure"] = .double(0) }
-        values["extended_dynamic_range"] = .bool(!scan && !di && !monoPaper && values["extended_dynamic_range"]?.boolValue == true)
-        if scan || di { values["enlarger_diffusion_active"] = .bool(false) }
-        if di { values["scene_latitude_active"] = .bool(false) }
+        values["extended_dynamic_range"] = .bool(!scan && !di && !digital && !monoPaper && values["extended_dynamic_range"]?.boolValue == true)
+        if scan || di || digital { values["enlarger_diffusion_active"] = .bool(false) }
+        if di || digital { values["scene_latitude_active"] = .bool(false) }
         if recipe["film_format_mm"] == nil || recipe["_filmFrame"] != nil || recipe["_filmSide"] != nil {
             let side = recipe["_filmSide"]?.stringValue ?? "short"
             let length = number("_sideLengthMM", 24)
             values["film_format_mm"] = .double(min(200, max(4, side == "long" ? length : length * max(aspect, 1 / max(0.001, aspect)))))
         }
-        if paper == "ilford_multigrade_iv_rc", !scan, !di {
+        if paper == "ilford_multigrade_iv_rc", !scan, !di, !digital {
             if let url = Bundle.main.url(forResource: "paper_grades", withExtension: "json", subdirectory: StockCatalog.resourceDirectory + "/engine"),
                let table = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any],
                let grades = table["grades"] as? [String: [String: Double]], let grade = grades[recipe["_paperGrade"]?.stringValue ?? "2"] {
@@ -105,6 +146,12 @@ enum MobileProcessContract {
         }
         // Off stages still show their desktop defaults before first activation.
         for (key, value) in clientDefaults where !key.hasPrefix("_") && values[key] == nil { values[key] = value }
+        values["overscan_wide_light"] = .double(wideEnabled(recipe) ? number("overscan_wide_light", 0.7) : 0)
+        if recipe["overscan_format"]?.stringValue == "135_full_67" {
+            values["overscan_mode"] = .string(recipe["_fullScan"]?.stringValue == "center24" ? "center24" : "strip")
+            values["overscan_gate"] = .string("square")
+        }
+        if values["overscan_mode"]?.stringValue != "strip" { values["overscan_carrier"] = .string("none") }
         return values
     }
 }
@@ -121,8 +168,25 @@ enum MobileCameraPrep {
 
     static func enabled(_ recipe: [String: WireValue]) -> Bool { recipe[match]?.boolValue == true }
 
+    static func selectMeter(_ id: String, in recipe: inout [String: WireValue]) {
+        guard id != EditorMeter.legacy else { return }
+        recipe[match] = id == EditorMeter.original ? .bool(true) : nil
+        for key in resultKeys { recipe[key] = nil }
+        let automatic = id != EditorMeter.original && id != EditorMeter.manual
+        recipe["auto_exposure"] = .bool(automatic)
+        if automatic { recipe["auto_exposure_method"] = .string(id) }
+    }
+
+    static func invalidateMatch(from old: [String: WireValue], in recipe: inout [String: WireValue]) {
+        guard enabled(recipe) else { return }
+        let keys = ["auto_exposure", "film_stock", "print_stock", "scan_film", "digital_intermediate", "digital_scan", "_temperature", "_tint", "_lens"]
+        if keys.contains(where: { old[$0] != recipe[$0] }) {
+            for key in resultKeys { recipe[key] = nil }
+        }
+    }
+
     static func startingExposure(_ recipe: [String: WireValue]) -> Double {
-        enabled(recipe) ? (recipe[baseline]?.doubleValue ?? 0).clamped(to: range) : 0
+        MobileProcessContract.rendersFilmColour(recipe) && enabled(recipe) ? (recipe[baseline]?.doubleValue ?? 0).clamped(to: range) : 0
     }
 
     static func totalExposure(_ recipe: [String: WireValue]) -> Double {

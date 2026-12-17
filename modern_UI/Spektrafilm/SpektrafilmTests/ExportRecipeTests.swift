@@ -475,6 +475,21 @@ final class ExportRecipeTests: XCTestCase {
         XCTAssertTrue(text.contains("longEdge"), text)
     }
 
+    @MainActor
+    func testCineonRenamesOnlyLegacyBuiltIns() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let recipes = [
+            ExportRecipe(name: "Digital Intermediate", format: .di, colorSpace: .displayP3),
+            ExportRecipe(name: "Custom Log", format: .di, colorSpace: .displayP3),
+            ExportRecipe(name: "Digital Intermediate", format: .jpeg, colorSpace: .displayP3)
+        ]
+        try JSONEncoder().encode(recipes).write(to: url)
+        let loaded = ExportRecipeStore(url: url).recipes
+        XCTAssertEqual(loaded.map(\.id), recipes.map(\.id))
+        XCTAssertEqual(loaded.map(\.name), ["Cineon Log TIFF", "Custom Log", "Digital Intermediate"])
+    }
+
     /// The PRD's "separated json" means a file a person can hand-edit, which
     /// means a file a person can break. Losing the ability to export over a
     /// typo would be the worse failure, so it falls back and reports.

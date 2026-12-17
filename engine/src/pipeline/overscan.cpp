@@ -58,7 +58,16 @@ enum OsP : int {
     P_CARRIER = 199,
     P_LEAKS = 200,          // up to kMaxLeaks x (s, side, amp, sigma_s, sigma_t)
     P_PAIR_ADV = 260,       // > 0: the same gate exposed again this far along (a half-frame pair)
-    P_COUNT = 261
+    P_FULL_STRIP = 261, P_PERF_WEAR = 262,
+    P_PERF_RIM = 263,
+    P_PERF_HALO = 264,
+    P_PERF_SEED_LIGHT = 265,
+    P_WIDE_LIGHT = 266,
+    P_WIDE_ANGLE = 267,
+    P_WIDE_DEPTH = 268,
+    P_WIDE_SOFT = 269,
+    P_WIDE_SEED = 270,
+    P_COUNT = 271
 };
 constexpr int kMaxLeaks = 12;
 // How far past each long edge of the film a strip scan reaches, mm.
@@ -118,11 +127,12 @@ constexpr Format kFormats[] = {
     // XPan, a GX617 and a Linhof 617 strip are measured. The XPan advances 14
     // perforations (66.5 mm) for its 65 mm gate, counted off the perforations
     // (C8), so the 135 phase and advance error hold.
+    {"135_full_67", 35.0, 35.0, 69.5, true, "square"},
     {"135_xpan", 35.0, 24.0, 65.0, true, "square"},
     {"120_6x12", 61.0, 56.0, 112.0, false, "square"},
     {"120_6x17", 61.0, 56.0, 168.0, false, "square"},
 };
-constexpr const char* kFormatNames = "135, 135_half, 120_645, 120_6x6, 120_6x7, 120_6x8, 120_6x9, 135_xpan, 120_6x12, 120_6x17";
+constexpr const char* kFormatNames = "135, 135_half, 120_645, 120_6x6, 120_6x7, 120_6x8, 120_6x9, 135_xpan, 135_full_67, 120_6x12, 120_6x17";
 constexpr const char* kGateFamilies[] = {"square", "rounded", "eared", "shouldered", "kicked"};
 const Format* find_format(const std::string& name) {
     for (const Format& f : kFormats) if (name == f.name) return &f;
@@ -500,7 +510,7 @@ bool Pipeline::overscan_layout(uint32_t frame_w, uint32_t frame_h, std::string& 
     const OverscanParams& o = params_.film_render.overscan;
     const Format* fmt = find_format(o.format);
     if (!fmt) { error = "overscan: unknown format '" + o.format + "' (" + kFormatNames + ")"; return false; }
-    if (o.mode != "strip" && o.mode != "filed") { error = "overscan: unknown mode '" + o.mode + "' (strip, filed)"; return false; }
+    if (o.mode != "strip" && o.mode != "filed" && !(o.format == "135_full_67" && o.mode == "center24")) { error = "overscan: unknown mode '" + o.mode + "' (strip, filed)"; return false; }
     bool family_ok = o.gate == "auto";
     for (const char* f : kGateFamilies) family_ok = family_ok || o.gate == f;
     if (!family_ok) { error = "overscan: unknown gate '" + o.gate + "' (auto, square, rounded, eared, shouldered, kicked)"; return false; }
@@ -560,7 +570,8 @@ bool Pipeline::overscan_layout(uint32_t frame_w, uint32_t frame_h, std::string& 
     // middle (reference_film/120: rebates of 2.26/3.28, 2.48/2.60, 2.51/2.99,
     // 2.4/3.1 and 1.9/2.64 mm); a 135 gate is held by the perforations.
     const double t_off = (fmt->perforated ? rc.uni(-0.10, 0.10) : rc.uni(-0.45, 0.45)) + rf.normal() * 0.025;
-    L.gate_t0 = 0.5 * (L.film_w - L.gate_across) + t_off;
+    const bool fullStrip = L.format == "135_full_67";
+    L.gate_t0 = 0.5 * (L.film_w - L.gate_across) + (fullStrip ? 0.0 : t_off);
     L.gate_s0 = 0.0;
     for (int side = 0; side < 4; ++side)
         for (int k = 0; k < 3; ++k) {
@@ -587,7 +598,7 @@ bool Pipeline::overscan_layout(uint32_t frame_w, uint32_t frame_h, std::string& 
             }
             family = fams[size_t(rg.uni(0.0, double(fams.size()))) % fams.size()];
         }
-        gate_shape(L, family, fmt->perforated, rg);
+        if (!fullStrip) gate_shape(L, family, fmt->perforated, rg);
     }
     L.holes_light = o.holes == "white";
     L.carrier_open = o.carrier == "open";
@@ -608,7 +619,7 @@ bool Pipeline::overscan_layout(uint32_t frame_w, uint32_t frame_h, std::string& 
 
     // --- canvas ------------------------------------------------------------
     double margin_along, t_lo, t_hi;
-    if (o.mode == "strip") {
+    if (fullStrip || o.mode == "strip") {
         // 135 full frame advances 8 perforations (38 mm) for a 36 mm gate: ~1 mm
         // a side shows. Half frame advances 4 (19 mm) for 18 mm: ~0.5 mm a side.
         margin_along = fmt->perforated ? (fmt->along < 20.0 ? rc.uni(0.40, 0.50) : rc.uni(0.75, 0.95))
@@ -626,6 +637,15 @@ bool Pipeline::overscan_layout(uint32_t frame_w, uint32_t frame_h, std::string& 
     } else {
         margin_along = 0.9 + rf.uni(-0.1, 0.1);
         t_lo = L.gate_t0 - 1.1; t_hi = L.gate_t0 + L.gate_across + 1.1;
+    }
+    if (fullStrip) {
+        margin_along = 0;
+        // Scan the same exposed strip through a central 24 mm aperture.
+        // Keep the 35 mm gate, pitch and light coordinates unchanged.
+        if (o.mode == "center24") {
+            t_lo = (L.film_w - 24.0) * 0.5;
+            t_hi = t_lo + 24.0;
+        }
     }
     const uint32_t m_px = uint32_t(std::lround(margin_along / L.px));
     const uint32_t along_px = uint32_t(L.vertical ? frame_h : frame_w) + 2 * m_px;
@@ -645,7 +665,9 @@ bool Pipeline::overscan_layout(uint32_t frame_w, uint32_t frame_h, std::string& 
     const double half_along = 0.5 * along_px * L.px;
     const double tilt_lim = std::min(0.35, std::asin(std::min(1.0, 0.27 / half_along)) * 180.0 / M_PI);
     L.scan_rot = std::clamp(rf.normal() * 0.14, -tilt_lim, tilt_lim) * M_PI / 180.0;
-    const double ds = rf.normal() * 0.08, dt = rf.normal() * 0.06;
+    double ds = rf.normal() * 0.08, dt = rf.normal() * 0.06;
+    // No unexposed border to absorb scanner tilt or translation.
+    if (fullStrip) L.scan_rot = ds = dt = 0.0;
     const double cu = 0.5 * L.canvas_w * L.px, cv = 0.5 * L.canvas_h * L.px;
     const double c = std::cos(L.scan_rot), sn = std::sin(L.scan_rot);
     // canvas (u, v) -> film (s, t): the scan rotation R, then for a vertical film
@@ -820,6 +842,16 @@ void Pipeline::overscan_params_block(std::vector<float>& P) const {
     P[P_ROUGH_AMP] = float(L.rough_amp); P[P_ROUGH_PERIOD] = float(L.rough_period); P[P_ROUGH_SEED] = float(L.rough_seed);
     P[P_HOLES_LIGHT] = L.holes_light ? 1.0f : 0.0f;
     P[P_CARRIER] = L.carrier_none ? 2.0f : (L.carrier_open ? 1.0f : 0.0f);   // 2: no carrier, the film runs on
+    P[P_FULL_STRIP] = L.format == "135_full_67" ? 1.0f : 0.0f;
+    P[P_PERF_WEAR] = float(params_.film_render.overscan.perf_wear);
+    P[P_PERF_RIM] = float(params_.film_render.overscan.perf_rim);
+    P[P_PERF_HALO] = float(params_.film_render.overscan.perf_halo);
+    P[P_PERF_SEED_LIGHT] = float(params_.film_render.overscan.perf_seed_light);
+    P[P_WIDE_LIGHT] = float(params_.film_render.overscan.wide_light);
+    P[P_WIDE_ANGLE] = float(params_.film_render.overscan.wide_angle);
+    P[P_WIDE_DEPTH] = float(params_.film_render.overscan.wide_depth);
+    P[P_WIDE_SOFT] = float(params_.film_render.overscan.wide_soft);
+    P[P_WIDE_SEED] = float(params_.film_render.overscan.wide_seed);
     P[P_PAIR_ADV] = float(L.pair_adv);
     for (int c = 0; c < 3; ++c) P[P_LIGHT_R + c] = float(L.light_rgb[c]);
     P[P_PERF_SEED] = float(L.perf_seed); P[P_LIGHT_FALL] = float(L.light_fall); P[P_LIGHT_DIR] = float(L.light_dir);
@@ -2081,7 +2113,7 @@ bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
         }
     }
     const bool date_only = !overscan_wanted() && di.active;
-    if (!overscan_wanted() && !date_only) { out = in; return true; }
+    if (!overscan_wanted() && !date_only && params_.film_render.overscan.wide_light <= 0) { out = in; return true; }
     Timer t(this, "filming.expose.overscan");
     frame_w_mm_ = in.w * pixel_size_um_ / 1000.0;
     frame_h_mm_ = in.h * pixel_size_um_ / 1000.0;
@@ -2108,7 +2140,7 @@ bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
                              gpu::Arg::buf(canvas.buf)},
                             canvas.pixels(), error)) return false;
     } else {
-        // The date alone, on the frame: an identity layout over the frame.
+        // Dates and full-frame leaks share the unframed raster.
         overscan_ = OverscanLayout{};
         OverscanLayout& L = overscan_;
         L.px = pixel_size_um_ / 1000.0;
@@ -2123,8 +2155,22 @@ bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
         canvas.h = in.h; canvas.w = in.w; canvas.c = 3;
         canvas.buf = gpu_->alloc(canvas.bytes(), error);
         if (!canvas.buf) return false;
-        double s[3] = {1, 1, 1}, z[3] = {0, 0, 0};
-        if (!blur_.affine(in, s, z, canvas, error)) return false;
+        if (params_.film_render.overscan.wide_light > 0) {
+            const double front[3] = {1, 1, 1};
+            light_weights(*colour_, *blob_, film_sensitivity_edge_, params_.film.info.reference_illuminant,
+                          2800.0, false, front, L.fog_rgb);
+            std::vector<float> P;
+            overscan_params_block(P);
+            auto pb = gpu_->upload(P.data(), P.size() * sizeof(float), error);
+            const uint32_t size[] = {in.w, in.h};
+            if (!pb || !gpu_->dispatch("spk_wide_exposure",
+                    {gpu::Arg::buf(in.buf), gpu::Arg::buf(pb), gpu::Arg::inline_bytes(size, 2),
+                     gpu::Arg::buf(canvas.buf)}, in.pixels(), error)) return false;
+            if (!di.active) { out = canvas; return true; }
+        } else {
+            double s[3] = {1, 1, 1}, z[3] = {0, 0, 0};
+            if (!blur_.affine(in, s, z, canvas, error)) return false;
+        }
     }
 
     // Each group with the layout it is rasterised through: a pair without a
@@ -2227,18 +2273,22 @@ bool Pipeline::node_overscan_light(const Image& in, Image& out, std::string& err
 bool Pipeline::pack_film_edge_composite(const Image& picture, const Image& scanned_edge,
                                         uint32_t stride, const gpu::BufferRef& dest,
                                         std::string& error) {
-    if (!overscan_.valid || picture.w != overscan_.canvas_w || picture.h != overscan_.canvas_h ||
+    const bool framed = params_.film_render.overscan.active;
+    if ((framed && (!overscan_.valid || picture.w != overscan_.canvas_w || picture.h != overscan_.canvas_h)) ||
         scanned_edge.w != picture.w || scanned_edge.h != picture.h) {
         error = "overscan: picture and scanned edge must share one gate layout";
         return false;
     }
     std::vector<float> P;
-    overscan_params_block(P);
+    if (framed) overscan_params_block(P);
+    else P.push_back(0.f);
     auto layout = gpu_->upload(P.data(), P.size() * sizeof(float), error);
-    const uint32_t meta[3] = {uint32_t(picture.pixels()), picture.w, stride};
+    const float weight = params_.film_render.colour_active ? float(1.0 - params_.film_render.strength / 100.0) : 1.f;
+    const uint32_t meta[5] = {uint32_t(picture.pixels()), picture.w, stride, uint32_t(framed),
+                              uint32_t(params_.io.digital_scan && !params_.io.scan_film && !params_.io.digital_intermediate)};
     return layout && gpu_->dispatch("spk_pack_film_edge_composite",
                         {gpu::Arg::buf(picture.buf), gpu::Arg::buf(scanned_edge.buf),
-                         gpu::Arg::buf(layout), gpu::Arg::inline_bytes(meta, 3), gpu::Arg::buf(dest)},
+                         gpu::Arg::buf(layout), gpu::Arg::inline_bytes(meta, 5), gpu::Arg::buf(dest), gpu::Arg::inline_bytes(&weight, 1)},
                         picture.pixels(), error);
 }
 

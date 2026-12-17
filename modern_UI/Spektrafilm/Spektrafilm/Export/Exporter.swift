@@ -110,6 +110,9 @@ enum Exporter {
         defer { PerformanceTrace.end("Export", trace) }
         guard let source = session.selection else { throw ExportError.nothingOpen }
         let format = recipe.format
+        guard format != .di || (session.params.rendersFilmColour && !session.filmIsPositive) else {
+            throw ExportError.needsNegative
+        }
         // The directory is created here rather than while *describing* a
         // destination: this is the only place that can tell the user it could
         // not be, and a recipe pointed at an unmounted volume must say so
@@ -575,7 +578,7 @@ enum Exporter {
                       sourceMetadata: work.sourceMetadata)
             return luts
         }.value
-        let note = T("Digital Intermediate: Cineon log in ProPhoto primaries, 16-bit and untagged. The two DI-view LUTs beside it (to ProPhoto RGB, to Rec.709) show it as the canvas does.", "数字中间片：ProPhoto 原色的 Cineon 对数，16 位，不嵌入色彩配置。旁边的两个数字中间片视图 LUT（转 ProPhoto RGB、转 Rec.709）按画布的方式显示它。", "數位中間片：ProPhoto 原色的 Cineon 對數，16 位，不嵌入色彩設定檔。旁邊的兩個數位中間片視圖 LUT（轉 ProPhoto RGB、轉 Rec.709）按畫布的方式顯示它。")
+        let note = T("Cineon Log TIFF in ProPhoto primaries, 16-bit and untagged. The two DI-view LUTs beside it (to ProPhoto RGB, to Rec.709) show it as the canvas does.", "Cineon Log TIFF，ProPhoto 原色的 Cineon 对数，16 位，不嵌入色彩配置。旁边的两个视图 LUT（转 ProPhoto RGB、转 Rec.709）按画布的方式显示它。", "Cineon Log TIFF，ProPhoto 原色的 Cineon 對數，16 位，不嵌入色彩設定檔。旁邊的兩個視圖 LUT（轉 ProPhoto RGB、轉 Rec.709）按畫布的方式顯示它。")
         return Result(urls: [out] + luts, note: note, appliedEV: di.progress?.autoExposureEV,
                       pixels: (di.width, di.height))
     }
@@ -803,9 +806,13 @@ enum Exporter {
     }
 
     enum ExportError: Error, LocalizedError {
-        case nothingOpen, noPixels, write(URL), directory(URL, String), colourSpace(String)
+        case needsNegative, nothingOpen, noPixels, write(URL), directory(URL, String), colourSpace(String)
         var errorDescription: String? {
             switch self {
+            case .needsNegative:
+                TDetached("Cineon Log TIFF needs a simulated negative. Use TIFF or JPEG for the current image.",
+                          "Cineon Log TIFF 需要模拟负片。请用 TIFF 或 JPEG 导出当前画面。",
+                          "Cineon Log TIFF 需要模擬負片。請用 TIFF 或 JPEG 匯出目前畫面。")
             case .nothingOpen:
                 TDetached("Nothing is open.", "没有打开的图像。", "沒有開啟的影像。")
             case .noPixels:

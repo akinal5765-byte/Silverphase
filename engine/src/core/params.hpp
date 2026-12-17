@@ -164,6 +164,15 @@ struct OverscanParams {
     int camera_seed = 1;
     int frame_seed = 1;
     double fog = 1.0;                // edge fog from the spool, 0 = none
+    double perf_wear = 0.0;
+    double perf_rim = 0.0;
+    double perf_halo = 0.0;
+    double perf_seed_light = 1.0;
+    double wide_light = 0.0;
+    double wide_angle = 0.0;
+    double wide_depth = 0.65;
+    double wide_soft = 0.5;
+    double wide_seed = 1.0;
     double leaks = 0.0;              // spool light leaks, 0 = none
     std::string edge_text;           // the manufacturer's edge print; the app decides real vs display names
     double f_number = 0.0;           // EXIF; sets the gate penumbra. 0 = unknown (f/5.6 assumed)
@@ -215,6 +224,9 @@ struct DateImprintParams {
 };
 
 struct FilmRenderParams {
+    double strength = 100;
+    double match_ev = 0;
+    double concentration = 100;
     bool colour_active = true;
     double density_curve_gamma = 1.0;
     OverscanParams overscan;
@@ -304,6 +316,12 @@ struct CameraParams {
     double filter_ir[3] = {0.0, 675.0, 15.0};
     DiffusionFilterParams diffusion_filter;
     SceneLatitudeParams scene_latitude;
+    double basic_exposure_ev = 0.0;
+    double basic_contrast = 0.0;
+    double basic_highlights = 0.0;
+    double basic_shadows = 0.0;
+    double basic_whites = 0.0;
+    double basic_blacks = 0.0;
     double tone_highlights = 0.0;
     double tone_shadows = 0.0;
     double tone_whites = 0.0;
@@ -410,6 +428,13 @@ struct IOParams {
     /// own neutral curve, and written as Cineon-style log. It replaces the
     /// paper exactly as `scan_film` does, and `scan_film` wins if both are set.
     /// Ignored for a positive film, which has no mask and no paper.
+    // Display positive from the developed negative, independent of Cineon export.
+    bool digital_scan = false;
+    double scan_exposure_ev = 0.0;
+    double scan_contrast = 0.0;
+    double scan_softness = 0.0;
+    double scan_warmth = 0.0;
+    double scan_tint = 0.0;
     bool digital_intermediate = false;
     /// RFC-028 §10: the optional blue-sector correction of the DI's colour
     /// step. Off by default, by the user's decision of 2026-09-29.

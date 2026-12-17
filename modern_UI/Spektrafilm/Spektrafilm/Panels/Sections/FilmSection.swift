@@ -122,13 +122,14 @@ struct FilmSection: View {
     /// parts rather than two files, because the halves share the catalogue, the
     /// stock rows and the selection — a split would have had to duplicate all
     /// three, and duplicated lists drift apart.
-    enum Part { case list, params }
+    enum Part { case list, params, capture }
     var part: Part = .params
 
     var body: some View {
         switch part {
         case .list: listSection
         case .params: paramSection
+        case .capture: captureSection
         }
     }
 
@@ -153,50 +154,81 @@ struct FilmSection: View {
         }
     }
 
-    /// The film's own parameters, on the right rail.
+    private var captureSection: some View {
+        PanelSection(T("Metering & Exposure", "测光与曝光", "測光與曝光"), key: "captureExposure",
+                     menu: { AnyView(exposureMenu) }) {
+            RailRows {
+                PillMenu(label: L(.cameraMetering),
+                         options: EditorMeter.options(raw: session.canMatchCameraBrightness, current: session.params.editorMeter),
+                         title: meterTitle, selection: Binding(get: { session.params.editorMeter },
+                                                            set: { session.setEditorMeter($0) }))
+                    .disabled(!session.params.rendersFilmColour || session.halfFramePair != nil)
+                if let message = matchedExposureReadout {
+                    Text(message).font(.caption).foregroundStyle(.secondary)
+                }
+                ScrubSlider(label: CameraSection.Copy.basicExposure,
+                            value: Binding(get: { session.params.basicTone.exposure },
+                                           set: { var p = session.params; p.basicTone.exposure = $0; session.params = p }),
+                            range: -5...5, zero: 0, snap: 0.05, format: { String(format: "%+.2f EV", $0) })
+                if session.params.exposureCompensationEV != 0 {
+                    let ev = String(format: "%+.2f EV", session.params.exposureCompensationEV)
+                    Text(T("Film exposure offset: \(ev)", "另有胶片曝光补偿 \(ev)", "另有膠片曝光補償 \(ev)"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
     private var paramSection: some View {
         PanelSection(L(.sectionFilm), key: "film",
                      blockTitle: T("Film Rendering", "胶片呈现", "膠片呈現")) {
             VStack(alignment: .leading, spacing: 0) {
                 RailRows {
                     ToggleRow(label: Copy.filmColour, isOn: param(\.filmColourActive))
-                }
-                InspectorSubblock(title: T("Metering & Exposure", "测光与曝光", "測光與曝光"),
-                                  menu: { AnyView(exposureMenu) }) {
-                    RailRows {
-                        PillMenu(label: L(.cameraMetering), options: AEMethod.offered, title: { L($0.key) },
-                                 selection: Binding(get: { session.aeMethod },
-                                                    set: { session.aeMethod = $0 }))
-                            .disabled(session.halfFramePair != nil)
-                        ScrubSlider(label: L(.filmExposure),
-                                    value: Binding(get: { session.params.exposureCompensationEV },
-                                                   set: { var p = session.params; p.exposureCompensationEV = $0; session.params = p }),
-                                    range: -4...4, snap: 1 / 3, format: { String(format: "%+.2f EV", $0) })
+                    ScrubSlider(label: T("Simulation Strength · %", "模拟强度 · %", "模擬強度 · %"),
+                                value: Binding(get: { session.params.filmStrength },
+                                               set: { var p = session.params; p.filmStrength = $0; session.params = p }),
+                                range: 0...100, zero: 100, snap: 1, format: { String(format: "%.0f%%", $0) },
+                                disabled: !session.params.filmColourActive || session.digitalIntermediateActive)
+                    if !session.params.rendersFilmColour {
+                        Text(T("Manual exposure, grain, halation, leaks, borders and surface damage remain available.",
+                               "仍可使用手动曝光、颗粒、光晕、漏光、片边、灰尘和划痕。",
+                               "仍可使用手動曝光、顆粒、光暈、漏光、片邊、灰塵和刮痕。"))
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                InspectorSubblock(title: T("Frame", "画幅", "畫幅"), menu: { AnyView(formatMenu) }) {
+                if session.params.rendersFilmColour && !session.filmIsMonochrome {
+                    EmulsionSection(session: session)
+                }
+                if session.params.filmEdge.effective {
                     RailRows {
-                        // `title: { $0.id }` — a film format is `135`, `120`, `APS`
-                        // and so on, which the spec keeps as they are. Only the
-                        // row's label is translated.
-                        // **No `fill: false`.** It asked for a 107 pt pill at the
-                        // trailing edge, and Modern ignores it (`FormatPicker`'s
-                        // `fillsControlColumn`): a 344 pt panel's controls share
-                        // one left edge and one right edge, so a row that stopped
-                        // two thirds of the way across read as an unfinished one.
-                        PillMenu(label: L(.filmFormat), options: FilmFrame.all, title: { $0.id },
-                                 selection: Binding(get: { session.filmFrame },
-                                                    set: { session.setFilmFrame($0) }),
-                                 trailingBadge: { $0.isCine })
-                        PillMenu(label: L(.filmFormatSide), options: FilmSide.allCases, title: { L($0.key) },
-                                 selection: Binding(get: { session.filmSide },
-                                                    set: { session.setFilmSide($0) }))
-                        UnitField(label: L(.filmFormatSideLength),
-                                  value: Binding(get: { session.params.sideLengthMM },
-                                                 set: { session.setSideLengthMM($0) }),
-                                  unit: unit,
-                                  enabled: isCustom,
-                                  reason: L(.reasonNonCustomSideLength))
+                        Text(T("Film size follows Film Appearance → Film Edge → Format.", "胶片尺寸跟随「胶片外观 → 片边 → 画幅」。", "膠片尺寸跟隨「膠片外觀 → 片邊 → 畫幅」。"))
+                    }
+                } else {
+                    InspectorSubblock(title: T("Physical Film Size", "胶片物理尺寸", "膠片物理尺寸"), menu: { AnyView(formatMenu) }) {
+                        RailRows {
+                            // `title: { $0.id }` — a film format is `135`, `120`, `APS`
+                            // and so on, which the spec keeps as they are. Only the
+                            // row's label is translated.
+                            // **No `fill: false`.** It asked for a 107 pt pill at the
+                            // trailing edge, and Modern ignores it (`FormatPicker`'s
+                            // `fillsControlColumn`): a 344 pt panel's controls share
+                            // one left edge and one right edge, so a row that stopped
+                            // two thirds of the way across read as an unfinished one.
+                            PillMenu(label: L(.filmFormat), options: FilmFrame.all, title: { $0.id },
+                                     selection: Binding(get: { session.filmFrame },
+                                                        set: { session.setFilmFrame($0) }),
+                                     trailingBadge: { $0.isCine })
+                            PillMenu(label: L(.filmFormatSide), options: FilmSide.allCases, title: { L($0.key) },
+                                     selection: Binding(get: { session.filmSide },
+                                                        set: { session.setFilmSide($0) }))
+                            UnitField(label: L(.filmFormatSideLength),
+                                      value: Binding(get: { session.params.sideLengthMM },
+                                                     set: { session.setSideLengthMM($0) }),
+                                      unit: unit,
+                                      enabled: isCustom,
+                                      reason: L(.reasonNonCustomSideLength))
+                        }
                     }
                 }
                 InspectorSubblock(title: T("Grain & Halation", "颗粒与光晕", "顆粒與光暈"),
@@ -306,16 +338,41 @@ struct FilmSection: View {
                 set: { var p = session.params; p[keyPath: kp] = $0; session.params = p })
     }
 
+    private var matchedExposureReadout: String? {
+        let tone = session.params.cameraTone
+        guard session.params.rendersFilmColour && session.canMatchCameraBrightness, tone.matchesCameraBrightness == true else { return nil }
+        guard tone.matchedCameraExposure == nil, !tone.needsCameraBrightnessMatch else { return nil }
+        let message = session.cameraBrightnessMessage
+        return message.isEmpty ? nil : message
+    }
+
+    private func meterTitle(_ id: String) -> String {
+        switch id {
+        case EditorMeter.legacy: return T("Legacy Match", "旧版匹配", "舊版比對")
+        case EditorMeter.original: return T("Match Original", "匹配原图", "比對原圖")
+        case EditorMeter.manual: return T("Manual", "手动", "手動")
+        case "center_weighted": return L(AEMethod.legacy.key)
+        default: return ExposureMethod(rawValue: id).map { L(AEMethod.metered($0).key) } ?? id
+        }
+    }
+
     @ViewBuilder private var exposureMenu: some View {
-        Button(L(.helpResetFilmExposure)) {
+        Button(T("Reset Exposure", "重置曝光", "重設曝光")) {
             var p = session.params
-            p.exposureCompensationEV = 0
+            p.resetExposure()
             session.params = p
+        }.disabled(!session.params.hasExposureOffset)
+        if session.params.exposureCompensationEV != 0 {
+            Button(T("Clear Film Exposure Offset", "清除胶片曝光补偿", "清除膠片曝光補償")) {
+                var p = session.params
+                p.exposureCompensationEV = 0
+                session.params = p
+            }
         }
         Button(T("Turn Off Metering and Set 0 EV", "关闭测光并归零", "關閉測光並歸零")) {
             session.clearFilmMeteringAndExposure()
         }
-        .disabled(!session.params.autoExposure && session.params.exposureCompensationEV == 0)
+        .disabled(session.params.editorMeter == EditorMeter.manual && !session.params.hasExposureOffset)
     }
 
     @ViewBuilder private var formatMenu: some View {

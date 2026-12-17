@@ -107,6 +107,7 @@ struct EngineFrame: @unchecked Sendable {
     let width: Int
     let height: Int
     let channels: Int
+    var neutralBuffer: MTLBuffer? = nil
 }
 
 enum ImageDecoder {

@@ -82,28 +82,66 @@ kernel void spk_reduce_max(device const float* x [[buffer(0)]],
     if (lid == 0u) partials[tg.x] = scratch[0];
 }
 
-// The tier downscale's resample half, verbatim from
-// `backends/metal/resize.py`. The Gaussian prefilter in front of it is
-// `spk_sep_fir_acc` in 'mirror' mode, which is what skimage's
-// `mode='reflect'` translates to in ndimage.
-kernel void spk_zoom_bilinear_mirror(device const float* img [[buffer(0)]],
-                                     device const uint* meta [[buffer(1)]],
-                                     device float* out [[buffer(2)]],
-                                     uint3 thread_position_in_grid [[thread_position_in_grid]]) {
-    uint i = thread_position_in_grid.x;
-    uint SH = meta[0], SW = meta[1], OH = meta[2], OW = meta[3];
-    if (i >= OH * OW) return;
-    uint oy = i / OW, ox = i % OW;
-    int ya, yb, xa, xb; float ty, tx;
-    sample_axis(oy, SH, OH, ya, yb, ty);
-    sample_axis(ox, SW, OW, xa, xb, tx);
-    for (uint c = 0u; c < 3u; ++c) {
-        float a = img[3u * ((uint)ya * SW + (uint)xa) + c], b = img[3u * ((uint)ya * SW + (uint)xb) + c];
-        float d = img[3u * ((uint)yb * SW + (uint)xa) + c], e = img[3u * ((uint)yb * SW + (uint)xb) + c];
-        float top = a + tx * (b - a);
-        float bot = d + tx * (e - d);
-        out[3u * i + c] = top + ty * (bot - top);
+// Tier resize: the same ordered float32 FIR as spk_sep_fir_acc in
+// mirror mode. Only its centre and stride differ between the two axes.
+// Reflect at the image boundary, never at a batch boundary.
+inline float3 preview_fir(device const float* line, device const float* weights,
+                          int centre, int length, uint stride, int radius) {
+    if (!radius) {
+        uint i = 3u * uint(centre) * stride;
+        return float3(line[i], line[i + 1], line[i + 2]);
     }
+    float3 value = float3(0.0f);
+    for (int k = -radius; k <= radius; ++k) {
+        uint i = 3u * uint(mirror_index(centre + k, length)) * stride;
+        value += float3(line[i], line[i + 1], line[i + 2]) * weights[k + radius];
+    }
+    return value;
+}
+
+// meta: H, W, OH, OW, first output row, batch row count, Ry, Rx.
+// The row pair for output y is always at local slots (2*y, 2*y+1).
+kernel void spk_preview_rows(device const float* img [[buffer(0)]],
+                             device const float* weights [[buffer(1)]],
+                             device const uint* meta [[buffer(2)]],
+                             device float* rows [[buffer(3)]],
+                             uint i [[thread_position_in_grid]]) {
+    uint H = meta[0], W = meta[1];
+    if (i >= 2u * meta[5] * W) return;
+    uint slot = i / W;
+    int ya, yb; float ty;
+    sample_axis(meta[4] + slot / 2u, H, meta[2], ya, yb, ty);
+    float3 v = preview_fir(img + 3u * (i % W), weights, (slot & 1u) ? yb : ya,
+                           int(H), W, int(meta[6]));
+    rows[3u * i] = v.x; rows[3u * i + 1] = v.y; rows[3u * i + 2] = v.z;
+}
+
+// Evaluate only the four filtered pixels needed by the bilinear sample.
+// Keep the FIRs before interpolation and the original top/bottom order.
+kernel void spk_preview_zoom(device const float* rows [[buffer(0)]],
+                             device const float* weights [[buffer(1)]],
+                             device const uint* meta [[buffer(2)]],
+                             device float* out [[buffer(3)]],
+                             uint i [[thread_position_in_grid]]) {
+    uint W = meta[1], OW = meta[3];
+    if (i >= meta[5] * OW) return;
+    uint y = i / OW;
+    int ya, yb, xa, xb; float ty, tx;
+    sample_axis(meta[4] + y, meta[0], meta[2], ya, yb, ty);
+    sample_axis(i % OW, W, OW, xa, xb, tx);
+    // With Ry == 0 the host supplies the original image directly.
+    device const float* row0 = rows + 3u * W * (meta[6] ? 2u * y : uint(ya));
+    device const float* row1 = rows + 3u * W * (meta[6] ? 2u * y + 1u : uint(yb));
+    int rx = int(meta[7]);
+    float3 a = preview_fir(row0, weights, xa, int(W), 1u, rx);
+    float3 b = preview_fir(row0, weights, xb, int(W), 1u, rx);
+    float3 d = preview_fir(row1, weights, xa, int(W), 1u, rx);
+    float3 e = preview_fir(row1, weights, xb, int(W), 1u, rx);
+    float3 top = a + tx * (b - a);
+    float3 bot = d + tx * (e - d);
+    float3 v = top + ty * (bot - top);
+    uint dst = 3u * (meta[4] * OW + i);
+    out[dst] = v.x; out[dst + 1] = v.y; out[dst + 2] = v.z;
 }
 
 // `service._write_rgba16`, on device: raw uint16 RGBA, opaque alpha. The

@@ -324,6 +324,19 @@ struct EffectStrengths: Codable, Equatable, Sendable {
     }
 }
 
+struct BasicTone: Codable, Equatable, Sendable {
+    mutating func resetTone() {
+        self = BasicTone(exposure: exposure)
+    }
+
+    var exposure = 0.0
+    var contrast = 0.0
+    var highlights = 0.0
+    var shadows = 0.0
+    var whites = 0.0
+    var blacks = 0.0
+}
+
 struct CameraTone: Codable, Equatable, Sendable {
     static let range = -100.0...100.0
 
@@ -377,6 +390,12 @@ struct CameraTone: Codable, Equatable, Sendable {
     var prepVibrance: Double?
     var prepSaturation: Double?
 
+    var hasPrepAdjustments: Bool {
+        let t = self
+        return [t.localBrights, t.localDarks, t.prepExposure, t.prepContrast, t.prepLift,
+                t.prepGain, t.prepDetail, t.prepVibrance, t.prepSaturation].contains { ($0 ?? 0) != 0 }
+    }
+
     var hasLegacyAdjustments: Bool {
         highlights != 0 || shadows != 0 || whites != 0 || blacks != 0
     }
@@ -384,8 +403,9 @@ struct CameraTone: Codable, Equatable, Sendable {
 
 struct FilmParams: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
+        case basicTone
         case filmStock, printStock, exposureCompensationEV, autoExposureMethod, autoExposure, cameraTone
-        case filmColourActive, filmFormatMM, filmFrame, filmSide, sideLengthMM, grainActive, grainSizeScale, halationActive
+        case filmConcentration, filmStrength, filmColourActive, filmFormatMM, filmFrame, filmSide, sideLengthMM, grainActive, grainSizeScale, halationActive
         case filmImageLongEdge
         case grainSoftness
         case cameraDiffusion, cameraDiffusionStrength, cameraDiffusionRange
@@ -395,8 +415,8 @@ struct FilmParams: Codable, Equatable, Sendable {
         case cameraFilter
         case paperGrade
         case printBrightnessStops, printContrast, yFilterShift, mFilterShift, preflashExposure, glareActive, scanFilm
-        case extendedDynamicRange
-        case contrastMask, sceneLatitude, effects, printEffects, digitalIntermediate
+        case extendedDynamicRange, directScanBeforeReversal
+        case contrastMask, sceneLatitude, effects, printEffects, digitalIntermediate, digitalScan
         case scannerSharpeningActive, scannerSharpeningStrength
 #if SILVERPHASE_FILM_DAMAGE_LAB
         case filmDamage
@@ -416,7 +436,7 @@ struct FilmParams: Codable, Equatable, Sendable {
     var cameraFilter: CameraFilterChoice = .off
     var paperGrade: PaperGrade = .two
     var multigradePrinting: Bool {
-        StockCatalog.canonicalID(printStock) == "ilford_multigrade_iv_rc" && !scanFilm && !digitalIntermediate
+        StockCatalog.canonicalID(printStock) == "ilford_multigrade_iv_rc" && darkroomRoute == .paper
     }
     var effectivePrintExposure: Double {
         let compensation = multigradePrinting ? paperGrade.filtration.exposure : 1
@@ -424,6 +444,7 @@ struct FilmParams: Codable, Equatable, Sendable {
     }
     // --- shoot ---
     var exposureCompensationEV: Double = 0          // -8…8
+    var basicTone = BasicTone()
     var cameraTone = CameraTone()
     /// Which exposure intent the engine's meter follows (RFC-015 §2.3),
     /// as its wire name.
@@ -461,7 +482,40 @@ struct FilmParams: Codable, Equatable, Sendable {
     var filmFrame: String = "135"
     var filmSide: String = FilmSide.short.rawValue
     var sideLengthMM: Double = 24
+    var filmStrength: Double = 100
+    var filmConcentration: Double = 100
     var filmColourActive: Bool = true
+
+    var editorMeter: String {
+        if cameraTone.matchesCameraBrightness == true { return autoExposure ? EditorMeter.legacy : EditorMeter.original }
+        return autoExposure ? (autoExposureMethod ?? "center_weighted") : EditorMeter.manual
+    }
+
+    var hasExposureOffset: Bool { basicTone.exposure != 0 || exposureCompensationEV != 0 }
+
+    mutating func resetExposure() {
+        basicTone.exposure = 0
+        exposureCompensationEV = 0
+    }
+
+    mutating func selectMeter(_ id: String) {
+        guard id != EditorMeter.legacy else { return }
+        cameraTone.matchesCameraBrightness = id == EditorMeter.original ? true : nil
+        cameraTone.clearCameraBrightnessMatch()
+        autoExposure = id != EditorMeter.original && id != EditorMeter.manual
+        if autoExposure { autoExposureMethod = id }
+    }
+
+    static func initial(for url: URL) -> Self {
+        var value = Self.default
+        if ImageDecoder.rawExtensions.contains(url.pathExtension.lowercased()) {
+            value.selectMeter(EditorMeter.original)
+        }
+        return value
+    }
+    var prepEV: Double { rendersFilmColour ? cameraTone.effectivePrepExposure : (cameraTone.prepExposure ?? 0).clamped(to: -3...3) }
+    var rendersFilmColour: Bool { filmColourActive && filmStrength > 0 }
+    var mixesFilm: Bool { rendersFilmColour && filmStrength < 100 && !(digitalIntermediate && !scanFilm) }
     var grainActive: Bool = true
     /// Relative particle diameter; 1 retains the existing emulsion model.
     var grainSizeScale: Double = 1
@@ -521,6 +575,8 @@ struct FilmParams: Codable, Equatable, Sendable {
     /// into one field. Keeping them apart is also what lets the user's paper
     /// choice survive toggling the Positive row on and off.
     var scanFilm: Bool = false
+    /// A negative's explicit direct route, suspended while a reversal stock forces direct.
+    var directScanBeforeReversal: Bool?
     /// RFC-028's **Digital Intermediate** (数字中间片): the negative read in
     /// printing density with its orange mask removed per wavelength, reversed
     /// on the film's own neutral curve, and written as Cineon-style log. It
@@ -529,11 +585,30 @@ struct FilmParams: Codable, Equatable, Sendable {
     /// survives turning it on and off. `scanFilm` wins if both are set, and a
     /// slide film ignores it (it has no mask and no paper). Print layer.
     var digitalIntermediate: Bool = false
+    var digitalScan = DigitalScan()
+    var darkroomRoute: DarkroomRoute {
+        get { .resolve(direct: scanFilm, cineon: digitalIntermediate, digital: digitalScan.enabled) }
+        set {
+            scanFilm = newValue == .direct
+            directScanBeforeReversal = nil
+            digitalIntermediate = newValue == .cineon
+            digitalScan.enabled = newValue == .digital
+        }
+    }
+    mutating func applyStockPolarity(wasPositive: Bool, isPositive: Bool) {
+        guard let updated = DarkroomRoute.stockPolarityChange(
+            wasPositive: wasPositive, isPositive: isPositive, direct: scanFilm,
+            directBeforeReversal: directScanBeforeReversal == true
+        ) else { return }
+        scanFilm = updated.direct
+        directScanBeforeReversal = updated.directBeforeReversal ? true : nil
+    }
+    var scansDigitally: Bool { rendersFilmColour && darkroomRoute == .digital }
     /// True when the DI is what the engine renders: the switch, on a negative,
     /// with no film scan in front of it. The film's polarity lives in the
     /// catalogue, so the caller supplies it.
     func digitalIntermediateActive(filmIsPositive: Bool) -> Bool {
-        filmColourActive && digitalIntermediate && !scanFilm && !filmIsPositive
+        rendersFilmColour && digitalIntermediate && !scanFilm && !filmIsPositive
     }
     /// RFC-028 §10: the optional blue-sector correction of the DI's colour
     /// step. An app setting (Settings ▸ Rendering), off by default by the
@@ -554,7 +629,7 @@ struct FilmParams: Codable, Equatable, Sendable {
     /// the Positive / No Print Profile path, so a persisted preference cannot
     /// change direct film scanning.
     var effectiveExtendedDynamicRange: Bool {
-        extendedDynamicRange && !scanFilm && !digitalIntermediate &&
+        extendedDynamicRange && darkroomRoute == .paper &&
             StockCatalog.shared.stock(printStock)?.isMonochrome != true
     }
 
@@ -623,8 +698,10 @@ struct FilmParams: Codable, Equatable, Sendable {
         preflashExposure = 0
         glareActive = true
         scanFilm = false
+        directScanBeforeReversal = nil
         extendedDynamicRange = true
         digitalIntermediate = false
+        digitalScan = DigitalScan()
         contrastMask = ContrastMaskSettings()
         sceneLatitude = SceneLatitudeSettings()
         effects = EffectStrengths()
@@ -648,6 +725,7 @@ struct FilmParams: Codable, Equatable, Sendable {
         cameraFilter = CameraFilterChoice(rawValue: try c.decodeIfPresent(String.self, forKey: .cameraFilter) ?? "") ?? .off
         paperGrade = PaperGrade(rawValue: try c.decodeIfPresent(String.self, forKey: .paperGrade) ?? "2") ?? .two
         exposureCompensationEV = try c.decode(Double.self, forKey: .exposureCompensationEV)
+        basicTone = try c.decodeIfPresent(BasicTone.self, forKey: .basicTone) ?? BasicTone()
         cameraTone = try c.decodeIfPresent(CameraTone.self, forKey: .cameraTone) ?? CameraTone()
         autoExposureMethod = try c.decodeIfPresent(String.self, forKey: .autoExposureMethod)
         autoExposure = try c.decode(Bool.self, forKey: .autoExposure)
@@ -656,6 +734,8 @@ struct FilmParams: Codable, Equatable, Sendable {
         filmFrame = try c.decode(String.self, forKey: .filmFrame)
         filmSide = try c.decode(String.self, forKey: .filmSide)
         sideLengthMM = try c.decode(Double.self, forKey: .sideLengthMM)
+        filmStrength = (try c.decodeIfPresent(Double.self, forKey: .filmStrength) ?? 100).clamped(to: 0...100)
+        filmConcentration = (try c.decodeIfPresent(Double.self, forKey: .filmConcentration) ?? 100).clamped(to: 0...150)
         filmColourActive = try c.decodeIfPresent(Bool.self, forKey: .filmColourActive) ?? true
         grainActive = try c.decode(Bool.self, forKey: .grainActive)
         grainSizeScale = try c.decodeIfPresent(Double.self, forKey: .grainSizeScale) ?? 1
@@ -684,8 +764,10 @@ struct FilmParams: Codable, Equatable, Sendable {
         filmDamage = try c.decodeIfPresent(FilmDamageSettings.self, forKey: .filmDamage) ?? .init(atlasVersion: .unified)
 #endif
         scanFilm = try c.decode(Bool.self, forKey: .scanFilm)
+        directScanBeforeReversal = try c.decodeIfPresent(Bool.self, forKey: .directScanBeforeReversal)
         // An older sidecar without this key keeps the rendering it had when
         // it was saved; the new default applies only to new/reset photos.
+        digitalScan = try c.decodeIfPresent(DigitalScan.self, forKey: .digitalScan) ?? DigitalScan()
         digitalIntermediate = try c.decodeIfPresent(Bool.self, forKey: .digitalIntermediate) ?? false
         extendedDynamicRange = try c.decodeIfPresent(Bool.self, forKey: .extendedDynamicRange) ?? false
         preflashExposure = try c.decodeIfPresent(Double.self, forKey: .preflashExposure) ?? 0
@@ -701,18 +783,27 @@ struct FilmParams: Codable, Equatable, Sendable {
 
     /// Wire representation of every field. Order is stable for tests.
     var wire: [(name: String, value: ParamValue, layer: ParamLayer)] {
+        // Match the untextured companion used during a digital scan blend.
+        // Preserve the recipe so moving back above zero restores both effects.
+        let originalScan = darkroomRoute == .digital && filmStrength <= 0
         var fields: [(name: String, value: ParamValue, layer: ParamLayer)] = [
             ("camera_filter", .string(cameraFilter.rawValue), .shoot),
             ("film_stock", .string(StockCatalog.canonicalID(filmStock)), .shoot),
             ("print_stock", .string(StockCatalog.canonicalID(printStock)), .print),
             ("exposure_compensation_ev", .double(exposureCompensationEV), .shoot),
+            ("basic_exposure_ev", .double(basicTone.exposure.clamped(to: -5...5)), .shoot),
+            ("basic_contrast", .double(basicTone.contrast.clamped(to: -100...100)), .shoot),
+            ("basic_highlights", .double(basicTone.highlights.clamped(to: -100...100)), .shoot),
+            ("basic_shadows", .double(basicTone.shadows.clamped(to: -100...100)), .shoot),
+            ("basic_whites", .double(basicTone.whites.clamped(to: -100...100)), .shoot),
+            ("basic_blacks", .double(basicTone.blacks.clamped(to: -100...100)), .shoot),
             ("camera_tone_highlights", .double(cameraTone.highlights.clamped(to: CameraTone.range)), .shoot),
             ("camera_tone_shadows", .double(cameraTone.shadows.clamped(to: CameraTone.range)), .shoot),
             ("camera_tone_whites", .double(cameraTone.whites.clamped(to: CameraTone.range)), .shoot),
             ("camera_tone_blacks", .double(cameraTone.blacks.clamped(to: CameraTone.range)), .shoot),
             ("camera_local_tone_brights", .double((cameraTone.localBrights ?? 0).clamped(to: CameraTone.range)), .shoot),
             ("camera_local_tone_darks", .double((cameraTone.localDarks ?? 0).clamped(to: CameraTone.range)), .shoot),
-            ("camera_prep_exposure_ev", .double(cameraTone.effectivePrepExposure), .shoot),
+            ("camera_prep_exposure_ev", .double(prepEV), .shoot),
             ("camera_prep_contrast", .double((cameraTone.prepContrast ?? 0).clamped(to: CameraTone.range)), .shoot),
             ("camera_prep_lift", .double((cameraTone.prepLift ?? 0).clamped(to: CameraTone.range)), .shoot),
             ("camera_prep_gain", .double((cameraTone.prepGain ?? 0).clamped(to: CameraTone.range)), .shoot),
@@ -729,18 +820,21 @@ struct FilmParams: Codable, Equatable, Sendable {
         fields += [
             // Sent always, unlike the method: it has a default here and the
             // default is the engine's, so a legacy frame is unchanged by it.
-            ("auto_exposure", .bool(autoExposure), .shoot),
+            ("auto_exposure", .bool(rendersFilmColour && autoExposure), .shoot),
             ("film_format_mm", .double(wireFilmFormatMM), .shoot),
-            ("film_colour_active", .bool(filmColourActive), .shoot),
-            ("grain_active", .bool(grainActive), .shoot),
-            ("grain_sublayers_active", .bool(grainActive && effects.grainLayered && !usesUpstreamBlackWhite), .shoot),
+            ("film_strength", .double(filmStrength.clamped(to: 0...100)), .print),
+            ("film_match_ev", .double(mixesFilm ? cameraTone.cameraExposureBaseline : 0), .print),
+            ("film_concentration", .double(filmConcentration.clamped(to: 0...150)), .print),
+            ("film_colour_active", .bool(rendersFilmColour), .shoot),
+            ("grain_active", .bool(grainActive && !originalScan), .shoot),
+            ("grain_sublayers_active", .bool(grainActive && !originalScan && effects.grainLayered && !usesUpstreamBlackWhite), .shoot),
             ("grain_size_scale", .double(grainSizeScale), .shoot),
             ("grain_softness", .double(0.65 * grainSoftness.clamped(to: Self.grainSoftnessRange)), .shoot),
             ("camera_diffusion_active", .bool(cameraDiffusion != "off"), .shoot),
             ("camera_diffusion_family", .string(DiffusionChoice(rawValue: cameraDiffusion)?.engineFamily ?? "black_pro_mist"), .shoot),
             ("camera_diffusion_strength", .double(cameraDiffusionStrength), .shoot),
             ("camera_diffusion_range", .double(cameraDiffusionRange), .shoot),
-            ("halation_active", .bool(halationActive), .shoot),
+            ("halation_active", .bool(halationActive && !originalScan), .shoot),
             ("halation_headroom_ev", .double(halationHeadroom.clamped(to: 0...8)), .shoot),
             ("halation_amount", .double(halationAmount), .shoot),
             ("antihalation_mode", .string(antihalationMode), .shoot),
@@ -748,13 +842,13 @@ struct FilmParams: Codable, Equatable, Sendable {
             ("dir_couplers_amount", .double(colorSeparation), .shoot),
             ("print_exposure", .double(effectivePrintExposure), .print),
             ("print_contrast", .double(printContrast), .print),
-            ("enlarger_diffusion_active", .bool(!scanFilm && enlargerDiffusion != "off"), .print),
+            ("enlarger_diffusion_active", .bool(!scansDigitally && !scanFilm && enlargerDiffusion != "off"), .print),
             ("enlarger_diffusion_family", .string(DiffusionChoice(rawValue: enlargerDiffusion)?.engineFamily ?? "black_pro_mist"), .print),
             ("enlarger_diffusion_strength", .double(enlargerDiffusionStrength), .print),
             ("enlarger_diffusion_range", .double(enlargerDiffusionRange), .print),
             ("y_filter_shift", .double(multigradePrinting ? 0 : yFilterShift), .print),
             ("m_filter_shift", .double(multigradePrinting ? 0 : mFilterShift), .print),
-            ("glare_active", .bool(glareActive && printEffects), .print),
+            ("glare_active", .bool(!scansDigitally && glareActive && printEffects), .print),
             ("scanner_sharpening_amount", .double(scannerSharpeningActive
                 ? 0.7 * scannerSharpeningStrength.clamped(to: Self.scannerSharpeningRange) : 0), .print),
             ("scan_film", .bool(scanFilm), .print),
@@ -774,7 +868,7 @@ struct FilmParams: Codable, Equatable, Sendable {
             // Off under the Digital Intermediate (RFC-028): placement fits a
             // scene into a paper's range, and the DI keeps the film's whole
             // one. The pull-backs stay in the sidecar for when a paper returns.
-            ("scene_latitude_active", .bool(sceneLatitude.active && !(digitalIntermediate && !scanFilm)), .shoot),
+            ("scene_latitude_active", .bool(rendersFilmColour && sceneLatitude.active && !scansDigitally && !(digitalIntermediate && !scanFilm)), .shoot),
             ("scene_latitude_norm", .string(sceneLatitude.norm), .shoot),
             ("scene_latitude_highlight_knee", .double(sceneLatitude.highlightKnee), .shoot),
             ("scene_latitude_highlight_room", .double(sceneLatitude.highlightRoom), .shoot),
@@ -792,9 +886,15 @@ struct FilmParams: Codable, Equatable, Sendable {
             // RFC-028. The DI is sent always, like the rest (off is the
             // paper, exactly). The blue compensation only while the DI is on,
             // so the Settings switch cannot move any other frame's stamp.
-            ("digital_intermediate", .bool(filmColourActive && digitalIntermediate), .print),
+            ("digital_scan", .bool(scansDigitally), .print),
+            ("scan_exposure_ev", .double(digitalScan.exposure), .print),
+            ("scan_contrast", .double(digitalScan.contrast), .print),
+            ("scan_softness", .double(digitalScan.softness), .print),
+            ("scan_warmth", .double(digitalScan.warmth), .print),
+            ("scan_tint", .double(digitalScan.tint), .print),
+            ("digital_intermediate", .bool(rendersFilmColour && digitalIntermediate), .print),
             ("digital_intermediate_blue_compensation",
-             .bool(filmColourActive && digitalIntermediate && FilmParams.diBlueCompensation), .print),
+             .bool(rendersFilmColour && digitalIntermediate && FilmParams.diBlueCompensation), .print),
         ]
         // The selected Multigrade pack; supplied by the caller, not the profile.
         if multigradePrinting {

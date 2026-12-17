@@ -10,6 +10,7 @@ enum MobileFilmGate {
         case "120_6x7": (69.5, 56)
         case "120_6x8": (76, 56)
         case "120_6x9": (84, 56)
+        case "135_full_67": (69.5, 35)
         case "135_xpan": (65, 24)
         case "120_6x12": (112, 56)
         case "120_6x17": (168, 56)
@@ -21,8 +22,14 @@ enum MobileFilmGate {
         let gate = size(recipe["overscan_format"]?.stringValue ?? "135")
         return picture.width >= picture.height ? gate.0 / gate.1 : gate.1 / gate.0
     }
+    static func supportsDate(_ format: String, edge: Bool) -> Bool {
+        format == "135" || format == "135_half" || (edge && ["120_645", "120_6x6", "120_6x7", "120_6x8", "120_6x9"].contains(format))
+    }
     static func presents(_ recipe: [String: ParamValue]) -> Bool {
-        recipe["overscan_active"]?.boolValue == true || recipe["date_imprint_active"]?.boolValue == true
+        if recipe["overscan_active"]?.boolValue == true { return true }
+        return recipe["date_imprint_active"]?.boolValue == true &&
+            supportsDate(recipe["overscan_format"]?.stringValue ?? "135", edge: false) &&
+            recipe["date_imprint_style"]?.stringValue != "data" && recipe["date_imprint_placement"]?.stringValue != "rebate"
     }
 }
 

@@ -83,6 +83,49 @@ final class FilmPresentationTests: XCTestCase {
         XCTAssertNil(FilmEdgeSettings.printableLabel("胶片 🧪"))
     }
 
+    func testIndependentWideLeakAndFullWidthGate() throws {
+        var p = FilmParams.default
+        p.filmEdge.wideEnabled = true
+        p.filmEdge.wideLight = 1.3
+        XCTAssertFalse(p.filmPresentationActive)
+        XCTAssertEqual(p.fullDelta["overscan_wide_light"], .double(1.3))
+        p.filmEdge.active = true
+        p.filmEdge.format = .fullWidth
+        p.filmEdge.view = .filed
+        p.filmEdge.gate = .rounded
+        XCTAssertEqual(p.fullDelta["overscan_mode"], .string("strip"))
+        p.filmEdge.centerScan = true
+        XCTAssertEqual(p.fullDelta["overscan_mode"], .string("center24"))
+        p.filmEdge.format = .f135
+        XCTAssertEqual(p.fullDelta["overscan_mode"], .string("filed"))
+        XCTAssertEqual(p.fullDelta["overscan_gate"], .string("rounded"))
+        let lit = p
+        p.filmEdge.wideEnabled = false
+        XCTAssertEqual(p.delta(from: lit).delta["overscan_wide_light"], .double(0))
+        let saved = try JSONDecoder().decode(FilmEdgeSettings.self, from: JSONEncoder().encode(p.filmEdge))
+        XCTAssertFalse(saved.wideEnabled)
+        XCTAssertEqual(saved.wideLight, 1.3)
+    }
+
+    func testFullWidthCanBeSwitchedOffAndRestoredWithoutLosingScanArea() throws {
+        var p = FilmParams.default
+        p.filmEdge.active = true
+        p.filmEdge.format = .fullWidth
+        p.filmEdge.centerScan = true
+        p.filmEdge.wideEnabled = true
+        p.filmEdge.active = false
+        XCTAssertEqual(p.fullDelta["overscan_active"], .bool(false))
+        XCTAssertNil(p.fullDelta["overscan_format"])
+        XCTAssertEqual(p.fullDelta["overscan_wide_light"], .double(p.filmEdge.wideLight))
+        let data = try JSONEncoder().encode(p)
+        var restored = try JSONDecoder().decode(FilmParams.self, from: data)
+        restored.filmEdge.active = true
+        XCTAssertEqual(restored.fullDelta["overscan_format"], .string("135_full_67"))
+        XCTAssertEqual(restored.fullDelta["overscan_mode"], .string("center24"))
+        restored.filmEdge.format = .f6x6
+        XCTAssertTrue(restored.filmEdge.effective)
+    }
+
     func testFrameAndMarginDateAvailability() {
         var p = FilmParams.default
         p.dateBack.active = true

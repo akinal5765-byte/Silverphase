@@ -735,6 +735,26 @@ final class DiagnosticsTests: XCTestCase {
 
     // MARK: - the memory projection (§11.5)
 
+    /// The interactive RAW decoder retains native coordinates for geometry, not
+    /// a native-size buffer. Charging those coordinates here fails the first
+    /// fit check; charging just the live edge on regular opens fails the second.
+    func testOnlyAnActuallyReducedRAWUsesPreviewPixels() throws {
+        let log = Log(ringCapacity: 64)
+        let sampler = MemorySampler(log: log, readFootprint: { 1 }, readFree: { 4_000_000_000 })
+        let diagnostics = Diagnostics(defaults: try freshDefaults(), log: log, sampler: sampler)
+        let source = CGSize(width: 9504, height: 6336)
+        let preview = Session.developProjectionPixels(source, rawPreviewEdge: 2560)
+        XCTAssertGreaterThanOrEqual(preview, 2560 * 1707)
+        XCTAssertTrue(diagnostics.projection(pixels: preview).fits)
+        let native = Session.developProjectionPixels(source, rawPreviewEdge: nil)
+        XCTAssertEqual(native, 9504 * 6336)
+        XCTAssertFalse(diagnostics.projection(pixels: native).fits)
+
+        // A real shortage still warns at preview size, including the reserve.
+        diagnostics.memoryReserveMegabytes = 3600
+        XCTAssertFalse(diagnostics.projection(pixels: preview).fits)
+    }
+
     /// A forecast that does not fit is a warning with a record, and the record
     /// is written either way.
     ///
@@ -883,9 +903,10 @@ final class DiagnosticsTests: XCTestCase {
             frame: "IQ4.tif", pixels: 151_000_000)
 
         XCTAssertEqual(session.refusal?.kind, .size)
-        XCTAssertEqual(session.canvasBadges.filter { $0.hasPrefix("refused") }.count, 1,
+        let badge = try XCTUnwrap(EngineMessage.Kind.size.badge)
+        XCTAssertEqual(session.canvasBadges.filter { $0 == badge }.count, 1,
                        "no badge for a refused frame: \(session.canvasBadges)")
-        XCTAssertTrue(session.status.contains("larger than Silverphase"))
+        XCTAssertTrue(session.status.contains(T("larger than Silverphase", "渲染尺寸上限", "算圖尺寸上限")))
         XCTAssertEqual(session.lastError, session.status)
 
         let error = try XCTUnwrap(log.records().first { $0.category == .error })
@@ -895,6 +916,28 @@ final class DiagnosticsTests: XCTestCase {
         XCTAssertEqual(error.text("raw"), "the frame is too large: 14204x10652 is over max_mp 60")
         XCTAssertNotEqual(error.text("user"), error.text("raw"),
                           "the record does not carry both the engine's words and the user's")
+    }
+
+    func testRealAllocationFailuresExplainWhatToDoAndKeepTechnicalDetails() throws {
+        _ = try configure()
+        let session = Session(diagnostics: diagnostics)
+        let errors: [Error] = [
+            ImageDecoder.Failure.noFrameBuffer(963_477_504),
+            EngineClient.ClientError.engine("out of GPU memory allocating 723000000 bytes"),
+            EngineClient.ClientError.engine("out of GPU memory mapping 723000000 bytes")
+        ]
+        let advice = T("Close other apps and retry.", "请关闭其他应用后重试。", "請關閉其他 App 後再試。")
+        for error in errors {
+            session.noteFailure(error, operation: "develop")
+            let refusal = try XCTUnwrap(session.refusal)
+            XCTAssertEqual(refusal.kind, .memory)
+            XCTAssertTrue(session.canvasBadges.contains(refusal.badge))
+            XCTAssertTrue(session.status.contains(advice))
+            XCTAssertEqual(session.lastError, session.status)
+            let record = try XCTUnwrap(log.records().last { $0.category == .error })
+            XCTAssertEqual(record.text("kind"), "memory")
+            XCTAssertEqual(record.text("raw"), EngineMessage.technical(error))
+        }
     }
 
     // MARK: - the job log (§11.4)

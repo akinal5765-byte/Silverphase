@@ -554,6 +554,7 @@ struct FilmChoiceStrip: View {
     }
     private var selectedID: String {
         if tab == .film { return session.params.filmStock }
+        if session.params.scansDigitally { return MaterialBrowserChoice.digitalScanID }
         return session.params.scanFilm ? MaterialBrowserChoice.scanID
             : session.digitalIntermediateActive ? MaterialBrowserChoice.diID : session.params.printStock
     }
@@ -729,6 +730,7 @@ struct FilmChoiceStrip: View {
                             compact: compact,
                             toggleFavorite: { session.materialLibrary.toggleFavorite(choice.id) }) {
             if choice.id == MaterialBrowserChoice.scanID { session.selectScanFilm() }
+            else if choice.id == MaterialBrowserChoice.digitalScanID { session.selectDigitalScan() }
             else if choice.id == MaterialBrowserChoice.diID { session.selectDigitalIntermediate() }
             else if tab == .film { session.selectFilmStock(choice.id) }
             else { session.selectPrintStock(choice.id) }

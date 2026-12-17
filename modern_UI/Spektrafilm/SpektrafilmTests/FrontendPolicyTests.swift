@@ -398,12 +398,12 @@ final class FrontendPolicyTests: XCTestCase {
         UserDefaults.standard.set(true, forKey: Session.uiKey + "leftCollapsed")
         UserDefaults.standard.set(true, forKey: Session.uiKey + "rightCollapsed")
         let savedFilmSection = UserDefaults.standard.object(forKey: Session.uiKey + "section.film")
-        let savedOutputSection = UserDefaults.standard.object(forKey: Session.uiKey + "section.output")
+        let savedOutputSection = UserDefaults.standard.object(forKey: Session.uiKey + "section.print")
         defer {
             UserDefaults.standard.removeObject(forKey: Session.uiKey + "leftCollapsed")
             UserDefaults.standard.removeObject(forKey: Session.uiKey + "rightCollapsed")
             for (key, value) in [("section.film", savedFilmSection),
-                                 ("section.output", savedOutputSection)] {
+                                 ("section.print", savedOutputSection)] {
                 let fullKey = Session.uiKey + key
                 if let value { UserDefaults.standard.set(value, forKey: fullKey) }
                 else { UserDefaults.standard.removeObject(forKey: fullKey) }
@@ -421,9 +421,9 @@ final class FrontendPolicyTests: XCTestCase {
         XCTAssertEqual(session.inspectorStage, .film)
         session.selectInspectorStage(.film)
         XCTAssertTrue(session.rightCollapsed)
-        UserDefaults.standard.set(false, forKey: Session.uiKey + "section.output")
-        session.selectInspectorStage(.output)
-        XCTAssertTrue(UserDefaults.standard.bool(forKey: Session.uiKey + "section.output"))
+        UserDefaults.standard.set(false, forKey: Session.uiKey + "section.print")
+        session.selectInspectorStage(.print)
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: Session.uiKey + "section.print"))
     }
 
     /// **There is one layout, and the fold does not outlive the window.**

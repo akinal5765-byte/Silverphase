@@ -1,8 +1,22 @@
 import CoreGraphics
 import Foundation
-import ImageIO
+import CoreImage
 
-/// The camera-preview exposure fit shared by desktop and mobile.
+/// Editor choices only. The camera and saved edits retain their native meter IDs.
+enum EditorMeter {
+    static let legacy = "legacy_match"
+    static let original = "match_original"
+    static let manual = "custom"
+    static let choices = ["balanced", "protect_highlights", manual]
+
+    static func options(raw: Bool, current: String) -> [String] {
+        var ids = (raw ? [original] : []) + choices
+        if !ids.contains(current) { ids.append(current) }
+        return ids
+    }
+}
+
+/// The original-image exposure fit shared by desktop and mobile.
 enum CameraBrightnessFit {
     static let limit = 3.0
     static let edge = 256
@@ -16,16 +30,16 @@ enum CameraBrightnessFit {
         let highlightLimited: Bool
     }
 
-    nonisolated static func reference(at url: URL, aspect: Double, space: CGColorSpace) throws -> Sample {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let preview = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageIfAbsent: false,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: edge
-              ] as CFDictionary),
-              abs(log((Double(preview.width) / Double(preview.height)) / aspect)) < 0.055 else {
-            throw Failure.reference
-        }
+    // Use the same rendered RAW look as Before, including WB and lens settings.
+    nonisolated static func reference(display: CIImage, context: CIContext, space: CGColorSpace) throws -> Sample {
+        let extent = display.extent
+        guard !extent.isEmpty, !extent.isInfinite else { throw Failure.reference }
+        let scale = min(1, CGFloat(edge) / max(extent.width, extent.height))
+        let small = display.transformed(by: .init(translationX: -extent.minX, y: -extent.minY))
+            .transformed(by: .init(scaleX: scale, y: scale))
+        let bounds = CGRect(x: 0, y: 0, width: floor(small.extent.width), height: floor(small.extent.height))
+        guard let preview = context.createCGImage(small, from: bounds, format: .RGBA8, colorSpace: space)
+        else { throw Failure.reference }
         return try Sample(preview, space: space)
     }
 

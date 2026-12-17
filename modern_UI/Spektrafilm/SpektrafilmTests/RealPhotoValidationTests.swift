@@ -1,4 +1,5 @@
 import CryptoKit
+import CoreImage
 import Foundation
 import ImageIO
 import Metal
@@ -138,6 +139,117 @@ final class RealPhotoValidationTests: XCTestCase {
         }
         XCTAssertEqual(try digest(original), record.sha256, "validation must never edit the source photo")
     }
+    func testNewRAWMatchesDisplayOnceBeforeManualCompensation() async throws {
+        let (session, original, _, record) = try await develop("raw-high-resolution")
+        defer { session.endBatchExport() }
+        XCTAssertEqual(session.params.editorMeter, EditorMeter.original)
+        XCTAssertFalse(session.params.autoExposure)
+        let start = try XCTUnwrap(session.params.cameraTone.matchedCameraExposure)
+        print("Original match baseline \(start) EV")
+        var p = session.params
+        p.exposureCompensationEV = 0.5
+        session.params = p
+        XCTAssertEqual(session.params.cameraTone.cameraExposureBaseline, start)
+        session.setEditorMeter(EditorMeter.manual)
+        XCTAssertEqual(session.params.prepEV, 0)
+        XCTAssertEqual(session.params.exposureCompensationEV, 0.5)
+        XCTAssertEqual(try digest(original), record.sha256)
+    }
+
+    func testDigitalScanRAWExportAndStrength() async throws {
+        let (session, original, copy, record) = try await develop("raw-high-resolution")
+        defer { session.endBatchExport() }
+        session.selectDigitalScan()
+        _ = await session.ensureDeveloped()
+        let baseline = try XCTUnwrap(session.params.cameraTone.matchedCameraExposure)
+        print("Digital scan matched exposure", baseline)
+        for strength in [100.0, 50.0, 0.0, 100.0] {
+            var p = session.params
+            p.filmStrength = strength
+            p.digitalScan.exposure = 0.25
+            session.params = p
+            let opened = await session.ensureDeveloped()
+            XCTAssertNotNil(opened)
+            XCTAssertEqual(session.params.cameraTone.matchedCameraExposure, baseline)
+            XCTAssertEqual(session.params.scansDigitally, strength > 0)
+            if strength == 50 {
+                let url = try await export(session, source: copy, format: .tiff)
+                let result = try XCTUnwrap(CIImage(contentsOf: url, options: [.applyOrientationProperty: true]))
+                XCTAssertEqual(result.extent.size, session.decoded?.pixelSize)
+            }
+        }
+        XCTAssertEqual(try digest(original), record.sha256)
+    }
+
+    func testNeutralRAWExportMatchesDisplay() async throws {
+        try await checkNeutralExport(exposure: 0)
+    }
+
+    func testBasicExposureAtZeroStrengthMatchesReferenceTIFF() async throws {
+        try await checkNeutralExport(exposure: -1)
+    }
+
+    func testDigitalScanZeroStrengthExportsOriginalWithFilmEffectsSelected() async throws {
+        try await checkNeutralExport(exposure: 0, digital: true)
+    }
+
+    private func checkNeutralExport(exposure: Double, digital: Bool = false) async throws {
+        let (session, original, copy, record) = try await develop("raw-high-resolution")
+        defer { session.endBatchExport() }
+        var params = session.params
+        if digital {
+            session.selectDigitalScan()
+            _ = await session.ensureDeveloped()
+            params = session.params
+            XCTAssertNotNil(params.cameraTone.matchedCameraExposure)
+            params.grainActive = true
+            params.halationActive = true
+            params.digitalScan.exposure = 1
+            params.filmStrength = 0
+        } else {
+            params.halationActive = false
+            params.filmColourActive = exposure != 0
+            params.filmStrength = exposure == 0 ? 100 : 0
+        }
+        params.basicTone.exposure = exposure
+        session.params = params
+        // Export immediately to exercise the pending source change.
+        let sid = await session.ensureDeveloped()
+        XCTAssertNotNil(sid)
+        let decoded = try XCTUnwrap(session.decoded)
+        let output = try await export(session, source: copy, format: .tiff)
+        let file = try XCTUnwrap(CIImage(contentsOf: output, options: [.applyOrientationProperty: true]))
+        XCTAssertEqual(file.extent.size, decoded.pixelSize)
+        let ctx = CIContext()
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        func sample(_ image: CIImage) -> [UInt8] {
+            let scale = 256 / max(image.extent.width, image.extent.height)
+            let small = image.transformed(by: .init(translationX: -image.extent.minX, y: -image.extent.minY))
+                .transformed(by: .init(scaleX: scale, y: scale))
+            let bounds = CGRect(x: 0, y: 0, width: floor(small.extent.width), height: floor(small.extent.height))
+            var bytes = [UInt8](repeating: 0, count: Int(bounds.width * bounds.height) * 4)
+            bytes.withUnsafeMutableBytes {
+                ctx.render(small, toBitmap: $0.baseAddress!, rowBytes: Int(bounds.width) * 4,
+                           bounds: bounds, format: .RGBA8, colorSpace: space)
+            }
+            return bytes
+        }
+        let actual = sample(file)
+        func distance(_ image: CIImage) -> Double {
+            let expected = sample(image)
+            guard expected.count == actual.count else { return .infinity }
+            var sum = 0
+            for i in actual.indices where i % 4 != 3 { sum += abs(Int(actual[i]) - Int(expected[i])) }
+            return Double(sum) / (Double(actual.count / 4) * 3)
+        }
+        let reference = decoded.display.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: exposure])
+        let error = distance(reference)
+        if exposure != 0 { XCTAssertGreaterThan(distance(decoded.display), error + 2) }
+        print("Neutral TIFF mean RGB error in Display P3 (8-bit): \(error), linear reference: \(distance(decoded.linear))")
+        XCTAssertLessThan(error, 3)
+        XCTAssertEqual(try digest(original), record.sha256)
+    }
+
     func testStandardRAWReprintsAndExportsFullSizeTIFFAndJPEG() async throws {
         try await validate("raw-standard", exportFiles: true)
     }

@@ -482,6 +482,80 @@ def main():
             # the lcd face at size 3 is ~3.9 mm tall and ~26 mm wide: all of it in the 36 x 24 frame
             check(f"the date at {name} stays inside the frame", len(xs) > 500 and xs.max() < 1200 - 2 and ys.max() < 800 - 2
                   and (xs.max() - xs.min()) * px > 6.0, f"{len(xs)} px, x {xs.min() if len(xs) else -1}-{xs.max() if len(xs) else -1}")
+        for w, h in [(1390, 700), (700, 1390)]:
+            full = dict(overscan_active=True, overscan_format="135_full_67", overscan_holes="black")
+            scene = frame(w, h)
+            bright = render(e, scene, full)
+            dark = render(e, scene * 0.05, full)
+            band = (bright.astype(float) - dark)[:,:,:3].mean(-1)
+            if h > w:
+                band = band.T
+            check(f"full-width {w}: scene reaches both perforation rows", bright.shape[:2] == (h, w)
+                  and all(np.median(row) > 1000 and np.mean(abs(row) < 10) > 0.2
+                          for row in (band[68], band[-69])), str(bright.shape))
+
+        effect = dict(overscan_active=True, overscan_perf_wear=1.0)
+        original = render(e, img, dict(overscan_active=True))
+        changed = render(e, img, effect)
+        diff = np.abs(changed.astype(float) - original).mean(-1)
+        centre = diff[len(diff)//3:2*len(diff)//3]
+        check("wear: repeatable and visible", np.array_equal(changed, render(e, img, effect))
+              and diff.max() > 500 and centre.mean() < 1, str((diff.max(), centre.mean())))
+        medium = frame(695, 560)
+        base120 = dict(overscan_active=True, overscan_format="120_6x7")
+        check("wear: unperforated strip unchanged", np.array_equal(render(e, medium, base120),
+              render(e, medium, {**effect, **base120})))
+
+        effect = dict(overscan_active=True, overscan_perf_rim=1.0, overscan_perf_halo=1.0)
+        original = render(e, img, dict(overscan_active=True))
+        changed = render(e, img, effect)
+        diff = np.abs(changed.astype(float) - original).mean(-1)
+        centre = diff[len(diff)//3:2*len(diff)//3]
+        check("sprocket light: repeatable and visible", np.array_equal(changed, render(e, img, effect))
+              and diff.max() > 500 and centre.mean() < 1, str((diff.max(), centre.mean())))
+        medium = frame(695, 560)
+        base120 = dict(overscan_active=True, overscan_format="120_6x7")
+        check("sprocket light: unperforated strip unchanged", np.array_equal(render(e, medium, base120),
+              render(e, medium, {**effect, **base120})))
+
+        effect = dict(overscan_active=True, overscan_wide_light=1.0)
+        original = render(e, img, dict(overscan_active=True))
+        changed = render(e, img, effect)
+        diff = np.abs(changed.astype(float) - original).mean(-1)
+        centre = diff[len(diff)//3:2*len(diff)//3]
+        check("wide leak: repeatable and visible", np.array_equal(changed, render(e, img, effect))
+              and diff.max() > 500 and centre.mean() > 50, str((diff.max(), centre.mean())))
+
+        for key, value in (("overscan_wide_angle", 180), ("overscan_wide_seed", 123),
+                           ("overscan_wide_soft", 0), ("overscan_wide_depth", 0.1)):
+            check(f"{key} changes the light", not np.array_equal(changed, render(e, img, {**effect, key: value})))
+        check("zero wide leak ignores pattern", np.array_equal(original, render(e, img, dict(
+            overscan_active=True, overscan_wide_light=0, overscan_wide_seed=999, overscan_wide_angle=45))))
+
+        for colour in (True, False):
+            bare = dict(overscan_active=False, film_colour_active=colour)
+            leak = dict(bare, overscan_wide_light=1.0, overscan_format="135_full_67")
+            raw = frame(579, 413)
+            base = render(e, raw, bare)
+            lit = render(e, raw, leak)
+            check("standalone leak preserves raster and changes exposure", lit.shape == base.shape
+                  and not np.array_equal(base, lit))
+            check("hidden edge settings do not leak through", np.array_equal(lit, render(e, raw,
+                  dict(leak, overscan_perf_rim=2, overscan_leaks=4, overscan_fog=4, overscan_format="135"))))
+            check("date and standalone leak coexist", not np.array_equal(lit, render(e, raw,
+                  dict(leak, date_imprint_active=True, date_imprint_text="26 12 16"))))
+        full = dict(overscan_active=True, overscan_format="135_full_67", overscan_carrier="black")
+        raw = frame(695, 350)
+        check("full width ignores filed gate and shape", np.array_equal(render(e, raw, full),
+              render(e, raw, dict(full, overscan_mode="filed", overscan_gate="shouldered"))))
+
+        for w, h in [(695, 350), (350, 695)]:
+            raw = frame(w, h)
+            centre = render(e, raw, dict(full, overscan_mode="center24"))
+            check("central 24 mm respects film orientation", centre.shape[:2] ==
+                  ((240, 695) if w > h else (695, 240)), str(centre.shape))
+            check("central scan excludes carrier and holes", np.array_equal(centre, render(e, raw,
+                  dict(full, overscan_mode="center24", overscan_holes="black", overscan_carrier="open"))))
         # --- the panoramic long formats and the carrier (answer sheet C1-C7) ---
         for fmt, (gl, gs), film_w in (("135_xpan", (65.0, 24.0), 35.0), ("120_6x12", (112.0, 56.0), 61.0),
                                       ("120_6x17", (168.0, 56.0), 61.0)):

@@ -196,6 +196,10 @@ spk_session* spk_open(spk_engine* engine, const spk_image* input,
 spk_session* spk_open_device(spk_engine* engine, const spk_device_image* input,
                              const char* params_delta_json, char** out_json);
 
+/* Optional same-size linear RGB(A) display development for partial colour.
+ * Borrowed synchronously, discarded on stream frame replacement. */
+spk_status spk_set_neutral_source(spk_session* session, const spk_device_image* input);
+
 /* Replace a continuous stream's source, retaining parameters and pipeline.
  * Input must have the session's current width/height and 3 or 4 float32
  * channels in the session's input colour space. The buffer is borrowed only

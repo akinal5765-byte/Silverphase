@@ -223,7 +223,7 @@ struct MobileIntroduction: View {
         let engine = MobileEngine()
         do {
             var recipe = MobileProcessContract.clientDefaults
-            recipe["exposure_compensation_ev"] = .double(0.7)
+            recipe["basic_exposure_ev"] = .double(0.7)
             recipe["overscan_active"] = .bool(true)
             recipe["overscan_format"] = .string("135")
             recipe["overscan_mode"] = .string("strip")

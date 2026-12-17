@@ -1,10 +1,4 @@
-//  ScanOutputSection.swift — controls applied after the paper image exists.
-//
-//  Paper glare and highlight expansion affect the scanned/output image, not
-//  the enlarger exposure that forms the paper image. Keeping them in their own
-//  stage makes the right rail follow the physical process from capture to
-//  output without changing either control's engine field.
-
+// Scan controls shared by positive film and the two darkroom routes.
 import SwiftUI
 
 struct ScanOutputSection: View {
@@ -13,17 +7,13 @@ struct ScanOutputSection: View {
     }
 
     @Bindable var session: Session
+    let optical: Bool
 
     var body: some View {
-        PanelSection(L(.sectionOutput), key: "output", initiallyExpanded: false,
+        PanelSection(T("Scan", "扫描", "掃描"), key: "darkroomScan",
                      blockTitle: T("Scan Rendering", "扫描呈现", "掃描呈現"),
                      menu: { AnyView(resetItem) }) {
-            VStack(spacing: 0) {
-                scanControls
-#if SILVERPHASE_FILM_DAMAGE_LAB
-                FilmDamageSection(session: session)
-#endif
-            }
+            scanControls
         }
     }
 
@@ -41,25 +31,27 @@ struct ScanOutputSection: View {
                         range: FilmParams.scannerSharpeningRange, zero: 1, snap: 0.1,
                         format: { String(format: "%.1f×", $0) },
                         disabled: !session.params.scannerSharpeningActive || session.digitalIntermediateActive)
-            ToggleRow(label: L(.filmGlare),
-                      isOn: param(\.glareActive),
-                      enabled: !session.params.scanFilm && !session.digitalIntermediateActive,
-                      reason: L(.reasonPaperGlareDisabledInScanFilm),
-                      help: L(.paperGlareHelp))
-            ScrubSlider(label: L(.filmGlareStrength),
-                        value: Binding(get: { session.params.effects.glare },
-                                       set: { var p = session.params; p.effects.glare = $0; session.params = p }),
-                        range: EffectStrengths.glareRange, zero: 1, snap: 0.1,
-                        format: { String(format: "%.1f×", $0) },
-                        disabled: !session.params.glareActive || session.params.scanFilm || session.digitalIntermediateActive)
-            ToggleRow(label: L(.printEDR),
-                      isOn: Binding(get: { !session.paperIsMonochrome && session.params.extendedDynamicRange },
-                                    set: { var p = session.params; p.extendedDynamicRange = $0; session.params = p }),
-                      labelFont: Theme.Font.edrLabel,
-                      enabled: !session.params.scanFilm && !session.digitalIntermediateActive && !session.paperIsMonochrome,
-                      reason: session.paperIsMonochrome ? T("The B&W paper has no calibrated highlight expansion.", "黑白相纸没有标定的高光扩展曲线。", "黑白相紙沒有標定的高光擴展曲線。") : L(.reasonEDRDisabledInScanFilm),
-                      sublabel: L(.statusEDRScope),
-                      help: L(.highlightExpansionHelp))
+            if optical {
+                ToggleRow(label: L(.filmGlare),
+                          isOn: param(\.glareActive),
+                          enabled: optical,
+                          reason: L(.reasonPaperGlareDisabledInScanFilm),
+                          help: L(.paperGlareHelp))
+                ScrubSlider(label: L(.filmGlareStrength),
+                            value: Binding(get: { session.params.effects.glare },
+                                           set: { var p = session.params; p.effects.glare = $0; session.params = p }),
+                            range: EffectStrengths.glareRange, zero: 1, snap: 0.1,
+                            format: { String(format: "%.1f×", $0) },
+                            disabled: !session.params.glareActive || !optical)
+                ToggleRow(label: L(.printEDR),
+                          isOn: Binding(get: { !session.paperIsMonochrome && session.params.extendedDynamicRange },
+                                        set: { var p = session.params; p.extendedDynamicRange = $0; session.params = p }),
+                          labelFont: Theme.Font.edrLabel,
+                          enabled: optical && !session.paperIsMonochrome,
+                          reason: session.paperIsMonochrome ? T("The B&W paper has no calibrated highlight expansion.", "黑白相纸没有标定的高光扩展曲线。", "黑白相紙沒有標定的高光擴展曲線。") : L(.reasonEDRDisabledInScanFilm),
+                          sublabel: L(.statusEDRScope),
+                          help: L(.highlightExpansionHelp))
+            }
         }
     }
 
@@ -69,11 +61,13 @@ struct ScanOutputSection: View {
 
     private func reset() {
         var p = session.params
-        p.glareActive = true
-        p.effects.glare = 1
+        if optical {
+            p.glareActive = true
+            p.effects.glare = 1
+            p.extendedDynamicRange = false
+        }
         p.scannerSharpeningActive = FilmParams.default.scannerSharpeningActive
         p.scannerSharpeningStrength = 1
-        p.extendedDynamicRange = false
         session.params = p
     }
 

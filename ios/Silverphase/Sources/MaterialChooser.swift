@@ -149,12 +149,10 @@ struct MaterialChooser: View {
                 .accessibilityIdentifier("materials.stock.no-film-colour")
                 .accessibilityAddTraits(document.value("film_colour_active")?.boolValue == false ? .isSelected : [])
         }
-        if paper && filter == .all && query.isEmpty {
-            specialCard(T("No Print Profile", "不使用相纸", "不使用相紙"), subtitle: T("Scan film directly", "直接扫描胶片", "直接掃描膠片"), symbol: "film", selected: document.value("scan_film")?.boolValue == true, cardWidth: cardWidth) { document.setPaper(nil) }
-                .id("no-paper").accessibilityIdentifier("materials.stock.no-paper")
-            specialCard(T("Digital Intermediate", "数字中间片", "數位中間片"), subtitle: "Cineon Log", symbol: "film.stack", selected: document.value("digital_intermediate")?.boolValue == true && document.value("scan_film")?.boolValue != true, cardWidth: cardWidth) {
-                document.setValues(["scan_film": .bool(false), "digital_intermediate": .bool(true)])
-            }.id("digital-intermediate").accessibilityIdentifier("materials.stock.digital-intermediate")
+        if paper && filter == .all && query.isEmpty && DarkroomRoute.offersDigitalScan && !selectedFilmIsPositive {
+            specialCard(T("Digital Scan (Beta)", "数字冲扫（实验）", "數位沖掃（實驗）"), subtitle: T("Negative to positive", "负片转正", "負片轉正"), symbol: "film.circle", selected: document.value("_darkroom")?.stringValue == "digital", cardWidth: cardWidth) {
+                document.setDiscrete("_darkroom", .string("digital"))
+            }.id("digital-scan").accessibilityIdentifier("materials.stock.digital-scan")
         }
         ForEach(stocks) { stock in
             Button {
@@ -215,7 +213,7 @@ struct MaterialChooser: View {
     }
     private func isSelected(_ stock: Stock) -> Bool {
         guard paper || document.value("film_colour_active")?.boolValue != false else { return false }
-        return document.value(paper ? "print_stock" : "film_stock")?.stringValue == stock.id && (!paper || (document.value("scan_film")?.boolValue != true && document.value("digital_intermediate")?.boolValue != true))
+        return document.value(paper ? "print_stock" : "film_stock")?.stringValue == stock.id && (!paper || document.value("_darkroom")?.stringValue == "paper")
     }
     private func shortName(_ name: String) -> String {
         for prefix in ["Kodak Professional ", "Kodak ", "Fujifilm ", "Fuji ", "Ilford ", "CineStill "] where name.hasPrefix(prefix) { return String(name.dropFirst(prefix.count)) }
@@ -231,8 +229,7 @@ struct MaterialChooser: View {
             return
         }
         if grid && paper && filter == .all && query.isEmpty {
-            if document.value("scan_film")?.boolValue == true { proxy.scrollTo("no-paper", anchor: .top); return }
-            if document.value("digital_intermediate")?.boolValue == true { proxy.scrollTo("digital-intermediate", anchor: .top); return }
+            if document.value("_darkroom")?.stringValue == "digital" { proxy.scrollTo("digital-scan", anchor: .top); return }
         }
         let id = document.value(paper ? "print_stock" : "film_stock")?.stringValue
         if let id, stocks.contains(where: { $0.id == id }) { proxy.scrollTo(id, anchor: .center) }
@@ -287,17 +284,19 @@ struct PhoneMaterialModule: View {
         document.value("film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true
     }
     private var bypassesPaper: Bool {
-        paper && (positive || document.value("scan_film")?.boolValue == true || document.value("digital_intermediate")?.boolValue == true)
+        paper && (positive || document.value("_darkroom")?.stringValue != "paper")
     }
     private var name: String {
         if noColour { return MobileFilmColourChoice.title }
+        if paper && document.value("_darkroom")?.stringValue == "digital" { return T("Digital Scan (Beta)", "数字冲扫（实验）", "數位沖掃（實驗）") }
         if paper && positive { return T("Positive film, direct scan", "正片直接扫描", "正片直接掃描") }
         if paper && document.value("scan_film")?.boolValue == true { return T("No Print Profile", "不使用相纸", "不使用相紙") }
-        if paper && document.value("digital_intermediate")?.boolValue == true { return T("Digital Intermediate", "数字中间片", "數位中間片") }
+        if paper && document.value("digital_intermediate")?.boolValue == true { return "Cineon Log" }
         return stock?.displayName ?? (paper ? T("Choose Paper", "选择相纸", "選擇相紙") : T("Choose Film", "选择胶片", "選擇膠片"))
     }
     private var subtitle: String {
         if noColour { return MobileFilmColourChoice.detail }
+        if paper && document.value("_darkroom")?.stringValue == "digital" { return T("Negative to positive", "负片转正", "負片轉正") }
         if bypassesPaper { return T("Scan film directly", "直接扫描胶片", "直接掃描膠片") }
         guard let stock else { return paper ? T("Print material", "印相材料", "印相材料") : T("Light-sensitive material", "感光材料", "感光材料") }
         let kind = stock.isMonochrome ? T("B&W", "黑白", "黑白") : stock.isPaper ? T("Paper", "相纸", "相紙") : stock.isPositive ? T("Positive", "正片", "正片") : T("Negative", "负片", "負片")
@@ -312,13 +311,19 @@ struct PhoneMaterialModule: View {
     }
 
     private var choices: [PhoneMaterialChoice] {
-        if paper { return [.noPaper, .digitalIntermediate] + StockCatalog.shared.papers.map(PhoneMaterialChoice.stock) }
+        if paper {
+            let route = DarkroomRoute(rawValue: document.value("_darkroom")?.stringValue ?? "") ?? .paper
+            var extras: [PhoneMaterialChoice] = []
+            if route == .direct { extras.append(.noPaper) }
+            if route == .cineon { extras.append(.digitalIntermediate) }
+            if DarkroomRoute.offersDigitalScan || route == .digital { extras.append(.digitalScan) }
+            return extras + StockCatalog.shared.papers.map(PhoneMaterialChoice.stock)
+        }
         return [.noColour] + StockCatalog.shared.filmsForPicker.map(PhoneMaterialChoice.stock)
     }
     private var selectedIndex: Int {
         if noColour { return 0 }
-        if paper && document.value("scan_film")?.boolValue == true { return 0 }
-        if paper && document.value("digital_intermediate")?.boolValue == true { return 1 }
+        if bypassesPaper { return 0 }
         return choices.firstIndex(where: { $0.material?.id != nil && $0.material?.id == stock?.id }) ?? 0
     }
     private var swipeHint: String {
@@ -419,8 +424,9 @@ struct PhoneMaterialModule: View {
             switch available[next] {
             case .noColour: document.setFilm(nil)
             case .noPaper: document.setPaper(nil)
+            case .digitalScan: document.setDiscrete("_darkroom", .string("digital"))
             case .digitalIntermediate:
-                document.setValues(["scan_film": .bool(false), "digital_intermediate": .bool(true)])
+                document.setDiscrete("_darkroom", .string("cineon"))
             case .stock(let material):
                 if paper { document.setPaper(material) } else { document.setFilm(material) }
             }
@@ -443,7 +449,7 @@ struct PhoneMaterialModule: View {
 }
 
 private enum PhoneMaterialChoice {
-    case stock(Stock), noColour, noPaper, digitalIntermediate
+    case stock(Stock), noColour, noPaper, digitalIntermediate, digitalScan
 
     var material: Stock? {
         if case .stock(let stock) = self { return stock }
@@ -453,6 +459,7 @@ private enum PhoneMaterialChoice {
         switch self {
         case .noColour: "film"
         case .noPaper: "scanner"
+        case .digitalScan: "film.circle"
         case .digitalIntermediate: "film.stack"
         case .stock(let stock): stock.isPaper ? "photo" : "film"
         }
@@ -461,6 +468,7 @@ private enum PhoneMaterialChoice {
         switch self {
         case .noColour: MobileFilmColourChoice.shortTitle
         case .noPaper: T("No Print Profile", "不使用相纸", "不使用相紙")
+        case .digitalScan: T("Digital Scan (Beta)", "数字冲扫（实验）", "數位沖掃（實驗）")
         case .digitalIntermediate: "Cineon Log"
         case .stock(let stock): stock.displayName
         }

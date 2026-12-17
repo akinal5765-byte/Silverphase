@@ -152,7 +152,15 @@ actor MobileEngine {
         guard metadata.isRaw, let space = CGColorSpace(name: CGColorSpace.sRGB) else {
             throw CameraBrightnessFit.Failure.reference
         }
-        let reference = try CameraBrightnessFit.reference(at: url, aspect: metadata.aspect, space: space)
+        guard let device, let display = CIRAWFilter(imageURL: url) else { throw CameraBrightnessFit.Failure.reference }
+        MobileInputColor.applyRAWDecodeSharpening(display, recipe: recipe)
+        display.scaleFactor = Float(min(1, 1024 / max(1, max(display.nativeSize.width, display.nativeSize.height))))
+        display.isDraftModeEnabled = false
+        display.isLensCorrectionEnabled = recipe["_lens"]?.boolValue ?? false
+        if let temperature = recipe["_temperature"]?.doubleValue { display.neutralTemperature = Float(temperature) }
+        if let tint = recipe["_tint"]?.doubleValue { display.neutralTint = Float(tint) }
+        guard let image = display.outputImage else { throw CameraBrightnessFit.Failure.reference }
+        let reference = try CameraBrightnessFit.reference(display: image, context: MobileInputColor.context(device: device), space: space)
         var neutral = recipe.filter { key, _ in
             !MobileProcessContract.cameraToneKeys.contains(key) &&
                 ![MobileCameraPrep.match, MobileSimulationSize.key, "_printBrightnessStops", "print_exposure",
@@ -161,6 +169,11 @@ actor MobileEngine {
         for key in ["overscan_active", "date_imprint_active", "grain_active", "glare_active", "extended_dynamic_range"] {
             neutral[key] = .bool(false)
         }
+        for key in DigitalScan.keys { neutral[key] = nil }
+        neutral["_wideEnabled"] = .bool(false)
+        neutral["exposure_compensation_ev"] = .double(0)
+        neutral["film_strength"] = .double(100)
+        neutral["film_concentration"] = .double(100)
         let settings = neutral
         let mp = MobilePreviewPolicy.megapixels(edge: CameraBrightnessFit.edge, aspect: metadata.aspect)
         return try await CameraBrightnessFit.fit(reference) { ev in
@@ -223,7 +236,7 @@ actor MobileEngine {
                 let format = delta["overscan_format"]?.stringValue ?? "135"
                 let face = delta["date_imprint_style"]?.stringValue ?? "lcd"
                 let edge = delta["overscan_active"]?.boolValue == true
-                let panoramic = ["135_xpan", "120_6x12", "120_6x17"].contains(format)
+                let panoramic = ["135_full_67", "135_xpan", "120_6x12", "120_6x17"].contains(format)
                 let needsEdge = format.hasPrefix("120_") || face == "data" || delta["date_imprint_placement"]?.stringValue == "rebate"
                 delta["date_imprint_active"] = .bool(!panoramic && (!needsEdge || edge))
                 let custom = recipe["date_imprint_text"]?.stringValue ?? ""
@@ -245,7 +258,7 @@ actor MobileEngine {
                 return !["_interactivePreview", "_interactiveEdge"].contains(key) && recipe[key] == nil
             }
             let filmChanged = appliedRecipe["film_stock"] != recipe["film_stock"]
-            let decodeChanged = [MobileInputColor.rawDecodeSharpeningKey, "_temperature", "_tint", "_lens", "overscan_active", "overscan_format", "date_imprint_active", MobileSimulationSize.key].contains { appliedRecipe[$0] != recipe[$0] } || (decodeInfo["_draft"]?.boolValue == true && recipe["_interactivePreview"]?.boolValue != true)
+            let decodeChanged = MobileProcessContract.mixesFilm(appliedRecipe) != MobileProcessContract.mixesFilm(recipe) || MobileProcessContract.rendersFilmColour(appliedRecipe) != MobileProcessContract.rendersFilmColour(recipe) || [MobileInputColor.rawDecodeSharpeningKey, "_temperature", "_tint", "_lens", "overscan_active", "overscan_format", "date_imprint_active", "date_imprint_style", "date_imprint_placement", MobileSimulationSize.key].contains { appliedRecipe[$0] != recipe[$0] } || (decodeInfo["_draft"]?.boolValue == true && recipe["_interactivePreview"]?.boolValue != true)
             if sourceURL != url || openedMP != megapixels || session == nil || removedOverride || filmChanged || decodeChanged || ((presentation || recipe[MobileSimulationSize.key] != nil) && appliedGeometry != geometry) {
                 // Gallery discards each decoded photo/session, not the
                 // independent engine's Metal pipelines and material cache.
@@ -285,6 +298,14 @@ actor MobileEngine {
                 galleryTrace?.mark("open session end")
                 if let reply { spk_string_free(reply) }
                 guard session != nil else { close(); throw MobileFailure.message(TDetached("The image engine session could not be opened", "无法打开图像引擎会话", "無法開啟影像引擎會話")) }
+                if let base = decoded.neutral {
+                    input.buffer = Unmanaged.passUnretained(base as AnyObject).toOpaque()
+                    guard withExtendedLifetime(base, { spk_set_neutral_source(session, &input) }) == SPK_OK else {
+                        let error = failure()
+                        close()
+                        throw error
+                    }
+                }
                 workGate.register(session)
                 sourceURL = url; openedMP = megapixels; original = decoded.original
             } else if let session {
@@ -310,7 +331,7 @@ actor MobileEngine {
 #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--audit-export-legacy-work") { needsLatitude = true }
 #endif
-            if needsLatitude {
+            if needsLatitude && delta["digital_scan"]?.boolValue != true && MobileProcessContract.rendersFilmColour(recipe) {
             galleryTrace?.mark("scene latitude start")
             defer { galleryTrace?.mark("scene latitude end") }
             let request = String(decoding: try JSONEncoder().encode(["highlight_pull_back": h, "shadow_pull_back": sh]), as: UTF8.self)
@@ -531,6 +552,7 @@ actor MobileEngine {
         guard let device else { throw MobileFailure.message(TDetached("No Metal device", "缺少 Metal 设备", "缺少 Metal 設備")) }
         var unframed = recipe
         unframed[MobileSimulationSize.key] = nil
+        unframed["_wideEnabled"] = .bool(false); unframed["overscan_wide_light"] = .double(0)
         unframed["overscan_active"] = .bool(false); unframed["date_imprint_active"] = .bool(false)
         let input = try decode(url: url, megapixels: megapixels, device: device, recipe: unframed, geometry: MobileGeometry())
         return try canvasImage(input.original)
@@ -614,6 +636,14 @@ actor MobileEngine {
         try autoreleasepool {
         defer { close() }
         traceExport("export.prepare")
+        if options.format == .di {
+            let positive = recipe["film_stock"]?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true
+            guard MobileProcessContract.rendersFilmColour(recipe), !positive else {
+                throw MobileFailure.message(TDetached("Digital Intermediate needs a simulated negative. Use TIFF or JPEG for the current image.",
+                    "数字中间片需要模拟负片。请用 TIFF 或 JPEG 导出当前画面。",
+                    "數位中間片需要模擬負片。請用 TIFF 或 JPEG 匯出目前畫面。"))
+            }
+        }
         let metadata = MobileImageMetadata.read(url)
         let simulationSize = try MobileSimulationSize.workingSize(in: recipe, geometry: geometry, aspect: metadata.aspect)
         let mp = simulationSize.map(MobileSimulationSize.megapixels)
@@ -635,6 +665,10 @@ actor MobileEngine {
             additionalBytes = 16 * mp * 1_000_000 + 16 * 1_024 * 1_024
         }
 #endif
+        if MobileProcessContract.mixesFilm(recipe) {
+            // Second linear RGB result plus RAW display buffer during decode.
+            additionalBytes += (metadata.isRaw ? 28.0 : 12.0) * mp * 1_000_000
+        }
         let allowance = (mp * bytesPerPixel + 600) * 1_000_000 + additionalBytes
         guard Double(os_proc_available_memory()) > allowance else {
             if simulationSize != nil {
@@ -646,6 +680,9 @@ actor MobileEngine {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         do {
             var exportRecipe = recipe
+            for key in ["_interactivePreview", "_galleryPreview", "_repairPhotoPreviewEdges", "_interactiveEdge"] {
+                exportRecipe[key] = nil
+            }
             exportRecipe["_exporting"] = .bool(true)
             exportRecipe["_keepExportSession"] = .bool(options.format == .di)
             exportRecipe["_exportTargetSpace"] = .string(options.colorSpace.rawValue)
@@ -873,7 +910,7 @@ actor MobileEngine {
         return image
     }
 
-    private func decode(url: URL, megapixels: Double, device: MTLDevice, recipe: [String: WireValue], geometry: MobileGeometry, metadata: MobileImageMetadata? = nil, galleryTrace: GalleryRenderTrace? = nil) throws -> (buffer: MTLBuffer, width: Int, height: Int, original: CGImage) {
+    private func decode(url: URL, megapixels: Double, device: MTLDevice, recipe: [String: WireValue], geometry: MobileGeometry, metadata: MobileImageMetadata? = nil, galleryTrace: GalleryRenderTrace? = nil) throws -> (buffer: MTLBuffer, width: Int, height: Int, original: CGImage, neutral: MTLBuffer?) {
         try autoreleasepool {
         var image: CIImage
         var comparison: CIImage?
@@ -896,7 +933,8 @@ actor MobileEngine {
             galleryTrace?.mark("RAW filter open end")
             MobileInputColor.applyRAWDecodeSharpening(raw, recipe: recipe)
             raw.scaleFactor = Float(min(1, sqrt(inputMP * 1_000_000 / (raw.nativeSize.width * raw.nativeSize.height))))
-            raw.isDraftModeEnabled = recipe["_interactivePreview"]?.boolValue == true
+            let useFilm = MobileProcessContract.rendersFilmColour(recipe)
+            raw.isDraftModeEnabled = useFilm && recipe["_interactivePreview"]?.boolValue == true
             decodeInfo = ["_temperature": .double(Double(raw.neutralTemperature)), "_tint": .double(Double(raw.neutralTint)),
                           "_asShotTemperature": .double(Double(raw.neutralTemperature)), "_asShotTint": .double(Double(raw.neutralTint)),
                           "_draft": .bool(recipe["_interactivePreview"]?.boolValue == true),
@@ -905,7 +943,7 @@ actor MobileEngine {
             raw.isLensCorrectionEnabled = recipe["_lens"]?.boolValue ?? false
             if let temperature = recipe["_temperature"]?.doubleValue { raw.neutralTemperature = Float(temperature) }
             if let tint = recipe["_tint"]?.doubleValue { raw.neutralTint = Float(tint) }
-            if recipe["_exporting"]?.boolValue != true && recipe["_interactivePreview"]?.boolValue != true
+            if MobileProcessContract.mixesFilm(recipe) || useFilm && recipe["_exporting"]?.boolValue != true && recipe["_interactivePreview"]?.boolValue != true
                 && recipe["_galleryPreview"]?.boolValue != true {
             guard let display = CIRAWFilter(imageURL: url) else { throw MobileFailure.message(TDetached("The RAW original preview could not be created", "无法创建 RAW 原图预览", "無法創建 RAW 原圖預覽")) }
             MobileInputColor.applyRAWDecodeSharpening(display, recipe: recipe)
@@ -914,9 +952,10 @@ actor MobileEngine {
             display.isLensCorrectionEnabled = raw.isLensCorrectionEnabled
             if let temperature = recipe["_temperature"]?.doubleValue { display.neutralTemperature = Float(temperature) }
             if let tint = recipe["_tint"]?.doubleValue { display.neutralTint = Float(tint) }
-            comparison = display.outputImage
+            guard let base = display.outputImage else { throw MobileFailure.message("RAW comparison unavailable") }
+            comparison = preview && raw.scaleFactor < 1 ? Self.stabilizeScaledRAWPreview(base) : base
             }
-            MobileInputColor.prepareSceneLinearRAW(raw)
+            if useFilm { MobileInputColor.prepareSceneLinearRAW(raw) }
             guard let output = raw.outputImage else { throw MobileFailure.message(TDetached("RAW decoding produced no output", "RAW 解码没有输出", "RAW 解碼沒有輸出")) }
             // A scaled RAW decode can emit a spurious perimeter in any
             // orientation. Extend the valid interior over that perimeter
@@ -959,7 +998,7 @@ actor MobileEngine {
             }
             return output
         }
-        if !gallery { comparison = prepared(comparison ?? image) }
+        if !gallery || MobileProcessContract.mixesFilm(recipe) { comparison = prepared(comparison ?? image) }
         image = prepared(image)
 #if SILVERPHASE_FILM_DAMAGE_LAB
         if !MobileFilmGate.presents(recipe),
@@ -1014,7 +1053,18 @@ actor MobileEngine {
         }
         galleryTrace?.mark("RAW/CI working pixel render end")
         try Task.checkCancellation()
-        return (buffer, width, height, original)
+        var neutral: MTLBuffer?
+        if isRaw && MobileProcessContract.mixesFilm(recipe), let base = comparison {
+            guard let other = device.makeBuffer(length: buffer.length, options: .storageModeShared) else {
+                throw MobileFailure.message(TDetached("Insufficient memory for the RAW blend", "内存不足，无法混合 RAW", "記憶體不足，無法混合 RAW"))
+            }
+            context.render(base.transformed(by: .init(translationX: -base.extent.minX, y: -base.extent.minY)),
+                           toBitmap: other.contents(), rowBytes: width * 16,
+                           bounds: CGRect(x: 0, y: 0, width: width, height: height), format: .RGBAf, colorSpace: linear)
+            if preview { _ = Self.repairPhotoPreviewEdges(other.contents(), width: width, height: height) }
+            neutral = other
+        }
+        return (buffer, width, height, original, neutral)
         }
     }
 

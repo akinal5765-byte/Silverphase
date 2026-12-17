@@ -2,6 +2,151 @@ import CoreGraphics
 import XCTest
 
 final class ParamsTests: XCTestCase {
+    func testNegativeDarkroomChoiceSurvivesReversalDetourAndSidecar() throws {
+        for route in [DarkroomRoute.paper, .digital, .direct, .cineon] {
+            var params = FilmParams.default
+            params.darkroomRoute = route
+            params.applyStockPolarity(wasPositive: false, isPositive: false)
+            XCTAssertEqual(params.darkroomRoute, route)
+            params.applyStockPolarity(wasPositive: false, isPositive: true)
+            params.applyStockPolarity(wasPositive: true, isPositive: true)
+            XCTAssertEqual(params.fullDelta["scan_film"], .bool(true))
+            XCTAssertNil(params.fullDelta["directScanBeforeReversal"])
+            let data = try JSONEncoder().encode(params)
+            var reopened = try JSONDecoder().decode(FilmParams.self, from: data)
+            reopened.applyStockPolarity(wasPositive: true, isPositive: false)
+            XCTAssertEqual(reopened.darkroomRoute, route)
+            XCTAssertNil(reopened.directScanBeforeReversal)
+        }
+        var oldReversal = FilmParams.default
+        oldReversal.scanFilm = true
+        oldReversal.applyStockPolarity(wasPositive: true, isPositive: false)
+        XCTAssertEqual(oldReversal.darkroomRoute, .paper)
+    }
+
+    func testDigitalScanIsAnExclusivePrintStage() throws {
+        var p = FilmParams.default
+        let paper = p
+        p.darkroomRoute = .digital
+        p.digitalScan.exposure = 0.75
+        XCTAssertEqual(p.fullDelta["digital_scan"], .bool(true))
+        XCTAssertEqual(p.fullDelta["digital_intermediate"], .bool(false))
+        XCTAssertEqual(p.fullDelta["scan_film"], .bool(false))
+        XCTAssertEqual(p.delta(from: paper).layers, [.print])
+        let saved = try JSONEncoder().encode(p)
+        XCTAssertEqual(try JSONDecoder().decode(FilmParams.self, from: saved).digitalScan, p.digitalScan)
+        p.filmStrength = 50
+        XCTAssertTrue(p.mixesFilm)
+        p.grainActive = true
+        p.halationActive = true
+        p.filmStrength = 0
+        for key in ["digital_scan", "grain_active", "grain_sublayers_active", "halation_active"] {
+            XCTAssertEqual(p.fullDelta[key], .bool(false), key)
+        }
+        p.filmStrength = 100
+        XCTAssertEqual(p.fullDelta["grain_active"], .bool(true))
+        XCTAssertEqual(p.fullDelta["halation_active"], .bool(true))
+        for mode in [DarkroomRoute.cineon, .direct, .paper] {
+            p.darkroomRoute = mode
+            XCTAssertEqual(p.fullDelta["digital_scan"], .bool(false))
+        }
+        p.darkroomRoute = .digital
+        XCTAssertEqual(p.digitalScan.exposure, 0.75)
+    }
+
+    func testExposureAndToneResetIndependentlyWithLegacyCompensation() throws {
+        var p = FilmParams.default
+        p.basicTone = BasicTone(exposure: 1.25, contrast: 10, highlights: -65)
+        p.exposureCompensationEV = -0.5
+        let saved = try JSONEncoder().encode(p)
+        var restored = try JSONDecoder().decode(FilmParams.self, from: saved)
+        XCTAssertEqual(restored.fullDelta, p.fullDelta)
+        restored.basicTone.resetTone()
+        XCTAssertEqual(restored.basicTone, BasicTone(exposure: 1.25))
+        XCTAssertEqual(restored.exposureCompensationEV, -0.5)
+        p.selectMeter(EditorMeter.manual)
+        XCTAssertTrue(p.hasExposureOffset)
+        p.resetExposure()
+        XCTAssertFalse(p.hasExposureOffset)
+        XCTAssertEqual(p.basicTone.highlights, -65)
+        XCTAssertEqual(p.basicTone.contrast, 10)
+        XCTAssertEqual(p.editorMeter, EditorMeter.manual)
+    }
+
+    func testDevelopmentSurvivesDarkroomRouteChanges() {
+        var p = FilmParams.default
+        p.developmentContrast = 1.2
+        p.colorSeparation = 0.75
+        for route in [DarkroomRoute.digital, .paper, .direct, .paper] {
+            p.darkroomRoute = route
+            XCTAssertEqual(p.fullDelta["density_curve_gamma"], .double(1.2))
+            XCTAssertEqual(p.fullDelta["dir_couplers_amount"], .double(0.75))
+        }
+    }
+
+    func testBasicToneRoundTripAndMeterIsolation() throws {
+        var p = FilmParams.default
+        p.basicTone = BasicTone(exposure: 1.25, contrast: 10, highlights: -50, shadows: 25, whites: -15, blacks: -10)
+        XCTAssertEqual(try JSONDecoder().decode(FilmParams.self, from: JSONEncoder().encode(p)).basicTone, p.basicTone)
+        let fit = CameraBrightnessMatch.renderInputs(for: p)
+        for (key, value, layer) in p.wire where key.hasPrefix("basic_") {
+            XCTAssertEqual(layer, .shoot)
+            XCTAssertNotEqual(value, .double(0))
+            XCTAssertEqual(fit[key], .double(0))
+        }
+        p.filmStrength = 0
+        XCTAssertEqual(p.fullDelta["basic_highlights"], .double(-50))
+        p.filmColourActive = false
+        XCTAssertEqual(p.fullDelta["basic_exposure_ev"], .double(1.25))
+    }
+
+    func testEditorMeterUsesOnePhotoSpecificBaseline() throws {
+        var p = FilmParams.initial(for: URL(fileURLWithPath: "/tmp/raw.ARW"))
+        XCTAssertEqual(p.editorMeter, EditorMeter.original)
+        XCTAssertEqual(p.fullDelta["auto_exposure"], .bool(false))
+        XCTAssertTrue(p.cameraTone.needsCameraBrightnessMatch)
+        XCTAssertEqual(EditorMeter.options(raw: true, current: p.editorMeter),
+                       ["match_original", "balanced", "protect_highlights", "custom"])
+        XCTAssertFalse(EditorMeter.options(raw: false, current: "balanced").contains(EditorMeter.original))
+        XCTAssertEqual(FilmParams.initial(for: URL(fileURLWithPath: "/tmp/image.tif")), .default)
+        p.cameraTone.matchedCameraExposure = 1.2
+        p.exposureCompensationEV = -0.5
+        p.filmStrength = 50
+        let trial = CameraBrightnessMatch.renderInputs(for: p)
+        XCTAssertEqual(trial["film_strength"], .double(100))
+        XCTAssertEqual(trial["exposure_compensation_ev"], .double(0))
+        XCTAssertEqual(p.fullDelta["camera_prep_exposure_ev"], .double(1.2))
+        p.selectMeter("balanced")
+        XCTAssertNil(p.cameraTone.matchedCameraExposure)
+        XCTAssertEqual(p.fullDelta["auto_exposure"], .bool(true))
+        XCTAssertEqual(p.exposureCompensationEV, -0.5)
+        p.selectMeter("protect_shadows")
+        let old = try JSONDecoder().decode(FilmParams.self, from: JSONEncoder().encode(p))
+        XCTAssertEqual(old.editorMeter, "protect_shadows")
+        XCTAssertTrue(EditorMeter.options(raw: true, current: old.editorMeter).contains("protect_shadows"))
+    }
+
+    func testStrengthZeroPreservesSwitchAndBypassesColour() {
+        var p = FilmParams.default
+        p.filmStrength = 0
+        XCTAssertTrue(p.filmColourActive)
+        XCTAssertEqual(p.fullDelta["film_colour_active"], .bool(false))
+        p.filmStrength = 45
+        XCTAssertTrue(p.mixesFilm)
+        XCTAssertEqual(p.fullDelta["film_strength"], .double(45))
+    }
+
+    func testNeutralKeepsManualPrepWithoutDoubleApplyingCameraMatch() {
+        var p = FilmParams.default
+        p.cameraTone.matchesCameraBrightness = true
+        p.cameraTone.matchedCameraExposure = 1
+        p.cameraTone.prepExposure = 0.25
+        p.filmColourActive = false
+        XCTAssertEqual(p.fullDelta["camera_prep_exposure_ev"], .double(0.25))
+        p.filmColourActive = true
+        XCTAssertEqual(p.fullDelta["camera_prep_exposure_ev"], .double(1.25))
+    }
+
     func testRetiredPrintCompensationSettingDoesNotAffectSavedPhotos() throws {
         let original = FilmParams.default
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
@@ -475,7 +620,11 @@ final class ParamsTests: XCTestCase {
     func testWireNamesMatchTheServiceSchema() {
         // The host's shipped subset of engine/src/core/params.cpp. A rename
         // must be mirrored here or the delta is rejected at runtime.
-        let known: Set<String> = ["overscan_active", "date_imprint_active", "scene_latitude_split", "scene_latitude_b_active", "camera_filter", "film_stock", "print_stock", "exposure_compensation_ev", "film_format_mm",
+        let known: Set<String> = ["overscan_active", "overscan_wide_light", "date_imprint_active", "scene_latitude_split", "scene_latitude_b_active", "camera_filter", "film_stock", "print_stock", "exposure_compensation_ev", "film_format_mm",
+                                  "basic_exposure_ev", "basic_contrast", "basic_highlights", "basic_shadows", "basic_whites", "basic_blacks",
+                                  "film_strength",
+                                  "film_match_ev",
+                                  "film_concentration",
                                   "film_colour_active",
                                   "grain_active", "grain_sublayers_active", "grain_size_scale", "grain_softness",
                                   "camera_tone_highlights", "camera_tone_shadows", "camera_tone_whites", "camera_tone_blacks",
@@ -489,6 +638,7 @@ final class ParamsTests: XCTestCase {
                                   "extended_dynamic_range", "halation_amount", "halation_headroom_ev", "antihalation_mode", "density_curve_gamma",
                                   "dir_couplers_amount", "dir_couplers_active", "preflash_exposure",
                                   "grain_amount", "glare_amount", "halation_scatter_amount", "scanner_sharpening_amount",
+                                  "digital_scan", "scan_exposure_ev", "scan_contrast", "scan_softness", "scan_warmth", "scan_tint",
                                   "digital_intermediate", "digital_intermediate_blue_compensation",
                                   "contrast_mask_active", "contrast_mask_highlights", "contrast_mask_shadows",
                                   "contrast_mask_core", "contrast_mask_scale", "contrast_mask_scheme",

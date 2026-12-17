@@ -17,6 +17,7 @@ enum FilmEdgeFormat: String, CaseIterable, Identifiable, Codable, Sendable {
     /// The panoramic long formats (answer sheet C1, C9): in the engine since
     /// 2026-10-03, with square gates until real strips are measured (C5) and
     /// no date back (C7).
+    case fullWidth = "135_full_67"
     case xpan = "135_xpan"
     case f6x12 = "120_6x12"
     case f6x17 = "120_6x17"
@@ -29,7 +30,7 @@ enum FilmEdgeFormat: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .f135, .f135Half: .film135
         case .f645, .f6x6, .f6x7, .f6x8, .f6x9: .film120
-        case .xpan, .f6x12, .f6x17: .panoramic
+        case .fullWidth, .xpan, .f6x12, .f6x17: .panoramic
         }
     }
 
@@ -44,6 +45,7 @@ enum FilmEdgeFormat: String, CaseIterable, Identifiable, Codable, Sendable {
         case .f6x7: (69.5, 56)
         case .f6x8: (76, 56)
         case .f6x9: (84, 56)
+        case .fullWidth: (69.5, 35)
         case .xpan: (65, 24)
         case .f6x12: (112, 56)
         case .f6x17: (168, 56)
@@ -52,7 +54,7 @@ enum FilmEdgeFormat: String, CaseIterable, Identifiable, Codable, Sendable {
 
     /// The film this format runs on, as the stock catalogue names gauges
     /// (`Stock.formats`): half frame and XPan are cameras for 135 film.
-    var gauge: String { self == .f135 || self == .f135Half || self == .xpan ? "135" : "120" }
+    var gauge: String { self == .f135 || self == .f135Half || self == .fullWidth || self == .xpan ? "135" : "120" }
 
     /// The film's width across, mm (the engine's `kFormats`; D2: 35.00).
     var filmWidthMM: Double { gauge == "135" ? 35 : 61 }
@@ -60,7 +62,7 @@ enum FilmEdgeFormat: String, CaseIterable, Identifiable, Codable, Sendable {
     /// What the engine will take today: every format, since the long ones
     /// landed. Kept so a format drawn ahead of the engine has somewhere to say so.
     var isAvailable: Bool { true }
-    var isPerforated: Bool { self == .f135 || self == .f135Half || self == .xpan }
+    var isPerforated: Bool { self == .f135 || self == .f135Half || self == .fullWidth || self == .xpan }
 
     /// Which date faces the engine draws on this format (API-SPEC §13, "Where
     /// a face is drawn"). Anywhere else a date is silently not drawn, so the
@@ -112,6 +114,17 @@ struct FilmEdgeSettings: Codable, Equatable, Sendable {
     /// (`Session.seedFilmEdge`), so a roll reads 1, 2, 3… untouched.
     var frameNumber = 0
     var fog = 1.0                  // 0…4
+    var perfWear = 0.0
+    var perfRim = 0.0
+    var perfHalo = 0.0
+    var perfSeed = 1.0
+    var centerScan = false
+    var wideEnabled = false
+    var wideLight = 0.7
+    var wideAngle = 0.0
+    var wideDepth = 0.65
+    var wideSoft = 0.5
+    var wideSeed = 1.0
     var leaks = 0.0                // 0…4
     /// The stock's edge print, resolved by the session from the stock in use.
     /// Desktop prints the real name (answer B16).
@@ -160,6 +173,18 @@ struct FilmEdgeSettings: Codable, Equatable, Sendable {
         frameSeed = try c.decodeIfPresent(Int.self, forKey: .frameSeed) ?? d.frameSeed
         frameNumber = try c.decodeIfPresent(Int.self, forKey: .frameNumber) ?? d.frameNumber
         fog = try c.decodeIfPresent(Double.self, forKey: .fog) ?? d.fog
+        perfWear = try c.decodeIfPresent(Double.self, forKey: .perfWear) ?? d.perfWear
+        perfRim = try c.decodeIfPresent(Double.self, forKey: .perfRim) ?? d.perfRim
+        perfHalo = try c.decodeIfPresent(Double.self, forKey: .perfHalo) ?? d.perfHalo
+        perfSeed = try c.decodeIfPresent(Double.self, forKey: .perfSeed) ?? d.perfSeed
+        centerScan = try c.decodeIfPresent(Bool.self, forKey: .centerScan) ?? false
+        let previousLight = try c.decodeIfPresent(Double.self, forKey: .wideLight)
+        wideEnabled = try c.decodeIfPresent(Bool.self, forKey: .wideEnabled) ?? (active && (previousLight ?? 0) > 0)
+        wideLight = previousLight ?? d.wideLight
+        wideAngle = try c.decodeIfPresent(Double.self, forKey: .wideAngle) ?? d.wideAngle
+        wideDepth = try c.decodeIfPresent(Double.self, forKey: .wideDepth) ?? d.wideDepth
+        wideSoft = try c.decodeIfPresent(Double.self, forKey: .wideSoft) ?? d.wideSoft
+        wideSeed = try c.decodeIfPresent(Double.self, forKey: .wideSeed) ?? d.wideSeed
         leaks = try c.decodeIfPresent(Double.self, forKey: .leaks) ?? d.leaks
         edgeText = try c.decodeIfPresent(String.self, forKey: .edgeText) ?? d.edgeText
         if let label = try? c.decodeIfPresent(String.self, forKey: .customLabel) {
@@ -219,25 +244,50 @@ struct FilmEdgeSettings: Codable, Equatable, Sendable {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
-    /// `overscan_active` always, so turning it off reaches the engine; the
-    /// rest only while it is on, so a frame without a film edge keeps the
-    /// stamp it had (off is structural: nothing is dispatched).
+    /// Keep the first test build's stored keys, but transfer exposure separately.
+    mutating func copyWideLeak(from other: Self) {
+        wideEnabled = other.wideEnabled
+        wideLight = other.wideLight
+        wideAngle = other.wideAngle
+        wideDepth = other.wideDepth
+        wideSoft = other.wideSoft
+        wideSeed = other.wideSeed
+    }
+
+    var central: Bool { format == .fullWidth && centerScan }
+    var showsCarrier: Bool { format == .fullWidth ? !centerScan : view == .strip }
+
     var wire: [(name: String, value: ParamValue, layer: ParamLayer)] {
         var fields: [(name: String, value: ParamValue, layer: ParamLayer)] = [
             ("overscan_active", .bool(effective), .shoot),
         ]
+        if wideEnabled {
+            fields += [
+                ("overscan_wide_light", .double(wideLight.clamped(to: 0...2)), .shoot),
+                ("overscan_wide_angle", .double(wideAngle.clamped(to: 0...360)), .shoot),
+                ("overscan_wide_depth", .double(wideDepth.clamped(to: 0...1)), .shoot),
+                ("overscan_wide_soft", .double(wideSoft.clamped(to: 0...1)), .shoot),
+                ("overscan_wide_seed", .double(wideSeed.clamped(to: 0...999999)), .shoot),
+            ]
+        } else {
+            fields.append(("overscan_wide_light", .double(0), .shoot))
+        }
         guard effective else { return fields }
         fields += [
             ("overscan_format", .string(format.rawValue), .shoot),
-            ("overscan_mode", .string(view.rawValue), .shoot),
-            ("overscan_gate", .string(gate.rawValue), .shoot),
-            ("overscan_carrier", .string(carrier), .shoot),
+            ("overscan_mode", .string(format == .fullWidth ? (centerScan ? "center24" : "strip") : view.rawValue), .shoot),
+            ("overscan_gate", .string(format == .fullWidth ? "square" : gate.rawValue), .shoot),
+            ("overscan_carrier", .string(showsCarrier ? carrier : "none"), .shoot),
             ("overscan_pair", .bool(pair), .shoot),
             ("overscan_holes", .string(holes.rawValue), .shoot),
             ("overscan_camera_seed", .double(Double(cameraSeed.clamped(to: Self.seedRange))), .shoot),
             ("overscan_frame_seed", .double(Double(frameSeed.clamped(to: Self.seedRange))), .shoot),
             ("overscan_frame_number", .double(Double(frameNumber.clamped(to: Self.frameNumberRange))), .shoot),
             ("overscan_fog", .double(fog.clamped(to: Self.fogRange)), .shoot),
+            ("overscan_perf_wear", .double(perfWear.clamped(to: 0...1)), .shoot),
+            ("overscan_perf_rim", .double(perfRim.clamped(to: 0...2)), .shoot),
+            ("overscan_perf_halo", .double(perfHalo.clamped(to: 0...2)), .shoot),
+            ("overscan_perf_seed_light", .double(perfSeed.clamped(to: 0...999999)), .shoot),
             ("overscan_leaks", .double(leaks.clamped(to: Self.leaksRange)), .shoot),
             ("overscan_edge_text", .string(customLabel.flatMap(Self.printableLabel) ?? edgeText), .shoot),
             ("overscan_f_number", .double(fNumber.clamped(to: 0...64)), .shoot),

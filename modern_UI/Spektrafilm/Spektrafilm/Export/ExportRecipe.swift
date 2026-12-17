@@ -76,7 +76,7 @@ extension ExportFormat {
         case .jpeg: "JPEG"
         case .png: "PNG"
         case .tiff: "TIFF"
-        case .di: "Digital Intermediate"
+        case .di: "Cineon Log TIFF"
         }
     }
 
@@ -685,13 +685,9 @@ struct ExportRecipe: Codable, Identifiable, Hashable, Sendable {
         return (CGColorSpace(name: CGColorSpace.displayP3), true)
     }
 
-    /// The built-in Digital Intermediate recipe's name (RFC-028). It shipped
-    /// as "DI package" and then "Digital Intermediate Package", when the
-    /// format was the negative plus a paper `.cube`; a file still carrying
-    /// either exact built-in name is read with this one (`RecipeStore.load`),
-    /// and a name the user chose is never touched.
-    static let digitalIntermediateName = "Digital Intermediate"
-    static let legacyDigitalIntermediateNames = ["DI package", "Digital Intermediate Package"]
+    /// Migrate only known built-in names on Cineon recipes. Keep custom names and UUIDs.
+    static let digitalIntermediateName = "Cineon Log TIFF"
+    static let legacyDigitalIntermediateNames = ["DI package", "Digital Intermediate Package", "Digital Intermediate"]
 
     static let defaults: [ExportRecipe] = [
         ExportRecipe(name: "JPEG — Display P3", format: .jpeg, colorSpace: .displayP3),

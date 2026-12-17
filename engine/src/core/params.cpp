@@ -52,6 +52,9 @@ const SchemaField kFields[] = {
     {"halation_amount",          "film_render.halation.halation_amount",  F, SHOOT, true, 0.0, 4.0, false},
     {"antihalation_mode",        "film_render.halation.antihalation_mode", S, SHOOT, false, 0, 0, false},
     {"halation_boost_ev",        "film_render.halation.boost_ev",         F, SHOOT, true, 0.0, 8.0, false},
+    {"film_strength", "film_render.strength", F, PRINT, true, 0, 100, false},
+    {"film_match_ev", "film_render.match_ev", F, PRINT, true, -3, 3, false},
+    {"film_concentration", "film_render.concentration", F, PRINT, true, 0, 150, false},
     {"film_colour_active",       "film_render.colour_active",             B, SHOOT, false, 0, 0, false},
     {"grain_active",             "film_render.grain.active",              B, SHOOT, false, 0, 0, false},
     {"grain_sublayers_active",   "film_render.grain.sublayers_active",    B, SHOOT, false, 0, 0, false},
@@ -150,6 +153,12 @@ const SchemaField kFields[] = {
     {"glare_amount",             "print_render.glare.amount",             F, PRINT, true, 0.0, 4.0, false},
     // RFC-028's Digital Intermediate, native-only and placed like the rest.
     // PRINT layer: it replaces the paper and reads the cached negative.
+    {"digital_scan", "io.digital_scan", B, PRINT, false, 0, 0, false},
+    {"scan_exposure_ev", "io.scan_exposure_ev", F, PRINT, true, -3, 3, false},
+    {"scan_contrast", "io.scan_contrast", F, PRINT, true, -50, 50, false},
+    {"scan_softness", "io.scan_softness", F, PRINT, true, -100, 100, false},
+    {"scan_warmth", "io.scan_warmth", F, PRINT, true, -100, 100, false},
+    {"scan_tint", "io.scan_tint", F, PRINT, true, -100, 100, false},
     {"digital_intermediate",     "io.digital_intermediate",               B, PRINT, false, 0, 0, false},
     {"digital_intermediate_blue_compensation", "io.digital_intermediate_blue_compensation",
                                                                           B, PRINT, false, 0, 0, false},
@@ -164,6 +173,15 @@ const SchemaField kFields[] = {
     {"overscan_camera_seed",     "film_render.overscan.camera_seed",      I, SHOOT, true, 0.0, 2147483647.0, false},
     {"overscan_frame_seed",      "film_render.overscan.frame_seed",       I, SHOOT, true, 0.0, 2147483647.0, false},
     {"overscan_fog",             "film_render.overscan.fog",              F, SHOOT, true, 0.0, 4.0, false},
+    {"overscan_perf_wear", "film_render.overscan.perf_wear", F, SHOOT, true, 0.0, 1.0, false},
+    {"overscan_perf_rim", "film_render.overscan.perf_rim", F, SHOOT, true, 0.0, 2.0, false},
+    {"overscan_perf_halo", "film_render.overscan.perf_halo", F, SHOOT, true, 0.0, 2.0, false},
+    {"overscan_perf_seed_light", "film_render.overscan.perf_seed_light", F, SHOOT, true, 0.0, 999999.0, false},
+    {"overscan_wide_light", "film_render.overscan.wide_light", F, SHOOT, true, 0.0, 2.0, false},
+    {"overscan_wide_angle", "film_render.overscan.wide_angle", F, SHOOT, true, 0.0, 360.0, false},
+    {"overscan_wide_depth", "film_render.overscan.wide_depth", F, SHOOT, true, 0.0, 1.0, false},
+    {"overscan_wide_soft", "film_render.overscan.wide_soft", F, SHOOT, true, 0.0, 1.0, false},
+    {"overscan_wide_seed", "film_render.overscan.wide_seed", F, SHOOT, true, 0.0, 999999.0, false},
     {"overscan_leaks",           "film_render.overscan.leaks",            F, SHOOT, true, 0.0, 4.0, false},
     {"overscan_edge_text",       "film_render.overscan.edge_text",        S, SHOOT, false, 0, 0, false},
     {"overscan_f_number",        "film_render.overscan.f_number",         F, SHOOT, true, 0.0, 64.0, false},
@@ -190,6 +208,12 @@ const SchemaField kFields[] = {
     {"scene_latitude_b_shadow_knee",    "camera.scene_latitude.b_shadow_knee",    F, SHOOT, true, -24.0, 24.0, false},
     {"scene_latitude_b_shadow_room",    "camera.scene_latitude.b_shadow_room",    F, SHOOT, true, 0.0, 24.0, false},
     {"camera_filter", "camera.filter", S, SHOOT, false, 0, 0, false},
+    {"basic_exposure_ev", "camera.basic_exposure_ev", F, SHOOT, true, -5.0, 5.0, false},
+    {"basic_contrast", "camera.basic_contrast", F, SHOOT, true, -100.0, 100.0, false},
+    {"basic_highlights", "camera.basic_highlights", F, SHOOT, true, -100.0, 100.0, false},
+    {"basic_shadows", "camera.basic_shadows", F, SHOOT, true, -100.0, 100.0, false},
+    {"basic_whites", "camera.basic_whites", F, SHOOT, true, -100.0, 100.0, false},
+    {"basic_blacks", "camera.basic_blacks", F, SHOOT, true, -100.0, 100.0, false},
     {"camera_tone_highlights", "camera.tone_highlights", F, SHOOT, true, -100.0, 100.0, false},
     {"camera_tone_shadows", "camera.tone_shadows", F, SHOOT, true, -100.0, 100.0, false},
     {"camera_tone_whites", "camera.tone_whites", F, SHOOT, true, -100.0, 100.0, false},
@@ -230,6 +254,12 @@ double* float_slot(Params& p, const std::string& path) {
     if (path == "camera.tone_blacks") return &p.camera.tone_blacks;
     if (path == "camera.local_tone_brights") return &p.camera.local_tone_brights;
     if (path == "camera.local_tone_darks") return &p.camera.local_tone_darks;
+    if (path == "camera.basic_exposure_ev") return &p.camera.basic_exposure_ev;
+    if (path == "camera.basic_contrast") return &p.camera.basic_contrast;
+    if (path == "camera.basic_highlights") return &p.camera.basic_highlights;
+    if (path == "camera.basic_shadows") return &p.camera.basic_shadows;
+    if (path == "camera.basic_whites") return &p.camera.basic_whites;
+    if (path == "camera.basic_blacks") return &p.camera.basic_blacks;
     if (path == "camera.prep_exposure_ev") return &p.camera.prep_exposure_ev;
     if (path == "camera.prep_contrast") return &p.camera.prep_contrast;
     if (path == "camera.prep_lift") return &p.camera.prep_lift;
@@ -242,6 +272,9 @@ double* float_slot(Params& p, const std::string& path) {
     if (path == "film_render.halation.headroom_ev") return &p.film_render.halation.headroom_ev;
     if (path == "film_render.halation.halation_amount") return &p.film_render.halation.halation_amount;
     if (path == "film_render.halation.boost_ev") return &p.film_render.halation.boost_ev;
+    if (path == "film_render.strength") return &p.film_render.strength;
+    if (path == "film_render.match_ev") return &p.film_render.match_ev;
+    if (path == "film_render.concentration") return &p.film_render.concentration;
     if (path == "film_render.grain.size_scale") return &p.film_render.grain.size_scale;
     if (path == "camera.diffusion_filter.strength") return &p.camera.diffusion_filter.strength;
     if (path == "enlarger.diffusion_filter.strength") return &p.enlarger.diffusion_filter.strength;
@@ -254,6 +287,11 @@ double* float_slot(Params& p, const std::string& path) {
     if (path == "io.geometry.crop_w") return &p.io.geometry.crop_w;
     if (path == "io.geometry.crop_h") return &p.io.geometry.crop_h;
     if (path == "io.geometry.rotation_deg") return &p.io.geometry.rotation_deg;
+    if (path == "io.scan_exposure_ev") return &p.io.scan_exposure_ev;
+    if (path == "io.scan_contrast") return &p.io.scan_contrast;
+    if (path == "io.scan_softness") return &p.io.scan_softness;
+    if (path == "io.scan_warmth") return &p.io.scan_warmth;
+    if (path == "io.scan_tint") return &p.io.scan_tint;
     if (path == "enlarger.print_exposure") return &p.enlarger.print_exposure;
     if (path == "enlarger.m_filter_shift") return &p.enlarger.m_filter_shift;
     if (path == "enlarger.y_filter_shift") return &p.enlarger.y_filter_shift;
@@ -280,6 +318,15 @@ double* float_slot(Params& p, const std::string& path) {
     if (path == "film_render.grain.amount") return &p.film_render.grain.amount;
     if (path == "print_render.glare.amount") return &p.print_render.glare.amount;
     if (path == "film_render.overscan.fog") return &p.film_render.overscan.fog;
+    if (path == "film_render.overscan.perf_wear") return &p.film_render.overscan.perf_wear;
+    if (path == "film_render.overscan.perf_rim") return &p.film_render.overscan.perf_rim;
+    if (path == "film_render.overscan.perf_halo") return &p.film_render.overscan.perf_halo;
+    if (path == "film_render.overscan.perf_seed_light") return &p.film_render.overscan.perf_seed_light;
+    if (path == "film_render.overscan.wide_light") return &p.film_render.overscan.wide_light;
+    if (path == "film_render.overscan.wide_angle") return &p.film_render.overscan.wide_angle;
+    if (path == "film_render.overscan.wide_depth") return &p.film_render.overscan.wide_depth;
+    if (path == "film_render.overscan.wide_soft") return &p.film_render.overscan.wide_soft;
+    if (path == "film_render.overscan.wide_seed") return &p.film_render.overscan.wide_seed;
     if (path == "film_render.overscan.leaks") return &p.film_render.overscan.leaks;
     if (path == "film_render.overscan.f_number") return &p.film_render.overscan.f_number;
     if (path == "film_render.date_imprint.exposure_ev") return &p.film_render.date_imprint.exposure_ev;
@@ -312,6 +359,7 @@ bool* bool_slot(Params& p, const std::string& path) {
     if (path == "scanner.black_correction") return &p.scanner.black_correction;
     if (path == "io.output_cctf_encoding") return &p.io.output_cctf_encoding;
     if (path == "io.scan_film") return &p.io.scan_film;
+    if (path == "io.digital_scan") return &p.io.digital_scan;
     if (path == "io.digital_intermediate") return &p.io.digital_intermediate;
     if (path == "io.digital_intermediate_blue_compensation")
         return &p.io.digital_intermediate_blue_compensation;
@@ -676,6 +724,7 @@ bool digest(Params& p, const Json& neutral_filters, std::string& error) {
 
     if (p.debug.lut_mode) {
         p.film_render.overscan.active = false;
+        p.film_render.overscan.wide_light = 0;
         p.film_render.overscan.pair = false;
         p.film_render.date_imprint.active = false;
         p.debug.deactivate_spatial_effects = true;

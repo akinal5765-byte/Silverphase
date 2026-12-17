@@ -81,13 +81,11 @@ struct PrintProfileSection: View {
                               disabledReason: filmIsPositive ? Self.positiveOnlyReason : "")
             }
         }
-        // This header describes direct scanning, not the film-catalogue group.
-        out.append(StockList.Row(id: "__group_Positive", name: T("Positive", "正片扫描", "正片掃描"), isHeader: true))
-        out.append(StockList.Row(id: Self.positiveID, name: L(.printNone),
-                                 help: T("Scan the developed film instead of printing it — a slide film reads as a positive, a negative film as the negative it is.", "直接扫描显影后的胶片，不进行印放。反转片保留正像，负片则保留负像。", "直接掃描顯影後的底片，不進行印放。反轉片保留正像，負片則保留負像。")))
-        out.append(StockList.Row(id: Self.diID, name: L(.printDigitalIntermediate),
-                                 help: L(.printDigitalIntermediateHelp), enabled: !filmIsPositive,
-                                 disabledReason: filmIsPositive ? Self.positiveOnlyReason : ""))
+        if DarkroomRoute.offersDigitalScan || session.params.scansDigitally {
+            out.append(StockList.Row(id: "__digital_scan__", name: routeTitle(.digital),
+                                    help: routeTitle(.digital), enabled: !filmIsPositive,
+                                    disabledReason: filmIsPositive ? Self.positiveOnlyReason : ""))
+        }
         return out
     }
 
@@ -111,10 +109,10 @@ struct PrintProfileSection: View {
     private var listSection: some View {
         PanelSection(L(.sectionPaper), key: "printList") {
             StockList(rows: rows,
-                      selected: session.params.scanFilm || filmIsPositive || session.digitalIntermediateActive
+                      selected: session.params.scansDigitally ? "__digital_scan__" : session.params.scanFilm || filmIsPositive || session.digitalIntermediateActive
                                 ? (session.digitalIntermediateActive ? Self.diID : Self.positiveID) : session.params.printStock,
                       visibleRows: Self.wellRows) { id in
-                if id == Self.diID {
+                if id == "__digital_scan__" { selectRoute(.digital) } else if id == Self.diID {
                     session.selectDigitalIntermediate()
                 } else if id == Self.positiveID {
                     session.selectScanFilm()
@@ -130,13 +128,94 @@ struct PrintProfileSection: View {
     }
 
     /// The print's own parameters, on the right rail.
+    private var route: DarkroomRoute { filmIsPositive ? .direct : session.params.darkroomRoute }
+
+    private func routeTitle(_ value: DarkroomRoute) -> String {
+        switch value {
+        case .paper: T("Optical Print", "光学印放", "光學印放")
+        case .digital: T("Digital Scan (Beta)", "数字冲扫（实验）", "數位沖掃（實驗）")
+        case .direct: filmIsPositive
+            ? T("Reversal Scan", "反转片直扫", "反轉片直掃")
+            : T("Direct Film Scan", "胶片直扫", "膠片直掃")
+        case .cineon: T("Legacy Cineon", "旧版 Cineon", "舊版 Cineon")
+        }
+    }
+
+    private func selectRoute(_ value: DarkroomRoute) {
+        guard !filmIsPositive, route != value else { return }
+        switch value {
+        case .paper: session.selectPrintStock(session.params.printStock)
+        case .cineon: session.selectDigitalIntermediate()
+        case .direct: session.selectScanFilm()
+        case .digital: session.selectDigitalScan()
+        }
+    }
+
+    private func scanValue(_ key: WritableKeyPath<DigitalScan, Double>) -> Binding<Double> {
+        Binding(get: { session.params.digitalScan[keyPath: key] }, set: { value in
+            var p = session.params
+            p.digitalScan[keyPath: key] = value
+            session.params = p
+        })
+    }
+
+    private var scanControls: some View {
+        RailRows {
+            ScrubSlider(label: T("Scan Exposure", "扫描曝光", "掃描曝光"), value: scanValue(\.exposure),
+                        range: -3...3, snap: 0.05, format: { String(format: "%+.2f EV", $0) })
+            ScrubSlider(label: T("Contrast", "反差", "反差"), value: scanValue(\.contrast), range: -50...50, snap: 1)
+            ScrubSlider(label: T("Highlight Transition", "高光过渡", "高光過渡"), value: scanValue(\.softness), range: -100...100, snap: 1)
+            if session.catalog.stock(session.params.filmStock)?.isMonochrome != true {
+                ScrubSlider(label: T("Warmth", "冷暖", "冷暖"), value: scanValue(\.warmth), range: -100...100, snap: 1)
+                ScrubSlider(label: T("Tint", "色偏", "色偏"), value: scanValue(\.tint), range: -100...100, snap: 1)
+                    .help(T("Negative shifts toward green; positive shifts toward magenta.",
+                            "负值偏绿，正值偏品红。", "負值偏綠，正值偏洋紅。"))
+            }
+        }
+    }
+
     private var paramSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            DevelopmentSection(session: session)
+            PanelSection(T("Darkroom", "暗房", "暗房"), key: "darkroomRoute",
+                         blockTitle: T("Imaging Process", "成像工艺", "成像工藝"), menu: route == .digital ? {
+                AnyView(Button(T("Reset Digital Scan", "重置数字冲扫", "重置數位沖掃")) {
+                    var p = session.params
+                    p.digitalScan = DigitalScan(enabled: true)
+                    session.params = p
+                })
+            } : nil) {
+                RailRows {
+                    let choices = route.choices(positive: filmIsPositive)
+                    if choices.count > 1 {
+                        PillMenu(label: T("Method", "方式", "方式"), options: choices,
+                                 title: routeTitle, selection: Binding(get: { route }, set: selectRoute))
+                    } else {
+                        Text(routeTitle(route))
+                    }
+                }
+                if route == .direct {
+                    Text(filmIsPositive
+                         ? T("Scans the positive directly without paper.", "直接扫描正像，不经相纸。", "直接掃描正像，不經相紙。")
+                         : T("Scans the negative without inversion. Any film mask is retained.",
+                             "直接扫描负像，不反转；若有色罩则保留。", "直接掃描負像，不反轉；若有色罩則保留。"))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if route == .digital { scanControls }
+            }
+            if route == .paper { opticalControls }
+            if route != .cineon { ScanOutputSection(session: session, optical: route == .paper) }
+        }
+    }
+
+    private var opticalControls: some View {
         PanelSection(L(.sectionPrint), key: "print",
                      blockTitle: T("Exposure & Filtration", "曝光与滤色", "曝光與濾色"),
                      menu: { AnyView(menu) }) {
             VStack(alignment: .leading, spacing: 0) {
                 RailRows {
-                    ScrubSlider(label: L(.printExposure), sublabel: "stops · brighter +",
+                    ScrubSlider(label: L(.printExposure), sublabel: T("stops · brighter +", "档 · 正值更亮", "檔 · 正值更亮"),
                                 value: Binding(get: { session.params.printBrightnessStops },
                                                set: { var p = session.params; p.printBrightnessStops = $0; session.params = p }),
                                 range: -3...3, snap: 0.25,
@@ -235,7 +314,7 @@ struct PrintProfileSection: View {
         Group {
             Button(L(.helpUseFilmPaper)) {
                 if let t = session.catalog.stock(session.params.filmStock)?.targetPrint {
-                    var p = session.params; p.printStock = t; p.scanFilm = false; session.params = p
+                    var p = session.params; p.printStock = t; p.darkroomRoute = .paper; session.params = p
                 }
             }
             // A positive declares none, so this would do nothing; saying so is

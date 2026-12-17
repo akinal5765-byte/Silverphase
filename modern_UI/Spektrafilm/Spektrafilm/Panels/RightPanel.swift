@@ -12,7 +12,7 @@
 //  The stock lists went left; the sliders came here.
 //
 //  The toolbar selects one physical stage at a time, in pipeline order:
-//  capture, film, development, enlargement and scan/output. Geometry groups
+//  capture, film, darkroom and film appearance. Geometry groups
 //  crop and (when enabled) masks outside that chain. This changes navigation,
 //  not the parameter bindings or the engine.
 //
@@ -24,31 +24,27 @@
 import SwiftUI
 
 enum InspectorStage: String, CaseIterable, Identifiable {
-    case camera, film, development, print, output, geometry, filmEdge
+    case camera, film, print, filmEdge, geometry
 
     var id: String { rawValue }
 
     @MainActor var title: String {
         switch self {
-        case .camera: L(.sectionCamera)
+        case .camera: T("Capture", "拍摄", "拍攝")
         case .film: L(.sectionFilm)
-        case .development: L(.sectionDevelopment)
-        case .print: L(.sectionPrint)
-        case .output: L(.sectionOutput)
-        case .filmEdge: T("Film Edge", "片边", "片邊")
-        case .geometry: T("Geometry", "构图", "構圖")
+        case .print: T("Darkroom", "暗房", "暗房")
+        case .filmEdge: T("Film Appearance", "胶片外观", "膠片外觀")
+        case .geometry: T("Crop", "构图", "構圖")
         }
     }
 
     var symbol: String {
         switch self {
-        case .camera: "camera.aperture"
+        case .camera: "camera"
         case .film: "film"
-        case .development: "drop.fill"
-        case .print: "photo.on.rectangle.angled"
-        case .output: "scanner"
-        case .filmEdge: "rectangle.dashed"
-        case .geometry: "aspectratio"
+        case .print: "flask"
+        case .filmEdge: "photo.artframe"
+        case .geometry: "crop"
         }
     }
 }
@@ -64,13 +60,19 @@ struct RightPanel: View {
                 VStack(spacing: 0) {
                     switch session.inspectorStage {
                     case .camera:
-                        LatitudeSection(session: session)
+                        FilmSection(session: session, part: .capture)
+                        if session.halfFramePair != nil { LatitudeSection(session: session).disabled(!session.params.rendersFilmColour) }
                         if session.halfFramePair != nil { HalfFramePairSection(session: session) }
                         CameraSection(session: session)
                     case .film: FilmSection(session: session, part: .params)
-                    case .development: DevelopmentSection(session: session)
-                    case .print: PrintProfileSection(session: session, part: .params)
-                    case .output: ScanOutputSection(session: session)
+                    case .print:
+                        if session.params.rendersFilmColour {
+                            PrintProfileSection(session: session, part: .params)
+                        } else {
+                            Text(T("Enable Film Colour and raise simulation strength to use this stage.", "在「胶片」中开启胶片色彩，并将模拟强度调至 0 以上即可使用暗房。", "在「膠片」中開啟膠片色彩，並將模擬強度調至 0 以上即可使用暗房。"))
+                                .font(.callout).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     case .filmEdge: FilmEdgeSection(session: session)
                     case .geometry:
                         if session.halfFramePair == nil { CropSection(session: session) } else { HalfFramePairSection(session: session) }

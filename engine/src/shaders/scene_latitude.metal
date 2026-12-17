@@ -221,3 +221,31 @@ kernel void spk_local_tone_apply(device const packed_float3* rgb [[buffer(0)]],
     }
     out[i] = all(isfinite(c)) ? c : source;
 }
+
+// Integral of a linear ramp from 0 to 1 across centre +/- width.
+// Differences of hinges partition the stop axis into smooth tonal zones.
+static float basic_hinge(float x, float centre, float width) {
+    float d = x - centre;
+    float t = max(d + width, 0.0f);
+    return d >= width ? d : t * t / (4.0f * width);
+}
+
+kernel void spk_basic_tone(device const packed_float3* src [[buffer(0)]],
+                           constant float4& luma [[buffer(1)]],
+                           constant float4& slopes [[buffer(2)]],
+                           constant float& exposure [[buffer(3)]],
+                           device packed_float3* dst [[buffer(4)]],
+                           uint i [[thread_position_in_grid]]) {
+    float3 rgb = float3(src[i]) * exposure;
+    float ev = log2(max(dot(rgb, luma.xyz), 1e-9f) / luma.w);
+    float x = abs(ev);
+    bool light = ev >= 0.0f;
+    float2 s = light ? slopes.xy : slopes.zw;
+    // Ease out of middle grey, blend into the endpoints, then return
+    // to unit slope in the far tails. Keep super-white RGB unclipped.
+    float start = basic_hinge(x, 0.18f, 0.18f);
+    float split = light ? basic_hinge(x, 1.55f, 0.65f) : basic_hinge(x, 3.0f, 1.0f);
+    float end = light ? basic_hinge(x, 5.0f, 1.0f) : basic_hinge(x, 7.0f, 1.0f);
+    float delta = dot(s - 1.0f, float2(start - split, split - end));
+    dst[i] = rgb * exp2(light ? delta : -delta);
+}

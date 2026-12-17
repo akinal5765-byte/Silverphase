@@ -29,3 +29,60 @@ enum ParamValue: Codable, Equatable, Sendable, CustomStringConvertible {
     var boolValue: Bool? { if case .bool(let b) = self { b } else { nil } }
     var stringValue: String? { if case .string(let s) = self { s } else { nil } }
 }
+
+/// Output selection is exclusive even when decoding older combinations of flags.
+enum DarkroomRoute: String, CaseIterable, Sendable {
+    case paper, digital, direct, cineon
+
+    static var offersDigitalScan: Bool {
+#if SILVERPHASE_DIGITAL_SCAN_LAB
+        true
+#else
+        false
+#endif
+    }
+
+    func choices(positive: Bool) -> [Self] {
+        if positive { return [.direct] }
+        var options: [Self] = [.paper]
+        if Self.offersDigitalScan {
+            options += [.digital, .direct]
+        }
+        // Non-Lab builds still show a previously saved route. Cineon
+        // remains an export/intermediate and does not become a new look.
+        if !options.contains(self) { options.append(self) }
+        return options
+    }
+
+    // Reversal always looks at the developed positive. Remember a negative's
+    // explicit Direct setting across that detour without treating the forced
+    // scan bit of an older reversal recipe as an explicit user choice.
+    static func stockPolarityChange(
+        wasPositive: Bool, isPositive: Bool, direct: Bool, directBeforeReversal: Bool
+    ) -> (direct: Bool, directBeforeReversal: Bool)? {
+        if isPositive {
+            return (true, wasPositive ? directBeforeReversal : direct)
+        }
+        if wasPositive { return (directBeforeReversal, false) }
+        return nil
+    }
+
+    static func resolve(direct: Bool, cineon: Bool, digital: Bool) -> Self {
+        if direct { return .direct }
+        if cineon { return .cineon }
+        return digital ? .digital : .paper
+    }
+}
+
+/// Display-positive settings, kept independent of print filtration.
+struct DigitalScan: Codable, Equatable, Sendable {
+    var enabled = false
+    var exposure = 0.0
+    var contrast = 0.0
+    var softness = 0.0
+    var warmth = 0.0
+    var tint = 0.0
+
+    static let keys = ["scan_exposure_ev", "scan_contrast", "scan_softness", "scan_warmth", "scan_tint"]
+
+}

@@ -708,6 +708,112 @@ final class OpenPathTests: XCTestCase {
                        "the viewport did not take the zoom")
     }
 
+    func testSuccessfulRendersOnlyLogPressureAndBlockedCompareCanBeRetried() async throws {
+        // Automatic development from open must start with an actual reserve
+        // deficit; neither the estimate nor the successful render flags it.
+        let free = Guarded<UInt64>(1_900_000_000)
+        let log = Log(ringCapacity: 256)
+        let sampler = MemorySampler(log: log, readFree: { free.value })
+        let suite = "spk-preview-memory-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let previousEdge = UserDefaults.standard.object(forKey: Session.previewEdgeKey)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            if let previousEdge { UserDefaults.standard.set(previousEdge, forKey: Session.previewEdgeKey) }
+            else { UserDefaults.standard.removeObject(forKey: Session.previewEdgeKey) }
+        }
+        let diagnostics = Diagnostics(defaults: defaults, log: log, sampler: sampler)
+        let session = Session(diagnostics: diagnostics)
+        session.setPreviewLongEdge(1080)
+        let url = try wideFrame(width: 1500, height: 900)
+        let normalPreviewBadges = [L(.statusDecodeOnly), T("preview", "预览", "預覽")]
+        var inspectedDevelop = false
+        session.afterOpenDeltaForTesting = {
+            inspectedDevelop = true
+            XCTAssertTrue(log.records().contains {
+                $0.message == "projected peak does not fit" && $0.text("op") == "develop"
+            })
+            XCTAssertTrue(Set(session.canvasStatusBadges(includeResolution: false)).isSubset(of: normalPreviewBadges),
+                          "a logged forecast leaked into the interface")
+            XCTAssertNil(session.refusal)
+            XCTAssertNil(session.lastError)
+        }
+        session.open(urls: [url])
+        try await waitUntil("the live texture to land", timeout: 45) {
+            session.frameStates[url] == .processed && !session.busy
+        }
+        session.afterOpenDeltaForTesting = nil
+        XCTAssertTrue(inspectedDevelop, "the test never observed an in-flight forecast")
+        XCTAssertNil(session.lastError)
+        // A pressure sample can drop the evictable cache entry; check the
+        // texture the canvas actually holds rather than the cache.
+        XCTAssertEqual(session.renderer.live?.width, 1080)
+        XCTAssertTrue(log.records().contains {
+            $0.message == "projected peak does not fit" && $0.text("op") == "develop"
+        })
+        XCTAssertTrue(log.records().contains {
+            $0.message == "render finished below memory reserve" && $0.text("op") == "develop"
+        })
+        XCTAssertTrue(Set(session.canvasStatusBadges(includeResolution: false)).isSubset(of: normalPreviewBadges),
+                      "a completed preview showed a memory warning")
+
+        // There is now room to queue the original in isolation, but not to
+        // forego its delay while a full render is owed.
+        free.value = 2_040_000_000
+        session.sampleMemory("test partial headroom recovery")
+        let prior = session.nativeOriginalScheduleCount
+        try zoom(session, to: 1.5)
+        let idleRequest = session.nativeOriginalScheduleCount
+        XCTAssertLessThanOrEqual(idleRequest, prior + 1)
+        XCTAssertTrue(session.nativeOriginalPendingDelay)
+        XCTAssertTrue(log.records().contains {
+            $0.message == "native original deferred for full print memory"
+        })
+        // The requested original is actually denied, not just forecast to
+        // be expensive. Explain what happened only while Compare is active.
+        free.value = 1_900_000_000
+        session.sampleMemory("test headroom fell")
+        session.comparing = true
+        XCTAssertEqual(session.nativeOriginalScheduleCount, idleRequest)
+        let blocked = try XCTUnwrap(session.nativeOriginalMemoryAction)
+        XCTAssertTrue(session.canvasBadges.contains(blocked))
+        XCTAssertTrue(log.records().contains {
+            $0.message == "native original skipped" && $0.text("trigger") == "comparing"
+                && $0.text("reason") == "memory_admission"
+        })
+        session.comparing = false
+        XCTAssertNil(session.nativeOriginalMemoryAction)
+
+        // Freeing memory and reopening Compare must still preempt the delay
+        // and produce the exact same native-size original, not a smaller one.
+        free.value = 2_040_000_000
+        session.comparing = true
+        XCTAssertNil(session.nativeOriginalMemoryAction)
+        XCTAssertEqual(session.nativeOriginalScheduleCount, idleRequest + 1)
+        XCTAssertFalse(session.nativeOriginalPendingDelay)
+        free.value = 1_900_000_000
+        try await waitUntil("the native texture to land", timeout: 45) {
+            session.renderer.showsFullRender && !session.fullPending
+        }
+        XCTAssertNil(session.lastError)
+        let native = try XCTUnwrap(session.renderer.store.fullRender(for: url, stamp: Session.printStamp(session.scheduler.sent)))
+        XCTAssertEqual(native.width, 1500, "preview pressure must not lower full resolution")
+        XCTAssertEqual(native.height, 900)
+        try await waitUntil("the comparison original to land", timeout: 45) {
+            session.renderer.original?.width == 1500 && session.renderer.original?.height == 900
+        }
+        XCTAssertTrue(log.records().contains {
+            $0.message == "projected peak does not fit" && $0.text("op") == "full"
+        }, "full render lost the original preflight")
+        XCTAssertNil(session.refusal)
+        XCTAssertNil(session.nativeOriginalMemoryAction)
+        XCTAssertTrue(Set(session.canvasStatusBadges(includeResolution: false)).isSubset(of: normalPreviewBadges),
+                      "a completed full render showed a memory warning")
+        XCTAssertTrue(log.records().contains {
+            $0.message == "render finished below memory reserve" && $0.text("op") == "full"
+        })
+    }
+
     // MARK: - the frame that is too big
 
     /// A 60 MP camera's frame develops.

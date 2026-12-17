@@ -92,15 +92,9 @@ final class CopySettingsDialogTests: XCTestCase {
         XCTAssertEqual(reopened.clipboard?.items, [.scannerSharpening])
         XCTAssertEqual(reopened.clipboard?.groups, [.output])
 
-        // Selecting the parent applies the entire displayed Scan subtree.
-        reopened.requestCopySettings()
-        let third = try XCTUnwrap(reopened.copySettingsRequest)
-        reopened.confirmCopySettings(requestID: third.id,
-                                     items: third.items.union(scanItems.intersection(third.offered)))
-        XCTAssertEqual(reopened.clipboard?.items, scanItems)
-        XCTAssertEqual(reopened.clipboard?.groups, [.output, .filmDamage], "model ownership stays separate")
-        XCTAssertEqual(reopened.clipboard?.displayedGroups, [.output], "the status counts one visible Scan group")
-        XCTAssertFalse(scanItems.contains(.dateBack))
+        XCTAssertTrue(scanItems.isDisjoint(with: damageItems))
+        XCTAssertTrue(damageItems.isSubset(of: Set(ClipboardGroup.filmEdge.selectionItems)))
+        XCTAssertTrue(scanItems.isSubset(of: Set(ClipboardGroup.print.selectionItems)))
     }
 #endif
 

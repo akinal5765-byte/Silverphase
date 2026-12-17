@@ -3,6 +3,12 @@ import SwiftUI
 struct CameraSection: View {
     @MainActor enum Copy {
         static var matchCameraPreview: String { T("Match Camera Preview Brightness", "匹配相机预览亮度", "配合相機預覽亮度") }
+        static var basicExposure: String { T("Exposure", "曝光", "曝光") }
+        static var basicContrast: String { T("Contrast", "对比度", "對比度") }
+        static var basicHighlights: String { T("Highlights", "高光", "高光") }
+        static var basicShadows: String { T("Shadows", "阴影", "陰影") }
+        static var basicWhites: String { T("Whites", "白色色阶", "白色色階") }
+        static var basicBlacks: String { T("Blacks", "黑色色阶", "黑色色階") }
         static var prepExposure: String { T("Prep Exposure", "入片曝光", "入片曝光") }
         static var prepBrights: String { T("Brights", "亮部", "亮部") }
         static var prepDarks: String { T("Darks", "暗部", "暗部") }
@@ -21,14 +27,29 @@ struct CameraSection: View {
     @Bindable var session: Session
     @State private var editingLegacyTone = false
 
+    private var hasPrep: Bool { session.params.cameraTone.hasPrepAdjustments }
+
     var body: some View {
-        PanelSection(L(.sectionCamera), key: "camera",
-                     blockTitle: session.halfFramePair == nil ? T("Prep Tone", "入片影调", "入片影調") : legacyToneTitle,
-                     menu: { session.halfFramePair == nil ? AnyView(toneMenu) : AnyView(legacyToneMenu) }) {
-            if session.halfFramePair == nil {
+        PanelSection(T("Basic Tone", "基础影调", "基礎影調"), key: "basicTone", menu: {
+            AnyView(Button(T("Reset Basic Tone", "重置基础影调", "重設基礎影調")) {
+                var p = session.params
+                p.basicTone.resetTone()
+                session.params = p
+            })
+        }) {
+            RailRows {
+                basicRow(Copy.basicContrast, \.contrast)
+                basicRow(Copy.basicHighlights, \.highlights)
+                basicRow(Copy.basicShadows, \.shadows)
+                basicRow(Copy.basicWhites, \.whites)
+                basicRow(Copy.basicBlacks, \.blacks)
+            }
+        }
+        PanelSection(T("Capture", "拍摄", "拍攝"), key: "camera",
+                     blockTitle: session.halfFramePair != nil ? legacyToneTitle : (hasPrep ? T("Legacy Prep", "旧版入片调整", "舊版入片調整") : Copy.whiteBalance),
+                     menu: { session.halfFramePair != nil ? AnyView(legacyToneMenu) : (hasPrep ? AnyView(toneMenu) : AnyView(whiteBalanceMenu)) }) {
+            if session.halfFramePair == nil && hasPrep {
                 RailRows {
-                    if session.canMatchCameraBrightness { cameraBrightnessRow }
-                    prepExposureRow
                     prepRow(Copy.prepBrights, \.localBrights,
                             help: T("Adjusts local bright areas while retaining texture.", "调整局部亮部，保留纹理。", "調整局部亮部，保留紋理。"))
                     prepRow(Copy.prepDarks, \.localDarks,
@@ -63,10 +84,11 @@ struct CameraSection: View {
                         legacyToneRows
                     }
                 }
-                InspectorSubblock(title: Copy.whiteBalance,
-                                  menu: { AnyView(whiteBalanceMenu) }) {
-                    WhiteBalanceRows(session: session)
-                }
+                if hasPrep {
+                    InspectorSubblock(title: Copy.whiteBalance, menu: { AnyView(whiteBalanceMenu) }) {
+                        WhiteBalanceRows(session: session)
+                    }
+                } else { WhiteBalanceRows(session: session) }
             }
             InspectorSubblock(title: T("Lens & Diffusion", "镜头与柔化", "鏡頭與柔化")) {
                 RailRows {
@@ -75,35 +97,48 @@ struct CameraSection: View {
                                             set: { session.setLensCorrection($0) }),
                               enabled: session.halfFramePair == nil && session.lensCorrectionEnabled,
                               reason: session.lensCorrectionReason)
-                    PillMenu(label: Copy.lensFilter, options: CameraFilterChoice.allCases,
-                             title: { $0.title },
-                             selection: Binding(get: { session.params.cameraFilter },
-                                                set: { var p = session.params; p.cameraFilter = $0; session.params = p }))
-                    .help(T("Wratten lens filters shape the light before film exposure. Exposure loss is compensated automatically; colour films retain the filter's colour cast.",
-                            "Wratten 镜头滤镜在胶片曝光前改变入射光谱，并自动补偿曝光损失；彩色胶片会保留滤镜色偏。", "Wratten 鏡頭濾鏡在膠片曝光前改變入射光譜，並自動補償曝光損失；彩色膠片會保留濾鏡色偏。"))
-                    PillMenu(label: L(.cameraDiffusion), options: DiffusionChoice.allCases,
-                             title: { $0.title },
-                             selection: Binding(
-                                get: { DiffusionChoice(rawValue: session.params.cameraDiffusion) ?? .off },
-                                set: { var p = session.params; p.cameraDiffusion = $0.rawValue; session.params = p }))
-                    .help(L(.lensFilterHelp))
-                    ScrubSlider(label: L(.lensFilterStrength),
-                                value: Binding(get: { session.params.cameraDiffusionStrength },
-                                               set: { var p = session.params; p.cameraDiffusionStrength = $0; session.params = p }),
-                                range: 0.125...2, zero: 0.5, snap: 0.125,
-                                format: { String(format: "%.3g", $0) },
-                                disabled: session.params.cameraDiffusion == "off")
-                    ScrubSlider(label: L(.lensHaloRange),
-                                value: Binding(get: { session.params.cameraDiffusionRange },
-                                               set: { var p = session.params; p.cameraDiffusionRange = $0; session.params = p }),
-                                range: 0.5...2, zero: 1, snap: 0.1,
-                                format: { String(format: "%.1f×", $0) },
-                                disabled: session.params.cameraDiffusion == "off")
-                    .help(L(.lensHaloRangeHelp))
+                    Group {
+                        PillMenu(label: Copy.lensFilter, options: CameraFilterChoice.allCases,
+                                 title: { $0.title },
+                                 selection: Binding(get: { session.params.cameraFilter },
+                                                    set: { var p = session.params; p.cameraFilter = $0; session.params = p }))
+                        .help(T("Wratten lens filters shape the light before film exposure. Exposure loss is compensated automatically; colour films retain the filter's colour cast.",
+                                "Wratten 镜头滤镜在胶片曝光前改变入射光谱，并自动补偿曝光损失；彩色胶片会保留滤镜色偏。", "Wratten 鏡頭濾鏡在膠片曝光前改變入射光譜，並自動補償曝光損失；彩色膠片會保留濾鏡色偏。"))
+                        PillMenu(label: L(.cameraDiffusion), options: DiffusionChoice.allCases,
+                                 title: { $0.title },
+                                 selection: Binding(
+                                    get: { DiffusionChoice(rawValue: session.params.cameraDiffusion) ?? .off },
+                                    set: { var p = session.params; p.cameraDiffusion = $0.rawValue; session.params = p }))
+                        .help(L(.lensFilterHelp))
+                        ScrubSlider(label: L(.lensFilterStrength),
+                                    value: Binding(get: { session.params.cameraDiffusionStrength },
+                                                   set: { var p = session.params; p.cameraDiffusionStrength = $0; session.params = p }),
+                                    range: 0.125...2, zero: 0.5, snap: 0.125,
+                                    format: { String(format: "%.3g", $0) },
+                                    disabled: session.params.cameraDiffusion == "off")
+                        ScrubSlider(label: L(.lensHaloRange),
+                                    value: Binding(get: { session.params.cameraDiffusionRange },
+                                                   set: { var p = session.params; p.cameraDiffusionRange = $0; session.params = p }),
+                                    range: 0.5...2, zero: 1, snap: 0.1,
+                                    format: { String(format: "%.1f×", $0) },
+                                    disabled: session.params.cameraDiffusion == "off")
+                        .help(L(.lensHaloRangeHelp))
+                    }.disabled(!session.params.rendersFilmColour)
                 }
             }
         }
         .onChange(of: session.selection) { editingLegacyTone = false }
+    }
+
+    private func basicRow(_ title: String, _ path: WritableKeyPath<BasicTone, Double>) -> some View {
+        return ScrubSlider(label: title, value: Binding(
+            get: { session.params.basicTone[keyPath: path] },
+            set: { value in
+                var p = session.params
+                p.basicTone[keyPath: path] = value
+                session.params = p
+            }), range: -100...100, zero: 0, snap: 1,
+            format: { String(format: "%+.0f", $0) })
     }
 
     private var legacyToneTitle: String { Copy.legacyTone }
@@ -117,61 +152,6 @@ struct CameraSection: View {
         }
     }
 
-    private var cameraBrightnessRow: some View {
-        ToggleRow(label: Copy.matchCameraPreview,
-                  isOn: Binding(get: { session.params.cameraTone.matchesCameraBrightness == true },
-                                set: { session.setCameraBrightnessMatching($0) }),
-                  labelFont: Theme.Font.label,
-                  help: T("Matches the camera preview once for this photo. Turn off and on to match again.",
-                          "将这张照片的亮度与相机预览匹配一次。如需重新匹配，请关闭后再开启。",
-                          "將這張照片的亮度調整得與相機預覽一致。關閉再開啟，可重新調整。"))
-    }
-
-    private var matchedExposureReadout: String? {
-        let tone = session.params.cameraTone
-        guard session.canMatchCameraBrightness, tone.matchesCameraBrightness == true else { return nil }
-        let message = session.cameraBrightnessMessage
-        if !message.isEmpty { return message }
-        guard let match = tone.matchedCameraExposure else { return nil }
-        let automatic = String(format: "%+.2f", match)
-        if tone.matchedCameraHighlightLimited == true {
-            return T("Starts at \(automatic) EV to protect highlights.",
-                     "起始曝光 \(automatic) EV，提亮受高光保护限制。",
-                     "起始曝光 \(automatic) EV，提亮受高光保護限制。")
-        }
-        return T("Matched starting exposure: \(automatic) EV.",
-                 "匹配后的起始曝光为 \(automatic) EV。",
-                 "調整後的起始曝光為 \(automatic) EV。")
-    }
-
-    private var prepExposureRow: some View {
-        let tone = session.params.cameraTone
-        let match = session.canMatchCameraBrightness && tone.matchesCameraBrightness == true
-            ? tone.matchedCameraExposure : nil
-        return ScrubSlider(label: Copy.prepExposure,
-                           sublabel: matchedExposureReadout,
-                           value: Binding(get: { session.params.cameraTone.effectivePrepExposure }, set: { total in
-                               var params = session.params
-                               let offset = total - params.cameraTone.cameraExposureBaseline
-                               params.cameraTone.prepExposure = abs(offset) < 1e-9 ? nil : offset
-                               session.params = params
-                           }),
-                           range: -3...3, referenceValue: match, snap: 0.05,
-                           format: { String(format: "%+.2f EV", $0) })
-            .help(prepExposureHelp)
-    }
-
-    private var prepExposureHelp: String {
-        if session.canMatchCameraBrightness && session.params.cameraTone.matchesCameraBrightness == true {
-            return T("Shows the applied exposure. The orange tick marks the matched starting exposure.",
-                     "显示实际入片曝光。滑杆内的橙色短线标记匹配后的起始曝光。",
-                     "顯示實際入片曝光。滑桿內的橘色短線標記調整後的起始曝光。")
-        }
-        return T("Changes scene brightness without print exposure compensation.",
-                 "整体调整入片亮度，不会通过印相曝光抵消此调整。",
-                 "整體調整入片亮度，不會透過印相曝光抵銷這項調整。")
-    }
-
     private var toneMenu: some View {
         Group {
             Button(T("Reset Prep", "重置入片调整", "重設入片調整")) {
@@ -179,6 +159,10 @@ struct CameraSection: View {
                 let old = p.cameraTone
                 p.cameraTone = CameraTone(highlights: old.highlights, shadows: old.shadows,
                                           whites: old.whites, blacks: old.blacks)
+                p.cameraTone.matchesCameraBrightness = old.matchesCameraBrightness
+                p.cameraTone.matchedCameraExposure = old.matchedCameraExposure
+                p.cameraTone.matchedCameraHighlightLimited = old.matchedCameraHighlightLimited
+                p.cameraTone.cameraBrightnessMatchFailed = old.cameraBrightnessMatchFailed
                 session.params = p
             }
             if session.halfFramePair == nil && session.params.sceneLatitude.active {

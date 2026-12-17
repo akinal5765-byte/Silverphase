@@ -174,6 +174,7 @@ struct spk_session {
     //
     // `spk_open` is documented not to retain the caller's pointer, so exactly
     // one copy is unavoidable; this makes that copy the upload.
+    Image neutral_source;
     Image source;
 
     Params params;
@@ -467,40 +468,54 @@ bool downscale(gpu::Gpu* gpu, const Image& src, uint32_t max_size, Image& out, s
     const uint32_t ow = std::max(1u, uint32_t(double(src.w) * scale));
     const double factors[2] = {double(src.h) / double(oh), double(src.w) / double(ow)};
 
-    Image cur = src;
+    // The bilinear sampler needs exactly two source rows per output row.
+    // Filter just those rows, in bounded batches, instead of keeping two
+    // source-sized RGB32 planes alive for every preview and exposure meter.
+    // The vertical FIR still reads the entire source (not a cropped halo).
+    gpu::BufferRef weights[2];
+    uint32_t radius[2];
     for (int axis = 0; axis < 2; ++axis) {
         const double sigma = std::max(0.0, (factors[axis] - 1.0) / 2.0);
-        Vec weights;
-        const size_t radius = gaussian_kernel_1d(sigma, 4.0, weights);
-        if (radius == 0) continue;
-        std::vector<float> table(3 * weights.size());
-        for (int c = 0; c < 3; ++c)
-            for (size_t i = 0; i < weights.size(); ++i)
-                table[size_t(c) * weights.size() + i] = float(weights[i]);
-        gpu::BufferRef w = gpu->upload(table.data(), table.size() * sizeof(float), error);
-        const float ones[3] = {1.0f, 1.0f, 1.0f};
-        gpu::BufferRef wt = gpu->upload(ones, sizeof ones, error);
-        Image next;
-        next.h = cur.h; next.w = cur.w; next.c = 3;
-        next.buf = gpu->alloc(cur.bytes(), error);
-        if (!w || !wt || !next.buf) return false;
-        // accumulate = 1 with acc = the input and weight 1 makes the pass
-        // `acc + 1 * conv`, which is not what is wanted -- so the prefilter
-        // uses accumulate = 0 and runs one axis at a time.
-        const uint32_t meta[6] = {cur.h, cur.w, uint32_t(radius), uint32_t(axis), 0u, 1u};
-        if (!gpu->dispatch("spk_sep_fir_acc",
-                           {gpu::Arg::buf(cur.buf), gpu::Arg::buf(w), gpu::Arg::buf(cur.buf),
-                            gpu::Arg::buf(wt), gpu::Arg::inline_bytes(meta, 6), gpu::Arg::buf(next.buf)},
-                           cur.pixels(), error)) return false;
-        cur = next;
+        Vec kernel;
+        radius[axis] = uint32_t(gaussian_kernel_1d(sigma, 4.0, kernel));
+        // Same coefficients for all three channels. A zero-radius axis is
+        // copied, not convolved; the table still holds a valid single one.
+        std::vector<float> table(kernel.begin(), kernel.end());
+        weights[axis] = gpu->upload(table.data(), table.size() * sizeof(float), error);
+        if (!weights[axis]) return false;
     }
     out.h = oh; out.w = ow; out.c = 3;
     out.buf = gpu->alloc(out.bytes(), error);
     if (!out.buf) return false;
-    const uint32_t meta[4] = {cur.h, cur.w, oh, ow};
-    return gpu->dispatch("spk_zoom_bilinear_mirror",
-                         {gpu::Arg::buf(cur.buf), gpu::Arg::inline_bytes(meta, 4), gpu::Arg::buf(out.buf)},
-                         out.pixels(), error);
+
+    // Near-native previews can round the vertical FIR radius to zero.
+    // In that case the original rows are already the exact inputs.
+    if (radius[0] == 0) {
+        const uint32_t meta[] = {src.h, src.w, oh, ow, 0, oh, 0, radius[1]};
+        return gpu->dispatch("spk_preview_zoom",
+                             {gpu::Arg::buf(src.buf), gpu::Arg::buf(weights[1]),
+                              gpu::Arg::inline_bytes(meta, 8), gpu::Arg::buf(out.buf)},
+                             out.pixels(), error);
+    }
+
+    // Hold the same scratch through all ordered dispatches. Do not return
+    // a buffer to the pending pool per batch, or wait on the CPU per batch.
+    const uint32_t batch = std::min(oh, 128u);
+    auto rows = gpu->alloc(size_t(2) * batch * src.w * 3 * sizeof(float), error);
+    if (!rows) return false;
+    for (uint32_t y = 0; y < oh; y += batch) {
+        const uint32_t count = std::min(batch, oh - y);
+        const uint32_t meta[] = {src.h, src.w, oh, ow, y, count, radius[0], radius[1]};
+        if (!gpu->dispatch("spk_preview_rows",
+                           {gpu::Arg::buf(src.buf), gpu::Arg::buf(weights[0]),
+                            gpu::Arg::inline_bytes(meta, 8), gpu::Arg::buf(rows)},
+                           size_t(2) * count * src.w, error) ||
+            !gpu->dispatch("spk_preview_zoom",
+                           {gpu::Arg::buf(rows), gpu::Arg::buf(weights[1]),
+                            gpu::Arg::inline_bytes(meta, 8), gpu::Arg::buf(out.buf)},
+                           size_t(count) * ow, error)) return false;
+    }
+    return true;
 }
 
 }  // namespace
@@ -1142,13 +1157,26 @@ bool materialise(spk_session* session, const Image& rgb, spk_result* out, std::s
 
 // Preserve the legacy print/scan for the ribbon outside the exposed gate.
 // The neutral and legacy results never share a cached intermediate: one is
-// RGB and the other film density. The extra pass is only for neutral + edge.
-bool render_neutral_film_edge(spk_session* session, const Image& source,
+// RGB and the other film density. Partial simulations use the same gate with a fractional weight.
+bool render_companion(spk_session* session, const Image& source,
                               Image& edge, std::string& error) {
     auto* engine = session->engine;
     Params params = session->params;
-    params.film_render.colour_active = true;
+    params.film_render.colour_active = !params.film_render.colour_active;
+    params.film_render.concentration = 100;
+    if (!params.film_render.colour_active) {
+        params.camera.auto_exposure = false;
+        if (params.io.digital_scan && !params.io.scan_film && !params.io.digital_intermediate &&
+            !params.film.info.is_positive()) {
+            // The neutral side is the original RAW development. Only the
+            // developed side contributes film grain and halation.
+            params.film_render.grain.active = false;
+            params.film_render.halation.active = false;
+        }
+        params.camera.prep_exposure_ev = std::clamp(params.camera.prep_exposure_ev - params.film_render.match_ev, -3.0, 3.0);
+    }
     // The normal output is RGB; a Cineon density plane is not a film edge.
+    params.io.digital_scan = false;
     params.io.digital_intermediate = false;
     Pipeline pipeline(engine->gpu, &engine->colour, &engine->blob, &engine->setup_cache);
     if (!pipeline.build(params, error)) return false;
@@ -1220,13 +1248,27 @@ spk_status render_tier(spk_session* session, const char* tier_name, bool use_rep
     if (ok) ok = run_print_for(session, negative, rgb, &session->progress, error);
     Image edge;
     const bool preserve_edge = !session->params.film_render.colour_active && session->params.film_render.overscan.active;
+    const auto& film = session->params.film_render;
+    const bool blend = film.colour_active && film.strength < 100 &&
+                       !session->pipeline->digital_intermediate_active();
+    if (ok && blend) {
+        negative = Image{};
+        session->progress.done = false;
+        Image neutral = tier_source;
+        if (session->neutral_source.valid()) {
+            ok = downscale(gpu, session->neutral_source, tier_long_edge(session->params, *tier), neutral, error)
+                 && gpu->flush(error);
+        }
+        if (ok) ok = render_companion(session, neutral, edge, error);
+        if (ok) std::swap(rgb, edge); // composite expects neutral first
+    }
     if (ok && preserve_edge) {
         negative = Image{};
         session->progress.done = false;
-        ok = render_neutral_film_edge(session, tier_source, edge, error);
+        ok = render_companion(session, tier_source, edge, error);
     }
     if (ok) ok = materialise(session, rgb, out, error,
-                             preserve_edge ? &edge : nullptr, session->pipeline.get());
+                             (preserve_edge || blend) ? &edge : nullptr, session->pipeline.get());
     gpu->end_frame();
 
     if (!ok) {
@@ -1281,6 +1323,7 @@ spk_status spk_render_color_samples(spk_session* session, spk_result* out) {
     params.film_render.halation.headroom_ev = 0.0;
     params.film_render.halation.boost_ev = 0.0;
     params.film_render.overscan.active = false;
+    params.film_render.overscan.wide_light = 0;
     params.film_render.overscan.pair = false;
     params.film_render.date_imprint.active = false;
     params.print_render.contrast_mask.active = false;
@@ -1788,6 +1831,7 @@ spk_status spk_render_digital_intermediate(spk_session* session, spk_result* out
     // care which paper the canvas shows, and the session's pipeline and its
     // cached prints are untouched.
     Params params = session->params;
+    params.io.digital_scan = false;
     params.io.digital_intermediate = true;
     params.io.scan_film = false;
     gpu->begin_frame();
@@ -1833,7 +1877,7 @@ spk_status spk_render_digital_intermediate(spk_session* session, spk_result* out
     return SPK_OK;
 }
 
-spk_status spk_replace_device_frame(spk_session* session, const spk_device_image* input) {
+static spk_status store_device_frame(spk_session* session, const spk_device_image* input, bool neutral) {
     g_error.clear();
     if (!session || !input || !input->buffer) {
         g_error = "session or buffer is null";
@@ -1853,7 +1897,7 @@ spk_status spk_replace_device_frame(spk_session* session, const spk_device_image
     Image rgb;
     rgb.w = input->width; rgb.h = input->height; rgb.c = 3;
     auto borrowed = gpu->borrow(input->buffer, size_t(rgb.pixels()) * input->channels * sizeof(float), error);
-    if (borrowed) rgb.buf = gpu->alloc(rgb.bytes(), error);
+    if (borrowed) rgb.buf = neutral ? gpu->alloc_file_backed(rgb.bytes(), error) : gpu->alloc(rgb.bytes(), error);
     const uint32_t meta[2] = {uint32_t(rgb.pixels()), input->channels};
     const bool ok = borrowed && rgb.buf &&
         gpu->dispatch("spk_take_rgb", {gpu::Arg::buf(borrowed), gpu::Arg::inline_bytes(meta, 2),
@@ -1861,6 +1905,11 @@ spk_status spk_replace_device_frame(spk_session* session, const spk_device_image
         gpu->flush(error);
     gpu->end_frame();
     if (!ok) { g_error = error; return SPK_ERR_GPU; }
+    if (neutral) {
+        session->neutral_source = std::move(rgb);
+        return SPK_OK;
+    }
+    session->neutral_source = Image{};
     session->source = std::move(rgb);
     session->tiers.clear();
     session->meter = spk_session::Meter{};
@@ -1869,6 +1918,14 @@ spk_status spk_replace_device_frame(spk_session* session, const spk_device_image
     session->mask_field.clear();
     session->progress = Progress{};
     return SPK_OK;
+}
+
+spk_status spk_replace_device_frame(spk_session* session, const spk_device_image* input) {
+    return store_device_frame(session, input, false);
+}
+
+spk_status spk_set_neutral_source(spk_session* session, const spk_device_image* input) {
+    return store_device_frame(session, input, true);
 }
 
 spk_status spk_set_params(spk_session* session, const char* params_delta_json, char** out_json) {
@@ -2003,6 +2060,12 @@ Params medium_probe_params(const Params& session) {
     p.camera.scene_latitude.split = 0;
     p.camera.scene_latitude.b_active = false;
     // The probe describes the material response, without local scene edits.
+    p.camera.basic_exposure_ev = 0.0;
+    p.camera.basic_contrast = 0.0;
+    p.camera.basic_highlights = 0.0;
+    p.camera.basic_shadows = 0.0;
+    p.camera.basic_whites = 0.0;
+    p.camera.basic_blacks = 0.0;
     p.camera.local_tone_brights = 0.0;
     p.camera.local_tone_darks = 0.0;
     p.camera.prep_exposure_ev = 0.0;
@@ -2019,6 +2082,7 @@ Params medium_probe_params(const Params& session) {
     p.print_render.contrast_mask.active = false;
     p.print_render.edr_enabled = false;
     p.film_render.overscan.active = false;
+    p.film_render.overscan.wide_light = 0;
     p.film_render.overscan.pair = false;
     p.film_render.date_imprint.active = false;
     p.io.geometry = GeometryParams{};

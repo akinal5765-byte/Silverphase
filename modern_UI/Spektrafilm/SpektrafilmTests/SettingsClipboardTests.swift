@@ -2,13 +2,26 @@
 //  no engine and no file: `SettingsClip.applied(to:)` is Sidecar in, Sidecar
 //  out, and everything a paste *means* is decided there.
 
+import AppKit
 import XCTest
 
 final class SettingsClipboardTests: XCTestCase {
     @MainActor func testProcessGroupsReuseInspectorTitlesAndOrder() {
-        let groups: [ClipboardGroup] = [.camera, .film, .development, .print, .output]
-        let stages: [InspectorStage] = [.camera, .film, .development, .print, .output]
-        XCTAssertEqual(Array(ClipboardGroup.topLevel.prefix(5)), groups)
+        XCTAssertEqual(ClipboardItem.filmMetering.group, .camera)
+        XCTAssertEqual(ClipboardItem.filmExposure.group, .camera)
+        let symbols = InspectorStage.allCases.map { $0.symbol }
+        XCTAssertEqual(Set(symbols).count, symbols.count)
+        for name in symbols {
+            XCTAssertNotNil(NSImage(systemSymbolName: name, accessibilityDescription: nil), name)
+        }
+        let groups: [ClipboardGroup] = [.camera, .film, .print, .filmEdge]
+        let stages: [InspectorStage] = [.camera, .film, .print, .filmEdge]
+        XCTAssertEqual(Array(ClipboardGroup.topLevel.prefix(groups.count)), groups)
+        XCTAssertEqual(InspectorStage.allCases, stages + [.geometry])
+        XCTAssertEqual(ClipboardGroup.print.presentedSubgroups, [.development, .output])
+        XCTAssertEqual(ClipboardItem.colourSeparation.group, .film)
+        XCTAssertTrue(ClipboardGroup.print.selectionItems.contains(.developmentContrast))
+        XCTAssertFalse(ClipboardGroup.print.selectionItems.contains(.colourSeparation))
         XCTAssertEqual(groups.map(\.title), stages.map(\.title))
     }
 
@@ -16,8 +29,20 @@ final class SettingsClipboardTests: XCTestCase {
         XCTAssertEqual(ClipboardGroup.fromStored(["filmAndPaper"]), [.film, .filmEdge, .print, .output])
         XCTAssertEqual(ClipboardGroup.fromStored(["filmEffects"]), [.camera, .film, .filmEdge, .development])
         XCTAssertEqual(ClipboardGroup.fromStored(["printEffects"]), [.print, .output])
-        XCTAssertEqual(ClipboardGroup.fromStored(["exposure", "whiteBalance", "scenePlacement"]), [.camera, .film, .filmEdge, .print])
+        XCTAssertEqual(ClipboardGroup.fromStored(["exposure", "whiteBalance", "scenePlacement"]), [.camera, .print])
         XCTAssertEqual(ClipboardGroup.fromStored(["output", "development", "unknown"]), [.output, .development])
+    }
+
+    func testAppearanceOwnsGateAndIndependentLeak() {
+        XCTAssertTrue(ClipboardGroup.filmEdge.items.contains(.filmEdge))
+        XCTAssertTrue(ClipboardGroup.filmEdge.items.contains(.dateBack))
+        XCTAssertTrue(ClipboardGroup.filmEdge.items.contains(.wideLeak))
+        let t = target()
+        let leak = SettingsClip(items: [.wideLeak], settings: source(), sourceName: "src").applied(to: t)
+        XCTAssertTrue(leak.params.filmEdge.wideEnabled)
+        XCTAssertEqual(leak.params.filmEdge.active, t.params.filmEdge.active)
+        XCTAssertEqual(leak.params.filmEdge.format, t.params.filmEdge.format)
+        XCTAssertEqual(leak.params.exposureCompensationEV, t.params.exposureCompensationEV)
     }
 
     func testEachItemOnlyCopiesItsOwnFields() {
@@ -70,7 +95,14 @@ final class SettingsClipboardTests: XCTestCase {
         XCTAssertFalse(r.items.contains(.matchCameraPreview))
         XCTAssertFalse(r.items.contains(.scenePlacement))
         XCTAssertFalse(r.items.contains(.legacyTone))
-        XCTAssertTrue(r.items.contains(.prepDetail))
+        XCTAssertTrue(r.items.contains(.basicExposure))
+        XCTAssertFalse(r.items.contains(.filmExposure))
+        XCTAssertFalse(r.items.contains(.prepDetail))
+        var prior = Sidecar()
+        prior.params.cameraTone.prepDetail = 12
+        let legacy = SettingsCopyRequest(settings: prior, sourceName: "legacy.tif", items: ClipboardItem.offered,
+                                         sourceSize: nil, supportsCameraMatch: false, isPair: false)
+        XCTAssertTrue(legacy.items.contains(.prepDetail))
     }
 
     func testPreflashDoesNotChangeTheLegacyMasterSwitchOrGlare() {
@@ -91,12 +123,12 @@ final class SettingsClipboardTests: XCTestCase {
                       FilmDamageSection.Copy.scratches, FilmDamageSection.Copy.advance]
         let request = SettingsCopyRequest(settings: Sidecar(), sourceName: "src", items: Set(choices),
                                           sourceSize: nil, supportsCameraMatch: false, isPair: false)
-        XCTAssertTrue(ClipboardGroup.topLevel.contains(.output))
+        XCTAssertFalse(ClipboardGroup.topLevel.contains(.output))
         XCTAssertFalse(ClipboardGroup.topLevel.contains(.filmDamage))
-        XCTAssertEqual(ClipboardGroup.topLevel.flatMap(\.presentedSubgroups), [.filmDamage])
-        XCTAssertEqual(ClipboardGroup.output.presentedSubgroups, [.filmDamage])
+        XCTAssertEqual(ClipboardGroup.topLevel.flatMap(\.presentedSubgroups), [.development, .output, .filmDamage])
+        XCTAssertEqual(ClipboardGroup.filmEdge.presentedSubgroups, [.filmDamage])
         XCTAssertEqual(ClipboardGroup.output.items, [.hdr, .glare, .scannerSharpening])
-        XCTAssertEqual(ClipboardGroup.output.selectionItems, ClipboardGroup.output.items + choices)
+        XCTAssertEqual(ClipboardGroup.filmEdge.selectionItems, ClipboardGroup.filmEdge.items + choices)
         XCTAssertEqual(ClipboardGroup.filmDamage.selectionItems, choices)
         XCTAssertEqual(ClipboardGroup.filmDamage.title, FilmDamageSection.Copy.damage)
         XCTAssertEqual(choices.map(\.title), labels)
@@ -237,6 +269,7 @@ final class SettingsClipboardTests: XCTestCase {
         p.filmSide = FilmSide.long.rawValue
         p.sideLengthMM = 56
         p.grainActive = false
+        p.basicTone = BasicTone(exposure: 1, contrast: 2, highlights: -30, shadows: 4, whites: 5, blacks: -6)
         p.grainSoftness = 1.6
         p.halationActive = false
         p.glareActive = false
@@ -254,6 +287,7 @@ final class SettingsClipboardTests: XCTestCase {
         p.paperGrade = .five
         p.cameraFilter = .red
         p.filmEdge.active = true; p.filmEdge.frameNumber = 17
+        p.filmEdge.wideEnabled = true; p.filmEdge.wideLight = 1.2
         p.dateBack.active = true; p.dateBack.customText = "26 10 12"
         p.printBrightnessStops = 0.5
         p.yFilterShift = 0.2
@@ -305,7 +339,7 @@ final class SettingsClipboardTests: XCTestCase {
             XCTAssertFalse(diff.isEmpty, "\(g.rawValue) pasted nothing")
             // The one field outside a group a paste may touch: Exposure clears
             // the report of the old meter.
-            let allowed = g == .film ? ["solvedEV"] : []
+            let allowed = g == .camera ? ["solvedEV"] : []
             for path in diff where !g.paths.contains(where: { owned(path, by: $0) }) && !allowed.contains(path) {
                 XCTFail("pasting \(g.rawValue) changed \(path), which it does not own")
             }
@@ -372,6 +406,34 @@ final class SettingsClipboardTests: XCTestCase {
 
     // MARK: - settings, not solved numbers
 
+    func testCopyOffersOnlyNonzeroManualPrepExposureWithoutCopyingMatch() {
+        var original = source()
+        original.params.cameraTone = CameraTone()
+        original.params.selectMeter(EditorMeter.original)
+        original.params.cameraTone.matchedCameraExposure = 0.75
+        original.params.cameraTone.prepDetail = 12
+        var destination = target()
+        destination.params.selectMeter(EditorMeter.original)
+        destination.params.cameraTone.matchedCameraExposure = -1.25
+        destination.params.cameraTone.prepExposure = 0.25
+
+        for offset: Double? in [nil, 0, -0.5, 0.5] {
+            original.params.cameraTone.prepExposure = offset
+            let request = SettingsCopyRequest(settings: original, sourceName: "legacy.arw",
+                                              items: [.prepExposure, .filmMetering, .matchCameraPreview],
+                                              sourceSize: nil, supportsCameraMatch: true, isPair: false)
+            let copiesOffset = (offset ?? 0) != 0
+            XCTAssertEqual(request.offered.contains(.prepExposure), copiesOffset)
+            XCTAssertFalse(request.offered.contains(.matchCameraPreview))
+            XCTAssertEqual(request.items, copiesOffset ? [.prepExposure, .filmMetering] : [.filmMetering])
+            let pasted = SettingsClip(items: request.items, settings: request.settings,
+                                      sourceName: request.sourceName).applied(to: destination)
+            XCTAssertEqual(pasted.params.cameraTone.prepExposure, copiesOffset ? offset : 0.25)
+            XCTAssertEqual(pasted.params.cameraTone.matchedCameraExposure, -1.25)
+            XCTAssertEqual(pasted.params.editorMeter, EditorMeter.original)
+        }
+    }
+
     func testCameraBrightnessAndManualExposureAreIndependentChoices() {
         var original = source()
         original.params.cameraTone.matchesCameraBrightness = true
@@ -420,14 +482,17 @@ final class SettingsClipboardTests: XCTestCase {
     }
 
     func testExposureClearsTheReportOnlyWhenTheMeterChanges() {
-        let changedMeter = SettingsClip(groups: [.film], settings: source(), sourceName: "src").applied(to: target())
+        let filmOnly = SettingsClip(groups: [.film], settings: source(), sourceName: "src").applied(to: target())
+        XCTAssertEqual(filmOnly.solvedEV, target().solvedEV)
+        XCTAssertEqual(filmOnly.params.exposureCompensationEV, target().params.exposureCompensationEV)
+        let changedMeter = SettingsClip(groups: [.camera], settings: source(), sourceName: "src").applied(to: target())
         XCTAssertNil(changedMeter.solvedEV, "the old meter's report survived a change of meter")
         XCTAssertEqual(changedMeter.params.exposureCompensationEV, 1.5)
 
         var sameMeter = source()
         sameMeter.params.autoExposure = true
         sameMeter.params.autoExposureMethod = FilmParams().autoExposureMethod
-        let kept = SettingsClip(groups: [.film], settings: sameMeter, sourceName: "src").applied(to: target())
+        let kept = SettingsClip(groups: [.camera], settings: sameMeter, sourceName: "src").applied(to: target())
         XCTAssertEqual(kept.solvedEV, 0.4, "the report was dropped although the meter is the same")
     }
 

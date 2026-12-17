@@ -32,7 +32,16 @@ enum : uint {
     P_CARRIER = 199,
     P_LEAKS = 200,          // up to 12 x (s, side, amp, sigma_s, sigma_t)
     P_PAIR_ADV = 260,       // > 0: the same gate exposed again this far along (a half-frame pair)
-    P_COUNT = 261
+    P_FULL_STRIP = 261, P_PERF_WEAR = 262,
+    P_PERF_RIM = 263,
+    P_PERF_HALO = 264,
+    P_PERF_SEED_LIGHT = 265,
+    P_WIDE_LIGHT = 266,
+    P_WIDE_ANGLE = 267,
+    P_WIDE_DEPTH = 268,
+    P_WIDE_SOFT = 269,
+    P_WIDE_SEED = 270,
+    P_COUNT = 271
 };
 constant uint kQStride = 10u;
 
@@ -80,6 +89,8 @@ static float sd_quad(float2 p, device const float* q) {
 // camera's low-frequency wobble (three harmonics, vanishing at the corners).
 // Signed distance, negative inside, in mm.
 static float gate_sdf(float2 st, device const float* P) {
+    // A 6×7 aperture exposes the entire 35 mm strip. film_alpha cuts the holes.
+    if (P[P_FULL_STRIP] > 0.5f) return -1.0f;
     const float hw = 0.5f * P[P_GW], hh = 0.5f * P[P_GH];
     const float ds = st.x - (P[P_GS0] + hw), dt = st.y - (P[P_GT0] + hh);
     const float r = ds > 0.0f ? (dt > 0.0f ? P[P_GATE_R + 2u] : P[P_GATE_R + 1u])
@@ -140,6 +151,39 @@ static float3 sample_frame(device const float* f, float fx, float fy, uint fw, u
     return mix(mix(a, b, ax), mix(c, d, ax), ay);
 }
 
+static float perf_sdf(float2 st, device const float* P, thread uint& hole);
+
+static float wide_exposure(float2 uv, device const float* P) {
+    const float angle = P[P_WIDE_ANGLE] * (M_PI_F / 180.0f);
+    const float2 axis = float2(cos(angle), sin(angle));
+    const float span = abs(axis.x) + abs(axis.y);
+    const float depth = 0.5f + dot(uv, axis) / span;
+    const float along = dot(uv, float2(-axis.y, axis.x)) / span;
+    const uint roll = hash_u(uint(P[P_WIDE_SEED]));
+    const float centre = 0.6f * (hash_f(0, roll) - 0.5f);
+    const float bend = 0.14f * (value_noise(4.0f * along, roll) - 0.5f);
+    const float reach = 0.04f + 0.94f * P[P_WIDE_DEPTH];
+    const float blur = 0.02f + 0.42f * P[P_WIDE_SOFT];
+    const float plume = exp(-7.0f * (along - centre) * (along - centre));
+    const float front = depth + bend - reach * (0.56f + 0.44f * plume);
+    const float envelope = 1.0f - smoothstep(-blur, blur, front);
+    return P[P_WIDE_LIGHT] * envelope * (0.12f + 0.86f * plume) *
+           exp(-2.4f * max(depth, 0.0f) / reach);
+}
+
+// Bare photographs keep their original raster, with no gate resampling or perforations.
+kernel void spk_wide_exposure(device const float* frame [[buffer(0)]],
+                              device const float* P [[buffer(1)]],
+                              device const uint* size [[buffer(2)]],
+                              device float* out [[buffer(3)]],
+                              uint i [[thread_position_in_grid]]) {
+    if (i >= size[0] * size[1]) return;
+    const float2 uv = (float2(i % size[0], i / size[0]) + 0.5f) / float2(size[0], size[1]) - 0.5f;
+    const float energy = wide_exposure(uv, P);
+    for (uint c = 0; c < 3; ++c)
+        out[3 * i + c] = frame[3 * i + c] + energy * P[P_FOG_R + c];
+}
+
 // ① + ② + the fog of ③: raw exposure on the film canvas.
 template <bool neutral>
 static void overscan_canvas(device const float* frame, device const float* P,
@@ -194,6 +238,27 @@ static void overscan_canvas(device const float* frame, device const float* P,
             const float dd = P[b + 1u] < 0.5f ? d_top : d_bot;
             const float ds = st.x - P[b];
             fog += P[b + 2u] * exp(-ds * ds / (2.0f * P[b + 3u] * P[b + 3u])) * exp(-dd / P[b + 4u]);
+        }
+        // Two independently weighted scales of stray light on the emulsion.
+        if (P[P_PERFORATED] > 0 && min(d_top, d_bot) < 9.0f &&
+            (P[P_PERF_RIM] > 0 || P[P_PERF_HALO] > 0)) {
+            uint hole;
+            const float distanceMM = perf_sdf(st, P, hole);
+            const float d = max(0.0f, distanceMM);
+            const uint pattern = hash_u(uint(P[P_PERF_SEED_LIGHT]) ^ hole);
+            const float contact = 0.12f + 0.88f * value_noise(st.x * 0.83f + st.y, pattern);
+            const float rimWidth = max(0.06f, 0.5f * P[P_PX]);
+            const float rim = exp(-0.5f * d * d / (rimWidth * rimWidth)) * (0.06f / rimWidth);
+            const float halo = exp(-0.5f * d * d / 0.64f);
+            fog += smoothstep(-P[P_PX], 0.0f, distanceMM) * contact *
+                   (0.68f * P[P_PERF_RIM] * rim + 0.14f * P[P_PERF_HALO] * halo);
+        }
+        if (P[P_WIDE_LIGHT] > 0) {
+            // Continuous across both halves of a pair. Angle follows the upright picture.
+            float2 uv = (st - float2(P[P_GS0], P[P_GT0])) /
+                        float2(P[P_GW] + P[P_PAIR_ADV], P[P_GH]) - 0.5f;
+            if (P[P_VERTICAL] > 0.5f) uv = float2(-uv.y, uv.x);
+            fog += wide_exposure(uv, P);
         }
         e += fog * float3(P[P_FOG_R], P[P_FOG_G], P[P_FOG_B]);
     }
@@ -326,7 +391,23 @@ kernel void spk_overscan_film_present(device const float* cmy [[buffer(0)]],
     const uint i = tid.x;
     if (i >= n[0]) return;
     const uint cw = uint(P[P_CW]);
-    const float a = film_alpha(canvas_to_film(float(i % cw), float(i / cw), P), P);
+    const float2 st = canvas_to_film(float(i % cw), float(i / cw), P);
+    float a = film_alpha(st, P);
+    // Abrasion removes emulsion, before the scan chooses a backing colour.
+    const float edgeMM = min(st.y, P[P_FILM_W] - st.y);
+    if (P[P_PERF_WEAR] > 0 && P[P_PERFORATED] > 0 && edgeMM < 5.5f && a > 0) {
+        uint hole;
+        const float d = perf_sdf(st, P, hole);
+        const uint row = uint(P[P_PERF_SEED]) ^ (st.y < 6 ? 0x391Au : 0xB641u);
+        const float px = P[P_PX];
+        const float contact = smoothstep(0.35f, 0.8f, value_noise(5.0f * st.x + 9.0f * st.y, hole));
+        const float rim = contact * saturate((0.055f - abs(d)) / px + 0.5f);
+        // Broken guide-rail scuff along the transport axis, independent of scan DPI.
+        const float rail = 5.02f + 0.24f * value_noise(st.x * 0.13f, row);
+        const float line = P[P_FULL_STRIP] > 0 ? 0.0f : saturate((0.016f - abs(edgeMM - rail)) / px + 0.5f)
+                         * min(1.0f, 0.032f / px) * value_noise(st.x * 1.7f, row ^ 71u);
+        a *= 1.0f - P[P_PERF_WEAR] * (0.78f * rim + 0.42f * line);
+    }
     const float3 c = float3(cmy[3u * i], cmy[3u * i + 1u], cmy[3u * i + 2u]);
     const float3 hole = float3(P[P_HOLE_C], P[P_HOLE_M], P[P_HOLE_Y]);
     const float3 r3 = a * c + (1.0f - a) * hole;
@@ -417,21 +498,29 @@ kernel void spk_pack_film_edge_composite(device const float* picture [[buffer(0)
                                          device const float* P [[buffer(2)]],
                                          device const uint* meta [[buffer(3)]],
                                          device ushort* out [[buffer(4)]],
+                                         constant float& weight [[buffer(5)]],
                                          uint i [[thread_position_in_grid]]) {
     if (i >= meta[0]) return;
     const uint x = i % meta[1], y = i / meta[1];
-    const float2 st = canvas_to_film(float(x), float(y), P);
-    float2 gate = st;
-    if (P[P_PAIR_ADV] > 0.0f && gate.x > P[P_GS0] + 0.5f * (P[P_GW] + P[P_PAIR_ADV])) {
-        gate.x -= P[P_PAIR_ADV];
+    float amount = 1.f;
+    if (meta[3]) {
+        const float2 st = canvas_to_film(float(x), float(y), P);
+        float2 gate = st;
+        if (P[P_PAIR_ADV] > 0.0f && gate.x > P[P_GS0] + 0.5f * (P[P_GW] + P[P_PAIR_ADV])) {
+            gate.x -= P[P_PAIR_ADV];
+        }
+        amount = penumbra(gate_sdf(gate, P), P[P_PENUMBRA]);
+        if (amount > 0.0f) amount *= film_alpha(st, P);
     }
-    float amount = penumbra(gate_sdf(gate, P), P[P_PENUMBRA]);
-    if (amount > 0.0f) amount *= film_alpha(st, P);
+    amount *= weight;
     const uint k = 3u * i, target = 4u * (y * meta[2] + x);
     for (uint c = 0; c < 3u; ++c) {
         const float v = amount == 0.0f ? edge[k + c] :
                         amount == 1.0f ? picture[k + c] :
-                        mix(edge[k + c], picture[k + c], amount);
+                        // Partial looks interpolate the two displayable endpoints on both routes.
+                        // Out-of-range source highlights would otherwise clip even a 50% mix.
+                        (weight < 1.0f || meta[4]) ? mix(saturate(edge[k + c]), saturate(picture[k + c]), amount) :
+                                  mix(edge[k + c], picture[k + c], amount);
         out[target + c] = ushort(clamp(v, 0.0f, 1.0f) * 65535.0f + 0.5f);
     }
     out[target + 3u] = 65535;

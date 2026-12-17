@@ -127,7 +127,7 @@ final class Session: CanvasHost {
             ? Double(size.width/size.height) : nil
         let matchesScan = !CommandLine.arguments.contains("--film-damage-proof-legacy-optics")
         let knownStock = catalog.stock(params.filmStock) != nil
-        let canUse135 = matchesScan && params.filmFrame == "135" && params.filmColourActive
+        let canUse135 = matchesScan && params.filmFrame == "135" && params.rendersFilmColour
             && knownStock && !filmIsMonochrome
         let args = CommandLine.arguments
         let dustLook = args.firstIndex(of: "--film-damage-proof-super8-look")
@@ -142,7 +142,7 @@ final class Session: CanvasHost {
             .flatMap { args.indices.contains($0+1) ? Float(args[$0+1]) : nil }
             .flatMap { $0.isFinite ? max(0, min(0.74, $0)) : nil }
         let canUseSuper8Reversal = matchesScan && params.filmFrame == "Super 8"
-            && params.filmColourActive && knownStock && filmIsPositive && !filmIsMonochrome
+            && params.rendersFilmColour && knownStock && filmIsPositive && !filmIsMonochrome
         return .init(settings: damage, format: params.filmFrame, longMM: long, uprightAspect: uprightAspect,
                      restrained135: !CommandLine.arguments.contains("--film-damage-proof-keep-135-highlights"),
                      scanned135: canUse135 ? (filmIsPositive ? .colorReversal : .colorNegative) : nil,
@@ -163,8 +163,16 @@ final class Session: CanvasHost {
               let old = sidecar.params
               var p = newValue
               resolveFilmPresentation(&p)
+              if p.editorMeter != old.editorMeter || p.filmStock != old.filmStock ||
+                  p.printStock != old.printStock || p.scanFilm != old.scanFilm ||
+                  p.darkroomRoute != old.darkroomRoute {
+                  cameraBrightnessRequest = UUID()
+                  cameraBrightnessFailure = nil
+                  if p.editorMeter == EditorMeter.original { p.cameraTone.clearCameraBrightnessMatch() }
+              }
               let sizeChanged = old.filmImageLongEdge != p.filmImageLongEdge
-              let inputChanged = sizeChanged || old.filmEdge.effective != p.filmEdge.effective || old.filmEdge.format != p.filmEdge.format || old.filmPresentationActive != p.filmPresentationActive || (halfFramePair != nil && p.delta(from: old).layers.contains(.shoot))
+              let colourChanged = old.rendersFilmColour != p.rendersFilmColour || old.mixesFilm != p.mixesFilm
+              let inputChanged = colourChanged || sizeChanged || old.filmEdge.effective != p.filmEdge.effective || old.filmEdge.format != p.filmEdge.format || old.filmPresentationActive != p.filmPresentationActive || (halfFramePair != nil && p.delta(from: old).layers.contains(.shoot))
               guard !inputChanged || halfFramePair != nil || validateFilmImageSize(p, geometry: geometry) else { return }
               pushUndo()
               if renderer.holdForNegative || renderer.showingFilmScan {
@@ -184,7 +192,7 @@ final class Session: CanvasHost {
               if p.filmPresentationActive { comparing = false; toggledOriginal(false) }
               renderer.geometry = p.filmPresentationActive ? .default : sidecar.geometry
               if inputChanged {
-                  if sizeChanged { wantsDevelop = true }
+                  if sizeChanged || colourChanged { wantsDevelop = true }
                   if var pair = halfFramePair, let url = selection { pair.onStrip = p.filmEdge.effective; try? pair.save(to: url); halfFramePair = pair }
                   scheduleReopen()
               } else { requestPrint() }
@@ -212,6 +220,10 @@ final class Session: CanvasHost {
                 wantsDevelop = true
             }
             pushUndo()
+            if params.editorMeter == EditorMeter.original {
+                cameraBrightnessRequest = UUID()
+                sidecar.params.cameraTone.clearCameraBrightnessMatch()
+            }
             if parameterInteractionActive || interactiveDecodeTask != nil {
                 interactiveDecodeWanted = newValue
                 scheduleSave()
@@ -677,7 +689,7 @@ final class Session: CanvasHost {
             negativePending = false
             return
         }
-        renderer.developmentStyle = digitalIntermediateActive ? .scan : .paper
+        renderer.developmentStyle = (digitalIntermediateActive || params.scansDigitally) ? .scan : .paper
         renderer.filmScan = texture
         renderer.develop = 0
         renderer.holdForNegative = false
@@ -725,12 +737,10 @@ final class Session: CanvasHost {
         if previewSoft && selection != nil, renderer.store.print(for: selection!) != nil {
             badges.append(T("preview", "预览", "預覽"))
         }
-        // RFC-016 §11.5: "a refusal is a visible event, not a log line". Both
-        // of these ride the badge stack that `EditorWindow` already draws —
-        // the existing surface, not a second one — and both clear when the
-        // frame they are about changes.
+        // Refusals are visible on the existing canvas surface. A forecast or
+        // reserve-only shortfall never claims that work was refused.
         if let refusal { badges.append(refusal.badge) }
-        if memoryWarning != nil { badges.append(T("low memory headroom", "内存余量不足", "記憶體餘量不足")) }
+        if let hint = nativeOriginalMemoryAction { badges.append(hint) }
         return badges
     }
 
@@ -743,31 +753,17 @@ final class Session: CanvasHost {
         var badge: String
         var message: String
         var kind: EngineMessage.Kind
+        var operation: String? = nil
     }
 
-    /// A projected peak that does not fit (§11.5): a warning the user can
-    /// override, not a refusal. Nil when the last forecast fitted.
-    private(set) var memoryWarning: String?
-    /// True while the frame on screen is over the reserve and the user has not
-    /// said to go ahead anyway.
-    var canOverrideMemoryWarning: Bool { memoryWarning != nil }
-
-    /// "Proceed anyway" (§11.5). The warning stays a *warning*: nothing was
-    /// ever blocked, so the override is a dismissal plus a record — and the
-    /// log keeps the fact that the user was told and chose to continue.
-    func overrideMemoryWarning() {
-        guard let warning = memoryWarning else { return }
-        memoryWarning = nil
-        diagnostics.allowOverReserve = true
-        log.info(.memory, "memory warning overridden by the user", [
-            .init("warning", warning), .init("frame", selection?.lastPathComponent ?? "-"),
-        ])
-    }
-
-    /// Dismiss without granting the standing override.
-    func dismissMemoryWarning() {
-        guard memoryWarning != nil else { return }
-        memoryWarning = nil
+    // Forecasts and reserve-only shortfalls are diagnostic, not UI errors.
+    private var warnedAboutProjection = false
+    private var nativeOriginalMemoryBlocked = false
+    var nativeOriginalMemoryAction: String? {
+        guard nativeOriginalMemoryBlocked, comparing || showingOriginal else { return nil }
+        return T("Full-size original unavailable. Close other apps and try again.",
+                 "无法加载全尺寸原图。关闭其他应用后重试。",
+                 "無法載入完整尺寸的原圖。關閉其他 App 後再試。")
     }
 
     // MARK: before / after
@@ -1566,7 +1562,7 @@ final class Session: CanvasHost {
         stockWarning = nil
         previewSoft = false
         refusal = nil
-        memoryWarning = nil
+        warnedAboutProjection = false
         fullPending = false
         fullTask?.cancel(); fullTask = nil
         client.cancelBackgroundRender()
@@ -1757,6 +1753,7 @@ final class Session: CanvasHost {
         let sidecarStarted = Date()
         let saved = Sidecar.load(for: url)
         sidecar = saved ?? Sidecar()
+        if saved == nil { sidecar.params = .initial(for: url) }
         // Any existing sidecar wins, including a deliberate Reset or a file
         // from a newer build that this reader couldn't decode.
         let readCameraCrop = saved == nil && url.pathExtension.lowercased() == "3fr" &&
@@ -1801,11 +1798,10 @@ final class Session: CanvasHost {
             }
         }
         stockWarning = nil
-        // Both belong to the frame that is going away (§11.5): a refusal and a
-        // memory warning are statements about *that* frame's pixels, and
-        // carrying them to the next one would be the app crying wolf.
+        // A refusal and the active diagnostic forecast belong to the
+        // outgoing frame, not to the next one.
         refusal = nil
-        memoryWarning = nil
+        warnedAboutProjection = false
         // Show the last print of this frame instantly if it is resident. The
         // viewport is expressed against the *native* frame (D4), which is not
         // known until this frame decodes — so until then it is expressed
@@ -1973,6 +1969,7 @@ final class Session: CanvasHost {
         nativeOriginalToken &+= 1
         nativeOriginalInFlight = false
         nativeOriginalKey = nil
+        nativeOriginalMemoryBlocked = false
         wasPastPreview = false
     }
 
@@ -1992,11 +1989,20 @@ final class Session: CanvasHost {
         guard trigger == "comparing" || trigger == "original" || trigger == "idle_delay"
                 || wantsFullRender else { return }
         let key = (url, decodedGeneration)
+        // A normal zoom needs the native print, not a second full-size
+        // decode for Compare. On a tight forecast do not start those two
+        // GPU jobs together. Explicitly asking for Original or Compare is
+        // still immediate and still evaluates at the original dimensions.
+        let deferForMemory = trigger == "zoom_past_preview" && !comparing && !showingOriginal
+            && !diagnostics.projection(pixels: Int(d.pixelSize.width * d.pixelSize.height)).fits
+        if deferForMemory {
+            log.debug(.canvas, "native original deferred for full print memory")
+        }
         if let existing = nativeOriginalKey, existing == key {
             // One render per (frame, decode). The idle delay is still
             // interruptible by a person asking for the original now; an
             // in-flight or landed render is not asked for again.
-            let preemptsDelay = nativeOriginalPendingDelay
+            let preemptsDelay = nativeOriginalPendingDelay && !deferForMemory
                 && (trigger == "comparing" || trigger == "original" || trigger == "zoom_past_preview")
             guard preemptsDelay else { return }
         }
@@ -2009,7 +2015,19 @@ final class Session: CanvasHost {
         let allocationBytes = nativeOriginalAllocationBytes(d)
         // Best-effort cache preflight only: this sample prediction is not a
         // reservation, and the pinned original below remains user-owned.
+        let explicitlyRequested = trigger == "comparing" || trigger == "original"
+        if explicitlyRequested, nativeOriginalMemoryBlocked {
+            // When asked to retry, look again rather than telling someone who
+            // just closed other apps about the old memory sample.
+            sampleMemory("native_original_retry")
+        }
         guard diagnostics.arena.wouldAdmitCache(bytes: allocationBytes) else {
+            // A quiet background skip is fine. Only an actual refusal of
+            // the original that was just requested needs a way forward.
+            if explicitlyRequested {
+                let residentBytes = renderer.original.map { $0.width * $0.height * 8 } ?? 0
+                nativeOriginalMemoryBlocked = residentBytes < allocationBytes
+            }
             log.info(.canvas, "native original skipped", [
                 .init("trigger", trigger),
                 .init("frame", url.lastPathComponent),
@@ -2018,9 +2036,10 @@ final class Session: CanvasHost {
             ])
             return
         }
+        if explicitlyRequested { nativeOriginalMemoryBlocked = false }
         scheduleNativeOriginal(d, for: url, settings: sidecar.decode,
                                generation: decodedGeneration,
-                               delayMs: trigger == "idle_delay" ? Session.fullRenderDebounceMs : 0)
+                               delayMs: trigger == "idle_delay" || deferForMemory ? Session.fullRenderDebounceMs : 0)
     }
 
     /// How long idle work waits for the canvas to settle before running anyway.
@@ -2122,6 +2141,7 @@ final class Session: CanvasHost {
             }
             guard !Task.isCancelled, self.selection == url,
                   self.sidecar.decode == settings, let tex = box.texture else { return }
+            self.nativeOriginalMemoryBlocked = false
             self.renderer.original = tex
             // And onto the canvas, while the canvas is still the decode. Since
             // D4 the viewport is expressed against the *frame*, so a 1600 px
@@ -2680,10 +2700,11 @@ final class Session: CanvasHost {
         }
         // §11.5, before the engine takes the frame on: what this is expected to
         // cost, measured against what is free. A forecast that does not fit is
-        // said out loud in the window and written down either way — the app may
-        // not sail into a swap storm silently.
+        // recorded either way, without treating a predicted shortfall as an
+        // allocation failure.
         if params.filmImageLongEdge == nil || halfFramePair != nil {
-            noteProjection(pixels: Int(d.pixelSize.width * d.pixelSize.height), operation: "develop")
+            let edge = halfFramePair == nil ? d.rawPreviewEdge : nil
+            noteProjection(pixels: Self.developProjectionPixels(d.pixelSize, rawPreviewEdge: edge), operation: "develop")
         }
         status = T("Developing…", "正在显影…", "正在顯影…")
         // Preserved rather than cleared: Solve sets it around the develop *and*
@@ -2737,7 +2758,20 @@ final class Session: CanvasHost {
                     if let inputSize, d.rawPreviewEdge == nil {
                         image = FilmCanvasInput.resize(image, to: inputSize)
                     }
-                    return (frame: try ImageDecoder.engineFrame(from: image, device: device, maxEdge: d.rawPreviewEdge), params: prepared)
+                    var primary = try ImageDecoder.engineFrame(from: image, device: device, maxEdge: d.rawPreviewEdge)
+                    if p.mixesFilm && (d.isRAW || pair != nil) {
+                        var neutral = p
+                        neutral.filmColourActive = false
+                        var base = FilmCanvasInput.image(d, params: neutral, geometry: g)
+                        if let pair {
+                            base = try await FilmCanvasInput.exposePair(d, pair: pair, params: neutral, device: device).image
+                        }
+                        if let inputSize, d.rawPreviewEdge == nil { base = FilmCanvasInput.resize(base, to: inputSize) }
+                        let other = try ImageDecoder.engineFrame(from: base, device: device, maxEdge: d.rawPreviewEdge)
+                        guard other.width == primary.width, other.height == primary.height else { throw FilmCanvasInput.SizeError.limits }
+                        primary.neutralBuffer = other.buffer
+                    }
+                    return (frame: primary, params: prepared)
                 }.value
                 clock.lap("frame")
                 guard selection == url, !Task.isCancelled else { return nil }
@@ -2797,7 +2831,7 @@ final class Session: CanvasHost {
                       + "  ·  core=\(renderCore ?? "?")"
                       + (backend?.sessionCache.map { "  ·  \($0.summary)" } ?? ""))
             guard selection == url, !Task.isCancelled else { return nil }
-            applyRender(rr, generation: serviceGeneration)
+            applyRender(rr, generation: serviceGeneration, finishesDevelop: true)
             if previewLongEdge != openedPreviewEdge { scheduler.setPreviewEdge(previewLongEdge) }
             if parameterInteractionActive {
                 let viewport = renderer.viewport
@@ -2825,11 +2859,10 @@ final class Session: CanvasHost {
         } catch {
             noteFailure(error, operation: "develop", frame: url.lastPathComponent,
                         pixels: Int(d.pixelSize.width * d.pixelSize.height))
-            // The status line keeps the *raw* text here, as it did before the
-            // record existed: this is the one place a developer watching the
-            // window wants the engine's own words, and `noteFailure` has
-            // already put the user-facing sentence in `lastError`.
-            status = error is FilmCanvasInput.SizeError ? filmSizeLimitMessage : "\(error)"
+            // Keep actionable memory guidance in the status line; the raw
+            // allocation error is already in the error record.
+            if error is FilmCanvasInput.SizeError { status = filmSizeLimitMessage }
+            else if EngineMessage.kind(error) != .memory { status = "\(error)" }
             if case EngineClient.ClientError.noResources = error { serviceReady = false }
             return nil
         }
@@ -2864,7 +2897,7 @@ final class Session: CanvasHost {
         log.info(.engine, "working_space", [.init("space", source)])
     }
 
-    private func applyRender(_ outcome: RenderOutcome, generation: Int) {
+    private func applyRender(_ outcome: RenderOutcome, generation: Int, finishesDevelop: Bool = false) {
         rendersLanded += 1
         let r = outcome.response
         guard generation == serviceGeneration else {
@@ -2881,6 +2914,7 @@ final class Session: CanvasHost {
             canvasLog("applyRender dropped: the engine returned no texture"); return
         }
         noteRenderOutcome(r, generation: generation, outcome: "applied")
+        clearMemoryRefusal(after: finishesDevelop ? "develop" : "render")
         canvasLog("applyRender uploaded \(w)x\(h)")
         // Before the store takes it: whether this is the frame's first print
         // decides whether it is a memory boundary (§3).
@@ -2929,7 +2963,10 @@ final class Session: CanvasHost {
         updateThumbnail(url, from: tex)
         scheduleLatitudeRefresh()
         resolvePendingPlacement()
-        if firstPrint { sampleMemory("first_print") }
+        if firstPrint || finishesDevelop {
+            let sample = sampleMemory(firstPrint ? "first_print" : "develop_render")
+            if finishesDevelop { settleMemoryProjection("develop", at: sample) }
+        }
         // The native render is the next step. A resident one made from
         // *different* parameters is no longer the print on screen, and showing
         // it would be showing a different film; one made from these parameters
@@ -3227,7 +3264,11 @@ final class Session: CanvasHost {
     func flushSave() {
         saveTask?.cancel()
         guard let url = selection else { return }
-        if pendingInitialCameraCrop == url, sidecar == Sidecar() { return }
+        if pendingInitialCameraCrop == url {
+            var initial = Sidecar()
+            initial.params = .initial(for: url)
+            if sidecar == initial { return }
+        }
         try? editSnapshot.save(for: url)
         savedGeometry[url] = sidecar.geometry
     }
@@ -3363,10 +3404,11 @@ final class Session: CanvasHost {
     func selectFilmStock(_ stock: String) {
         guard catalog.stock(stock)?.isFilm == true else { return }
         materialLibrary.recordUse(stock)
-        let returningFromPositive = filmIsPositive && catalog.stock(stock)?.isPositive == false
+        let wasPositive = filmIsPositive
+        let isPositive = catalog.stock(stock)?.isPositive == true
         var p = params
         p.filmStock = StockCatalog.canonicalID(stock)
-        if returningFromPositive { p.scanFilm = false }
+        p.applyStockPolarity(wasPositive: wasPositive, isPositive: isPositive)
         if let target = catalog.stock(stock)?.targetPrint,
            catalog.stock(target) != nil,
            !catalog.isDeclaredPairing(film: stock, paper: p.printStock) {
@@ -3388,8 +3430,7 @@ final class Session: CanvasHost {
         guard !filmIsPositive else { return }
         materialLibrary.recordUse(MaterialBrowserChoice.diID)
         var p = params
-        p.digitalIntermediate = true
-        p.scanFilm = false
+        p.darkroomRoute = .cineon
         params = p
     }
 
@@ -3419,11 +3460,19 @@ final class Session: CanvasHost {
     /// Observation hook for the Settings toggle; the value lives in defaults.
     private(set) var diBlueCompensationRevision = 0
 
+    func selectDigitalScan() {
+        guard !filmIsPositive else { return }
+        materialLibrary.recordUse(MaterialBrowserChoice.digitalScanID)
+        var p = params
+        p.darkroomRoute = .digital
+        params = p
+    }
+
     func selectScanFilm() {
+        guard !filmIsPositive else { return }
         materialLibrary.recordUse(MaterialBrowserChoice.scanID)
         var p = params
-        p.scanFilm = true
-        p.digitalIntermediate = false
+        p.darkroomRoute = .direct
         params = p
     }
 
@@ -3433,11 +3482,10 @@ final class Session: CanvasHost {
         // a future caller cannot route around it.
         guard !filmIsPositive else { return }
         materialLibrary.recordUse(stock)
-        if fastStockPreview, printLUTStocks[stock] != nil { startStockPreview(stock) }
+        if !params.scansDigitally, fastStockPreview, printLUTStocks[stock] != nil { startStockPreview(stock) }
         var p = params
         p.printStock = StockCatalog.canonicalID(stock)
-        p.scanFilm = false
-        p.digitalIntermediate = false
+        p.darkroomRoute = .paper
         params = p
     }
 
@@ -3483,17 +3531,25 @@ final class Session: CanvasHost {
         set {
             guard newValue != aeMethod else { return }
             var p = params
+            p.selectMeter(EditorMeter.manual)
             newValue.apply(to: &p)
             params = p
             retargetSolvedEV()
         }
     }
 
-    func clearFilmMeteringAndExposure() {
-        guard params.autoExposure || params.exposureCompensationEV != 0 else { return }
+    func setEditorMeter(_ id: String) {
         var p = params
-        p.autoExposure = false
-        p.exposureCompensationEV = 0
+        p.selectMeter(id)
+        params = p
+        retargetSolvedEV()
+    }
+
+    func clearFilmMeteringAndExposure() {
+        guard params.editorMeter != EditorMeter.manual || params.hasExposureOffset else { return }
+        var p = params
+        p.selectMeter(EditorMeter.manual)
+        p.resetExposure()
         params = p
         retargetSolvedEV()
     }
@@ -3745,7 +3801,7 @@ final class Session: CanvasHost {
             await MainActor.run {
                 guard let self, self.selection == url, self.rendersLanded == landed,
                       self.params.printStock == stock, !self.params.scanFilm,
-                      !self.params.digitalIntermediate else { return }
+                      !self.params.digitalIntermediate, !self.params.scansDigitally else { return }
                 // Not `store.setPrint`: this is not the print, and caching it
                 // as one would hand it back on the next frame switch as
                 // though the pipeline had produced it. It goes on the canvas
@@ -3769,7 +3825,7 @@ final class Session: CanvasHost {
     }
 
     private var cameraBrightnessNeedsMatch: Bool {
-        canMatchCameraBrightness && params.cameraTone.needsCameraBrightnessMatch
+        params.rendersFilmColour && canMatchCameraBrightness && params.cameraTone.needsCameraBrightnessMatch
     }
 
     private var cameraBrightnessRequest = UUID()
@@ -3781,7 +3837,7 @@ final class Session: CanvasHost {
         }
         if let failure = cameraBrightnessFailure, failure.url == selection { return failure.reason }
         if params.cameraTone.matchedCameraExposure == nil {
-            return T("Could not match camera brightness.", "无法匹配相机亮度。", "無法比對相機亮度。")
+            return T("Could not match the original.", "无法匹配原图亮度。", "無法比對原圖亮度。")
         }
         return ""
     }
@@ -3822,13 +3878,13 @@ final class Session: CanvasHost {
             let reason: String
             switch error {
             case CameraBrightnessMatch.Failure.reference:
-                reason = T("No usable camera preview.", "没有可用的相机预览。", "沒有可用的相機預覽。")
+                reason = T("Original image unavailable.", "原图不可用。", "原圖不可用。")
             case CameraBrightnessMatch.Failure.midtones:
-                reason = T("Too few midtones in the camera preview.", "相机预览中可用的中间调太少。", "相機預覽中可用的中間調太少。")
+                reason = T("Too few midtones in the original.", "原图中可用的中间调太少。", "原圖中可用的中間調太少。")
             case CameraBrightnessMatch.Failure.range:
                 reason = T("The match is outside ±3 EV.", "亮度差超出 ±3 EV。", "亮度差超出 ±3 EV。")
             default:
-                reason = T("Could not match camera brightness.", "无法匹配相机亮度。", "無法比對相機亮度。")
+                reason = T("Could not match the original.", "无法匹配原图亮度。", "無法比對原圖亮度。")
             }
             sidecar.params.cameraTone.cameraBrightnessMatchFailed = true
             sidecar.params.cameraTone.matchedCameraHighlightLimited = nil
@@ -3855,8 +3911,11 @@ final class Session: CanvasHost {
         if on { leaveCropTool() }
         // A person asking for the original now, like Compare: an idle native
         // original still waiting for the canvas to settle is run at once.
-        // Only then — this never starts a decode or a render of its own.
-        if on, nativeOriginalPendingDelay { requestNativeOriginal(trigger: "original") }
+        // Retry a skipped native original as well when its decode is already
+        // resident. Do not trigger a decode just to prewarm this texture.
+        if on, nativeOriginalPendingDelay || (decoded != nil && nativeOriginalKey == nil) {
+            requestNativeOriginal(trigger: "original")
+        }
         renderer.showOriginal = on
         showingOriginal = on
     }
@@ -4224,7 +4283,8 @@ final class Session: CanvasHost {
             // whole point: nothing on screen is interpolated any more.
             previewSoft = false
             canvasLog("full render \(w)x\(h) landed in \(Int(r.elapsedMs)) ms")
-            sampleMemory("full_render")
+            clearMemoryRefusal(after: "full_render")
+            settleMemoryProjection("full", at: sampleMemory("full_render"))
             if let base = statusBase { status = base }
             schedulePrintWriteback()
         } catch EngineClient.ClientError.cancelled {
@@ -4308,6 +4368,7 @@ final class Session: CanvasHost {
             (previous.params.filmImageLongEdge != nil &&
              (current.geometry.crop.width != previous.geometry.crop.width ||
               current.geometry.crop.height != previous.geometry.crop.height)) ||
+            current.params.rendersFilmColour != previous.params.rendersFilmColour || current.params.mixesFilm != previous.params.mixesFilm ||
             current.params.filmEdge.effective != previous.params.filmEdge.effective || current.params.filmEdge.format != previous.params.filmEdge.format || current.params.filmPresentationActive != previous.params.filmPresentationActive || ((previous.params.filmPresentationActive) && current.geometry != previous.geometry) {
             previewSoft = true
             scheduleReopen()
@@ -4430,6 +4491,7 @@ final class Session: CanvasHost {
              next.geometry.crop.height != previous.geometry.crop.height)
         let mustReopen = next.decode != previous.decode || resized ||
             next.params.filmPresentationActive != previous.params.filmPresentationActive ||
+            next.params.rendersFilmColour != previous.params.rendersFilmColour || next.params.mixesFilm != previous.params.mixesFilm ||
             next.params.filmEdge.effective != previous.params.filmEdge.effective ||
             next.params.filmEdge.format != previous.params.filmEdge.format ||
             next.params.engineFramingKey != previous.params.engineFramingKey
@@ -4481,6 +4543,7 @@ final class Session: CanvasHost {
     private func pasteOffline(_ clip: SettingsClip, to url: URL, placements: inout SettingsClip.PastePlacements) -> Bool {
         let size = clip.cropRatio != nil ? clipboardSize(for: url) : nil
         var current = Sidecar()
+        current.params = .initial(for: url)
         if let saved = Sidecar.load(for: url) { current = saved }
         else if size != nil, let seed = ImageDecoder.initialHasselbladGeometry(url) { current.geometry = seed }
         var next = pastedSidecar(clip, to: current, sourceSize: size, url: url)
@@ -4555,7 +4618,7 @@ final class Session: CanvasHost {
                 scheduleSave()
             } catch {
                 noteFailure(error, operation: "solve", frame: selection?.lastPathComponent)
-                status = "\(error)"
+                if EngineMessage.kind(error) != .memory { status = "\(error)" }
             }
         }
     }
@@ -4630,8 +4693,16 @@ final class Session: CanvasHost {
         lastError = message
         status = message
         if kind.isRefusal, let badge = kind.badge {
-            refusal = Refusal(badge: badge, message: message, kind: kind)
+            refusal = Refusal(badge: badge, message: message, kind: kind, operation: operation)
         }
+    }
+
+    /// A healthy preview must not dismiss an unrelated failure to zoom or
+    /// export. A successful retry of the same current render does.
+    private func clearMemoryRefusal(after operation: String) {
+        guard let current = refusal, current.kind == .memory, current.operation == operation else { return }
+        if lastError == current.message { lastError = nil }
+        refusal = nil
     }
 
     /// A `memory` boundary sample (§3): after the decode, after `engine.open`,
@@ -4656,7 +4727,8 @@ final class Session: CanvasHost {
     ///
     /// Through the session's own `Diagnostics`, so the record and the Settings
     /// page's readout are the same sample — one sampler, one number (§8.5).
-    func sampleMemory(_ reason: String) {
+    @discardableResult
+    func sampleMemory(_ reason: String) -> MemorySample {
         diagnostics.sampler.sample(reason, frame: selection?.lastPathComponent)
     }
 
@@ -4664,18 +4736,48 @@ final class Session: CanvasHost {
         if let handle = engineArenaHandle { diagnostics.arena.release(handle); engineArenaHandle = nil }
     }
 
+    /// A RAW decoded at a smaller scale has *logical* native coordinates for
+    /// geometry. Only in that case does engineFrame actually cap both sides.
+    /// Allow two pixels for outward rounding of its integral extent, and
+    /// assume a square rather than guessing the aspect after geometry.
+    /// Do not use the live tier setting here: a normal open still ingests
+    /// the full frame even when a much smaller live print is requested.
+    nonisolated static func developProjectionPixels(_ size: CGSize, rawPreviewEdge: Int?) -> Int {
+        let native = Int(size.width * size.height)
+        guard let edge = rawPreviewEdge, edge > 0, CGFloat(edge) < max(size.width, size.height) else {
+            return native
+        }
+        return min(native, (edge + 2) * (edge + 2))
+    }
+
     /// Forecast what this frame will cost before the engine takes it on, and
     /// record the answer either way (§11.5).
     ///
-    /// The message is not a refusal: nothing here blocks. What it buys is that
-    /// the app cannot sail into a swap storm *silently* — the user is told, the
-    /// log says so, and `overrideMemoryWarning` is the door out.
+    /// A forecast does not refuse any work, so it belongs in diagnostics.
+    /// Actual failures still use the user-facing refusal path.
     @discardableResult
     private func noteProjection(pixels: Int, operation: String) -> Diagnostics.MemoryProjection {
         let projection = diagnostics.noteProjection(pixels: pixels, operation: operation,
                                                     frame: selection?.lastPathComponent)
-        if let message = projection.message { memoryWarning = message }
+        warnedAboutProjection = !projection.fits
         return projection
+    }
+
+    /// Record the observed headroom after successful, current work. Even an
+    /// observed reserve shortfall isn't a UI error when the image has landed.
+    private func settleMemoryProjection(_ operation: String, at sample: MemorySample) {
+        let reserve = UInt64(diagnostics.memoryReserveMegabytes) * 1_000_000
+        let wasForecast = warnedAboutProjection
+        warnedAboutProjection = false
+        if !diagnostics.allowOverReserve, sample.freeBytes < reserve {
+            log.warn(.memory, "render finished below memory reserve", [
+                .init("op", operation), .init("seq", sample.seq),
+            ])
+        } else if wasForecast {
+            log.info(.memory, "render finished with memory reserve intact", [
+                .init("op", operation), .init("seq", sample.seq),
+            ])
+        }
     }
 
     /// §3 `open`: one record per frame open, the `LoadClock` stages as fields
@@ -4718,7 +4820,7 @@ final class Session: CanvasHost {
 
     // MARK: - reset helpers
 
-    func resetParams() { params = .default }
+    func resetParams() { params = selection.map { FilmParams.initial(for: $0) } ?? .default }
     func resetAdjustments() { adjustments = Adjustments(enabled: adjustments.enabled) }
 }
 
