@@ -3393,10 +3393,11 @@ final class Session: CanvasHost {
     func selectFilmStock(_ stock: String) {
         guard catalog.stock(stock)?.isFilm == true else { return }
         materialLibrary.recordUse(stock)
-        let returningFromPositive = filmIsPositive && catalog.stock(stock)?.isPositive == false
+        let wasPositive = filmIsPositive
+        let isPositive = catalog.stock(stock)?.isPositive == true
         var p = params
         p.filmStock = StockCatalog.canonicalID(stock)
-        if returningFromPositive { p.scanFilm = false }
+        p.applyStockPolarity(wasPositive: wasPositive, isPositive: isPositive)
         if let target = catalog.stock(stock)?.targetPrint,
            catalog.stock(target) != nil,
            !catalog.isDeclaredPairing(film: stock, paper: p.printStock) {
@@ -3457,6 +3458,7 @@ final class Session: CanvasHost {
     }
 
     func selectScanFilm() {
+        guard !filmIsPositive else { return }
         materialLibrary.recordUse(MaterialBrowserChoice.scanID)
         var p = params
         p.darkroomRoute = .direct

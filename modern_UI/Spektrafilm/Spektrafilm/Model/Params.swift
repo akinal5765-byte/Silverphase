@@ -415,7 +415,7 @@ struct FilmParams: Codable, Equatable, Sendable {
         case cameraFilter
         case paperGrade
         case printBrightnessStops, printContrast, yFilterShift, mFilterShift, preflashExposure, glareActive, scanFilm
-        case extendedDynamicRange
+        case extendedDynamicRange, directScanBeforeReversal
         case contrastMask, sceneLatitude, effects, printEffects, digitalIntermediate, digitalScan
         case scannerSharpeningActive, scannerSharpeningStrength
 #if SILVERPHASE_FILM_DAMAGE_LAB
@@ -575,6 +575,8 @@ struct FilmParams: Codable, Equatable, Sendable {
     /// into one field. Keeping them apart is also what lets the user's paper
     /// choice survive toggling the Positive row on and off.
     var scanFilm: Bool = false
+    /// A negative's explicit direct route, suspended while a reversal stock forces direct.
+    var directScanBeforeReversal: Bool?
     /// RFC-028's **Digital Intermediate** (数字中间片): the negative read in
     /// printing density with its orange mask removed per wavelength, reversed
     /// on the film's own neutral curve, and written as Cineon-style log. It
@@ -588,9 +590,18 @@ struct FilmParams: Codable, Equatable, Sendable {
         get { .resolve(direct: scanFilm, cineon: digitalIntermediate, digital: digitalScan.enabled) }
         set {
             scanFilm = newValue == .direct
+            directScanBeforeReversal = nil
             digitalIntermediate = newValue == .cineon
             digitalScan.enabled = newValue == .digital
         }
+    }
+    mutating func applyStockPolarity(wasPositive: Bool, isPositive: Bool) {
+        guard let updated = DarkroomRoute.stockPolarityChange(
+            wasPositive: wasPositive, isPositive: isPositive, direct: scanFilm,
+            directBeforeReversal: directScanBeforeReversal == true
+        ) else { return }
+        scanFilm = updated.direct
+        directScanBeforeReversal = updated.directBeforeReversal ? true : nil
     }
     var scansDigitally: Bool { rendersFilmColour && darkroomRoute == .digital }
     /// True when the DI is what the engine renders: the switch, on a negative,
@@ -687,6 +698,7 @@ struct FilmParams: Codable, Equatable, Sendable {
         preflashExposure = 0
         glareActive = true
         scanFilm = false
+        directScanBeforeReversal = nil
         extendedDynamicRange = true
         digitalIntermediate = false
         digitalScan = DigitalScan()
@@ -752,6 +764,7 @@ struct FilmParams: Codable, Equatable, Sendable {
         filmDamage = try c.decodeIfPresent(FilmDamageSettings.self, forKey: .filmDamage) ?? .init(atlasVersion: .unified)
 #endif
         scanFilm = try c.decode(Bool.self, forKey: .scanFilm)
+        directScanBeforeReversal = try c.decodeIfPresent(Bool.self, forKey: .directScanBeforeReversal)
         // An older sidecar without this key keeps the rendering it had when
         // it was saved; the new default applies only to new/reset photos.
         digitalScan = try c.decodeIfPresent(DigitalScan.self, forKey: .digitalScan) ?? DigitalScan()
