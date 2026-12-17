@@ -8,6 +8,169 @@ import UniformTypeIdentifiers
 /// Compare actual video-preview rendering against the independent file/develop
 /// path, rather than checking only an approximation's internal consistency.
 enum MobileCameraLookChecks {
+    /// Exercise the actual post-shutter import, animation and automatic
+    /// Photos encoder without a sensor, personal photos or a PhotoKit write.
+    @MainActor static func runCaptureBrightness() async {
+        let temp = URL.temporaryDirectory.appendingPathComponent("Capture-Brightness-" + UUID().uuidString)
+        let report = URL.documentsDirectory.appendingPathComponent("capture-brightness-report.json")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        var evidence: [String: Any] = [:]
+        do {
+            func require(_ condition: @autoclosure () -> Bool, _ reason: String) throws {
+                guard condition() else { throw MobileFailure.message(reason) }
+            }
+            try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+            let source = temp.appendingPathComponent("synthetic-capture.dng")
+            let rawBytes = syntheticBayerDNG()
+            try rawBytes.write(to: source)
+            let document = MobileDocument(directory: temp.appendingPathComponent("library"))
+            document.editorVisible = false
+            document.setActive(true)
+            let selected = MobileCameraRecipe(filmID: "kodak_portra_400", metering: .sourceBrightness)
+            func importShot(_ source: URL, recipe: MobileCameraRecipe) async throws -> MobilePhoto {
+                await document.importFiles([source], capturedRecipes: [source: recipe], announceSuccess: false).value
+                guard let photo = document.current, document.error == nil else {
+                    throw MobileFailure.message(document.error ?? "Could not import synthetic shutter sample")
+                }
+                return photo
+            }
+            guard let rgb = CGColorSpace(name: CGColorSpace.sRGB) else { throw CameraBrightnessFit.Failure.render }
+            func midpoint(_ image: CGImage) throws -> Double {
+                let sample = try CameraBrightnessFit.Sample(image, space: rgb)
+                return sample.quantiles[sample.quantiles.count / 2]
+            }
+            func midpoint(_ file: URL) throws -> Double {
+                guard let src = CGImageSourceCreateWithURL(file as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+                    throw MobileFailure.message("Cannot read the actual finished camera export")
+                }
+                return try midpoint(image)
+            }
+
+            let shutterSnapshot = try await importShot(source, recipe: selected)
+            try require(shutterSnapshot.isRAWSource && MobileCameraPrep.enabled(shutterSnapshot.recipe), "Actual captured-file classification must arm RAW matching")
+            try require(shutterSnapshot.recipe[MobileCameraPrep.baseline] == nil, "Preparation was not deferred like a real shutter")
+            let before = try await MobileEngine().cameraDevelopment(url: document.url(for: shutterSnapshot), recipe: shutterSnapshot.recipe,
+                                                                    geometry: shutterSnapshot.geometry, animate: true)
+            let missed = try midpoint(before.image)
+            let developed = try await document.developCameraPhoto(shutterSnapshot, animate: true)
+            let matched = developed.presentation
+            try require(matched.animation != nil, "This negative must produce the actual darkroom animation assets")
+            guard let fit = document.libraryPhoto(withID: shutterSnapshot.id)?.recipe[MobileCameraPrep.baseline]?.doubleValue else {
+                let cause = document.current?.recipe[MobileCameraPrep.failure]?.stringValue ?? "not attempted"
+                throw MobileFailure.message("Post-shutter animation did not resolve a brightness fit: " + cause)
+            }
+            let after = try midpoint(matched.image)
+            let recordedBaseline = document.libraryPhoto(withID: shutterSnapshot.id)?.recipe[MobileCameraPrep.baseline]
+            evidence["fitEV"] = fit
+            evidence["beforeMedian"] = missed
+            evidence["matchedMedian"] = after
+            func evDifference(_ a: Double, _ b: Double) -> Double { abs(log2(max(1e-6, a) / max(1e-6, b))) }
+            try require(abs(fit) >= 0.10 && evDifference(after, missed) >= 0.15, "Synthetic input must visibly distinguish applied fit from zero fit")
+            try require(document.captureBrightnessFitAttempts == 1, "Animated preparation must fit exactly once")
+
+            // The real camera view now receives a resolved snapshot. A later
+            // edit or another capture must not change this shot's auto-save.
+            if let index = document.photos.firstIndex(where: { $0.id == shutterSnapshot.id }) {
+                document.photos[index].recipe["basic_exposure_ev"] = .double(-2)
+            }
+            var previousChoice = selected
+            previousChoice.metering = .center_weighted
+            let nextShot = try await importShot(source, recipe: previousChoice)
+            let saved = try await document.renderFinishedCameraPhoto(developed.photo)
+            defer { try? FileManager.default.removeItem(at: saved.deletingLastPathComponent()) }
+            let savedMedian = try midpoint(saved)
+            evidence["encodedMedian"] = savedMedian
+            try require(evDifference(savedMedian, after) < 0.13 && evDifference(savedMedian, missed) >= 0.15, "Real encoder used a different exposure than the reveal")
+            try require(document.captureBrightnessFitAttempts == 1 && document.libraryPhoto(withID: shutterSnapshot.id)?.recipe[MobileCameraPrep.baseline] == recordedBaseline, "Automatic export refit the already prepared shot")
+            let localOriginal = try Data(contentsOf: document.url(for: shutterSnapshot))
+            try require(localOriginal == rawBytes, "Capturing/exporting changed the source DNG")
+
+            let locked = try await importShot(source, recipe: selected)
+            let handedOffFile = try await document.renderFinishedCameraPhoto(locked)
+            defer { try? FileManager.default.removeItem(at: handedOffFile.deletingLastPathComponent()) }
+            let handedOffMedian = try midpoint(handedOffFile)
+            try require(document.captureBrightnessFitAttempts == 2 && evDifference(handedOffMedian, savedMedian) < 0.06, "Export-only secure handoff failed to prepare the same RAW fit")
+
+            let explicit = nextShot
+            _ = try await document.developCameraPhoto(explicit, animate: false)
+            let explicitFile = try await document.renderFinishedCameraPhoto(explicit)
+            defer { try? FileManager.default.removeItem(at: explicitFile.deletingLastPathComponent()) }
+            try require(document.captureBrightnessFitAttempts == 2 && document.libraryPhoto(withID: explicit.id)?.recipe["auto_exposure_method"]?.stringValue == "center_weighted",
+                        "An explicit center-weighted selection was overwritten or fitted")
+
+            // Simulate a processed camera capture, which has no independent
+            // RAW rendering to fit. Reuse a disposable processed still.
+            let processed = try await importShot(saved, recipe: selected)
+            try require(!processed.isRAWSource && !MobileCameraPrep.enabled(processed.recipe), "Processed capture should keep its input exposure")
+            _ = try await document.developCameraPhoto(processed, animate: false)
+            let processedFile = try await document.renderFinishedCameraPhoto(processed)
+            defer { try? FileManager.default.removeItem(at: processedFile.deletingLastPathComponent()) }
+            try require(document.captureBrightnessFitAttempts == 2 && document.current?.recipe["auto_exposure"]?.boolValue == false,
+                        "Processed still was fitted or exposed a second time")
+            evidence["passed"] = true
+        } catch {
+            evidence["passed"] = false
+            evidence["error"] = error.localizedDescription
+        }
+        evidence["scope"] = "synthetic Bayer DNG, Metal reveal assets, finished file via actual Photos encoder, no physical sensor, PhotoKit write or personal data"
+        try? JSONSerialization.data(withJSONObject: evidence, options: [.prettyPrinted, .sortedKeys]).write(to: report, options: .atomic)
+    }
+
+    /// A 384×256 Bayer mosaic with a deliberate baseline-exposure offset.
+    /// TIFF/DNG tags and samples are generated in process, not a camera file.
+    private static func syntheticBayerDNG() -> Data {
+        let width = 384, height = 256
+        typealias Tag = (kind: UInt16, count: UInt32, value: Data)
+        var tags: [UInt16: Tag] = [:]
+        func bytes<T: FixedWidthInteger>(_ x: T) -> Data {
+            withUnsafeBytes(of: x.littleEndian) { Data($0) }
+        }
+        func long(_ tag: UInt16, _ v: UInt32) { tags[tag] = (4, 1, bytes(v)) }
+        func shorts(_ tag: UInt16, _ v: UInt16...) {
+            tags[tag] = (3, UInt32(v.count), v.reduce(into: Data()) { $0.append(bytes($1)) })
+        }
+        func octets(_ tag: UInt16, _ v: UInt8...) { tags[tag] = (1, UInt32(v.count), Data(v)) }
+        func text(_ tag: UInt16, _ v: String) {
+            let s = Data(v.utf8) + Data([0]); tags[tag] = (2, UInt32(s.count), s)
+        }
+        func rationals(_ tag: UInt16, signed: Bool = false, _ v: Int32...) {
+            tags[tag] = (signed ? 10 : 5, UInt32(v.count / 2), v.reduce(into: Data()) { $0.append(bytes($1)) })
+        }
+        long(254, 0); long(256, UInt32(width)); long(257, UInt32(height))
+        shorts(258, 16); shorts(259, 1); shorts(262, 32803)
+        text(271, "Silverphase"); text(272, "Synthetic RGGB")
+        long(273, 0); shorts(274, 1); shorts(277, 1)
+        long(278, UInt32(height)); long(279, UInt32(width * height * 2)); shorts(284, 1)
+        shorts(33421, 2, 2); octets(33422, 0, 1, 1, 2)
+        octets(50706, 1, 4, 0, 0); octets(50707, 1, 1, 0, 0); text(50708, "Silverphase Synthetic RGGB")
+        octets(50710, 0, 1, 2); shorts(50711, 1); long(50717, 16383)
+        rationals(50721, signed: true, 6780,10000, -1400,10000, -850,10000, -2980,10000, 9930,10000, 1120,10000, -570,10000, 1850,10000, 5320,10000)
+        rationals(50728, 1,2, 1,1, 2,3); rationals(50730, signed: true, 2,1); shorts(50778, 21)
+
+        let extrasBase = 8 + 2 + tags.count * 12 + 4
+        let firstStrip = extrasBase + tags.values.reduce(0) { $0 + ($1.value.count > 4 ? $1.value.count : 0) }
+        long(273, UInt32(firstStrip))
+        var result = Data([0x49,0x49,42,0,8,0,0,0]) + bytes(UInt16(tags.count))
+        var extras = Data()
+        for (tag, entry) in tags.sorted(by: { $0.key < $1.key }) {
+            result += bytes(tag) + bytes(entry.kind) + bytes(entry.count)
+            if entry.value.count <= 4 { result += entry.value + Data(count: 4 - entry.value.count) }
+            else {
+                result += bytes(UInt32(extrasBase + extras.count)); extras += entry.value
+            }
+        }
+        result += bytes(UInt32(0)) + extras
+        let gains = [2,4,4,3]
+        for y in 0..<height {
+            for x in 0..<width {
+                let signal = 520 + Int((pow(Double(x) / Double(width - 1), 1.35) * 720).rounded())
+                    + Int((Double(y) / Double(height - 1) * 240).rounded())
+                result += bytes(UInt16(signal * gains[(y % 2) * 2 + x % 2] / 4))
+            }
+        }
+        return result
+    }
+
     @MainActor static func run() async {
         let folder = URL.temporaryDirectory.appendingPathComponent("Camera-Look-Checks-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

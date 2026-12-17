@@ -60,7 +60,7 @@ struct MobileCameraView: View {
     @Binding var prefersRAW: Bool
     @Binding var prefers12MP: Bool
     let importPhoto: (URL, Stock?, MobileCameraRecipe) async throws -> MobilePhoto
-    let developPhoto: (MobilePhoto, Bool) async throws -> MobileCameraDevelopment
+    let developPhoto: (MobilePhoto, Bool) async throws -> (photo: MobilePhoto, presentation: MobileCameraDevelopment)
     let savePhoto: (MobilePhoto) async throws -> Void
     let reviewPhoto: (UUID) -> Void
 #else
@@ -335,6 +335,7 @@ struct MobileCameraView: View {
     @State private var hasShownPreview = false
     @State private var hasMountedViewfinder = false
     @State private var lockedDevelopment: MobileDevelopmentAssets?
+    @State private var lockedCaptureConfirmation = 0
     private var waitingForCamera: Bool { (sessionInterrupted || !previewing || configuration == nil) && issue == nil }
 #endif
 
@@ -669,6 +670,7 @@ struct MobileCameraView: View {
                 .notice("Camera layout: \(String(describing: frame), privacy: .public)")
         }
         .onChange(of: deviceQuarterTurn) { _, _ in lockedDevelopment = nil }
+        .sensoryFeedback(.success, trigger: lockedCaptureConfirmation)
         .onChange(of: previewing) { _, visible in
             if visible, !sessionInterrupted {
                 if !hasShownPreview {
@@ -2303,7 +2305,10 @@ struct MobileCameraView: View {
         Task {
 #if !SILVERPHASE_APP
             var writingCapture = false
-            let finderFrame = reduceMotion ? nil : await camera.snapshotPreview()
+            // The secure extension stages the original and sidecar. Its
+            // video snapshot cannot be a still RAW brightness reference or
+            // the developed photo. Leave the real rendering to the app.
+            let finderFrame = reduceMotion || selectedRecipe.metering == .sourceBrightness ? nil : await camera.snapshotPreview()
 #else
             // Freeze the frame the user composed before capture stops delivering
             // preview frames; it stays on screen until the shot is developed and
@@ -2353,11 +2358,15 @@ struct MobileCameraView: View {
                 try await Task.detached(priority: .userInitiated) { try imageData.write(to: url, options: .atomic) }.value
                 developing = true
                 capturing = false
-                let photo = try await importPhoto(url, selectedFilm, selectedRecipe)
+                var photo = try await importPhoto(url, selectedFilm, selectedRecipe)
                 latestPhotoID = photo.id
                 latestPreview = nil
                 do {
-                    let result = try await developPhoto(photo, !reduceMotion)
+                    let developed = try await developPhoto(photo, !reduceMotion)
+                    // Retain the solved capture snapshot for the encoder and
+                    // any post-background retry, even if library state changes.
+                    photo = developed.photo
+                    let result = developed.presentation
                     latestPreview = result.image
                     if !reduceMotion, scenePhase == .active {
                         revealOpacity = 0
@@ -2385,6 +2394,7 @@ struct MobileCameraView: View {
 #else
                 writingCapture = true
                 try await storeCapture(imageData, format, selectedRecipe)
+                lockedCaptureConfirmation &+= 1
                 Logger(subsystem: "com.silverphase.editor", category: "LockedCamera")
                     .notice("Original persisted: \(imageData.count) bytes")
                 if let finderFrame, !reduceMotion {
