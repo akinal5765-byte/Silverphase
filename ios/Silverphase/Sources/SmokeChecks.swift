@@ -273,9 +273,10 @@ enum MobileSmokeChecks {
             document.undo()
             try require(document.current?.recipe == first.recipe, "single paste undo restores sparse overrides")
             let filmPaste = MobileSettingsClip(source: source, groups: [.film]).applied(to: first)
-            try require(filmPaste.recipe["exposure_compensation_ev"] == .double(1)
+            try require(filmPaste.recipe["film_stock"] == source.recipe["film_stock"]
+                        && filmPaste.recipe["exposure_compensation_ev"] == first.recipe["exposure_compensation_ev"]
                         && filmPaste.recipe["_temperature"] == first.recipe["_temperature"],
-                        "film clipboard transfers exposure independently of white balance")
+                        "the Film group copies stock, not Capture exposure or white balance")
             document.copySettings(source, groups: [.camera])
             document.photos[0].recipe["camera_tone_highlights"] = .double(-10)
             document.photos[0].recipe["exposure_compensation_ev"] = .double(3)
@@ -285,7 +286,7 @@ enum MobileSmokeChecks {
             try require(document.selectedPhotoIDs == [first.id, second.id] && document.selection == preview, "multi-selection does not change preview")
             let count = document.pasteSettings()
             try require(count == 2 && document.selectedPhotoIDs.count == 2 && document.isSelectingPhotos, "paste targets selected photos and retains selection")
-            try require(document.photos[1].recipe["exposure_compensation_ev"] == first.recipe["exposure_compensation_ev"] && document.photos[2].recipe["exposure_compensation_ev"] == second.recipe["exposure_compensation_ev"], "prep clipboard preserves target film exposure")
+            try require(document.photos[1].recipe["exposure_compensation_ev"] == source.recipe["exposure_compensation_ev"] && document.photos[2].recipe["exposure_compensation_ev"] == source.recipe["exposure_compensation_ev"], "the Capture group pastes the captured exposure offset, not a later source edit")
             try require(document.settingsClipboard?.sourceName == "Source" && document.settingsClipboard?.groups == [.camera], "clipboard retains source label and confirmed groups")
             try require(document.photos[1].recipe["density_curve_gamma"]?.doubleValue == 1.2 && document.photos[2].recipe["film_stock"] == second.recipe["film_stock"], "unselected parameter groups remain intact")
             try require(document.photos[1].recipe["camera_filter"] == nil && document.photos[1].recipe["_temperature"] == nil && document.photos[1].recipe["_tint"] == nil, "source defaults remove old overrides and As Shot uses target camera")
