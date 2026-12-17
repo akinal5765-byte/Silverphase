@@ -121,6 +121,13 @@ uses an external manifest, hash checks and temporary copies; follow
 `modern_UI/Spektrafilm/VALIDATION.md`. Do not restore `tests/baseline/` or invent
 stand-ins for historical camera fixtures. Private input/output never belongs in Git.
 
+For matched RAW A/B or exact RGBA16 parity on real Metal, run
+`python3 engine/tests/matched_raw_ab.py --help` and follow
+[Matched RAW A/B and exact pixel parity](modern_UI/Spektrafilm/VALIDATION.en.md#matched-raw-ab-and-exact-pixel-parity).
+Use one authorized, hash-pinned camera RAW; do not substitute JPEG/TIFF or
+compare PNG/PDF bytes as engine parity. That guide also indexes the archived
+digital-scan studies; they are not prerequisites.
+
 For engine changes run GPU smoke, math guard and relevant native checks:
 `product_blackwhite.py`, `camera_filters.py`, `paper_grades.py`,
 `overscan_checks.py`, `overscan_striped.py`, `strip_executor.py`, `band_purity.py`
