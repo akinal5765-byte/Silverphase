@@ -127,3 +127,7 @@ correction as research pending additional independent photo/RAW and wider
 profile checks. The residual reduction supports correcting this particular
 well-observed region, not treating all output as physically validated or
 adding scanner color at this stage.
+
+[Independent RAW holdout](RAW-HOLDOUT.md): four of 210 between-stock
+comparisons fell below the 95% floor on two of seven new DNGs. Keep #108 as
+the appearance baseline; do not generalize the two-JPEG retention floor.
