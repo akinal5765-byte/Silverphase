@@ -2696,7 +2696,8 @@ final class Session: CanvasHost {
         // said out loud in the window and written down either way — the app may
         // not sail into a swap storm silently.
         if params.filmImageLongEdge == nil || halfFramePair != nil {
-            noteProjection(pixels: Int(d.pixelSize.width * d.pixelSize.height), operation: "develop")
+            let edge = halfFramePair == nil ? d.rawPreviewEdge : nil
+            noteProjection(pixels: Self.developProjectionPixels(d.pixelSize, rawPreviewEdge: edge), operation: "develop")
         }
         status = T("Developing…", "正在显影…", "正在顯影…")
         // Preserved rather than cleared: Solve sets it around the develop *and*
@@ -4710,6 +4711,20 @@ final class Session: CanvasHost {
         if let handle = engineArenaHandle { diagnostics.arena.release(handle); engineArenaHandle = nil }
     }
 
+    /// A RAW decoded at a smaller scale has *logical* native coordinates for
+    /// geometry. Only in that case does engineFrame actually cap both sides.
+    /// Allow two pixels for outward rounding of its integral extent, and
+    /// assume a square rather than guessing the aspect after geometry.
+    /// Do not use the live tier setting here: a normal open still ingests
+    /// the full frame even when a much smaller live print is requested.
+    nonisolated static func developProjectionPixels(_ size: CGSize, rawPreviewEdge: Int?) -> Int {
+        let native = Int(size.width * size.height)
+        guard let edge = rawPreviewEdge, edge > 0, CGFloat(edge) < max(size.width, size.height) else {
+            return native
+        }
+        return min(native, (edge + 2) * (edge + 2))
+    }
+
     /// Forecast what this frame will cost before the engine takes it on, and
     /// record the answer either way (§11.5).
     ///
@@ -4720,7 +4735,7 @@ final class Session: CanvasHost {
     private func noteProjection(pixels: Int, operation: String) -> Diagnostics.MemoryProjection {
         let projection = diagnostics.noteProjection(pixels: pixels, operation: operation,
                                                     frame: selection?.lastPathComponent)
-        if let message = projection.message { memoryWarning = message }
+        memoryWarning = projection.message
         return projection
     }
 

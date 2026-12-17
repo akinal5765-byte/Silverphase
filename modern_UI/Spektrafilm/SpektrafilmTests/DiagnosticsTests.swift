@@ -735,6 +735,26 @@ final class DiagnosticsTests: XCTestCase {
 
     // MARK: - the memory projection (§11.5)
 
+    /// The interactive RAW decoder retains native coordinates for geometry, not
+    /// a native-size buffer. Charging those coordinates here fails the first
+    /// fit check; charging just the live edge on regular opens fails the second.
+    func testOnlyAnActuallyReducedRAWUsesPreviewPixels() throws {
+        let log = Log(ringCapacity: 64)
+        let sampler = MemorySampler(log: log, readFootprint: { 1 }, readFree: { 4_000_000_000 })
+        let diagnostics = Diagnostics(defaults: try freshDefaults(), log: log, sampler: sampler)
+        let source = CGSize(width: 9504, height: 6336)
+        let preview = Session.developProjectionPixels(source, rawPreviewEdge: 2560)
+        XCTAssertGreaterThanOrEqual(preview, 2560 * 1707)
+        XCTAssertTrue(diagnostics.projection(pixels: preview).fits)
+        let native = Session.developProjectionPixels(source, rawPreviewEdge: nil)
+        XCTAssertEqual(native, 9504 * 6336)
+        XCTAssertFalse(diagnostics.projection(pixels: native).fits)
+
+        // A real shortage still warns at preview size, including the reserve.
+        diagnostics.memoryReserveMegabytes = 3600
+        XCTAssertFalse(diagnostics.projection(pixels: preview).fits)
+    }
+
     /// A forecast that does not fit is a warning with a record, and the record
     /// is written either way.
     ///
