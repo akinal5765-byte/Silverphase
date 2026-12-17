@@ -493,6 +493,9 @@ import UniformTypeIdentifiers
             if index == 0, ProcessInfo.processInfo.arguments.contains("--library-protection-fixture") { photo.protectedFromDeletion = true }
             photo.sourceMegapixels = size.width * size.height / 1_000_000; photo.sourceAspect = size.width / size.height
             photo.recipe["exposure_compensation_ev"] = .double(documentation ? 0 : index == 0 ? 1 : -Double(index))
+            if index == 0, ProcessInfo.processInfo.arguments.contains("--paper-route-fixture") {
+                photo.recipe["print_stock"] = .string("kodak_portra_endura")
+            }
             if index == 1, ProcessInfo.processInfo.arguments.contains("--legacy-simulation-fixture") {
                 photo.recipe[MobileSimulationSize.key] = .double(600)
             }

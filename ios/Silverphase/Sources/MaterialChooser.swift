@@ -38,7 +38,9 @@ struct MaterialChooser: View {
     var vertical = false
     var locksMaterialKind = false
     var grid = false
-    @State private var paper = false
+    @State private var wantsPaper = false
+    private var paperUnavailable: Bool { document.value("_darkroom")?.stringValue == DarkroomRoute.digital.rawValue }
+    private var paper: Bool { wantsPaper && !paperUnavailable }
     @State private var query = ""
     @State private var searching = false
     @State private var filter = MobileMaterialFilter.all
@@ -73,8 +75,10 @@ struct MaterialChooser: View {
         VStack(spacing: EditorDesign.browserGap) {
             HStack(spacing: 4) {
                 if !locksMaterialKind {
-                    tab(T("Film", "胶片", "膠片"), selected: !paper) { paper = false; filter = .all }
-                    tab(T("Paper", "相纸", "相紙"), selected: paper) { paper = true; filter = .all }
+                    tab(T("Film", "胶片", "膠片"), selected: !paper) { wantsPaper = false; filter = .all }
+                    if !paperUnavailable {
+                        tab(T("Paper", "相纸", "相紙"), selected: paper) { wantsPaper = true; filter = .all }
+                    }
                     Rectangle().fill(MobileStyle.rule).frame(width: 1, height: 20)
                 }
                 if searching {
@@ -137,8 +141,11 @@ struct MaterialChooser: View {
         .padding(.vertical, EditorDesign.cardInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .disabled(document.current == nil || document.delivering)
-        .onAppear { paper = startsWithPaper }
-        .onChange(of: startsWithPaper) { _, value in paper = value; filter = .all }
+        .onAppear { wantsPaper = startsWithPaper && !paperUnavailable }
+        .onChange(of: startsWithPaper) { _, value in wantsPaper = value && !paperUnavailable; filter = .all }
+        .onChange(of: paperUnavailable) { _, unavailable in
+            if unavailable && wantsPaper { wantsPaper = false; filter = .all; searching = false; query = "" }
+        }
     }
     @ViewBuilder private func materialItems(cardWidth: CGFloat? = nil) -> some View {
         if !paper && showsNoFilmColour {
@@ -273,6 +280,7 @@ struct PhoneMaterialModule: View {
     @State private var snapRevision = 0
 
     private var noColour: Bool { !paper && document.value("film_colour_active")?.boolValue == false }
+    private var digitalBypassesPaper: Bool { paper && document.value("_darkroom")?.stringValue == DarkroomRoute.digital.rawValue }
     private var controlsAvailable: Bool {
         document.current != nil && !document.delivering && !document.isInteractionLocked
     }
@@ -303,8 +311,13 @@ struct PhoneMaterialModule: View {
         return [kind, stock.speedLabel].compactMap { $0 }.joined(separator: " · ")
     }
     @ViewBuilder var body: some View {
-        if paper && positive {
-            directScanEntry
+        if digitalBypassesPaper {
+            Button {} label: { inactivePaperEntry(title: T("No Print Profile", "不使用相纸", "不使用相紙"), detail: name) }
+                .buttonStyle(.plain)
+                .disabled(true)
+                .accessibilityIdentifier(entryID)
+        } else if paper && positive {
+            inactivePaperEntry(title: name, detail: subtitle)
         } else {
             deckEntry
         }
@@ -399,7 +412,7 @@ struct PhoneMaterialModule: View {
     }
 
     private func moveDeck(delta: CGFloat, velocity: CGFloat, width: CGFloat, finished: Bool) {
-        guard controlsAvailable else { drag = 0; return }
+        guard controlsAvailable, !digitalBypassesPaper else { drag = 0; return }
         let pitch = max(1, PhoneMaterialDeck.coverWidth(for: width) * 0.89)
         let shift = -delta / pitch
         if finished {
@@ -416,7 +429,7 @@ struct PhoneMaterialModule: View {
     }
 
     private func settleDeck(by steps: Int) {
-        guard controlsAvailable, !(paper && positive) else { drag = 0; return }
+        guard controlsAvailable, !digitalBypassesPaper, !(paper && positive) else { drag = 0; return }
         let oldIndex = selectedIndex
         let available = choices
         let next = min(available.count - 1, max(0, oldIndex + steps))
@@ -435,13 +448,13 @@ struct PhoneMaterialModule: View {
         snapRevision &+= 1
     }
 
-    private var directScanEntry: some View {
+    private func inactivePaperEntry(title: String, detail: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: "film")
                 .frame(width: 64, height: 64 / EditorDesign.materialArtworkAspect)
             VStack(alignment: .leading, spacing: 4) {
-                Text(name).font(EditorDesign.selectedValue).foregroundStyle(.primary)
-                Text(subtitle).font(EditorDesign.help).foregroundStyle(.secondary)
+                Text(title).font(EditorDesign.selectedValue).foregroundStyle(.primary)
+                Text(detail).font(EditorDesign.help).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(12).background(MobileStyle.well, in: RoundedRectangle(cornerRadius: 12))

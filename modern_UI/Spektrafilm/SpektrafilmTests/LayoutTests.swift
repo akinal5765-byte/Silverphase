@@ -33,6 +33,36 @@ final class LayoutTests: XCTestCase {
         ("21x9", CGSize(width: 3360, height: 1418)),
     ]
 
+    func testPaperStripFollowsImagingMethodWithoutChangingSelectedPaper() {
+        let session = Session()
+        var initial = session.params
+        initial.filmStock = "kodak_portra_400"
+        initial.printStock = "kodak_portra_endura"
+        initial.darkroomRoute = .paper
+        session.params = initial
+        session.inspectorStage = .film
+        session.rightCollapsed = false
+        let strip = FilmChoiceStrip(session: session)
+        let host = NSHostingView(rootView: strip)
+        host.frame = CGRect(x: 0, y: 0, width: 900, height: Theme.Metric.modernBottomStripHeight)
+        XCTAssertTrue(session.modernFilmChooserActive)
+        for _ in 0..<2 {
+            XCTAssertFalse(strip.paperUnavailable)
+            XCTAssertEqual(strip.visibleTab(preferring: .paper), .paper)
+            host.layoutSubtreeIfNeeded()
+            session.selectDigitalScan()
+            XCTAssertTrue(strip.paperUnavailable)
+            XCTAssertEqual(strip.visibleTab(preferring: .paper), .film)
+            XCTAssertTrue(session.modernFilmChooserActive, "Film browsing must remain available")
+            XCTAssertEqual(session.params.printStock, initial.printStock)
+            host.layoutSubtreeIfNeeded()
+            session.selectPrintStock(session.params.printStock)
+            XCTAssertFalse(strip.paperUnavailable)
+            XCTAssertEqual(session.params.printStock, initial.printStock)
+            XCTAssertEqual(session.params.darkroomRoute, .paper)
+        }
+    }
+
     func testSelectingAnInspectorStageReplacesModernExportInsteadOfFoldingTheRail() {
         let session = Session()
         session.showExport = true

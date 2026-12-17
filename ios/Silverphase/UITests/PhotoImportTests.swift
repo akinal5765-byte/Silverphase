@@ -1746,6 +1746,82 @@ final class PhotoImportTests: XCTestCase {
 #endif
     }
 
+    @MainActor func testDarkroomPaperFollowsSelectedMethod() throws {
+#if SILVERPHASE_DIGITAL_SCAN_LAB
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--paper-route-fixture",
+                               "-mobile.language", "english"]
+        app.launch(); defer { app.terminate() }
+        let photo = app.buttons["library.photo.来源"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 18)); photo.tap()
+        let edit = app.buttons["photo-detail.edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 12)); edit.tap()
+        let darkroom = app.processStage("print")
+        XCTAssertTrue(darkroom.waitForExistence(timeout: 18)); darkroom.tap()
+
+        let entry = app.buttons["editor.change-paper"]
+        let browser = app.descendants(matching: .any)["editor.material-browser"].firstMatch
+        let toggle = app.buttons["editor.material-toggle"]
+        let paper = app.buttons["materials.stock.kodak_portra_endura"]
+        let method = app.buttons["editor.darkroom.method"]
+        XCTAssertTrue(method.waitForExistence(timeout: 10))
+        let ordinaryPhone = entry.exists
+        let compactDuo = !ordinaryPhone && toggle.exists
+        let initialLabel = ordinaryPhone ? entry.label : ""
+        func checkOpticalPaper() {
+            if ordinaryPhone {
+                XCTAssertTrue(entry.exists && entry.isEnabled)
+                XCTAssertEqual(entry.label, initialLabel)
+                XCTAssertTrue(entry.label.contains("Portra"))
+                XCTAssertFalse(browser.exists, "Returning must not forcibly open the compact grid")
+            } else if compactDuo {
+                XCTAssertTrue(toggle.exists && toggle.isEnabled)
+                XCTAssertFalse(browser.exists, "Returning must not forcibly open the compact Duo picker")
+            } else {
+                XCTAssertTrue(browser.waitForExistence(timeout: 4))
+                XCTAssertTrue(paper.waitForExistence(timeout: 5))
+                XCTAssertEqual(paper.value as? String, "Selected")
+            }
+        }
+        func select(_ name: String) {
+            if !method.isHittable {
+                let panel = app.descendants(matching: .any)["editor.parameters"].firstMatch
+                for _ in 0..<3 where !method.isHittable { panel.swipeUp() }
+            }
+            XCTAssertTrue(method.isHittable); method.tap()
+            let item = app.buttons[name].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 4))
+            item.tap()
+            XCTAssertEqual(method.value as? String, name)
+        }
+        checkOpticalPaper()
+        for cycle in 1...2 {
+            select("Digital Scan (Beta)")
+            XCTAssertTrue(browser.waitForNonExistence(timeout: 4))
+            XCTAssertFalse(toggle.exists)
+            if ordinaryPhone {
+                XCTAssertTrue(entry.exists)
+                XCTAssertFalse(entry.isEnabled, "The compact entry must not react to taps or gestures")
+            }
+            if cycle == 1 {
+                let screen = XCTAttachment(screenshot: app.screenshot()); screen.name = "Digital Scan without paper picker"
+                screen.lifetime = .keepAlways; add(screen)
+            }
+            select("Optical Print")
+            checkOpticalPaper()
+        }
+        if ordinaryPhone || compactDuo {
+            if ordinaryPhone { entry.tap() } else { toggle.tap() }
+            XCTAssertTrue(browser.waitForExistence(timeout: 4), "Optical must restore the existing paper entry")
+            XCTAssertTrue(paper.waitForExistence(timeout: 5))
+            XCTAssertEqual(paper.value as? String, "Selected")
+        }
+#else
+        throw XCTSkip("The digital darkroom is opt-in; do not expose it in this build.")
+#endif
+    }
+
     @MainActor func testCameraPrepAndHiddenSimulationSizeInEditor() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
