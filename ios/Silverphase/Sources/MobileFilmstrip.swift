@@ -381,16 +381,27 @@ struct MobileCopySettingsSheet: View {
 
     private func itemRow(_ item: MobileClipboardItem, depth: Int) -> some View {
         let checked = items.contains(item)
-        return HStack(spacing: 0) {
-            choiceTitle(item.title, isGroup: false)
-                .accessibilityHidden(true)
-            Spacer(minLength: 8)
-            checkButton(title: item.title, state: checked ? .checked : .empty,
-                        identifier: "clipboard.item." + item.id) {
-                if checked { items.remove(item) } else { items.insert(item) }
+        let state: CheckState = checked ? .checked : .empty
+        return Button {
+            if checked { items.remove(item) } else { items.insert(item) }
+        } label: {
+            HStack(spacing: 8) {
+                choiceTitle(item.title, isGroup: false)
+                Spacer(minLength: 0)
+                Image(systemName: state.symbol)
+                    .font(.system(size: 22))
+                    .foregroundStyle(checked ? MobileStyle.accent : Color.secondary)
+                    .padding(.trailing, 3)
             }
+            .padding(.leading, childTitleInset(depth))
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .padding(.leading, childTitleInset(depth))
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.title)
+        .accessibilityValue(state.accessibilityValue)
+        .accessibilityAddTraits(checked ? [.isSelected] : [])
+        .accessibilityIdentifier("clipboard.item." + item.id)
     }
 
     private func choiceTitle(_ title: String, isGroup: Bool) -> some View {

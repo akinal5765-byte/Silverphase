@@ -2494,7 +2494,10 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(leaf.isHittable)
         XCTAssertFalse(app.buttons["clipboard.group.development"].exists)
         XCTAssertFalse(app.buttons["clipboard.item.paperGrade"].exists, "Ordinary colour paper has filters instead of grades")
-        let before = leaf.value as? String; leaf.tap(); XCTAssertNotEqual(before, leaf.value as? String)
+        let before = leaf.value as? String ?? ""
+        leaf.tap()
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", before), object: leaf)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 3), .completed)
         let evidence = XCTAttachment(screenshot: app.screenshot()); evidence.name = "Copy Darkroom hierarchy"; evidence.lifetime = .keepAlways; add(evidence)
     }
 
