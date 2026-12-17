@@ -75,6 +75,7 @@ enum EngineMessage {
     static func technical(_ error: Error) -> String { "\(error)" }
 
     static func kind(_ error: Error) -> Kind {
+        if let failure = error as? ImageDecoder.Failure, case .noFrameBuffer = failure { return .memory }
         let lower = "\(error)".lowercased()
         // A cancelled render is not a failure and must not read like one.
         if lower.contains("cancelled") { return .cancelled }
@@ -86,7 +87,8 @@ enum EngineMessage {
         if lower.contains("too large") || lower.contains("max_mp")
             || lower.contains("megapixel") { return .size }
         if lower.contains("print-preview lut") || lower.contains("print_luts.json") { return .printLUT }
-        if lower.contains("out of memory") || lower.contains("allocation") { return .memory }
+        if lower.contains("out of memory") || lower.contains("out of gpu memory")
+            || lower.contains("allocation") { return .memory }
         return .unknown
     }
 
@@ -146,11 +148,11 @@ enum EngineMessage {
                      "此相纸没有预计算的预览，无法快速切换，但仍可正常印相。（\(raw)）",
                      "此相紙沒有預先計算的預覽，無法快速切換，但仍可正常印相。（\(raw)）")
 
-        // Out of memory, most likely at the full tier.
+        // The same allocation failure can happen on open, render or export.
         case .memory:
-            return T("Silverphase ran out of memory rendering this frame at full resolution. Closing other applications, or zooming out so a smaller tier is used, usually gets past it. (\(raw))",
-                     "Silverphase 渲染此图像的完整分辨率时内存不足。关闭其他应用，或缩小视图以使用较低分辨率，通常即可继续。（\(raw)）",
-                     "Silverphase 以完整解析度算圖時記憶體不足。關閉其他 App 或縮小顯示，以較低的解析度算圖，通常就能繼續。（\(raw)）")
+            return T("There wasn't enough memory to finish. Close other apps and retry. (\(raw))",
+                     "内存不足，未能完成。请关闭其他应用后重试。（\(raw)）",
+                     "記憶體不足，未能完成。請關閉其他 App 後再試。（\(raw)）")
 
         // Not recognised: pass it through. A wrong guess about what a user
         // should do is worse than an unfamiliar sentence.

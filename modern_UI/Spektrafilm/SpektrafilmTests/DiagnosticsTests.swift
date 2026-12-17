@@ -903,9 +903,10 @@ final class DiagnosticsTests: XCTestCase {
             frame: "IQ4.tif", pixels: 151_000_000)
 
         XCTAssertEqual(session.refusal?.kind, .size)
-        XCTAssertEqual(session.canvasBadges.filter { $0.hasPrefix("refused") }.count, 1,
+        let badge = try XCTUnwrap(EngineMessage.Kind.size.badge)
+        XCTAssertEqual(session.canvasBadges.filter { $0 == badge }.count, 1,
                        "no badge for a refused frame: \(session.canvasBadges)")
-        XCTAssertTrue(session.status.contains("larger than Silverphase"))
+        XCTAssertTrue(session.status.contains(T("larger than Silverphase", "渲染尺寸上限", "算圖尺寸上限")))
         XCTAssertEqual(session.lastError, session.status)
 
         let error = try XCTUnwrap(log.records().first { $0.category == .error })
@@ -915,6 +916,28 @@ final class DiagnosticsTests: XCTestCase {
         XCTAssertEqual(error.text("raw"), "the frame is too large: 14204x10652 is over max_mp 60")
         XCTAssertNotEqual(error.text("user"), error.text("raw"),
                           "the record does not carry both the engine's words and the user's")
+    }
+
+    func testRealAllocationFailuresExplainWhatToDoAndKeepTechnicalDetails() throws {
+        _ = try configure()
+        let session = Session(diagnostics: diagnostics)
+        let errors: [Error] = [
+            ImageDecoder.Failure.noFrameBuffer(963_477_504),
+            EngineClient.ClientError.engine("out of GPU memory allocating 723000000 bytes"),
+            EngineClient.ClientError.engine("out of GPU memory mapping 723000000 bytes")
+        ]
+        let advice = T("Close other apps and retry.", "请关闭其他应用后重试。", "請關閉其他 App 後再試。")
+        for error in errors {
+            session.noteFailure(error, operation: "develop")
+            let refusal = try XCTUnwrap(session.refusal)
+            XCTAssertEqual(refusal.kind, .memory)
+            XCTAssertTrue(session.canvasBadges.contains(refusal.badge))
+            XCTAssertTrue(session.status.contains(advice))
+            XCTAssertEqual(session.lastError, session.status)
+            let record = try XCTUnwrap(log.records().last { $0.category == .error })
+            XCTAssertEqual(record.text("kind"), "memory")
+            XCTAssertEqual(record.text("raw"), EngineMessage.technical(error))
+        }
     }
 
     // MARK: - the job log (§11.4)

@@ -708,10 +708,10 @@ final class OpenPathTests: XCTestCase {
                        "the viewport did not take the zoom")
     }
 
-    func testOnlyAnObservedReserveShortfallRemainsAfterSuccessfulRender() async throws {
-        // 2.04 GB can leave the 2 GB reserve but cannot satisfy an additional
-        // 225 MB forecast. Make the pressure real on the subsequent full pass.
-        let free = Guarded<UInt64>(2_040_000_000)
+    func testSuccessfulRendersOnlyLogPressureAndBlockedCompareCanBeRetried() async throws {
+        // Automatic development from open must start with an actual reserve
+        // deficit; neither the estimate nor the successful render flags it.
+        let free = Guarded<UInt64>(1_900_000_000)
         let log = Log(ringCapacity: 256)
         let sampler = MemorySampler(log: log, readFree: { free.value })
         let suite = "spk-preview-memory-" + UUID().uuidString
@@ -726,39 +726,69 @@ final class OpenPathTests: XCTestCase {
         let session = Session(diagnostics: diagnostics)
         session.setPreviewLongEdge(1080)
         let url = try wideFrame(width: 1500, height: 900)
-        session.open(urls: [url])
-        try await waitUntil("the frame to decode", timeout: 45) { session.decoded != nil }
+        let normalPreviewBadges = [L(.statusDecodeOnly), T("preview", "预览", "預覽")]
+        var inspectedDevelop = false
         session.afterOpenDeltaForTesting = {
-            XCTAssertTrue(session.memoryWarningIsForecast, "the preflight warning was hidden while still developing")
-            XCTAssertNotNil(session.memoryWarning)
+            inspectedDevelop = true
+            XCTAssertTrue(log.records().contains {
+                $0.message == "projected peak does not fit" && $0.text("op") == "develop"
+            })
+            XCTAssertTrue(Set(session.canvasStatusBadges(includeResolution: false)).isSubset(of: normalPreviewBadges),
+                          "a logged forecast leaked into the interface")
+            XCTAssertNil(session.refusal)
+            XCTAssertNil(session.lastError)
         }
-        session.requestPrint()
+        session.open(urls: [url])
         try await waitUntil("the live texture to land", timeout: 45) {
             session.frameStates[url] == .processed && !session.busy
         }
         session.afterOpenDeltaForTesting = nil
+        XCTAssertTrue(inspectedDevelop, "the test never observed an in-flight forecast")
         XCTAssertNil(session.lastError)
-        XCTAssertEqual(session.renderer.store.print(for: url)?.width, 1080)
+        // A pressure sample can drop the evictable cache entry; check the
+        // texture the canvas actually holds rather than the cache.
+        XCTAssertEqual(session.renderer.live?.width, 1080)
         XCTAssertTrue(log.records().contains {
             $0.message == "projected peak does not fit" && $0.text("op") == "develop"
         })
-        XCTAssertNil(session.memoryWarning, "a forecast persisted after a successful preview with room")
+        XCTAssertTrue(log.records().contains {
+            $0.message == "render finished below memory reserve" && $0.text("op") == "develop"
+        })
+        XCTAssertTrue(Set(session.canvasStatusBadges(includeResolution: false)).isSubset(of: normalPreviewBadges),
+                      "a completed preview showed a memory warning")
 
-        try await waitUntil("the original to be queued for idle", timeout: 15) {
-            session.nativeOriginalPendingDelay
-        }
-        let idleRequest = session.nativeOriginalScheduleCount
-        // There is room for the original texture by itself, but preflight
-        // predicts both jobs at once are unsafe. Ordinary zoom should keep
-        // its existing idle request instead of promoting it.
+        // There is now room to queue the original in isolation, but not to
+        // forego its delay while a full render is owed.
+        free.value = 2_040_000_000
+        session.sampleMemory("test partial headroom recovery")
+        let prior = session.nativeOriginalScheduleCount
         try zoom(session, to: 1.5)
-        XCTAssertEqual(session.nativeOriginalScheduleCount, idleRequest)
+        let idleRequest = session.nativeOriginalScheduleCount
+        XCTAssertLessThanOrEqual(idleRequest, prior + 1)
         XCTAssertTrue(session.nativeOriginalPendingDelay)
         XCTAssertTrue(log.records().contains {
             $0.message == "native original deferred for full print memory"
         })
-        // Delaying speculative work must not delay explicit Compare.
+        // The requested original is actually denied, not just forecast to
+        // be expensive. Explain what happened only while Compare is active.
+        free.value = 1_900_000_000
+        session.sampleMemory("test headroom fell")
         session.comparing = true
+        XCTAssertEqual(session.nativeOriginalScheduleCount, idleRequest)
+        let blocked = try XCTUnwrap(session.nativeOriginalMemoryAction)
+        XCTAssertTrue(session.canvasBadges.contains(blocked))
+        XCTAssertTrue(log.records().contains {
+            $0.message == "native original skipped" && $0.text("trigger") == "comparing"
+                && $0.text("reason") == "memory_admission"
+        })
+        session.comparing = false
+        XCTAssertNil(session.nativeOriginalMemoryAction)
+
+        // Freeing memory and reopening Compare must still preempt the delay
+        // and produce the exact same native-size original, not a smaller one.
+        free.value = 2_040_000_000
+        session.comparing = true
+        XCTAssertNil(session.nativeOriginalMemoryAction)
         XCTAssertEqual(session.nativeOriginalScheduleCount, idleRequest + 1)
         XCTAssertFalse(session.nativeOriginalPendingDelay)
         free.value = 1_900_000_000
@@ -775,8 +805,10 @@ final class OpenPathTests: XCTestCase {
         XCTAssertTrue(log.records().contains {
             $0.message == "projected peak does not fit" && $0.text("op") == "full"
         }, "full render lost the original preflight")
-        XCTAssertFalse(session.memoryWarningIsForecast)
-        XCTAssertNotNil(session.memoryWarning, "actual headroom below the reserve went unreported")
+        XCTAssertNil(session.refusal)
+        XCTAssertNil(session.nativeOriginalMemoryAction)
+        XCTAssertTrue(Set(session.canvasStatusBadges(includeResolution: false)).isSubset(of: normalPreviewBadges),
+                      "a completed full render showed a memory warning")
         XCTAssertTrue(log.records().contains {
             $0.message == "render finished below memory reserve" && $0.text("op") == "full"
         })

@@ -737,16 +737,10 @@ final class Session: CanvasHost {
         if previewSoft && selection != nil, renderer.store.print(for: selection!) != nil {
             badges.append(T("preview", "预览", "預覽"))
         }
-        // RFC-016 §11.5: "a refusal is a visible event, not a log line". Both
-        // of these ride the badge stack that `EditorWindow` already draws —
-        // the existing surface, not a second one — and both clear when the
-        // frame they are about changes.
+        // Refusals are visible on the existing canvas surface. A forecast or
+        // reserve-only shortfall never claims that work was refused.
         if let refusal { badges.append(refusal.badge) }
-        if memoryWarning != nil {
-            badges.append(memoryWarningIsForecast
-                ? T("predicted low memory headroom", "预计内存余量不足", "預計記憶體餘量不足")
-                : T("low memory headroom", "内存余量不足", "記憶體餘量不足"))
-        }
+        if let hint = nativeOriginalMemoryAction { badges.append(hint) }
         return badges
     }
 
@@ -759,33 +753,17 @@ final class Session: CanvasHost {
         var badge: String
         var message: String
         var kind: EngineMessage.Kind
+        var operation: String? = nil
     }
 
-    /// A warning, not a refusal: either the forecast for work in progress or
-    /// the reserve shortfall measured after that work. A finished render's
-    /// forecast alone is no longer evidence that memory is tight.
-    private(set) var memoryWarning: String?
-    private(set) var memoryWarningIsForecast = false
-    /// True while the frame on screen is over the reserve and the user has not
-    /// said to go ahead anyway.
-    var canOverrideMemoryWarning: Bool { memoryWarning != nil }
-
-    /// "Proceed anyway" (§11.5). The warning stays a *warning*: nothing was
-    /// ever blocked, so the override is a dismissal plus a record — and the
-    /// log keeps the fact that the user was told and chose to continue.
-    func overrideMemoryWarning() {
-        guard let warning = memoryWarning else { return }
-        memoryWarning = nil
-        diagnostics.allowOverReserve = true
-        log.info(.memory, "memory warning overridden by the user", [
-            .init("warning", warning), .init("frame", selection?.lastPathComponent ?? "-"),
-        ])
-    }
-
-    /// Dismiss without granting the standing override.
-    func dismissMemoryWarning() {
-        guard memoryWarning != nil else { return }
-        memoryWarning = nil
+    // Forecasts and reserve-only shortfalls are diagnostic, not UI errors.
+    private var warnedAboutProjection = false
+    private var nativeOriginalMemoryBlocked = false
+    var nativeOriginalMemoryAction: String? {
+        guard nativeOriginalMemoryBlocked, comparing || showingOriginal else { return nil }
+        return T("Full-size original unavailable. Close other apps and try again.",
+                 "无法加载全尺寸原图。关闭其他应用后重试。",
+                 "無法載入完整尺寸的原圖。關閉其他 App 後再試。")
     }
 
     // MARK: before / after
@@ -1584,7 +1562,7 @@ final class Session: CanvasHost {
         stockWarning = nil
         previewSoft = false
         refusal = nil
-        memoryWarning = nil
+        warnedAboutProjection = false
         fullPending = false
         fullTask?.cancel(); fullTask = nil
         client.cancelBackgroundRender()
@@ -1820,11 +1798,10 @@ final class Session: CanvasHost {
             }
         }
         stockWarning = nil
-        // Both belong to the frame that is going away (§11.5): a refusal and a
-        // memory warning are statements about *that* frame's pixels, and
-        // carrying them to the next one would be the app crying wolf.
+        // A refusal and the active diagnostic forecast belong to the
+        // outgoing frame, not to the next one.
         refusal = nil
-        memoryWarning = nil
+        warnedAboutProjection = false
         // Show the last print of this frame instantly if it is resident. The
         // viewport is expressed against the *native* frame (D4), which is not
         // known until this frame decodes — so until then it is expressed
@@ -1992,6 +1969,7 @@ final class Session: CanvasHost {
         nativeOriginalToken &+= 1
         nativeOriginalInFlight = false
         nativeOriginalKey = nil
+        nativeOriginalMemoryBlocked = false
         wasPastPreview = false
     }
 
@@ -2037,7 +2015,19 @@ final class Session: CanvasHost {
         let allocationBytes = nativeOriginalAllocationBytes(d)
         // Best-effort cache preflight only: this sample prediction is not a
         // reservation, and the pinned original below remains user-owned.
+        let explicitlyRequested = trigger == "comparing" || trigger == "original"
+        if explicitlyRequested, nativeOriginalMemoryBlocked {
+            // When asked to retry, look again rather than telling someone who
+            // just closed other apps about the old memory sample.
+            sampleMemory("native_original_retry")
+        }
         guard diagnostics.arena.wouldAdmitCache(bytes: allocationBytes) else {
+            // A quiet background skip is fine. Only an actual refusal of
+            // the original that was just requested needs a way forward.
+            if explicitlyRequested {
+                let residentBytes = renderer.original.map { $0.width * $0.height * 8 } ?? 0
+                nativeOriginalMemoryBlocked = residentBytes < allocationBytes
+            }
             log.info(.canvas, "native original skipped", [
                 .init("trigger", trigger),
                 .init("frame", url.lastPathComponent),
@@ -2046,6 +2036,7 @@ final class Session: CanvasHost {
             ])
             return
         }
+        if explicitlyRequested { nativeOriginalMemoryBlocked = false }
         scheduleNativeOriginal(d, for: url, settings: sidecar.decode,
                                generation: decodedGeneration,
                                delayMs: trigger == "idle_delay" || deferForMemory ? Session.fullRenderDebounceMs : 0)
@@ -2150,6 +2141,7 @@ final class Session: CanvasHost {
             }
             guard !Task.isCancelled, self.selection == url,
                   self.sidecar.decode == settings, let tex = box.texture else { return }
+            self.nativeOriginalMemoryBlocked = false
             self.renderer.original = tex
             // And onto the canvas, while the canvas is still the decode. Since
             // D4 the viewport is expressed against the *frame*, so a 1600 px
@@ -2708,8 +2700,8 @@ final class Session: CanvasHost {
         }
         // §11.5, before the engine takes the frame on: what this is expected to
         // cost, measured against what is free. A forecast that does not fit is
-        // said out loud in the window and written down either way — the app may
-        // not sail into a swap storm silently.
+        // recorded either way, without treating a predicted shortfall as an
+        // allocation failure.
         if params.filmImageLongEdge == nil || halfFramePair != nil {
             let edge = halfFramePair == nil ? d.rawPreviewEdge : nil
             noteProjection(pixels: Self.developProjectionPixels(d.pixelSize, rawPreviewEdge: edge), operation: "develop")
@@ -2867,11 +2859,10 @@ final class Session: CanvasHost {
         } catch {
             noteFailure(error, operation: "develop", frame: url.lastPathComponent,
                         pixels: Int(d.pixelSize.width * d.pixelSize.height))
-            // The status line keeps the *raw* text here, as it did before the
-            // record existed: this is the one place a developer watching the
-            // window wants the engine's own words, and `noteFailure` has
-            // already put the user-facing sentence in `lastError`.
-            status = error is FilmCanvasInput.SizeError ? filmSizeLimitMessage : "\(error)"
+            // Keep actionable memory guidance in the status line; the raw
+            // allocation error is already in the error record.
+            if error is FilmCanvasInput.SizeError { status = filmSizeLimitMessage }
+            else if EngineMessage.kind(error) != .memory { status = "\(error)" }
             if case EngineClient.ClientError.noResources = error { serviceReady = false }
             return nil
         }
@@ -2923,6 +2914,7 @@ final class Session: CanvasHost {
             canvasLog("applyRender dropped: the engine returned no texture"); return
         }
         noteRenderOutcome(r, generation: generation, outcome: "applied")
+        clearMemoryRefusal(after: finishesDevelop ? "develop" : "render")
         canvasLog("applyRender uploaded \(w)x\(h)")
         // Before the store takes it: whether this is the frame's first print
         // decides whether it is a memory boundary (§3).
@@ -3917,8 +3909,11 @@ final class Session: CanvasHost {
         if on { leaveCropTool() }
         // A person asking for the original now, like Compare: an idle native
         // original still waiting for the canvas to settle is run at once.
-        // Only then — this never starts a decode or a render of its own.
-        if on, nativeOriginalPendingDelay { requestNativeOriginal(trigger: "original") }
+        // Retry a skipped native original as well when its decode is already
+        // resident. Do not trigger a decode just to prewarm this texture.
+        if on, nativeOriginalPendingDelay || (decoded != nil && nativeOriginalKey == nil) {
+            requestNativeOriginal(trigger: "original")
+        }
         renderer.showOriginal = on
         showingOriginal = on
     }
@@ -4286,6 +4281,7 @@ final class Session: CanvasHost {
             // whole point: nothing on screen is interpolated any more.
             previewSoft = false
             canvasLog("full render \(w)x\(h) landed in \(Int(r.elapsedMs)) ms")
+            clearMemoryRefusal(after: "full_render")
             settleMemoryProjection("full", at: sampleMemory("full_render"))
             if let base = statusBase { status = base }
             schedulePrintWriteback()
@@ -4620,7 +4616,7 @@ final class Session: CanvasHost {
                 scheduleSave()
             } catch {
                 noteFailure(error, operation: "solve", frame: selection?.lastPathComponent)
-                status = "\(error)"
+                if EngineMessage.kind(error) != .memory { status = "\(error)" }
             }
         }
     }
@@ -4695,8 +4691,16 @@ final class Session: CanvasHost {
         lastError = message
         status = message
         if kind.isRefusal, let badge = kind.badge {
-            refusal = Refusal(badge: badge, message: message, kind: kind)
+            refusal = Refusal(badge: badge, message: message, kind: kind, operation: operation)
         }
+    }
+
+    /// A healthy preview must not dismiss an unrelated failure to zoom or
+    /// export. A successful retry of the same current render does.
+    private func clearMemoryRefusal(after operation: String) {
+        guard let current = refusal, current.kind == .memory, current.operation == operation else { return }
+        if lastError == current.message { lastError = nil }
+        refusal = nil
     }
 
     /// A `memory` boundary sample (§3): after the decode, after `engine.open`,
@@ -4747,41 +4751,30 @@ final class Session: CanvasHost {
     /// Forecast what this frame will cost before the engine takes it on, and
     /// record the answer either way (§11.5).
     ///
-    /// The message is not a refusal: nothing here blocks. What it buys is that
-    /// the app cannot sail into a swap storm *silently* — the user is told, the
-    /// log says so, and `overrideMemoryWarning` is the door out.
+    /// A forecast does not refuse any work, so it belongs in diagnostics.
+    /// Actual failures still use the user-facing refusal path.
     @discardableResult
     private func noteProjection(pixels: Int, operation: String) -> Diagnostics.MemoryProjection {
         let projection = diagnostics.noteProjection(pixels: pixels, operation: operation,
                                                     frame: selection?.lastPathComponent)
-        memoryWarning = projection.message
-        memoryWarningIsForecast = !projection.fits
+        warnedAboutProjection = !projection.fits
         return projection
     }
 
-    /// Only a successful, current render calls this. Keep any observed
-    /// shortage visible and let allocation errors use their existing failure
-    /// route. Nothing changes either preflight or the user's reserve.
+    /// Record the observed headroom after successful, current work. Even an
+    /// observed reserve shortfall isn't a UI error when the image has landed.
     private func settleMemoryProjection(_ operation: String, at sample: MemorySample) {
         let reserve = UInt64(diagnostics.memoryReserveMegabytes) * 1_000_000
-        let wasForecast = memoryWarningIsForecast && memoryWarning != nil
-        memoryWarningIsForecast = false
+        let wasForecast = warnedAboutProjection
+        warnedAboutProjection = false
         if !diagnostics.allowOverReserve, sample.freeBytes < reserve {
-            let freeGB = String(format: "%.1f", Double(sample.freeBytes) / 1e9)
-            let reserveGB = String(format: "%.1f", Double(reserve) / 1e9)
-            memoryWarning = T("Memory headroom is now \(freeGB) GB, below the \(reserveGB) GB reserve.",
-                              "当前内存余量为 \(freeGB) GB，低于预留的 \(reserveGB) GB。",
-                              "目前記憶體餘量為 \(freeGB) GB，低於預留的 \(reserveGB) GB。")
             log.warn(.memory, "render finished below memory reserve", [
                 .init("op", operation), .init("seq", sample.seq),
             ])
-        } else {
-            memoryWarning = nil
-            if wasForecast {
-                log.info(.memory, "render finished with memory reserve intact", [
-                    .init("op", operation), .init("seq", sample.seq),
-                ])
-            }
+        } else if wasForecast {
+            log.info(.memory, "render finished with memory reserve intact", [
+                .init("op", operation), .init("seq", sample.seq),
+            ])
         }
     }
 
