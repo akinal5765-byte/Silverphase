@@ -1,4 +1,8 @@
 #include "pipeline.hpp"
+#if defined(SILVERPHASE_LOCAL_WARM_HIGHLIGHT_TEST) && SILVERPHASE_LOCAL_WARM_HIGHLIGHT_TEST
+#include <cstdlib>
+#include <fstream>
+#endif
 #include "timer.hpp"
 #include "halation_psf.hpp"
 
@@ -476,7 +480,17 @@ bool Pipeline::build(const Params& params, std::string& error) {
         const auto& io = params_.io;
         const double warm = film.info.is_monochrome() ? 0 : io.scan_warmth * 0.005;
         const double tint = film.info.is_monochrome() ? 0 : io.scan_tint * 0.005;
+#if defined(SILVERPHASE_VIRTUAL_SCAN_STUDY) && SILVERPHASE_VIRTUAL_SCAN_STUDY
+#if defined(SILVERPHASE_LOCAL_WARM_HIGHLIGHT_TEST) && SILVERPHASE_LOCAL_WARM_HIGHLIGHT_TEST
+        double p[28] = {};
+#else
+        double p[27] = {};
+#endif
+        // Only an accepted colour fit appends coefficients to the wedge.
+        p[26] = scan.wedge.size() > 4 * scan.count ? 1. : 0.;
+#else
         double p[26] = {};
+#endif
         scan.matrix.to_row_major(p);
         scan.to_output.to_row_major(p + 9);
         p[18] = scan.scale;
@@ -487,8 +501,31 @@ bool Pipeline::build(const Params& params, std::string& error) {
         p[23] = std::exp2(io.scan_exposure_ev - warm + tint / 3);
         p[24] = std::exp2(io.scan_contrast / 100.);
         p[25] = 0.42 - io.scan_softness * 0.002;
+#if defined(SILVERPHASE_LOCAL_WARM_HIGHLIGHT_TEST) && SILVERPHASE_LOCAL_WARM_HIGHLIGHT_TEST
+        // Study-only experiment; never links into Mac/iOS app targets.
+        const char* folder=std::getenv("SPK_WARM_TEST_TABLES");
+        const auto& id=film.info.stock;
+        if (folder && p[26] != 0. && params_.camera.filter.empty() &&
+            params_.film_render.dir_couplers.active &&
+            params_.film_render.dir_couplers.amount == 1. &&
+            params_.film_render.density_curve_gamma == 1. &&
+            io.input_color_space == "ProPhoto RGB" &&
+            (id == "kodak_portra_400" || id == "kodak_gold_200" || id == "fujifilm_pro_400h" ||
+             id == "kodak_ektar_100" || id == "kodak_vision3_500t")) {
+            std::vector<float> payload(16+2048*4+27*21*21*2);
+            std::ifstream input(std::string(folder)+"/"+id+".warm", std::ios::binary);
+            if (!input.read(reinterpret_cast<char*>(payload.data()),payload.size()*sizeof(float)) ||
+                input.peek()!=std::char_traits<char>::eof() ||
+                !std::all_of(payload.begin(),payload.end(),[](float v){return std::isfinite(v);})) {
+                error="Invalid isolated warm highlight table for "+id;
+                return false;
+            }
+            p[27]=1.;
+            scan.wedge.insert(scan.wedge.end(),payload.begin(),payload.end());
+        }
+#endif
         baked_.scan_wedge = gpu_->upload_persistent_f32(scan.wedge.data(), scan.wedge.size(), error);
-        baked_.scan_params = gpu_->upload_persistent_f32(p, 26, error);
+        baked_.scan_params = gpu_->upload_persistent_f32(p, std::size(p), error);
         if (!baked_.scan_wedge || !baked_.scan_params) return false;
     } else if (bypass_paper_) {
         if (!di_constants(*colour_, *blob_, params_, tc_lut_host_, baked_.tc_lut_side, tc_b_host_,
@@ -1959,7 +1996,18 @@ bool Pipeline::node_digital_scan(const Image& in, Image& out, std::string& error
     Timer t(this, "scanning.digital_scan");
     if (!alloc_like(in, out, error)) return false;
     const uint32_t n[] = {uint32_t(in.pixels())};
-    return gpu_->dispatch("spk_digital_scan",
+    // Mismatched research/regular metallibs must fail by name, never read
+    // calibration data past the end of a regular wedge.
+#if defined(SILVERPHASE_VIRTUAL_NEGATIVE_PROBE) && SILVERPHASE_VIRTUAL_NEGATIVE_PROBE
+    const char* kernel = "spk_virtual_negative_probe";
+#elif defined(SILVERPHASE_LOCAL_WARM_HIGHLIGHT_TEST) && SILVERPHASE_LOCAL_WARM_HIGHLIGHT_TEST
+    const char* kernel = "spk_virtual_warm_highlight_test";
+#elif defined(SILVERPHASE_VIRTUAL_SCAN_STUDY) && SILVERPHASE_VIRTUAL_SCAN_STUDY
+    const char* kernel = "spk_virtual_scan";
+#else
+    const char* kernel = "spk_digital_scan";
+#endif
+    return gpu_->dispatch(kernel,
                           {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.scan_wedge),
                            gpu::Arg::buf(baked_.scan_params), gpu::Arg::inline_bytes(n, 1),
                            gpu::Arg::buf(out.buf)}, in.pixels(), error);

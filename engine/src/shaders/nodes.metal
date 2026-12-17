@@ -514,7 +514,95 @@ inline float3 scan_matrix(device const float* p, float3 v) {
                   dot(float3(p[6],p[7],p[8]), v));
 }
 
+#if defined(SILVERPHASE_VIRTUAL_SCAN_STUDY) && SILVERPHASE_VIRTUAL_SCAN_STUDY
+// Partial, bounded correction in a scale-free plane. The colour chart is
+// fitted once on the host. No image-wide analysis or additional image pass.
+inline float3 virtual_scan_chroma(float3 c, device const float4* w) {
+    const float mean = (c.x + c.y + c.z) / 3.f;
+    const float3 z = sqrt(c / mean);
+    const float u = (z.x - z.z) * .70710678119f;
+    const float v = (z.x - 2.f*z.y + z.z) * .40824829046f;
+    float3 delta = w[0].xyz*u + w[1].xyz*v + w[2].xyz*(u*u) + w[3].xyz*(v*v)
+                 + w[4].xyz*(u*v) + w[5].xyz*(u*u*u) + w[6].xyz*(v*v*v)
+                 + w[7].xyz*(u*v*v) + w[8].xyz*(v*u*u);
+    // Retain stock departures. Limit extrapolation on dense dyes,
+    // unusual gamuts and grain without hard clipping a channel to zero.
+    delta *= .70f;
+    delta /= sqrt(1.f + dot(delta,delta)/(.35f*.35f));
+    const float3 q = max(z + delta, .4f*z);
+    return mean * (q*q);
+}
+
+// Straight RGB desaturation can turn bright orange into salmon. Travel
+// towards D65 in square-root cone responses instead, then restore the
+// shoulder's chosen luminance. Ottosson's linear sRGB <-> LMS matrices;
+// this is not Oklab itself. The smooth bound protects *all* channels.
+inline float3 virtual_scan_fade(float3 c, float sat, float value) {
+    const float3 lms = float3(dot(c, float3(.41222147f, .53633254f, .05144599f)),
+                              dot(c, float3(.21190350f, .68069955f, .10739696f)),
+                              dot(c, float3(.08830246f, .28171884f, .62997870f)));
+    const float3 q = mix(float3(1.f), sqrt(lms), sat);
+    const float3 v = float3(dot(q*q, float3(4.07674166f, -3.30771159f, .23096993f)),
+                            dot(q*q, float3(-1.268438f, 2.60975740f, -.34131940f)),
+                            dot(q*q, float3(-.00419609f, -.70341861f, 1.70761470f)));
+    float3 delta = v / max(dot(v, float3(.2126f,.7152f,.0722f)), 1e-10f) - 1.f;
+    const float limit = max(-min(delta.x,min(delta.y,delta.z)),
+                            max(delta.x,max(delta.y,delta.z))*value / max(1.f-value,1e-6f));
+    if (limit > .9f) {
+        const float t = limit - .9f;
+        delta *= (.9f + .1f*t/(.1f+t)) / limit;
+    }
+    return value * (1.f + delta);
+}
+
+#if defined(SILVERPHASE_LOCAL_WARM_HIGHLIGHT_TEST) && SILVERPHASE_LOCAL_WARM_HIGHLIGHT_TEST
+// No iteration or additional image pass. Reject sectors with no clear
+// support before accessing the small table. Interpolating two independent
+// coefficients in an iso-Y subspace leaves the readout's luminance alone.
+inline float3 virtual_warm_candidate(float3 d,float3 rgb,device const float* p) {
+    if (rgb.x <= rgb.y || rgb.y <= rgb.z || rgb.z <= 1.e-10f) return rgb;
+    const float hue=(rgb.y-rgb.z)/(rgb.x-rgb.z);
+    const float gamut=rgb.z/rgb.x;
+    if (hue<=.13f || hue>=.91f || gamut<=.042f || gamut>=.76f) return rgb;
+    const float m=((d.x+d.y+d.z)/3.f-p[0])*p[1];
+    if (m<0.f || m>2047.f) return rgb;
+    const uint i=min(uint(m),2046u);
+    device const float4* density_table=reinterpret_cast<device const float4*>(p+16u);
+    const float4 ref=mix(density_table[i],density_table[i+1u],m-float(i));
+    const float3 coordinates=(float3(ref.w,
+          dot(d-ref.xyz,float3(p[8],p[9],p[10])),
+          dot(d-ref.xyz,float3(p[11],p[12],p[13])))-
+                             float3(p[2],p[3],p[4]))*float3(p[5],p[6],p[7]);
+    if (any(coordinates<0.f) || any(coordinates>float3(26.f,20.f,20.f))) return rgb;
+    const uint3 a=min(uint3(coordinates),uint3(25u,19u,19u));
+    float3 t=coordinates-float3(a);
+    t=t*t*(3.f-2.f*t);
+    const uint offset=(a.x*21u+a.y)*21u+a.z;
+    device const float2* lut=reinterpret_cast<device const float2*>(density_table+2048u);
+    const float2 l0=mix(lut[offset],lut[offset+1u],t.z);
+    const float2 l1=mix(lut[offset+21u],lut[offset+22u],t.z);
+    const float2 h0=mix(lut[offset+441u],lut[offset+442u],t.z);
+    const float2 h1=mix(lut[offset+462u],lut[offset+463u],t.z);
+    const float2 v=mix(mix(l0,l1,t.y),mix(h0,h1,t.y),t.x);
+    if (all(v==0.f)) return rgb;
+    constexpr float3 luma=float3(.2126f,.7152f,.0722f);
+    float3 delta=float3(v.x,-(.2126f*v.x+.0722f*v.y)/.7152f,v.y)*dot(rgb,luma);
+    const float s=smoothstep(1.04f,1.13f,rgb.x/rgb.y)*
+                  smoothstep(.13f,.29f,hue)*(1.f-smoothstep(.78f,.91f,hue))*
+                  smoothstep(.042f,.09f,gamut)*(1.f-smoothstep(.59f,.76f,gamut));
+    delta *= s;
+    const float3 margin=rgb/max(-delta,1.e-12f);
+    return rgb+delta*smoothstep(1.f,1.17f,min(margin.x,min(margin.y,margin.z)));
+}
+kernel void spk_virtual_warm_highlight_test(device const float* density [[buffer(0)]],
+#elif defined(SILVERPHASE_VIRTUAL_NEGATIVE_PROBE) && SILVERPHASE_VIRTUAL_NEGATIVE_PROBE
+kernel void spk_virtual_negative_probe(device const float* density [[buffer(0)]],
+#else
+kernel void spk_virtual_scan(device const float* density [[buffer(0)]],
+#endif
+#else
 kernel void spk_digital_scan(device const float* density [[buffer(0)]],
+#endif
                              device const float4* wedge [[buffer(1)]],
                              device const float* p [[buffer(2)]],
                              constant uint& count [[buffer(3)]],
@@ -526,15 +614,42 @@ kernel void spk_digital_scan(device const float* density [[buffer(0)]],
     const float u = clamp((d.x + d.y + d.z) * (p[18] / 3.f), 0.f, p[19]);
     const uint k = min(uint(u), uint(p[19])-1u);
     const float4 ref = mix(wedge[k], wedge[k+1], u - float(k));
-    const float3 chroma = exp2(clamp(scan_matrix(p, d - ref.xyz) * p[20], -12.f, 12.f));
+    float3 chroma = exp2(clamp(scan_matrix(p, d - ref.xyz) * p[20], -12.f, 12.f));
+#if defined(SILVERPHASE_VIRTUAL_SCAN_STUDY) && SILVERPHASE_VIRTUAL_SCAN_STUDY
+    if (p[26] != 0.f)
+        chroma = virtual_scan_chroma(chroma, wedge + uint(p[19]) + 1u);
+#endif
     float3 rgb = ref.w * chroma * float3(p[21],p[22],p[23]);
+#if defined(SILVERPHASE_LOCAL_WARM_HIGHLIGHT_TEST) && SILVERPHASE_LOCAL_WARM_HIGHLIGHT_TEST
+    if (p[27]!=0.f)
+        rgb=virtual_warm_candidate(d,ref.w*chroma,reinterpret_cast<device const float*>(
+                    wedge+uint(p[19])+1u+9u)) * float3(p[21],p[22],p[23]);
+#endif
+#if defined(SILVERPHASE_VIRTUAL_NEGATIVE_PROBE) && SILVERPHASE_VIRTUAL_NEGATIVE_PROBE
+    // Test-only floating readout. Captures the actual #108 kernel before
+    // contrast, the display shoulder, gamut limiting and output encoding.
+    out[j] = rgb.x; out[j+1] = rgb.y; out[j+2] = rgb.z;
+    return;
+#endif
     const float y = max(dot(rgb, float3(.2126f,.7152f,.0722f)), 1e-10f);
     const float peak = max(rgb.x,max(rgb.y,rgb.z));
     const float low = min(rgb.x,min(rgb.y,rgb.z));
     // A pure luminance shoulder bleaches bright signs. A pure peak
     // shoulder keeps sensor colour errors in near-white reflections.
     const float vivid = smoothstep(.24f, .95f, (peak-low) / max(peak, 1e-10f));
-    const float anchor = mix(y, peak, .52f);
+    float anchor = mix(y, peak, .52f);
+    float reserve = .82f;
+#if defined(SILVERPHASE_VIRTUAL_SCAN_STUDY) && SILVERPHASE_VIRTUAL_SCAN_STUDY
+    if (p[26] != 0.f) {
+        // A hard max swaps owners when e.g. red overtakes green in
+        // saturated yellow. Use a continuous RGB²-weighted mean for
+        // headroom only; the actual gamut bound below still uses max.
+        const float3 w = rgb * rgb;
+        const float softPeak = dot(w, rgb) / max(w.x + w.y + w.z, 1e-20f);
+        anchor = mix(y, max(y, softPeak), .35f);
+        reserve = .61f;
+    }
+#endif
     const float exposed = .18f * pow(anchor / .18f, p[24]);
     float value = exposed;
     const float knee = p[25];
@@ -548,14 +663,19 @@ kernel void spk_digital_scan(device const float* density [[buffer(0)]],
     const float fade = mix(roll, 1.f, .92f * vivid);
     // As exposure rises, return a fraction of the peak reservation to
     // luminance. Weakly coloured highlights converge towards white first.
-    value *= mix(y / anchor, 1.f, (1.f - roll) * (1.f - .82f * vivid));
+    value *= mix(y / anchor, 1.f, (1.f - roll) * (1.f - reserve * vivid));
     const float limit = fade * max((y-low)/y, (peak-y)/y * value / max(1.f-value,1e-6f));
     float sat = fade;
     if (limit > .8f) {
         const float t = limit - .8f;
         sat *= (.8f + .2f * t / (.2f+t)) / limit;
     }
-    rgb = value * (1.f + (rgb/y - 1.f) * sat);
+#if defined(SILVERPHASE_VIRTUAL_SCAN_STUDY) && SILVERPHASE_VIRTUAL_SCAN_STUDY
+    if (p[26] != 0.f && sat < 1.f && y > 1e-9f)
+        rgb = virtual_scan_fade(rgb/y, sat, value);
+    else
+#endif
+        rgb = value * (1.f + (rgb/y - 1.f) * sat);
     const float3 result = scan_matrix(p+9, rgb);
     out[j] = result.x; out[j+1] = result.y; out[j+2] = result.z;
 }
