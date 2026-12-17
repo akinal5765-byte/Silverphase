@@ -488,6 +488,16 @@ bool downscale(gpu::Gpu* gpu, const Image& src, uint32_t max_size, Image& out, s
     out.buf = gpu->alloc(out.bytes(), error);
     if (!out.buf) return false;
 
+    // Near-native previews can round the vertical FIR radius to zero.
+    // In that case the original rows are already the exact inputs.
+    if (radius[0] == 0) {
+        const uint32_t meta[] = {src.h, src.w, oh, ow, 0, oh, 0, radius[1]};
+        return gpu->dispatch("spk_preview_zoom",
+                             {gpu::Arg::buf(src.buf), gpu::Arg::buf(weights[1]),
+                              gpu::Arg::inline_bytes(meta, 8), gpu::Arg::buf(out.buf)},
+                             out.pixels(), error);
+    }
+
     // Hold the same scratch through all ordered dispatches. Do not return
     // a buffer to the pending pool per batch, or wait on the CPU per batch.
     const uint32_t batch = std::min(oh, 128u);

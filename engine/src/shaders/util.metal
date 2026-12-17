@@ -129,12 +129,14 @@ kernel void spk_preview_zoom(device const float* rows [[buffer(0)]],
     int ya, yb, xa, xb; float ty, tx;
     sample_axis(meta[4] + y, meta[0], meta[2], ya, yb, ty);
     sample_axis(i % OW, W, OW, xa, xb, tx);
-    device const float* row = rows + 6u * y * W;
+    // With Ry == 0 the host supplies the original image directly.
+    device const float* row0 = rows + 3u * W * (meta[6] ? 2u * y : uint(ya));
+    device const float* row1 = rows + 3u * W * (meta[6] ? 2u * y + 1u : uint(yb));
     int rx = int(meta[7]);
-    float3 a = preview_fir(row, weights, xa, int(W), 1u, rx);
-    float3 b = preview_fir(row, weights, xb, int(W), 1u, rx);
-    float3 d = preview_fir(row + 3u * W, weights, xa, int(W), 1u, rx);
-    float3 e = preview_fir(row + 3u * W, weights, xb, int(W), 1u, rx);
+    float3 a = preview_fir(row0, weights, xa, int(W), 1u, rx);
+    float3 b = preview_fir(row0, weights, xb, int(W), 1u, rx);
+    float3 d = preview_fir(row1, weights, xa, int(W), 1u, rx);
+    float3 e = preview_fir(row1, weights, xb, int(W), 1u, rx);
     float3 top = a + tx * (b - a);
     float3 bot = d + tx * (e - d);
     float3 v = top + ty * (bot - top);

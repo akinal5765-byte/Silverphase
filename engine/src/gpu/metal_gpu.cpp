@@ -1063,7 +1063,11 @@ private:
             ++audit_.reuses;
             audit_.reuse_bytes_requested += bytes;
             audit_.reuse_bytes_taken += best->bytes;
-            if (best->bytes > audit_.reuse_max_taken) {
+            // A full-size pass can now be the first reuse of the largest
+            // plane. On ties keep its smallest actual request, so a later
+            // preview borrowing that plane is visible to the pool audit.
+            if (best->bytes > audit_.reuse_max_taken ||
+                (best->bytes == audit_.reuse_max_taken && bytes < audit_.reuse_max_taken_for_request)) {
                 audit_.reuse_max_taken = best->bytes;
                 audit_.reuse_max_taken_for_request = bytes;
             }
