@@ -1046,9 +1046,13 @@ struct MobileCameraView: View {
     private var meteringMenu: some View {
         let title = T("Film Exposure", "胶片曝光", "膠片曝光")
         return topMenu(title, id: "camera.metering", value: metering.title) {
-            Picker(title, selection: $metering) {
-                ForEach(MobileMeteringMode.allCases, id: \.self) { mode in
-                    Text(mode.title).tag(mode)
+            Section(T("Exposure Reference", "曝光基准", "曝光基準")) {
+                meteringChoice(.sourceBrightness)
+                meteringChoice(.custom)
+            }
+            Section(T("Automatic Film Metering", "胶片自动测光", "膠片自動測光")) {
+                ForEach(MobileMeteringMode.allCases.filter(\.usesFilmMeter), id: \.self) { mode in
+                    meteringChoice(mode)
                 }
             }
             if metering == .sourceBrightness {
@@ -1062,6 +1066,13 @@ struct MobileCameraView: View {
             Image(systemName: "camera.metering.center.weighted")
                 .foregroundStyle(metering.usesFilmMeter ? MobileStyle.accent : .white)
         }
+    }
+
+    private func meteringChoice(_ mode: MobileMeteringMode) -> some View {
+        Button { metering = mode } label: {
+            if metering == mode { Label(mode.title, systemImage: "checkmark") }
+            else { Text(mode.title) }
+        }.accessibilityAddTraits(metering == mode ? .isSelected : [])
     }
 
     private var compositionMenu: some View {

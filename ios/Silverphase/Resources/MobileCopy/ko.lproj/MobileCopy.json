@@ -1,4 +1,6 @@
 {
+  "MobileCamera|Exposure Reference": "노출 기준",
+  "MobileCamera|Automatic Film Metering": "필름 자동 측광",
   "MobileCameraRecipe|Use Original Brightness": "원본 밝기 기준",
   "MobileCamera|Film Exposure": "필름 노출",
   "MobileCamera|After capture, RAW uses the brightness of its standard rendering as a reference. Other formats keep their input exposure.": "촬영 후 RAW는 표준 현상 결과의 밝기를 기준으로 삼습니다. 다른 형식은 원본 노출을 유지합니다.",

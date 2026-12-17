@@ -1,4 +1,6 @@
 {
+  "MobileCamera|Exposure Reference": "露出の基準",
+  "MobileCamera|Automatic Film Metering": "フィルムの自動測光",
   "MobileCameraRecipe|Use Original Brightness": "元画像の明るさを基準にする",
   "MobileCamera|Film Exposure": "フィルム露光",
   "MobileCamera|After capture, RAW uses the brightness of its standard rendering as a reference. Other formats keep their input exposure.": "撮影後、RAW は標準現像時の明るさを基準にします。その他の形式では元の露出を保ちます。",

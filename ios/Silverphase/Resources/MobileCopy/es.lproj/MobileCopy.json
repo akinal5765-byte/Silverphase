@@ -1,4 +1,6 @@
 {
+  "MobileCamera|Exposure Reference": "Referencia de exposición",
+  "MobileCamera|Automatic Film Metering": "Medición automática de la película",
   "MobileCameraRecipe|Use Original Brightness": "Usar el brillo original como referencia",
   "MobileCamera|Film Exposure": "Exposición de la película",
   "MobileCamera|After capture, RAW uses the brightness of its standard rendering as a reference. Other formats keep their input exposure.": "Tras la captura, el brillo del revelado RAW estándar sirve de referencia. Los demás formatos conservan su exposición original.",

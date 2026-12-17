@@ -17,9 +17,11 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(meter.waitForExistence(timeout: 12))
         XCTAssertEqual(meter.value as? String, options[0], "Fresh test device starts on original brightness")
         meter.tap()
-        let evidence = XCTAttachment(screenshot: app.screenshot()); evidence.name = "Camera film exposure"; evidence.lifetime = .keepAlways; add(evidence)
         let other = app.buttons[options[1]].firstMatch
-        XCTAssertTrue(other.waitForExistence(timeout: 3)); other.tap()
+        XCTAssertTrue(other.waitForExistence(timeout: 3))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.7)) // Wait for the native glass menu animation in the evidence.
+        let evidence = XCTAttachment(screenshot: app.screenshot()); evidence.name = "Camera film exposure"; evidence.lifetime = .keepAlways; add(evidence)
+        other.tap()
         XCTAssertEqual(meter.value as? String, options[1])
         // Reopen in the same clean test library and verify explicit preferences survive.
         app.terminate(); app.launch(); app.buttons["library.camera"].tap()
