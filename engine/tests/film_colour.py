@@ -31,6 +31,54 @@ def compare_default(baseline, candidate, source, common):
         assert np.array_equal(expected, observed), f"pre-change pixels differ (edge={edge_on})"
 
 
+def compare_direct_mix(engine, source, common):
+    # The legacy Mac recipe can retain the Cineon switch when reversal
+    # forces Direct. A negative explicitly set to Direct has precedence too.
+    midpoint = {}
+    for stock in ("fujifilm_provia_100f", "kodak_portra_400"):
+        direct = common | {"film_stock": stock, "scan_film": True}
+        for tier in ("live", "full"):
+            with engine.open(source, direct) as clean, engine.open(
+                source, direct | {"digital_intermediate": True}
+            ) as stale:
+                frames = {}
+                for strength in (0, 50, 100):
+                    for session in (clean, stale):
+                        session.set_params({"film_strength": strength})
+                    frames[strength] = clean.render(tier, reprint=True)[0]
+                    np.testing.assert_array_equal(
+                        frames[strength], stale.render(tier, reprint=True)[0],
+                        err_msg=f"{stock} {tier} {strength}%: Direct must ignore saved Cineon",
+                    )
+                assert not np.array_equal(frames[0], frames[100]), (stock, tier)
+                np.testing.assert_allclose(frames[50], (frames[0].astype(float) + frames[100]) / 2, atol=2)
+                if tier == "full":
+                    midpoint[stock] = frames[50]
+    # Negative Cineon is still log, not a mixture with the neutral source.
+    with engine.open(source, common | {"digital_intermediate": True}) as session:
+        cineon = session.render("full")[0]
+        session.set_params({"film_strength": 50})
+        np.testing.assert_array_equal(cineon, session.render("full", reprint=True)[0])
+        # Rebuild only the print pipeline; a cached negative is still valid.
+        session.set_params({"scan_film": True})
+        direct, result = session.render("full", reprint=True)
+        assert result.negative_was_cached
+        np.testing.assert_array_equal(midpoint[common["film_stock"]], direct)
+        session.set_params({"scan_film": False})
+        np.testing.assert_array_equal(cineon, session.render("full", reprint=True)[0])
+        # Match the editor's detour, which keeps the saved Cineon flag while
+        # forcing Direct and replacing the negative with a reversal positive.
+        session.set_params({"film_stock": "fujifilm_provia_100f", "scan_film": True})
+        direct, result = session.render("full", reprint=True)
+        assert not result.negative_was_cached
+        np.testing.assert_array_equal(midpoint["fujifilm_provia_100f"], direct)
+        session.set_params({"film_stock": common["film_stock"], "scan_film": False})
+        np.testing.assert_array_equal(cineon, session.render("full", reprint=True)[0])
+        session.set_params({"digital_intermediate": False})
+        assert not np.array_equal(cineon, session.render("full", reprint=True)[0])
+    print("PASS: Direct strength endpoints and midpoint ignore saved Cineon; active Cineon stays unblended")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, help="separately built pre-change checkout")
@@ -50,6 +98,7 @@ def main():
     }
 
     with engine_at(candidate) as engine:
+        compare_direct_mix(engine, source, common)
         if args.baseline:
             with engine_at(args.baseline) as baseline:
                 compare_default(baseline, engine, source, common)

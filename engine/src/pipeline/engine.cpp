@@ -1249,7 +1249,8 @@ spk_status render_tier(spk_session* session, const char* tier_name, bool use_rep
     Image edge;
     const bool preserve_edge = !session->params.film_render.colour_active && session->params.film_render.overscan.active;
     const auto& film = session->params.film_render;
-    const bool blend = film.colour_active && film.strength < 100 && !session->params.io.digital_intermediate;
+    const bool blend = film.colour_active && film.strength < 100 &&
+                       !session->pipeline->digital_intermediate_active();
     if (ok && blend) {
         negative = Image{};
         session->progress.done = false;

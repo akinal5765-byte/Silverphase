@@ -2399,7 +2399,7 @@ bool Pipeline::print_linear(const Chain& in, Chain& out, std::string& error) {
 }
 
 bool Pipeline::print_scan_finish(const Chain& in, Chain& out, std::string& error) {
-    if (bypass_paper_ && params_.io.digital_intermediate) { out = in; return true; }   // Cineon output
+    if (digital_intermediate_active()) { out = in; return true; }   // Cineon output
     Image cur = in.cur, next;
     SPK_NODE(node_scanner_blur(cur, next, error)); cur = next;
     SPK_NODE(node_unsharp(cur, next, error)); cur = next;
@@ -2413,12 +2413,12 @@ bool Pipeline::print_scan_finish(const Chain& in, Chain& out, std::string& error
 
 bool Pipeline::print_edge_light(const Chain& in, Chain& out, std::string& error) {
     out = in;
-    if ((!bypass_paper_ || !params_.io.digital_intermediate) && overscan_wanted()) { SPK_NODE(node_overscan_light(in.cur, out.cur, error)); }
+    if (!digital_intermediate_active() && overscan_wanted()) { SPK_NODE(node_overscan_light(in.cur, out.cur, error)); }
     return true;
 }
 
 bool Pipeline::print_output(const Chain& in, Chain& out, std::string& error) {
-    if (bypass_paper_ && params_.io.digital_intermediate) { out = in; return true; }   // Cineon output
+    if (digital_intermediate_active()) { out = in; return true; }   // Cineon output
     // Calibrations observe the completed linear print scan. Apply EDR after
     // spatial scanner corrections so those stages cannot bend its joins or
     // reduce its requested tail separation, and immediately before encoding.

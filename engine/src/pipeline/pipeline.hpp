@@ -308,6 +308,8 @@ public:
     // Expensive: the tc_lut is a 192x192x81 contraction and the C_max table is
     // 46,080 bisections, which is why `warm_up` exists to pay it early.
     bool build(const Params& params, std::string& error);
+    // The saved Cineon flag may survive a switch to Direct or reversal.
+    bool digital_intermediate_active() const { return bypass_paper_ && params_.io.digital_intermediate; }
     void overscan_frame(uint32_t& frame_w, uint32_t& frame_h) const;
     std::string overscan_geometry_json() const;
     bool set_overscan_frame(uint32_t frame_w, uint32_t frame_h, std::string& error);
