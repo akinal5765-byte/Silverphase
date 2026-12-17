@@ -941,6 +941,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 photo.recipe["_wideEnabled"] = .bool(MobileProcessContract.wideEnabled(photo.recipe))
             }
             if key == "_darkroom", let id = value.stringValue, let route = DarkroomRoute(rawValue: id) {
+                photo.recipe["_directScanBeforeReversal"] = nil
                 photo.recipe["scan_film"] = .bool(route == .direct)
                 photo.recipe["digital_intermediate"] = .bool(route == .cineon)
                 photo.recipe["digital_scan"] = .bool(route == .digital)
@@ -1036,7 +1037,14 @@ final class MobileOriginalExport: Identifiable, Sendable {
 
     nonisolated private static func applyFilm(_ film: Stock, to recipe: inout [String: WireValue], wasPositive: Bool = false) {
         recipe["film_stock"] = .string(film.id)
-        if film.isPositive || wasPositive { recipe["scan_film"] = .bool(film.isPositive) }
+        if let updated = DarkroomRoute.stockPolarityChange(
+            wasPositive: wasPositive, isPositive: film.isPositive,
+            direct: recipe["scan_film"]?.boolValue == true,
+            directBeforeReversal: recipe["_directScanBeforeReversal"]?.boolValue == true
+        ) {
+            recipe["scan_film"] = .bool(updated.direct)
+            recipe["_directScanBeforeReversal"] = updated.directBeforeReversal ? .bool(true) : nil
+        }
         recipe["digital_intermediate"] = .bool(false)
         if let paper = film.targetPrint { recipe["print_stock"] = .string(paper) }
     }
@@ -1044,6 +1052,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
         endParameterInteraction()
         edit {
             $0.recipe["digital_scan"] = .bool(false)
+            if $0.recipe["film_stock"]?.stringValue.flatMap({ StockCatalog.shared.stock($0) })?.isPositive != true {
+                $0.recipe["_directScanBeforeReversal"] = nil
+            }
             $0.recipe["scan_film"] = .bool(paper == nil)
             $0.recipe["digital_intermediate"] = .bool(false)
             $0.recipe.removeValue(forKey: "_paperGrade")

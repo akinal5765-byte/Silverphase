@@ -45,9 +45,26 @@ enum DarkroomRoute: String, CaseIterable, Sendable {
     func choices(positive: Bool) -> [Self] {
         if positive { return [.direct] }
         var options: [Self] = [.paper]
-        if Self.offersDigitalScan || self == .digital { options.append(.digital) }
+        if Self.offersDigitalScan {
+            options += [.digital, .direct]
+        }
+        // Non-Lab builds still show a previously saved route. Cineon
+        // remains an export/intermediate and does not become a new look.
         if !options.contains(self) { options.append(self) }
         return options
+    }
+
+    // Reversal always looks at the developed positive. Remember a negative's
+    // explicit Direct setting across that detour without treating the forced
+    // scan bit of an older reversal recipe as an explicit user choice.
+    static func stockPolarityChange(
+        wasPositive: Bool, isPositive: Bool, direct: Bool, directBeforeReversal: Bool
+    ) -> (direct: Bool, directBeforeReversal: Bool)? {
+        if isPositive {
+            return (true, wasPositive ? directBeforeReversal : direct)
+        }
+        if wasPositive { return (directBeforeReversal, false) }
+        return nil
     }
 
     static func resolve(direct: Bool, cineon: Bool, digital: Bool) -> Self {

@@ -2,6 +2,28 @@ import CoreGraphics
 import XCTest
 
 final class ParamsTests: XCTestCase {
+    func testNegativeDarkroomChoiceSurvivesReversalDetourAndSidecar() throws {
+        for route in [DarkroomRoute.paper, .digital, .direct, .cineon] {
+            var params = FilmParams.default
+            params.darkroomRoute = route
+            params.applyStockPolarity(wasPositive: false, isPositive: false)
+            XCTAssertEqual(params.darkroomRoute, route)
+            params.applyStockPolarity(wasPositive: false, isPositive: true)
+            params.applyStockPolarity(wasPositive: true, isPositive: true)
+            XCTAssertEqual(params.fullDelta["scan_film"], .bool(true))
+            XCTAssertNil(params.fullDelta["directScanBeforeReversal"])
+            let data = try JSONEncoder().encode(params)
+            var reopened = try JSONDecoder().decode(FilmParams.self, from: data)
+            reopened.applyStockPolarity(wasPositive: true, isPositive: false)
+            XCTAssertEqual(reopened.darkroomRoute, route)
+            XCTAssertNil(reopened.directScanBeforeReversal)
+        }
+        var oldReversal = FilmParams.default
+        oldReversal.scanFilm = true
+        oldReversal.applyStockPolarity(wasPositive: true, isPositive: false)
+        XCTAssertEqual(oldReversal.darkroomRoute, .paper)
+    }
+
     func testDigitalScanIsAnExclusivePrintStage() throws {
         var p = FilmParams.default
         let paper = p

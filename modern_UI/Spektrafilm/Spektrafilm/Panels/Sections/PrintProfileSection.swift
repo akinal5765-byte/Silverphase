@@ -134,7 +134,9 @@ struct PrintProfileSection: View {
         switch value {
         case .paper: T("Optical Print", "光学印放", "光學印放")
         case .digital: T("Digital Scan (Beta)", "数字冲扫（实验）", "數位沖掃（實驗）")
-        case .direct: T("Direct Scan", "底片直扫", "底片直掃")
+        case .direct: filmIsPositive
+            ? T("Reversal Scan", "反转片直扫", "反轉片直掃")
+            : T("Direct Film Scan", "胶片直扫", "膠片直掃")
         case .cineon: T("Legacy Cineon", "旧版 Cineon", "舊版 Cineon")
         }
     }
@@ -162,10 +164,12 @@ struct PrintProfileSection: View {
             ScrubSlider(label: T("Scan Exposure", "扫描曝光", "掃描曝光"), value: scanValue(\.exposure),
                         range: -3...3, snap: 0.05, format: { String(format: "%+.2f EV", $0) })
             ScrubSlider(label: T("Contrast", "反差", "反差"), value: scanValue(\.contrast), range: -50...50, snap: 1)
-            ScrubSlider(label: T("Highlight Softness", "高光柔化", "高光柔化"), value: scanValue(\.softness), range: -100...100, snap: 1)
+            ScrubSlider(label: T("Highlight Transition", "高光过渡", "高光過渡"), value: scanValue(\.softness), range: -100...100, snap: 1)
             if session.catalog.stock(session.params.filmStock)?.isMonochrome != true {
                 ScrubSlider(label: T("Warmth", "冷暖", "冷暖"), value: scanValue(\.warmth), range: -100...100, snap: 1)
-                ScrubSlider(label: T("Tint", "色调", "色調"), value: scanValue(\.tint), range: -100...100, snap: 1)
+                ScrubSlider(label: T("Tint", "色偏", "色偏"), value: scanValue(\.tint), range: -100...100, snap: 1)
+                    .help(T("Negative shifts toward green; positive shifts toward magenta.",
+                            "负值偏绿，正值偏品红。", "負值偏綠，正值偏洋紅。"))
             }
         }
     }
@@ -174,7 +178,7 @@ struct PrintProfileSection: View {
         VStack(alignment: .leading, spacing: 0) {
             DevelopmentSection(session: session)
             PanelSection(T("Darkroom", "暗房", "暗房"), key: "darkroomRoute",
-                         blockTitle: T("Process", "成像工艺", "成像工藝"), menu: route == .digital ? {
+                         blockTitle: T("Imaging Process", "成像工艺", "成像工藝"), menu: route == .digital ? {
                 AnyView(Button(T("Reset Digital Scan", "重置数字冲扫", "重置數位沖掃")) {
                     var p = session.params
                     p.digitalScan = DigitalScan(enabled: true)
@@ -184,11 +188,19 @@ struct PrintProfileSection: View {
                 RailRows {
                     let choices = route.choices(positive: filmIsPositive)
                     if choices.count > 1 {
-                        PillMenu(label: T("Process", "工艺", "工藝"), options: choices,
+                        PillMenu(label: T("Method", "方式", "方式"), options: choices,
                                  title: routeTitle, selection: Binding(get: { route }, set: selectRoute))
                     } else {
                         Text(routeTitle(route))
                     }
+                }
+                if route == .direct {
+                    Text(filmIsPositive
+                         ? T("Scans the positive directly without paper.", "直接扫描正像，不经相纸。", "直接掃描正像，不經相紙。")
+                         : T("Scans the negative without inversion. Any film mask is retained.",
+                             "直接扫描负像，不反转；若有色罩则保留。", "直接掃描負像，不反轉；若有色罩則保留。"))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if route == .digital { scanControls }
             }
