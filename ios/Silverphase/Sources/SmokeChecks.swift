@@ -367,6 +367,23 @@ enum MobileSmokeChecks {
             try require(MobileClipboardItem.edgeFormat.group == .filmEdge &&
                         MobileClipboardItem.wideLeak.group == .filmEdge && MobileClipboardItem.dateBack.group == .filmEdge,
                         "appearance owns format and full-frame leaks")
+            var routeSource = source
+            routeSource.recipe = ["digital_scan": .bool(true), "scan_warmth": .double(13), "scan_contrast": .double(8)]
+            var routeTarget = first
+            routeTarget.recipe = ["scan_warmth": .double(-6), "scan_contrast": .double(-3), "print_stock": .string("private-test-paper")]
+            let offered = MobileClipboardItem.offered(for: routeSource)
+            try require(offered.isSuperset(of: [.method, .scanWarmth, .scanContrast]) && offered.isDisjoint(with: [.paper, .paperGrade, .preflash]), "A digital negative offers only active scan controls")
+            let pasteRoute = MobileSettingsClip(source: routeSource, items: [.method, .scanContrast]).applied(to: routeTarget)
+            try require(pasteRoute.recipe["digital_scan"] == .bool(true) && pasteRoute.recipe["scan_contrast"] == .double(8) && pasteRoute.recipe["scan_warmth"] == .double(-6) && pasteRoute.recipe["print_stock"] == .string("private-test-paper"), "Pasting method/contrast must not copy warmth or paper")
+            routeSource.recipe["film_stock"] = .string("ilford_hp5_plus_400")
+            try require(MobileClipboardItem.offered(for: routeSource).isDisjoint(with: [.scanWarmth, .scanTint]), "No chromatic scan controls for B&W")
+            routeSource.recipe = ["print_stock": .string("ilford_multigrade_iv_rc")]
+            let gradeOptions = MobileClipboardItem.offered(for: routeSource)
+            try require(gradeOptions.contains(.paperGrade) && gradeOptions.isDisjoint(with: [.yellow, .magenta]), "Paper grade and manual filtration must not be offered together")
+            routeSource.recipe = ["film_stock": .string("kodak_ektachrome_100")]
+            try require(MobileClipboardItem.offered(for: routeSource).isDisjoint(with: [.method, .paper, .scanWarmth]), "A forced reversal route is not an elective method")
+            routeSource.recipe = ["digital_intermediate": .bool(true)]
+            try require(MobileClipboardItem.offered(for: routeSource).isDisjoint(with: [.paper, .scannerStrength, .scanContrast]), "Cineon must not offer print/scan controls")
             var edgeSource = source
             edgeSource.recipe = ["overscan_active": .bool(true), "overscan_gate": .string("rounded"),
                                  "overscan_holes": .string("white"), "scanner_sharpening_amount": .double(0.7)]
