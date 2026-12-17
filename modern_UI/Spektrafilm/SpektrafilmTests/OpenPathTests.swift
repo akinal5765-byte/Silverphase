@@ -708,6 +708,80 @@ final class OpenPathTests: XCTestCase {
                        "the viewport did not take the zoom")
     }
 
+    func testOnlyAnObservedReserveShortfallRemainsAfterSuccessfulRender() async throws {
+        // 2.04 GB can leave the 2 GB reserve but cannot satisfy an additional
+        // 225 MB forecast. Make the pressure real on the subsequent full pass.
+        let free = Guarded<UInt64>(2_040_000_000)
+        let log = Log(ringCapacity: 256)
+        let sampler = MemorySampler(log: log, readFree: { free.value })
+        let suite = "spk-preview-memory-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let previousEdge = UserDefaults.standard.object(forKey: Session.previewEdgeKey)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            if let previousEdge { UserDefaults.standard.set(previousEdge, forKey: Session.previewEdgeKey) }
+            else { UserDefaults.standard.removeObject(forKey: Session.previewEdgeKey) }
+        }
+        let diagnostics = Diagnostics(defaults: defaults, log: log, sampler: sampler)
+        let session = Session(diagnostics: diagnostics)
+        session.setPreviewLongEdge(1080)
+        let url = try wideFrame(width: 1500, height: 900)
+        session.open(urls: [url])
+        try await waitUntil("the frame to decode", timeout: 45) { session.decoded != nil }
+        session.afterOpenDeltaForTesting = {
+            XCTAssertTrue(session.memoryWarningIsForecast, "the preflight warning was hidden while still developing")
+            XCTAssertNotNil(session.memoryWarning)
+        }
+        session.requestPrint()
+        try await waitUntil("the live texture to land", timeout: 45) {
+            session.frameStates[url] == .processed && !session.busy
+        }
+        session.afterOpenDeltaForTesting = nil
+        XCTAssertNil(session.lastError)
+        XCTAssertEqual(session.renderer.store.print(for: url)?.width, 1080)
+        XCTAssertTrue(log.records().contains {
+            $0.message == "projected peak does not fit" && $0.text("op") == "develop"
+        })
+        XCTAssertNil(session.memoryWarning, "a forecast persisted after a successful preview with room")
+
+        try await waitUntil("the original to be queued for idle", timeout: 15) {
+            session.nativeOriginalPendingDelay
+        }
+        let idleRequest = session.nativeOriginalScheduleCount
+        // There is room for the original texture by itself, but preflight
+        // predicts both jobs at once are unsafe. Ordinary zoom should keep
+        // its existing idle request instead of promoting it.
+        try zoom(session, to: 1.5)
+        XCTAssertEqual(session.nativeOriginalScheduleCount, idleRequest)
+        XCTAssertTrue(session.nativeOriginalPendingDelay)
+        XCTAssertTrue(log.records().contains {
+            $0.message == "native original deferred for full print memory"
+        })
+        // Delaying speculative work must not delay explicit Compare.
+        session.comparing = true
+        XCTAssertEqual(session.nativeOriginalScheduleCount, idleRequest + 1)
+        XCTAssertFalse(session.nativeOriginalPendingDelay)
+        free.value = 1_900_000_000
+        try await waitUntil("the native texture to land", timeout: 45) {
+            session.renderer.showsFullRender && !session.fullPending
+        }
+        XCTAssertNil(session.lastError)
+        let native = try XCTUnwrap(session.renderer.store.fullRender(for: url, stamp: Session.printStamp(session.scheduler.sent)))
+        XCTAssertEqual(native.width, 1500, "preview pressure must not lower full resolution")
+        XCTAssertEqual(native.height, 900)
+        try await waitUntil("the comparison original to land", timeout: 45) {
+            session.renderer.original?.width == 1500 && session.renderer.original?.height == 900
+        }
+        XCTAssertTrue(log.records().contains {
+            $0.message == "projected peak does not fit" && $0.text("op") == "full"
+        }, "full render lost the original preflight")
+        XCTAssertFalse(session.memoryWarningIsForecast)
+        XCTAssertNotNil(session.memoryWarning, "actual headroom below the reserve went unreported")
+        XCTAssertTrue(log.records().contains {
+            $0.message == "render finished below memory reserve" && $0.text("op") == "full"
+        })
+    }
+
     // MARK: - the frame that is too big
 
     /// A 60 MP camera's frame develops.

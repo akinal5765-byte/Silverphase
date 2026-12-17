@@ -742,7 +742,11 @@ final class Session: CanvasHost {
         // the existing surface, not a second one — and both clear when the
         // frame they are about changes.
         if let refusal { badges.append(refusal.badge) }
-        if memoryWarning != nil { badges.append(T("low memory headroom", "内存余量不足", "記憶體餘量不足")) }
+        if memoryWarning != nil {
+            badges.append(memoryWarningIsForecast
+                ? T("predicted low memory headroom", "预计内存余量不足", "預計記憶體餘量不足")
+                : T("low memory headroom", "内存余量不足", "記憶體餘量不足"))
+        }
         return badges
     }
 
@@ -757,9 +761,11 @@ final class Session: CanvasHost {
         var kind: EngineMessage.Kind
     }
 
-    /// A projected peak that does not fit (§11.5): a warning the user can
-    /// override, not a refusal. Nil when the last forecast fitted.
+    /// A warning, not a refusal: either the forecast for work in progress or
+    /// the reserve shortfall measured after that work. A finished render's
+    /// forecast alone is no longer evidence that memory is tight.
     private(set) var memoryWarning: String?
+    private(set) var memoryWarningIsForecast = false
     /// True while the frame on screen is over the reserve and the user has not
     /// said to go ahead anyway.
     var canOverrideMemoryWarning: Bool { memoryWarning != nil }
@@ -2005,11 +2011,20 @@ final class Session: CanvasHost {
         guard trigger == "comparing" || trigger == "original" || trigger == "idle_delay"
                 || wantsFullRender else { return }
         let key = (url, decodedGeneration)
+        // A normal zoom needs the native print, not a second full-size
+        // decode for Compare. On a tight forecast do not start those two
+        // GPU jobs together. Explicitly asking for Original or Compare is
+        // still immediate and still evaluates at the original dimensions.
+        let deferForMemory = trigger == "zoom_past_preview" && !comparing && !showingOriginal
+            && !diagnostics.projection(pixels: Int(d.pixelSize.width * d.pixelSize.height)).fits
+        if deferForMemory {
+            log.debug(.canvas, "native original deferred for full print memory")
+        }
         if let existing = nativeOriginalKey, existing == key {
             // One render per (frame, decode). The idle delay is still
             // interruptible by a person asking for the original now; an
             // in-flight or landed render is not asked for again.
-            let preemptsDelay = nativeOriginalPendingDelay
+            let preemptsDelay = nativeOriginalPendingDelay && !deferForMemory
                 && (trigger == "comparing" || trigger == "original" || trigger == "zoom_past_preview")
             guard preemptsDelay else { return }
         }
@@ -2033,7 +2048,7 @@ final class Session: CanvasHost {
         }
         scheduleNativeOriginal(d, for: url, settings: sidecar.decode,
                                generation: decodedGeneration,
-                               delayMs: trigger == "idle_delay" ? Session.fullRenderDebounceMs : 0)
+                               delayMs: trigger == "idle_delay" || deferForMemory ? Session.fullRenderDebounceMs : 0)
     }
 
     /// How long idle work waits for the canvas to settle before running anyway.
@@ -2824,7 +2839,7 @@ final class Session: CanvasHost {
                       + "  ·  core=\(renderCore ?? "?")"
                       + (backend?.sessionCache.map { "  ·  \($0.summary)" } ?? ""))
             guard selection == url, !Task.isCancelled else { return nil }
-            applyRender(rr, generation: serviceGeneration)
+            applyRender(rr, generation: serviceGeneration, finishesDevelop: true)
             if previewLongEdge != openedPreviewEdge { scheduler.setPreviewEdge(previewLongEdge) }
             if parameterInteractionActive {
                 let viewport = renderer.viewport
@@ -2891,7 +2906,7 @@ final class Session: CanvasHost {
         log.info(.engine, "working_space", [.init("space", source)])
     }
 
-    private func applyRender(_ outcome: RenderOutcome, generation: Int) {
+    private func applyRender(_ outcome: RenderOutcome, generation: Int, finishesDevelop: Bool = false) {
         rendersLanded += 1
         let r = outcome.response
         guard generation == serviceGeneration else {
@@ -2956,7 +2971,10 @@ final class Session: CanvasHost {
         updateThumbnail(url, from: tex)
         scheduleLatitudeRefresh()
         resolvePendingPlacement()
-        if firstPrint { sampleMemory("first_print") }
+        if firstPrint || finishesDevelop {
+            let sample = sampleMemory(firstPrint ? "first_print" : "develop_render")
+            if finishesDevelop { settleMemoryProjection("develop", at: sample) }
+        }
         // The native render is the next step. A resident one made from
         // *different* parameters is no longer the print on screen, and showing
         // it would be showing a different film; one made from these parameters
@@ -4268,7 +4286,7 @@ final class Session: CanvasHost {
             // whole point: nothing on screen is interpolated any more.
             previewSoft = false
             canvasLog("full render \(w)x\(h) landed in \(Int(r.elapsedMs)) ms")
-            sampleMemory("full_render")
+            settleMemoryProjection("full", at: sampleMemory("full_render"))
             if let base = statusBase { status = base }
             schedulePrintWriteback()
         } catch EngineClient.ClientError.cancelled {
@@ -4703,7 +4721,8 @@ final class Session: CanvasHost {
     ///
     /// Through the session's own `Diagnostics`, so the record and the Settings
     /// page's readout are the same sample — one sampler, one number (§8.5).
-    func sampleMemory(_ reason: String) {
+    @discardableResult
+    func sampleMemory(_ reason: String) -> MemorySample {
         diagnostics.sampler.sample(reason, frame: selection?.lastPathComponent)
     }
 
@@ -4736,7 +4755,34 @@ final class Session: CanvasHost {
         let projection = diagnostics.noteProjection(pixels: pixels, operation: operation,
                                                     frame: selection?.lastPathComponent)
         memoryWarning = projection.message
+        memoryWarningIsForecast = !projection.fits
         return projection
+    }
+
+    /// Only a successful, current render calls this. Keep any observed
+    /// shortage visible and let allocation errors use their existing failure
+    /// route. Nothing changes either preflight or the user's reserve.
+    private func settleMemoryProjection(_ operation: String, at sample: MemorySample) {
+        let reserve = UInt64(diagnostics.memoryReserveMegabytes) * 1_000_000
+        let wasForecast = memoryWarningIsForecast && memoryWarning != nil
+        memoryWarningIsForecast = false
+        if !diagnostics.allowOverReserve, sample.freeBytes < reserve {
+            let freeGB = String(format: "%.1f", Double(sample.freeBytes) / 1e9)
+            let reserveGB = String(format: "%.1f", Double(reserve) / 1e9)
+            memoryWarning = T("Memory headroom is now \(freeGB) GB, below the \(reserveGB) GB reserve.",
+                              "当前内存余量为 \(freeGB) GB，低于预留的 \(reserveGB) GB。",
+                              "目前記憶體餘量為 \(freeGB) GB，低於預留的 \(reserveGB) GB。")
+            log.warn(.memory, "render finished below memory reserve", [
+                .init("op", operation), .init("seq", sample.seq),
+            ])
+        } else {
+            memoryWarning = nil
+            if wasForecast {
+                log.info(.memory, "render finished with memory reserve intact", [
+                    .init("op", operation), .init("seq", sample.seq),
+                ])
+            }
+        }
     }
 
     /// §3 `open`: one record per frame open, the `LoadClock` stages as fields
