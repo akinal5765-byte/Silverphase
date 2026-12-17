@@ -31,6 +31,9 @@ struct DetailFilmstrip: UIViewRepresentable {
     let reduceMotion: Bool
     let onScrubbing: (Bool) -> Void
     let onSelect: (UUID, CGImage?) -> Void
+    // The same native strip accepts a read-only camera thumbnail source.
+    var remoteItem: ((UUID) -> (name: String, image: CGImage?)?)? = nil
+    var remoteWindow: (([UUID]) -> Void)? = nil
 
     private static let itemWidth: CGFloat = 26
     private static let expandedWidth: CGFloat = 36
@@ -77,7 +80,8 @@ struct DetailFilmstrip: UIViewRepresentable {
     func updateUIView(_ view: UICollectionView, context: Context) {
         context.coordinator.update(photoIDs: photoIDs, contentRevision: contentRevision, thumbnails: thumbnails, item: item,
                                    selection: selection, reduceMotion: reduceMotion,
-                                   onScrubbing: onScrubbing, onSelect: onSelect)
+                                   onScrubbing: onScrubbing, onSelect: onSelect,
+                                   remoteItem: remoteItem, remoteWindow: remoteWindow)
     }
 
     final class Coordinator: NSObject, UICollectionViewDataSource, UICollectionViewDelegate {
@@ -89,6 +93,9 @@ struct DetailFilmstrip: UIViewRepresentable {
         private var warming: Task<Void, Never>?
         private var warmAnchor: Int?
         private var warmRadius = 0
+        private var remoteItem: ((UUID) -> (name: String, image: CGImage?)?)?
+        private var remoteWindow: (([UUID]) -> Void)?
+        private var remoteIDs: [UUID] = []
         private var itemIndexes: [UUID: Int] = [:]
         private var selected: UUID?
         private var onSelect: ((UUID, CGImage?) -> Void)?
@@ -102,13 +109,16 @@ struct DetailFilmstrip: UIViewRepresentable {
         func update(photoIDs newIDs: [UUID], contentRevision: ContentRevision, thumbnails: LibraryThumbnailCache,
                     item: @escaping (UUID) -> Item?,
                     selection: UUID, reduceMotion: Bool,
-                    onScrubbing: @escaping (Bool) -> Void, onSelect: @escaping (UUID, CGImage?) -> Void) {
+                    onScrubbing: @escaping (Bool) -> Void, onSelect: @escaping (UUID, CGImage?) -> Void,
+                    remoteItem: ((UUID) -> (name: String, image: CGImage?)?)?, remoteWindow: (([UUID]) -> Void)?) {
             guard let view else { return }
             let contentChanged = self.contentRevision != contentRevision || self.thumbnails !== thumbnails
             self.thumbnails = thumbnails
             if contentChanged || photoIDs != newIDs { warmAnchor = nil }
             self.contentRevision = contentRevision
             self.onSelect = onSelect
+            self.remoteItem = remoteItem
+            self.remoteWindow = remoteWindow
             self.onScrubbing = onScrubbing
             self.item = item
             view.alwaysBounceHorizontal = newIDs.count > 1
@@ -141,6 +151,7 @@ struct DetailFilmstrip: UIViewRepresentable {
                     align(selection, animated: true)
                 }
             }
+            if remoteItem != nil { warmNearby() }
             updateVisibleEffects()
             warmNearby()
         }
@@ -223,16 +234,34 @@ struct DetailFilmstrip: UIViewRepresentable {
         }
 
         private func configure(_ cell: ThumbnailCell?, at indexPath: IndexPath) {
-            guard let cell, photoIDs.indices.contains(indexPath.item), let item = item?(photoIDs[indexPath.item]) else { return }
-            guard let thumbnails else { return }
-            cell.configure(item, thumbnails: thumbnails)
-            cell.activate = { [weak self] in self?.choose(item.id) }
+            guard let cell, photoIDs.indices.contains(indexPath.item) else { return }
+            let id = photoIDs[indexPath.item]
+            if let remoteItem {
+                guard let remote = remoteItem(id) else { return }
+                cell.configureRemote(id: id, name: remote.name, image: remote.image)
+            } else {
+                guard let item = item?(id), let thumbnails else { return }
+                cell.configure(item, thumbnails: thumbnails)
+            }
+            cell.activate = { [weak self] in self?.choose(id) }
             applyEffects(to: cell, at: indexPath)
         }
 
         private func warmNearby() {
-            guard let view, view.bounds.width > 0, let selected, let center = itemIndexes[selected],
-                  let item, let thumbnails else { return }
+            guard let view, view.bounds.width > 0, let selected, let center = itemIndexes[selected] else { return }
+            if remoteItem != nil {
+                let radius = min(18, Int(ceil(view.bounds.width / (DetailFilmstrip.itemWidth + DetailFilmstrip.spacing))) + 2)
+                let ids = ([center] + (1...radius).flatMap { [center - $0, center + $0] })
+                    .filter { photoIDs.indices.contains($0) }.map { photoIDs[$0] }
+                guard ids != remoteIDs else { return }
+                remoteIDs = ids
+                Task { @MainActor [weak self] in
+                    guard let self, self.remoteIDs == ids else { return }
+                    self.remoteWindow?(ids)
+                }
+                return
+            }
+            guard let item, let thumbnails else { return }
             // First warm the onscreen window, then enough on either side to
             // stay ahead of normal scrolling. Coalesce center changes during
             // scrubbing instead of rebuilding the queue for every selection.
@@ -442,6 +471,15 @@ struct DetailFilmstrip: UIViewRepresentable {
             selectionMark.isHidden = true
         }
 
+        func configureRemote(id: UUID, name: String, image: CGImage?) {
+            accessibilityLabel = name
+            accessibilityIdentifier = "photo-detail.thumb.\(id)"
+            displayEntry = nil
+            load?.cancel()
+            load = nil
+            show(image)
+        }
+
         func configure(_ item: Item, thumbnails: LibraryThumbnailCache) {
             accessibilityLabel = item.name
             accessibilityIdentifier = "photo-detail.thumb.\(item.id)"
@@ -503,5 +541,28 @@ struct DetailFilmstrip: UIViewRepresentable {
             activate()
             return true
         }
+    }
+}
+
+
+struct LibraryDetailFilmstripChrome: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        content
+            .frame(height: 56)
+            .frame(maxWidth: 560)
+            .mask {
+                if reduceTransparency {
+                    Rectangle()
+                } else {
+                    HStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 12)
+                        Rectangle()
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 12)
+                    }
+                }
+            }
+            .padding(.horizontal, EditorDesign.gutter)
     }
 }
