@@ -1,4 +1,7 @@
 {
+  "MobileCameraRecipe|Use Original Brightness": "원본 밝기 기준",
+  "MobileCamera|Film Exposure": "필름 노출",
+  "MobileCamera|After capture, RAW uses the brightness of its standard rendering as a reference. Other formats keep their input exposure.": "촬영 후 RAW는 표준 현상 결과의 밝기를 기준으로 삼습니다. 다른 형식은 원본 노출을 유지합니다.",
   "AdaptivePreview|Not enough memory to load the original detail; keeping the current preview": "원본 세부 정보를 불러올 메모리가 부족합니다. 현재 미리보기를 유지합니다.",
   "AdaptivePreview|The detail preview could not be created": "세부 미리보기를 만들 수 없습니다.",
   "AdaptivePreview|The detail preview pixels could not be read": "세부 미리보기의 픽셀을 읽을 수 없습니다.",
@@ -113,7 +116,6 @@
   "MobileCamera|Keeps the input exposure; the system video viewfinder and the RAW-finished photo may differ in brightness.": "입력 노출을 그대로 유지합니다. 시스템 뷰파인더와 RAW로 만든 완성 사진의 밝기가 다를 수 있습니다.",
   "MobileCamera|Level": "수평계",
   "MobileCamera|Live film preview": "실시간 필름 미리보기",
-  "MobileCamera|Metering Mode": "측광 모드",
   "MobileCamera|Native engine preview": "시뮬레이션 엔진 미리보기",
   "MobileCamera|OK": "확인",
   "MobileCamera|Off": "끔",

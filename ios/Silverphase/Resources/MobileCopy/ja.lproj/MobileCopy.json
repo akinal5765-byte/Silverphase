@@ -1,4 +1,7 @@
 {
+  "MobileCameraRecipe|Use Original Brightness": "元画像の明るさを基準にする",
+  "MobileCamera|Film Exposure": "フィルム露光",
+  "MobileCamera|After capture, RAW uses the brightness of its standard rendering as a reference. Other formats keep their input exposure.": "撮影後、RAW は標準現像時の明るさを基準にします。その他の形式では元の露出を保ちます。",
   "AdaptivePreview|Not enough memory to load the original detail; keeping the current preview": "元の解像度を表示するためのメモリが足りません。現在のプレビューを表示します。",
   "AdaptivePreview|The detail preview could not be created": "詳細プレビューを作成できませんでした",
   "AdaptivePreview|The detail preview pixels could not be read": "詳細プレビュー用のピクセルを読み込めませんでした",
@@ -113,7 +116,6 @@
   "MobileCamera|Keeps the input exposure; the system video viewfinder and the RAW-finished photo may differ in brightness.": "入力画像の露出をそのまま使用します。ファインダー表示とRAWから仕上げた写真では明るさが異なることがあります。",
   "MobileCamera|Level": "水準器",
   "MobileCamera|Live film preview": "フィルム効果のライブプレビュー",
-  "MobileCamera|Metering Mode": "測光モード",
   "MobileCamera|Native engine preview": "現像エンジンでプレビュー",
   "MobileCamera|OK": "OK",
   "MobileCamera|Off": "オフ",

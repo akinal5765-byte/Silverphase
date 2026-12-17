@@ -753,9 +753,8 @@ final class MobileOriginalExport: Identifiable, Sendable {
                         throw MobileFailure.message(T("The file is marked RAW but could not be read as a RAW original.", "文件标为 RAW，但无法识别为 RAW 原片。", "檔案標為 RAW，但無法識別為 RAW 原片。"))
                     }
                     photo.sourceTypeIdentifier = metadata.typeIdentifier
-                    if metadata.isRaw && capturedRecipes[source] == nil && capturedFilm == nil {
-                        MobileCameraPrep.selectMeter(EditorMeter.original, in: &photo.recipe)
-                    }
+                    Self.applyOriginalBrightnessIfNeeded(raw: metadata.isRaw, capture: capturedRecipes[source],
+                                                         legacyFilmOnly: capturedFilm != nil, to: &photo.recipe)
                     photo.exifSummary = metadata.exifSummary
                     let date = metadata.captureDate ?? metadata.captureDay.flatMap(MobileImageMetadata.date(forDay:)) ?? .now
                     photo.libraryDate = date
@@ -1023,6 +1022,14 @@ final class MobileOriginalExport: Identifiable, Sendable {
         if recipe["film_colour_active"]?.boolValue == false {
             recipe["film_colour_active"] = .bool(true)
         }
+    }
+
+    /// Decide only after reading the actual file, never from the requested
+    /// capture format (portrait/compatibility fallbacks may produce HEIF).
+    nonisolated static func applyOriginalBrightnessIfNeeded(raw: Bool, capture: MobileCameraRecipe?,
+                                                            legacyFilmOnly: Bool, to values: inout [String: WireValue]) {
+        guard raw, capture?.metering == .sourceBrightness || (capture == nil && !legacyFilmOnly) else { return }
+        MobileCameraPrep.selectMeter(EditorMeter.original, in: &values)
     }
 
     nonisolated static func applyCapturedRecipe(_ captured: MobileCameraRecipe, to recipe: inout [String: WireValue]) throws {

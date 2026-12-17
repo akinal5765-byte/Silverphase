@@ -85,8 +85,8 @@ enum MobileCameraLookChecks {
                 }
                 try require(modeOutputs.count >= 3, "Metering modes did not affect the actual native preview")
             }
-            try require(comparisons == 18, "Missing colour/meter reference comparisons")
-            checks.append("18 native preview vs file/develop comparisons: negative/B&W/slide and all six metering modes")
+            try require(comparisons == films.count * MobileMeteringMode.allCases.count, "Missing colour/meter reference comparisons")
+            checks.append("21 native preview vs file/develop comparisons: negative/B&W/slide and all seven metering modes")
 
             // Same-size, same-recipe consecutive frames must re-meter and
             // invalidate the tier source/negative, not silently reuse either.
@@ -104,7 +104,7 @@ enum MobileCameraLookChecks {
                     try require(difference <= 1, "Stream replacement retained old pixels/meter for \(meter.rawValue): \(difference)")
                 }
             }
-            checks.append("18 alternating source replacements vs file/develop: all six meters, diffusion, return to original frame")
+            checks.append("21 alternating source replacements vs file/develop: all seven exposure choices, diffusion, return to original frame")
 
             // An asymmetric frame catches a row flip and front mirroring while
             // using the same full-frame preparation as production.
@@ -337,7 +337,7 @@ enum MobileCameraLookChecks {
             do { _ = try await fast.render(small, angle: 0, mirrored: false, recipe: fastRecipe, longEdge: 960) }
             catch is CancellationError { fastCancelled = true }
             try require(fastCancelled, "Inactive approximate preview submitted work")
-            checks.append("approximate GPU preview: film families, six meters, four bloom families at both budgets, freeze lifetime, cancellation and warm timings")
+            checks.append("approximate GPU preview: film families, seven exposure choices, four bloom families at both budgets, freeze lifetime, cancellation and warm timings")
 
             guard let kept, let keptBytes else { throw MobileFailure.message("No retained preview frame") }
             let frozen = kept.snapshot(for: kept.recipe)

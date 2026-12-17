@@ -88,7 +88,7 @@ struct MobileCameraView: View {
     @State private var lookUnavailable = false
     @State private var quickFilmWheelMounted = false
     @State private var filmPreviewSelection = MobileCameraFilmPreviewSelection()
-    @AppStorage("mobile.camera.metering") private var metering = MobileMeteringMode.center_weighted
+    @AppStorage("mobile.camera.metering") private var metering = MobileMeteringMode.sourceBrightness
     @AppStorage("mobile.camera.diffusion") private var diffusion = MobileDiffusionFilter.off
     @AppStorage("mobile.camera.goldenGrid") private var showsGoldenGrid = true
     @AppStorage("mobile.camera.useGoldenRatio") private var usesGoldenRatio = false
@@ -97,7 +97,7 @@ struct MobileCameraView: View {
     // The secure capture extension cannot persist UserDefaults. Keep controls
     // in session state, seeded from CameraCaptureIntent.appContext below.
     @State private var filmID = ""
-    @State private var metering = MobileMeteringMode.center_weighted
+    @State private var metering = MobileMeteringMode.sourceBrightness
     @State private var diffusion = MobileDiffusionFilter.off
     @State private var showsGoldenGrid = true
     @State private var usesGoldenRatio = false
@@ -1044,19 +1044,23 @@ struct MobileCameraView: View {
     }
 
     private var meteringMenu: some View {
-        let title = T("Metering Mode", "测光模式", "測光模式")
+        let title = T("Film Exposure", "胶片曝光", "膠片曝光")
         return topMenu(title, id: "camera.metering", value: metering.title) {
             Picker(title, selection: $metering) {
                 ForEach(MobileMeteringMode.allCases, id: \.self) { mode in
                     Text(mode.title).tag(mode)
                 }
             }
-            if metering == .custom {
+            if metering == .sourceBrightness {
+                Text(T("After capture, RAW uses the brightness of its standard rendering as a reference. Other formats keep their input exposure.",
+                       "拍摄后，RAW 以标准解码的原片亮度为基准；其他格式沿用原片曝光。",
+                       "拍攝後，RAW 以標準解碼的原片亮度為基準；其他格式沿用原片曝光。"))
+            } else if metering == .custom {
                 Text(T("Keeps the input exposure; the system video viewfinder and the RAW-finished photo may differ in brightness.", "保留输入曝光；系统视频取景与 RAW 成片的亮度可能不同。", "保留輸入曝光；系統影片取景與 RAW 成片的亮度可能不同。"))
             }
         } label: {
             Image(systemName: "camera.metering.center.weighted")
-                .foregroundStyle(metering == .custom ? .white : MobileStyle.accent)
+                .foregroundStyle(metering.usesFilmMeter ? MobileStyle.accent : .white)
         }
     }
 
