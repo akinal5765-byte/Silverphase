@@ -220,6 +220,7 @@ struct MobileCameraView: View {
     @State private var frozenSwitchGeneration: UInt64 = 0
 #endif
     @State private var issue: String?
+    @State private var showsFilmExposureHelp = false
     @State private var failure: String?
     @State private var retry = 0
 
@@ -1055,16 +1056,26 @@ struct MobileCameraView: View {
                     meteringChoice(mode)
                 }
             }
-            if metering == .sourceBrightness {
-                Text(T("After capture, RAW uses the brightness of its standard rendering as a reference. Other formats keep their input exposure.",
-                       "拍摄后，RAW 以标准解码的原片亮度为基准；其他格式沿用原片曝光。",
-                       "拍攝後，RAW 以標準解碼的原片亮度為基準；其他格式沿用原片曝光。"))
-            } else if metering == .custom {
-                Text(T("Keeps the input exposure; the system video viewfinder and the RAW-finished photo may differ in brightness.", "保留输入曝光；系统视频取景与 RAW 成片的亮度可能不同。", "保留輸入曝光；系統影片取景與 RAW 成片的亮度可能不同。"))
+            if !metering.usesFilmMeter {
+                Button { showsFilmExposureHelp = true } label: {
+                    Label(T("About the Exposure Reference", "关于曝光基准", "關於曝光基準"), systemImage: "info.circle")
+                }
+                .accessibilityIdentifier("camera.exposure-reference-help")
             }
         } label: {
             Image(systemName: "camera.metering.center.weighted")
                 .foregroundStyle(metering.usesFilmMeter ? MobileStyle.accent : .white)
+        }
+        .alert(title, isPresented: $showsFilmExposureHelp) {
+            Button(T("OK", "好", "好"), role: .cancel) {}
+        } message: {
+            if metering == .sourceBrightness {
+                Text(T("After capture, RAW uses the brightness of its standard rendering as a reference. Other formats keep their input exposure.",
+                       "拍摄后，RAW 以标准解码的原片亮度为基准；其他格式沿用原片曝光。",
+                       "拍攝後，RAW 以標準解碼的原片亮度為基準；其他格式沿用原片曝光。"))
+            } else {
+                Text(T("Keeps the input exposure; the system video viewfinder and the RAW-finished photo may differ in brightness.", "保留输入曝光；系统视频取景与 RAW 成片的亮度可能不同。", "保留輸入曝光；系統影片取景與 RAW 成片的亮度可能不同。"))
+            }
         }
     }
 
