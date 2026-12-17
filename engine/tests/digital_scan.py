@@ -27,6 +27,30 @@ def highlight_probe(engine):
                 assert np.max(np.ptp(rgb[0], axis=1)) < 2
 
 
+def paper_independence(engine):
+    """Fresh sessions isolate paper selection from the cached reprint test."""
+    patches = np.array([[1, 1, 1], [.95, 1, 1.05], [1, .62, .47], [1, .72, .09]], np.float32)
+    exposures = .18 * np.exp2(np.arange(-3, 7, dtype=np.float32))
+    chart = (patches[:, None, :] * exposures[None, :, None]).repeat(64, 0).repeat(64, 1)
+
+    def render(stock, paper, digital):
+        options = settings | dict(film_stock=stock, print_stock=paper, digital_scan=digital,
+                                  extended_dynamic_range=False)
+        with engine.open(chart, options) as session:
+            return session.render('full')[0][:, :, :3].copy()
+
+    for stock in ('kodak_portra_400', 'kodak_gold_200', 'fujifilm_pro_400h', 'kodak_ektar_100'):
+        a, b = 'kodak_supra_endura', 'kodak_endura_premier'
+        # The optical control must detect a change for this pair of papers.
+        assert not np.array_equal(render(stock, a, False), render(stock, b, False)), stock
+        scan = render(stock, a, True)
+        np.testing.assert_array_equal(scan, render(stock, b, True), err_msg=stock)
+        gray = scan[32, 32::64].astype(float) / 257
+        assert np.all(np.diff(gray.mean(axis=1)) > 0), stock
+        assert np.ptp(gray, axis=1).max() < 2, stock
+        print(stock, 'paper-independent gray ramp (-3 to +6 EV)', np.rint(gray.mean(axis=1)).astype(int))
+
+
 def run():
     with Engine() as engine, engine.open(image, settings) as session:
         paper = session.render('full')[0].copy()
@@ -55,6 +79,7 @@ def run():
         assert np.array_equal(positive, change(digital_scan=True, striped=True))
     with Engine() as engine:
         highlight_probe(engine)
+        paper_independence(engine)
     print('Digital scan PASS')
 
 
