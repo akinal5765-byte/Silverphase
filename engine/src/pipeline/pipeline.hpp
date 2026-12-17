@@ -691,6 +691,7 @@ private:
     bool node_contrast_mask_epilogue(const Image& in, Image& out, std::string& error);
     bool node_scan_spectral(const Image& in, Image& out, std::string& error);
     // RFC-028: the Digital Intermediate, in place of the whole paper and scan.
+    bool node_digital_scan(const Image& in, Image& out, std::string& error);
     bool node_digital_intermediate(const Image& in, Image& out, std::string& error);
     bool node_bw_correction(const Image& in, Image& out, std::string& error);
     bool node_glare(const Image& in, Image& out, std::string& error);
@@ -783,13 +784,14 @@ private:
         size_t cam16_nl = 0, cam16_nh = 0;
         bool cam16_lightness = false;
 
+        gpu::BufferRef scan_wedge, scan_params;
         // RFC-028's Digital Intermediate
         gpu::BufferRef di_chd, di_zero_base, di_ixs;
         gpu::BufferRef di_curve_x, di_curve_inv, di_curve_y;
     } baked_;
 
-    // RFC-028: on when the DI replaces the paper (negative film, no scan_film).
-    bool di_active_ = false;
+    // Both positive routes bypass the enlarger and paper.
+    bool bypass_paper_ = false;
     DiConstants di_;
 
     // --- derived on the host, refreshed per run --------------------------

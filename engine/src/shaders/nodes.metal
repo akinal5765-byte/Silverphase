@@ -499,24 +499,63 @@ kernel void spk_di_encode(device const float* y [[buffer(0)]],
                          p[27] * lms.x + p[28] * lms.y + p[29] * lms.z);
         }
     }
-    if (p[42] > 0.0f) {
-        // Float positive, before the bounded Cineon code. Map the RGB peak
-        // once to preserve ratios and prevent single-channel highlight clips.
-        // The shoulder joins with slope 1 and has a strictly positive tail.
-        float3 rgb = max(lin, 0.0f);
-        float peak = max(rgb.x, max(rgb.y, rgb.z));
-        float value = 0.18f * pow(peak / 0.18f, p[43]);
-        float knee = p[44];
-        if (value > knee) {
-            float room = 1.0f - knee;
-            value = 1.0f - room / sqrt(1.0f + 2.0f * (value - knee) / room);
-        }
-        rgb *= value / max(peak, 1e-12f);
-        out[3u * i] = rgb.x; out[3u * i + 1u] = rgb.y; out[3u * i + 2u] = rgb.z;
-        return;
-    }
     // Kodak's Cineon encode with the black offset (`log_encoding_Cineon`).
     float3 code = (p[37] + p[38] * log10(max(lin, 0.0f) * (1.0f - p[41]) + p[41])) / p[39];
     code = clamp(code, 0.0f, 1.0f);
     out[3u * i] = code.x; out[3u * i + 1u] = code.y; out[3u * i + 2u] = code.z;
+}
+
+// Density-domain scan. Each float4 in the wedge is neutral CMY and the
+// linear positive of a grey at that mean density. Balance, chroma limits
+// and the view shoulder live in one fixed basis for all output profiles.
+inline float3 scan_matrix(device const float* p, float3 v) {
+    return float3(dot(float3(p[0],p[1],p[2]), v),
+                  dot(float3(p[3],p[4],p[5]), v),
+                  dot(float3(p[6],p[7],p[8]), v));
+}
+
+kernel void spk_digital_scan(device const float* density [[buffer(0)]],
+                             device const float4* wedge [[buffer(1)]],
+                             device const float* p [[buffer(2)]],
+                             constant uint& count [[buffer(3)]],
+                             device float* out [[buffer(4)]],
+                             uint i [[thread_position_in_grid]]) {
+    if (i >= count) return;
+    const uint j = 3u * i;
+    const float3 d = float3(density[j], density[j+1], density[j+2]);
+    const float u = clamp((d.x + d.y + d.z) * (p[18] / 3.f), 0.f, p[19]);
+    const uint k = min(uint(u), uint(p[19])-1u);
+    const float4 ref = mix(wedge[k], wedge[k+1], u - float(k));
+    const float3 chroma = exp2(clamp(scan_matrix(p, d - ref.xyz) * p[20], -12.f, 12.f));
+    float3 rgb = ref.w * chroma * float3(p[21],p[22],p[23]);
+    const float y = max(dot(rgb, float3(.2126f,.7152f,.0722f)), 1e-10f);
+    const float peak = max(rgb.x,max(rgb.y,rgb.z));
+    const float low = min(rgb.x,min(rgb.y,rgb.z));
+    // A pure luminance shoulder bleaches bright signs. A pure peak
+    // shoulder keeps sensor colour errors in near-white reflections.
+    const float vivid = smoothstep(.24f, .95f, (peak-low) / max(peak, 1e-10f));
+    const float anchor = mix(y, peak, .52f);
+    const float exposed = .18f * pow(anchor / .18f, p[24]);
+    float value = exposed;
+    const float knee = p[25];
+    if (value > knee) {
+        const float room = 1.f - knee;
+        value = 1.f - room / sqrt(1.f + 2.f * (value - knee) / room);
+    }
+    // Compress towards the achromatic axis, never clip one channel in
+    // isolation. A differentiable knee preserves small colour differences.
+    const float roll = value / max(exposed, 1e-12f);
+    const float fade = mix(roll, 1.f, .92f * vivid);
+    // As exposure rises, return a fraction of the peak reservation to
+    // luminance. Weakly coloured highlights converge towards white first.
+    value *= mix(y / anchor, 1.f, (1.f - roll) * (1.f - .82f * vivid));
+    const float limit = fade * max((y-low)/y, (peak-y)/y * value / max(1.f-value,1e-6f));
+    float sat = fade;
+    if (limit > .8f) {
+        const float t = limit - .8f;
+        sat *= (.8f + .2f * t / (.2f+t)) / limit;
+    }
+    rgb = value * (1.f + (rgb/y - 1.f) * sat);
+    const float3 result = scan_matrix(p+9, rgb);
+    out[j] = result.x; out[j+1] = result.y; out[j+2] = result.z;
 }

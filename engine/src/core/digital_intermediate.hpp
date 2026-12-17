@@ -67,6 +67,19 @@ constexpr double kDiBlueHueHalfWidth = 55.0;
 constexpr double kDiBlueChromaLo = 0.02;
 constexpr double kDiBlueChromaHi = 0.08;
 
+// Display positive from layer densities. Independent of printing density,
+// Cineon encoding and the optional DI blue compensation.
+struct DigitalScanConstants {
+    static constexpr size_t count = 2049;
+    static constexpr double chroma_gamma = 0.61;
+    Vec wedge;   // mean density -> neutral CMY, linear grey
+    double scale = 0;
+    Mat3 matrix, to_output;
+};
+
+bool digital_scan_constants(const Colour& colour, const Blob& blob, const Params& params,
+                            const Vec& lut, size_t side, DigitalScanConstants& out, std::string& error);
+
 struct DiConstants {
     std::string paper;            // the stock whose sensitivity defines printing density
     Vec chd;                      // (81, 3) the film's dye spectra, invalid wavelengths zeroed

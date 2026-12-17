@@ -189,13 +189,28 @@ final class RealPhotoValidationTests: XCTestCase {
         try await checkNeutralExport(exposure: -1)
     }
 
-    private func checkNeutralExport(exposure: Double) async throws {
+    func testDigitalScanZeroStrengthExportsOriginalWithFilmEffectsSelected() async throws {
+        try await checkNeutralExport(exposure: 0, digital: true)
+    }
+
+    private func checkNeutralExport(exposure: Double, digital: Bool = false) async throws {
         let (session, original, copy, record) = try await develop("raw-high-resolution")
         defer { session.endBatchExport() }
         var params = session.params
-        params.halationActive = false
-        params.filmColourActive = exposure != 0
-        params.filmStrength = exposure == 0 ? 100 : 0
+        if digital {
+            session.selectDigitalScan()
+            _ = await session.ensureDeveloped()
+            params = session.params
+            XCTAssertNotNil(params.cameraTone.matchedCameraExposure)
+            params.grainActive = true
+            params.halationActive = true
+            params.digitalScan.exposure = 1
+            params.filmStrength = 0
+        } else {
+            params.halationActive = false
+            params.filmColourActive = exposure != 0
+            params.filmStrength = exposure == 0 ? 100 : 0
+        }
         params.basicTone.exposure = exposure
         session.params = params
         // Export immediately to exercise the pending source change.

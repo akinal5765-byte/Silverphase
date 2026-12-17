@@ -770,6 +770,9 @@ struct FilmParams: Codable, Equatable, Sendable {
 
     /// Wire representation of every field. Order is stable for tests.
     var wire: [(name: String, value: ParamValue, layer: ParamLayer)] {
+        // Match the untextured companion used during a digital scan blend.
+        // Preserve the recipe so moving back above zero restores both effects.
+        let originalScan = darkroomRoute == .digital && filmStrength <= 0
         var fields: [(name: String, value: ParamValue, layer: ParamLayer)] = [
             ("camera_filter", .string(cameraFilter.rawValue), .shoot),
             ("film_stock", .string(StockCatalog.canonicalID(filmStock)), .shoot),
@@ -810,15 +813,15 @@ struct FilmParams: Codable, Equatable, Sendable {
             ("film_match_ev", .double(mixesFilm ? cameraTone.cameraExposureBaseline : 0), .print),
             ("film_concentration", .double(filmConcentration.clamped(to: 0...150)), .print),
             ("film_colour_active", .bool(rendersFilmColour), .shoot),
-            ("grain_active", .bool(grainActive), .shoot),
-            ("grain_sublayers_active", .bool(grainActive && effects.grainLayered && !usesUpstreamBlackWhite), .shoot),
+            ("grain_active", .bool(grainActive && !originalScan), .shoot),
+            ("grain_sublayers_active", .bool(grainActive && !originalScan && effects.grainLayered && !usesUpstreamBlackWhite), .shoot),
             ("grain_size_scale", .double(grainSizeScale), .shoot),
             ("grain_softness", .double(0.65 * grainSoftness.clamped(to: Self.grainSoftnessRange)), .shoot),
             ("camera_diffusion_active", .bool(cameraDiffusion != "off"), .shoot),
             ("camera_diffusion_family", .string(DiffusionChoice(rawValue: cameraDiffusion)?.engineFamily ?? "black_pro_mist"), .shoot),
             ("camera_diffusion_strength", .double(cameraDiffusionStrength), .shoot),
             ("camera_diffusion_range", .double(cameraDiffusionRange), .shoot),
-            ("halation_active", .bool(halationActive), .shoot),
+            ("halation_active", .bool(halationActive && !originalScan), .shoot),
             ("halation_headroom_ev", .double(halationHeadroom.clamped(to: 0...8)), .shoot),
             ("halation_amount", .double(halationAmount), .shoot),
             ("antihalation_mode", .string(antihalationMode), .shoot),

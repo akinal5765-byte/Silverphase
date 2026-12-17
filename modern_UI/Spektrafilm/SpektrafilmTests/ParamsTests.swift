@@ -15,9 +15,15 @@ final class ParamsTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(FilmParams.self, from: saved).digitalScan, p.digitalScan)
         p.filmStrength = 50
         XCTAssertTrue(p.mixesFilm)
+        p.grainActive = true
+        p.halationActive = true
         p.filmStrength = 0
-        XCTAssertEqual(p.fullDelta["digital_scan"], .bool(false))
+        for key in ["digital_scan", "grain_active", "grain_sublayers_active", "halation_active"] {
+            XCTAssertEqual(p.fullDelta[key], .bool(false), key)
+        }
         p.filmStrength = 100
+        XCTAssertEqual(p.fullDelta["grain_active"], .bool(true))
+        XCTAssertEqual(p.fullDelta["halation_active"], .bool(true))
         for mode in [DarkroomRoute.cineon, .direct, .paper] {
             p.darkroomRoute = mode
             XCTAssertEqual(p.fullDelta["digital_scan"], .bool(false))

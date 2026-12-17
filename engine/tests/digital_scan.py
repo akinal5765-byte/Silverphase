@@ -51,6 +51,68 @@ def paper_independence(engine):
         print(stock, 'paper-independent gray ramp (-3 to +6 EV)', np.rint(gray.mean(axis=1)).astype(int))
 
 
+def colour_ramps(engine):
+    """Synthetic linear reflectance ratios. These are regression probes, not measured skin."""
+    patches = np.array([[1, 1, 1], [1, .62, .47], [1, .45, .31], [1, .76, .62],
+                        [1, .32, .47], [.95, 1, 1.05], [1, .72, .09], [.1, .33, 1],
+                        [.07, .88, .16], [1, .025, .015], [.9, .02, 1]], np.float32)
+    stops = np.arange(-4, 6.1, .25, dtype=np.float32)
+    chart = (.18 * patches[:, None, :] * np.exp2(stops[None, :, None])).repeat(40, 0).repeat(40, 1)
+    stocks = ['kodak_portra_400', 'kodak_gold_200', 'fujifilm_pro_400h',
+              'kodak_ektar_100', 'kodak_vision3_500t']
+    looks = []
+    for stock in stocks:
+        recipe = settings | dict(film_stock=stock, digital_scan=True, output_cctf_encoding=False)
+        with engine.open(chart, recipe) as session:
+            rgb = session.render('full')[0][20::40, 20::40, :3].astype(float) / 65535
+        y = rgb @ np.array([.2126, .7152, .0722])
+        assert np.all(np.diff(y, axis=1) > 0), (stock, 'reversed tone', np.diff(y).min())
+        assert np.all(np.diff(rgb[1:4, 12:25], axis=2) < 0), (stock, 'warm channel order')
+        assert np.ptp(rgb[5, -1]) < np.ptp(rgb[5, 24]), (stock, 'near-white cast')
+        assert rgb[6, 28, 0] - rgb[6, 28, 2] > .15, (stock, 'bleached yellow')
+        looks.append(rgb[1:, 12:25])
+        print(stock, '11 colour ramps, minimum luminance increment', round(np.diff(y).min(), 6))
+    for i, look in enumerate(looks):
+        for other in looks[:i]:
+            assert np.max(np.abs(look - other)) > .005, stocks[i]
+
+
+def scan_contract(engine):
+    """Exercise the actual mobile/desktop working space and print-stage controls."""
+    rng = np.random.default_rng(16)
+    source = rng.uniform(.03, .76, (192, 256, 3)).astype(np.float32)
+    recipe = settings | dict(digital_scan=True, input_color_space='ProPhoto RGB',
+                             output_color_space='ProPhoto RGB', output_cctf_encoding=False)
+    with engine.open(source, recipe) as session:
+        scan = session.render('full')[0]
+        for tier in ('live', 'preview'):
+            np.testing.assert_array_equal(scan, session.render(tier)[0])
+        session.set_params(dict(striped=True, strip_rows=48))
+        np.testing.assert_array_equal(scan, session.render('full')[0])
+        session.set_params(dict(digital_intermediate_blue_compensation=True))
+        np.testing.assert_array_equal(scan, session.render('full', reprint=True)[0])
+        session.set_params(dict(digital_intermediate=True))
+        cineon = session.render('full', reprint=True)[0]
+        assert not np.array_equal(scan, cineon)
+        session.set_params(dict(digital_scan=False))
+        np.testing.assert_array_equal(cineon, session.render('full', reprint=True)[0])
+        for key, value in [('camera_filter', 'w25'), ('dir_couplers_amount', .3),
+                           ('density_curve_gamma', 1.2)]:
+            with engine.open(source, recipe | {key: value}) as changed:
+                assert not np.array_equal(scan, changed.render('full')[0]), key
+    # A non-zero match and real halation must not leak into the blend's clean side.
+    with engine.open(source, recipe | dict(film_match_ev=1, camera_prep_exposure_ev=1,
+                                          halation_active=True)) as session:
+        full = session.render('full')[0].astype(float)
+        session.set_params(dict(film_strength=0))
+        clean = session.render('full', reprint=True)[0].astype(float)
+        np.testing.assert_allclose(clean[..., :3] / 65535, source, rtol=0, atol=2e-4)
+        session.set_params(dict(film_strength=50))
+        half = session.render('full', reprint=True)[0]
+        np.testing.assert_allclose(half, (full + clean) / 2, rtol=0, atol=2)
+    print('ProPhoto tiers, strips, Cineon, filter, development and clean mix PASS')
+
+
 def run():
     with Engine() as engine, engine.open(image, settings) as session:
         paper = session.render('full')[0].copy()
@@ -80,6 +142,8 @@ def run():
     with Engine() as engine:
         highlight_probe(engine)
         paper_independence(engine)
+        colour_ramps(engine)
+        scan_contract(engine)
     print('Digital scan PASS')
 
 

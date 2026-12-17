@@ -1152,6 +1152,13 @@ bool render_companion(spk_session* session, const Image& source,
     params.film_render.concentration = 100;
     if (!params.film_render.colour_active) {
         params.camera.auto_exposure = false;
+        if (params.io.digital_scan && !params.io.scan_film && !params.io.digital_intermediate &&
+            !params.film.info.is_positive()) {
+            // The neutral side is the original RAW development. Only the
+            // developed side contributes film grain and halation.
+            params.film_render.grain.active = false;
+            params.film_render.halation.active = false;
+        }
         params.camera.prep_exposure_ev = std::clamp(params.camera.prep_exposure_ev - params.film_render.match_ev, -3.0, 3.0);
     }
     // The normal output is RGB; a Cineon density plane is not a film edge.

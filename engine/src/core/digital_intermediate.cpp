@@ -176,6 +176,104 @@ void di_linear(const DiConstants& k, const double log_t[3], double lin[3]) {
 
 }  // namespace
 
+// The developed negative already stores dye amounts above base. Reading them
+// here avoids reintegrating through a second set of spectral sensitivities,
+// then trying to unmix the result. Only the neutral locus is one dimensional.
+// Its independent variable is mean density, so a flat layer at either end
+// cannot turn grain in that layer into an enormous exposure excursion.
+bool digital_scan_constants(const Colour& colour, const Blob& blob, const Params& params,
+                            const Vec& lut, size_t side, DigitalScanConstants& out, std::string& error) {
+    Mat3 srgb_to_film;
+    if (!tc_b_matrix(colour, blob, "sRGB", params.film.info.reference_illuminant, srgb_to_film, error) ||
+        !colour.matrix_RGB_to_RGB("sRGB", params.io.output_color_space, "CAT02", out.to_output, error))
+        return false;
+
+    // Calibrate a stock at normal development. Never refit the colour
+    // separation matrix to a user's DIR setting, filter or altered gamma.
+    Params ref = params;
+    ref.film_render.density_curve_gamma = 1.0;
+    ref.film_render.dir_couplers.amount = 1.0;
+    ref.film_render.dir_couplers.active = !ref.film.info.is_monochrome();
+    const FilmHost host(ref, lut, side, srgb_to_film);
+    Vec axis, layers[3];
+    auto mean = [](const double d[3]) { return (d[0] + d[1] + d[2]) / 3.0; };
+    auto patch = [&](const double rgb[3], double d[3]) {
+        double raw[3];
+        host.raw(rgb, raw);
+        host.develop(raw, d);
+    };
+    double mid = 0;
+    for (int i = -280; i <= 280; ++i) {
+        const double v = slm::kMidgray * std::exp2(i / 20.0);
+        const double rgb[] = {v, v, v};
+        double d[3];
+        patch(rgb, d);
+        const double m = mean(d);
+        if (i == 0) mid = m;
+        if (!axis.empty() && m <= axis.back() + 1e-8) continue;
+        axis.push_back(m);
+        for (int c = 0; c < 3; ++c) layers[c].push_back(d[c]);
+    }
+    if (axis.size() < 3 || !(mid > axis.front() && mid < axis.back())) {
+        error = "Digital scan: no usable neutral scale for " + params.film.info.stock;
+        return false;
+    }
+    auto neutral = [&](int c, double m) {
+        return interp(m, axis.data(), layers[c].data(), axis.size());
+    };
+    // Keep the toe and shoulder of the developed stock. Use a common nominal
+    // slope so that the stock and development still set the contrast.
+    constexpr double slope = 0.585;
+    const double floor = std::pow(10., (axis.front() - mid) / slope);
+    out.scale = double(out.count - 1) / axis.back();
+    out.wedge.resize(4 * out.count);
+    for (size_t i = 0; i < out.count; ++i) {
+        const double m = i / out.scale;
+        for (int c = 0; c < 3; ++c) out.wedge[4 * i + c] = neutral(c, m);
+        out.wedge[4 * i + 3] = slm::kMidgray * std::max(0., std::pow(10., (m - mid) / slope) - floor) / (1.0 - floor);
+    }
+    if (params.film.info.is_monochrome()) {
+        for (auto& row : out.matrix.m) for (double& v : row) v = 1.0 / 3.0;
+        return true;
+    }
+
+    // Fit only the two chromatic differences. Row sums stay one. A ridge
+    // towards identity keeps the stock's native separation in weak directions.
+    double xx = 0, xy = 0, yy = 0, bx[3] = {}, by[3] = {};
+    for (double ev : {-1.5, 0., 1.5})
+        for (double r : {0.12, 0.35, 0.65, 1.})
+        for (double g : {0.12, 0.35, 0.65, 1.})
+        for (double b : {0.12, 0.35, 0.65, 1.}) {
+            if (std::max({r, g, b}) != 1. || (r == g && g == b)) continue;
+            const double u = slm::kMidgray * std::exp2(ev) * 3.0 / (r + g + b);
+            const double rgb[] = {r * u, g * u, b * u};
+            double d[3], x[3];
+            patch(rgb, d);
+            const double m = mean(d);
+            for (int c = 0; c < 3; ++c)
+                x[c] = (d[c] - neutral(c, m)) / out.chroma_gamma;
+            const double a = x[0] - x[1], z = x[2] - x[1];
+            xx += a * a; xy += a * z; yy += z * z;
+            const double geometric_mean = std::cbrt(rgb[0] * rgb[1] * rgb[2]);
+            for (int c = 0; c < 3; ++c) {
+                const double residual = std::log10(rgb[c] / geometric_mean) - x[c];
+                bx[c] += a * residual; by[c] += z * residual;
+            }
+        }
+    const double ridge = 0.10 * (xx + yy) + 1e-6;
+    xx += ridge; yy += ridge;
+    const double det = xx * yy - xy * xy;
+    out.matrix = Mat3::identity();
+    for (int c = 0; c < 3; ++c) {
+        const double a = (yy * bx[c] - xy * by[c]) / det;
+        const double b = (xx * by[c] - xy * bx[c]) / det;
+        out.matrix.m[c][0] += a;
+        out.matrix.m[c][1] -= a + b;
+        out.matrix.m[c][2] += b;
+    }
+    return true;
+}
+
 bool di_constants(const Colour& colour, const Blob& blob, const Params& params,
                   const Vec& tc_lut, size_t side, const Mat3& tc_b, const Vec& film_sensitivity,
                   DiConstants& out, std::string& error) {

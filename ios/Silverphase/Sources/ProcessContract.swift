@@ -112,6 +112,10 @@ enum MobileProcessContract {
         if !rendersFilmColour(recipe) { values["auto_exposure"] = .bool(false); values["scene_latitude_active"] = .bool(false) }
         values["scan_film"] = .bool(scan)
         let digital = rendersFilmColour(recipe) && !scan && !di && bool("digital_scan", false)
+        if !scan && !bool("digital_intermediate", false) && bool("digital_scan", false) && number("film_strength", 100) <= 0 {
+            values["grain_active"] = .bool(false)
+            values["halation_active"] = .bool(false)
+        }
         values["digital_scan"] = .bool(digital)
         values["digital_intermediate"] = .bool(di)
         values["digital_intermediate_blue_compensation"] = .bool(di && bool("_diBlue", false))

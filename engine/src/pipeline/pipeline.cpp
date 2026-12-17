@@ -459,11 +459,38 @@ bool Pipeline::build(const Params& params, std::string& error) {
             return false;
     }
 
-    // --- RFC-028: the Digital Intermediate --------------------------------
+    // --- Digital scan and RFC-028 Digital Intermediate --------------------
     // It replaces the paper exactly as `scan_film` does, and `scan_film` wins.
     // A positive has no mask and no paper, so the switch means nothing there.
-    di_active_ = params_.film_render.colour_active && (params_.io.digital_intermediate || params_.io.digital_scan) && !params_.io.scan_film && !film.info.is_positive();
-    if (di_active_) {
+    bypass_paper_ = params_.film_render.colour_active && !params_.io.scan_film && !film.info.is_positive() &&
+                    (params_.io.digital_intermediate || params_.io.digital_scan);
+    if (bypass_paper_ && !params_.io.digital_intermediate) {
+        const Vec* lut = &tc_lut_host_;
+        size_t side = baked_.tc_lut_side;
+        // A filter belongs to capture, never to scanner calibration.
+        if (!params_.camera.filter.empty() &&
+            !cache_->tc_lut(*colour_, *blob_, film, params_.settings, params_.io.input_gamut_compress,
+                            film_sensitivity_edge_, lut, side, error)) return false;
+        DigitalScanConstants scan;
+        if (!digital_scan_constants(*colour_, *blob_, params_, *lut, side, scan, error)) return false;
+        const auto& io = params_.io;
+        const double warm = film.info.is_monochrome() ? 0 : io.scan_warmth * 0.005;
+        const double tint = film.info.is_monochrome() ? 0 : io.scan_tint * 0.005;
+        double p[26] = {};
+        scan.matrix.to_row_major(p);
+        scan.to_output.to_row_major(p + 9);
+        p[18] = scan.scale;
+        p[19] = scan.count - 1;
+        p[20] = std::log2(10.) / scan.chroma_gamma;
+        p[21] = std::exp2(io.scan_exposure_ev + warm + tint / 3);
+        p[22] = std::exp2(io.scan_exposure_ev - 2 * tint / 3);
+        p[23] = std::exp2(io.scan_exposure_ev - warm + tint / 3);
+        p[24] = std::exp2(io.scan_contrast / 100.);
+        p[25] = 0.42 - io.scan_softness * 0.002;
+        baked_.scan_wedge = gpu_->upload_persistent_f32(scan.wedge.data(), scan.wedge.size(), error);
+        baked_.scan_params = gpu_->upload_persistent_f32(p, 26, error);
+        if (!baked_.scan_wedge || !baked_.scan_params) return false;
+    } else if (bypass_paper_) {
         if (!di_constants(*colour_, *blob_, params_, tc_lut_host_, baked_.tc_lut_side, tc_b_host_,
                           film_sensitivity_, di_, error)) return false;
         const Vec zero(kNumWavelengths, 0.0);
@@ -478,7 +505,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
     }
 
     // --- print curves -------------------------------------------------------
-    if (!params_.io.scan_film && !di_active_) {
+    if (!params_.io.scan_film && !bypass_paper_) {
         Vec morphed;
         if (!print_curves_morph(print.data.log_exposure, print.data.model,
                                 params_.print_render.density_curves_morph,
@@ -495,7 +522,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
     }
 
     // --- the scanner's spectral integral and its illuminant ----------------
-    {
+    if (!bypass_paper_) {
         const Profile& scanned = params_.io.scan_film ? film : print;
         const std::string illum_name = params_.io.scan_film ? film.info.viewing_illuminant
                                                             : print.info.viewing_illuminant;
@@ -557,7 +584,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
     // CCTF encoding. Each print profile carries its measured native-Y ->
     // extended-Y table. No table means no calibrated EDR; never substitute
     // another paper.
-    if (params_.film_render.colour_active && params_.print_render.edr_enabled && !params_.io.scan_film && !di_active_) {
+    if (params_.film_render.colour_active && params_.print_render.edr_enabled && !params_.io.scan_film && !bypass_paper_) {
         const EdrToneMap& edr = params_.print.data.edr_tone_map;
         if (!edr.available()) {
             error = "print profile '" + params_.print.info.stock + "' has no calibrated EDR tone map";
@@ -581,7 +608,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
 
     // --- CAM16-UCS ---------------------------------------------------------
     const GamutCompressSpec& og = params_.io.output_gamut_compress;
-    if (og.algorithm != "off") {
+    if (!bypass_paper_ && og.algorithm != "off") {
         if (og.algorithm != "cam16ucs") {
             error = "output gamut compression '" + og.algorithm + "' is not implemented by the "
                     "native engine (only cam16ucs and off)";
@@ -647,19 +674,21 @@ bool Pipeline::build(const Params& params, std::string& error) {
     node_count_ += 1;                                                    // develop.curves
     node_count_ += params_.film_render.dir_couplers.active ? 1 : 0;      // dir_couplers
     node_count_ += params_.film_render.grain.active ? 1 : 0;             // grain
-    if (di_active_) {
-        node_count_ += 1;                                                // digital_intermediate
+    if (bypass_paper_) {
+        node_count_ += 1;                                                // digital scan or Cineon
     } else {
-    if (!params_.io.scan_film) node_count_ += 3;                         // the printing stage
-    node_count_ += (!params_.io.scan_film && params_.enlarger.diffusion_filter.active &&
-                    params_.enlarger.diffusion_filter.strength > 0.0) ? 1 : 0;
-    node_count_ += contrast_mask_wanted() ? 1 : 0;                       // RFC-024 analysis
-    node_count_ += 5;                                                    // scan..gamut_compress
-    node_count_ += params_.print_render.edr_enabled && !params_.io.scan_film ? 1 : 0;
-    node_count_ += params_.scanner.lens_blur > 0.0 ? 1 : 0;              // scanner_blur
-    node_count_ += (params_.scanner.unsharp_mask[0] > 0.0 &&
-                    params_.scanner.unsharp_mask[1] > 0.0) ? 1 : 0;      // unsharp
-    node_count_ += 1;                                                    // cctf
+        if (!params_.io.scan_film) node_count_ += 3;                     // the printing stage
+        node_count_ += (!params_.io.scan_film && params_.enlarger.diffusion_filter.active &&
+                        params_.enlarger.diffusion_filter.strength > 0.0) ? 1 : 0;
+        node_count_ += contrast_mask_wanted() ? 1 : 0;                   // RFC-024 analysis
+        node_count_ += 5;                                                // scan..gamut_compress
+        node_count_ += params_.print_render.edr_enabled && !params_.io.scan_film ? 1 : 0;
+    }
+    if (!bypass_paper_ || !params_.io.digital_intermediate) {
+        node_count_ += params_.scanner.lens_blur > 0.0 ? 1 : 0;          // scanner_blur
+        node_count_ += (params_.scanner.unsharp_mask[0] > 0.0 &&
+                        params_.scanner.unsharp_mask[1] > 0.0) ? 1 : 0;  // unsharp
+        node_count_ += 1;                                                // cctf
     }
 
     built_ = true;
@@ -1926,6 +1955,16 @@ bool Pipeline::node_scan_spectral(const Image& in, Image& out, std::string& erro
                     /*log_out=*/false, kNumWavelengths, out, error);
 }
 
+bool Pipeline::node_digital_scan(const Image& in, Image& out, std::string& error) {
+    Timer t(this, "scanning.digital_scan");
+    if (!alloc_like(in, out, error)) return false;
+    const uint32_t n[] = {uint32_t(in.pixels())};
+    return gpu_->dispatch("spk_digital_scan",
+                          {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.scan_wedge),
+                           gpu::Arg::buf(baked_.scan_params), gpu::Arg::inline_bytes(n, 1),
+                           gpu::Arg::buf(out.buf)}, in.pixels(), error);
+}
+
 // RFC-028. The negative read in printing density with the base removed per
 // wavelength (the existing spectral kernel with a zero base), each channel
 // reversed on the film's own neutral curve (the existing curve kernel), then
@@ -1942,19 +1981,9 @@ bool Pipeline::node_digital_intermediate(const Image& in, Image& out, std::strin
     if (!curve_interp(log_t, baked_.di_curve_x, baked_.di_curve_inv, baked_.di_curve_y,
                       di_.curve.k, positive, error)) return false;
     double live[3];
-    const bool scan = params_.io.digital_scan && !params_.io.digital_intermediate;
-    if (scan) {
-        // Paper exposure and filtration must never colour a digital scan.
-        const double warm = params_.film.info.is_monochrome() ? 0 : params_.io.scan_warmth * 0.005;
-        const double tint = params_.film.info.is_monochrome() ? 0 : params_.io.scan_tint * 0.005;
-        live[0] = (params_.io.scan_exposure_ev + warm + tint / 3) * std::log10(2.);
-        live[1] = (params_.io.scan_exposure_ev - 2 * tint / 3) * std::log10(2.);
-        live[2] = (params_.io.scan_exposure_ev - warm + tint / 3) * std::log10(2.);
-    } else {
-        di_live_offsets(params_, live);
-    }
+    di_live_offsets(params_, live);
     const bool comp = params_.io.digital_intermediate_blue_compensation;
-    float p[45] = {};
+    float p[42] = {};
     for (int i = 0; i < 9; ++i) p[i] = float(di_.matrix[i]);
     for (int i = 0; i < 3; ++i) p[9 + i] = float(live[i]);
     for (int i = 0; i < 9; ++i) p[12 + i] = float(di_.to_lms[i]);
@@ -1971,9 +2000,6 @@ bool Pipeline::node_digital_intermediate(const Image& in, Image& out, std::strin
     p[39] = float(kDiCineonMax);
     p[40] = float(di_.positive_floor);
     p[41] = float(di_cineon_black_offset());
-    p[42] = scan ? 1.f : 0.f;
-    p[43] = float(std::exp2(params_.io.scan_contrast / 100.0));
-    p[44] = float(0.42 - params_.io.scan_softness * 0.002);
     gpu::BufferRef p_buf = gpu_->upload(p, sizeof p, error);
     if (!p_buf) return false;
     if (!alloc_like(positive, out, error)) return false;
@@ -2005,7 +2031,7 @@ bool Pipeline::node_bw_correction(const Image& in, Image& out, std::string& erro
 }
 
 bool Pipeline::node_glare(const Image& in, Image& out, std::string& error) {
-    if (params_.io.scan_film || di_active_) { out = in; return true; }
+    if (params_.io.scan_film || bypass_paper_) { out = in; return true; }
     const GlareParams& glare = params_.print_render.glare;
     // RFC-025: the strength scales `percent`, so a mean and a spread move
     // together, as a hazier enlarger's would. × 1.0 is exact.
@@ -2318,8 +2344,10 @@ bool Pipeline::print_film_present(const Chain& in, Chain& out, std::string& erro
 
 bool Pipeline::print_expose(const Chain& in, Chain& out, std::string& error) {
     Image cur = in.cur, next;
-    if (di_active_) {
-        SPK_NODE(node_digital_intermediate(cur, next, error)); cur = next;
+    if (bypass_paper_) {
+        if (params_.io.digital_intermediate) { SPK_NODE(node_digital_intermediate(cur, next, error)); }
+        else { SPK_NODE(node_digital_scan(cur, next, error)); }
+        cur = next;
         out = in;
         out.cur = cur;
         return true;
@@ -2336,13 +2364,13 @@ bool Pipeline::print_expose(const Chain& in, Chain& out, std::string& error) {
 
 bool Pipeline::print_diffusion(const Chain& in, Chain& out, std::string& error) {
     out = in;
-    if (params_.io.scan_film || di_active_) return true;
+    if (params_.io.scan_film || bypass_paper_) return true;
     SPK_NODE(node_diffusion(in.cur, params_.enlarger.diffusion_filter, true, out.cur, error));
     return true;
 }
 
 bool Pipeline::print_develop_and_scan(const Chain& in, Chain& out, std::string& error) {
-    if (di_active_) { out = in; return true; }
+    if (bypass_paper_) { out = in; return true; }
     Image cur = in.cur, next;
     if (!params_.io.scan_film) {
         SPK_NODE(node_print_curves(cur, next, error)); cur = next;
@@ -2361,7 +2389,7 @@ bool Pipeline::print_glare(const Chain& in, Chain& out, std::string& error) {
 }
 
 bool Pipeline::print_linear(const Chain& in, Chain& out, std::string& error) {
-    if (di_active_) { out = in; return true; }   // Already in the output primaries.
+    if (bypass_paper_) { out = in; return true; }   // Already in the output primaries.
     Image cur = in.cur, next;
     SPK_NODE(node_xyz_to_rgb(cur, next, error)); cur = next;
     SPK_NODE(node_gamut_compress(cur, next, error)); cur = next;
@@ -2371,7 +2399,7 @@ bool Pipeline::print_linear(const Chain& in, Chain& out, std::string& error) {
 }
 
 bool Pipeline::print_scan_finish(const Chain& in, Chain& out, std::string& error) {
-    if (di_active_ && params_.io.digital_intermediate) { out = in; return true; }   // Cineon output
+    if (bypass_paper_ && params_.io.digital_intermediate) { out = in; return true; }   // Cineon output
     Image cur = in.cur, next;
     SPK_NODE(node_scanner_blur(cur, next, error)); cur = next;
     SPK_NODE(node_unsharp(cur, next, error)); cur = next;
@@ -2385,17 +2413,17 @@ bool Pipeline::print_scan_finish(const Chain& in, Chain& out, std::string& error
 
 bool Pipeline::print_edge_light(const Chain& in, Chain& out, std::string& error) {
     out = in;
-    if ((!di_active_ || !params_.io.digital_intermediate) && overscan_wanted()) { SPK_NODE(node_overscan_light(in.cur, out.cur, error)); }
+    if ((!bypass_paper_ || !params_.io.digital_intermediate) && overscan_wanted()) { SPK_NODE(node_overscan_light(in.cur, out.cur, error)); }
     return true;
 }
 
 bool Pipeline::print_output(const Chain& in, Chain& out, std::string& error) {
-    if (di_active_ && params_.io.digital_intermediate) { out = in; return true; }   // Cineon output
+    if (bypass_paper_ && params_.io.digital_intermediate) { out = in; return true; }   // Cineon output
     // Calibrations observe the completed linear print scan. Apply EDR after
     // spatial scanner corrections so those stages cannot bend its joins or
     // reduce its requested tail separation, and immediately before encoding.
     Image cur = in.cur, next;
-    if (!di_active_) { SPK_NODE(node_edr(cur, next, error)); cur = next; }
+    if (!bypass_paper_) { SPK_NODE(node_edr(cur, next, error)); cur = next; }
     out = in;
     // `cctf` writes into the destination, exactly as it did when it was the
     // segment's last call -- the destination is the caller's `out.cur`, not a
@@ -2800,7 +2828,7 @@ bool Pipeline::print_prefix(std::string& error) {
     // The enlarger's cheap constants are re-derived on every print run,
     // because `print_exposure` and the two filter shifts are live-mutable: the
     // service writes them straight onto this pipeline between renders.
-    if (!params_.io.scan_film && !di_active_ && !refresh_print_constants(error)) return false;
+    if (!params_.io.scan_film && !bypass_paper_ && !refresh_print_constants(error)) return false;
 
     // The print side's one seed for this run, on the same terms as the film
     // side's: `node_glare`'s field is a realisation of the *frame*, so a draw
