@@ -233,6 +233,28 @@ enum MobileSmokeChecks {
                 guard condition else { throw MobileFailure.message(message) }
                 checks.append(message)
             }
+            var prepSource = MobilePhoto(name: "Legacy Prep", filename: "legacy.arw")
+            MobileCameraPrep.selectMeter(EditorMeter.original, in: &prepSource.recipe)
+            prepSource.recipe[MobileCameraPrep.baseline] = .double(0.75)
+            prepSource.recipe["camera_prep_detail"] = .double(12)
+            var prepTarget = MobilePhoto(name: "Legacy Target", filename: "target.arw")
+            MobileCameraPrep.selectMeter(EditorMeter.original, in: &prepTarget.recipe)
+            prepTarget.recipe[MobileCameraPrep.baseline] = .double(-1.25)
+            prepTarget.recipe[MobileCameraPrep.exposure] = .double(0.25)
+            for offset: Double? in [nil, 0, -0.5, 0.5] {
+                prepSource.recipe[MobileCameraPrep.exposure] = offset.map { .double($0) }
+                let offered = MobileClipboardItem.offered(for: prepSource)
+                let copiesOffset = (offset ?? 0) != 0
+                try require(offered.contains(.prepExposure) == copiesOffset
+                            && !offered.contains(.matchCameraPreview),
+                            "offer nonzero manual prep offset, not automatic matching")
+                let items = offered.intersection([.prepExposure, .metering, .matchCameraPreview])
+                let result = MobileSettingsClip(source: prepSource, items: items).applied(to: prepTarget)
+                try require(result.recipe[MobileCameraPrep.exposure]?.doubleValue == (copiesOffset ? offset : 0.25)
+                            && result.recipe[MobileCameraPrep.baseline] == .double(-1.25)
+                            && MobileCameraPrep.enabled(result.recipe),
+                            "manual prep paste keeps the target fit and meter")
+            }
             var source = MobilePhoto(name: "Source", filename: "source.tif")
             source.recipe = ["exposure_compensation_ev": .double(1), "film_stock": .string("kodak_gold_200"),
                              "_placementHighlight": .double(2), "camera_tone_highlights": .double(-30), "_whiteBalancePreset": .string("asShot"),

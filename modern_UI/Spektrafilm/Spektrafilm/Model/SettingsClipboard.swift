@@ -93,6 +93,7 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
             "params.cameraTone.matchedCameraExposure": "fit belongs to the target photograph",
             "params.cameraTone.cameraBrightnessMatchFailed": "fit status belongs to the target photograph",
             "params.cameraTone.matchedCameraHighlightLimited": "fit status belongs to the target photograph",
+            "params.directScanBeforeReversal": "the target photograph's suspended negative route during a reversal-film detour",
             "params.printEffects": "legacy master switch also gates paper glare and tone masks",
             "params.filmImageLongEdge": "working resolution follows the individual photograph and its crop",
             "params.pairSceneLatitude": "resolved from each pair hole, fitted again on reopen",
@@ -632,7 +633,8 @@ struct SettingsCopyRequest: Identifiable {
         self.sourceSize = sourceSize
         var offered = ClipboardItem.offered
         if sourceSize == nil { offered.remove(.cropRatio) }
-        offered.subtract([.matchCameraPreview, .prepExposure]) // Film Metering owns the automatic baseline.
+        offered.remove(.matchCameraPreview) // Film Metering owns the matching mode, not its fitted EV.
+        if (settings.params.cameraTone.prepExposure ?? 0) == 0 { offered.remove(.prepExposure) }
         if settings.params.exposureCompensationEV == 0 { offered.remove(.filmExposure) }
         if !settings.params.cameraTone.hasPrepAdjustments { offered.subtract(ClipboardItem.modernPrepItems) }
         if isPair { offered.subtract(ClipboardItem.modernPrepItems + [.whiteBalance]) }

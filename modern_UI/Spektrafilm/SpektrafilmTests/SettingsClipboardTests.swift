@@ -406,6 +406,34 @@ final class SettingsClipboardTests: XCTestCase {
 
     // MARK: - settings, not solved numbers
 
+    func testCopyOffersOnlyNonzeroManualPrepExposureWithoutCopyingMatch() {
+        var original = source()
+        original.params.cameraTone = CameraTone()
+        original.params.selectMeter(EditorMeter.original)
+        original.params.cameraTone.matchedCameraExposure = 0.75
+        original.params.cameraTone.prepDetail = 12
+        var destination = target()
+        destination.params.selectMeter(EditorMeter.original)
+        destination.params.cameraTone.matchedCameraExposure = -1.25
+        destination.params.cameraTone.prepExposure = 0.25
+
+        for offset: Double? in [nil, 0, -0.5, 0.5] {
+            original.params.cameraTone.prepExposure = offset
+            let request = SettingsCopyRequest(settings: original, sourceName: "legacy.arw",
+                                              items: [.prepExposure, .filmMetering, .matchCameraPreview],
+                                              sourceSize: nil, supportsCameraMatch: true, isPair: false)
+            let copiesOffset = (offset ?? 0) != 0
+            XCTAssertEqual(request.offered.contains(.prepExposure), copiesOffset)
+            XCTAssertFalse(request.offered.contains(.matchCameraPreview))
+            XCTAssertEqual(request.items, copiesOffset ? [.prepExposure, .filmMetering] : [.filmMetering])
+            let pasted = SettingsClip(items: request.items, settings: request.settings,
+                                      sourceName: request.sourceName).applied(to: destination)
+            XCTAssertEqual(pasted.params.cameraTone.prepExposure, copiesOffset ? offset : 0.25)
+            XCTAssertEqual(pasted.params.cameraTone.matchedCameraExposure, -1.25)
+            XCTAssertEqual(pasted.params.editorMeter, EditorMeter.original)
+        }
+    }
+
     func testCameraBrightnessAndManualExposureAreIndependentChoices() {
         var original = source()
         original.params.cameraTone.matchesCameraBrightness = true

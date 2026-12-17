@@ -70,7 +70,8 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
 
     static func offered(for source: MobilePhoto) -> Set<Self> {
         var result = Set(allCases)
-        result.subtract([.matchCameraPreview, .prepExposure]) // Metering owns the automatic baseline.
+        result.remove(.matchCameraPreview) // Metering owns the matching mode, not its fitted EV.
+        if (source.recipe[MobileCameraPrep.exposure]?.doubleValue ?? 0) == 0 { result.remove(.prepExposure) }
         if (source.recipe["exposure_compensation_ev"]?.doubleValue ?? 0) == 0 { result.remove(.filmExposure) }
         if !MobileProcessContract.prepToneKeys.contains(where: { (source.recipe[$0]?.doubleValue ?? 0) != 0 }) {
             result.subtract([.brights, .darks, .contrast, .lift, .gain, .midtones, .colourBoost, .saturation])
