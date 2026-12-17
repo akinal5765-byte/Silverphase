@@ -172,9 +172,17 @@ final class StockListTests: XCTestCase {
                                                  query: "", favorites: [], recent: [])
         XCTAssertEqual(paper.count, catalog.papers.count + (DarkroomRoute.offersDigitalScan ? 1 : 0))
         XCTAssertFalse(paper.contains { $0.id == MaterialBrowserChoice.diID || $0.id == MaterialBrowserChoice.scanID })
-        XCTAssertEqual(DarkroomRoute.paper.choices(positive: true), [.direct])
-        XCTAssertTrue(DarkroomRoute.cineon.choices(positive: false).contains(.cineon))
-        XCTAssertFalse(DarkroomRoute.paper.choices(positive: false).contains(.cineon))
+    }
+
+    func testDarkroomChoicesKeepLegacyRoutesForExistingEditsOnly() {
+        let negative: [DarkroomRoute] = DarkroomRoute.offersDigitalScan ? [.paper, .digital] : [.paper]
+        XCTAssertEqual(DarkroomRoute.paper.choices(positive: false), negative)
+        XCTAssertEqual(DarkroomRoute.digital.choices(positive: false), [.paper, .digital])
+        XCTAssertEqual(DarkroomRoute.direct.choices(positive: false), negative + [.direct])
+        XCTAssertEqual(DarkroomRoute.cineon.choices(positive: false), negative + [.cineon])
+        for previous in DarkroomRoute.allCases {
+            XCTAssertEqual(previous.choices(positive: true), [.direct])
+        }
     }
 
     func testNegativeFilterDoesNotMixInExperimentalFilms() {

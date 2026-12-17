@@ -152,7 +152,8 @@ struct ProcessControls: View {
                 if usesColour {
                     developmentControls
                     if routeOptions.count > 1 {
-                        choice(T("Process", "成像工艺", "成像工藝"), "_darkroom", routeOptions)
+                        section(T("Imaging Process", "成像工艺", "成像工藝"))
+                        choice(T("Method", "方式", "方式"), "_darkroom", routeOptions)
                     } else if let only = routeOptions.first {
                         section(only.1)
                     }
@@ -443,7 +444,9 @@ struct ProcessControls: View {
             switch mode {
             case .paper: (mode.rawValue, T("Optical Print", "光学印放", "光學印放"))
             case .digital: (mode.rawValue, T("Digital Scan (Beta)", "数字冲扫（实验）", "數位沖掃（實驗）"))
-            case .direct: (mode.rawValue, T("Direct Scan", "底片直扫", "底片直掃"))
+            case .direct: (mode.rawValue, positive
+                ? T("Reversal Scan", "反转片直扫", "反轉片直掃")
+                : T("Negative Scan (No Inversion)", "负片直扫（不反转）", "負片直掃（不反轉）"))
             case .cineon: (mode.rawValue, T("Legacy Cineon", "旧版 Cineon", "舊版 Cineon"))
             }
         }
@@ -451,10 +454,14 @@ struct ProcessControls: View {
     @ViewBuilder private var digitalControls: some View {
         number(T("Scan Exposure · EV", "扫描曝光 · EV", "掃描曝光 · EV"), "scan_exposure_ev", -3...3)
         number(T("Contrast", "反差", "反差"), "scan_contrast", -50...50, fractionDigits: 0)
-        number(T("Highlight Softness", "高光柔化", "高光柔化"), "scan_softness", -100...100, fractionDigits: 0)
+        number(T("Highlight Transition", "高光过渡", "高光過渡"), "scan_softness", -100...100, fractionDigits: 0)
         if !filmIsMonochrome {
             number(T("Warmth", "冷暖", "冷暖"), "scan_warmth", -100...100, fractionDigits: 0)
-            number(T("Tint", "色调", "色調"), "scan_tint", -100...100, fractionDigits: 0)
+            number(T("Tint", "色偏", "色偏"), "scan_tint", -100...100, fractionDigits: 0)
+            Text(T("Negative shifts toward green; positive shifts toward magenta.",
+                   "负值偏绿，正值偏品红。", "負值偏綠，正值偏洋紅。"))
+                .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
+                .fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
         }
     }
     private var printBypassed: Bool { positive || digitalActive || diActive || document.value("scan_film")?.boolValue == true }
