@@ -1780,7 +1780,18 @@ final class PhotoImportTests: XCTestCase {
                 XCTAssertFalse(browser.exists, "Returning must not forcibly open the compact Duo picker")
             } else {
                 XCTAssertTrue(browser.waitForExistence(timeout: 4))
-                XCTAssertTrue(paper.waitForExistence(timeout: 5))
+                if !paper.waitForExistence(timeout: 3) {
+                    // A lazy horizontal shelf only exposes onscreen cards.
+                    let shelf = browser.scrollViews["materials.stock-scroll"].firstMatch
+                    if shelf.exists {
+                        for _ in 0..<5 where !paper.exists { shelf.swipeLeft() }
+                    }
+                }
+                if !paper.exists {
+                    let screen = XCTAttachment(screenshot: app.screenshot())
+                    screen.name = "Optical paper restoration failure"; screen.lifetime = .keepAlways; add(screen)
+                }
+                XCTAssertTrue(paper.exists, "The original paper must still be on the restored shelf:\n" + app.debugDescription)
                 XCTAssertEqual(paper.value as? String, "Selected")
             }
         }

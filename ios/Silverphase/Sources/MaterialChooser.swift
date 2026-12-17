@@ -47,6 +47,20 @@ struct MaterialChooser: View {
     @State private var favorites: Set<String> = []
     @State private var recent: [String] = []
     private let catalog = StockCatalog.shared
+
+    init(document: MobileDocument, startsWithPaper: Bool = false, vertical: Bool = false,
+         locksMaterialKind: Bool = false, grid: Bool = false) {
+        self.document = document
+        self.startsWithPaper = startsWithPaper
+        self.vertical = vertical
+        self.locksMaterialKind = locksMaterialKind
+        self.grid = grid
+        // Mount the right list before the scroll view reveals its selection.
+        // Mounting Film and switching to Paper in onAppear can lose the
+        // selected paper's scroll target on a narrow Duo return transition.
+        _wantsPaper = State(initialValue: startsWithPaper)
+    }
+
     private var stocks: [Stock] {
         let choices = (paper ? catalog.papers : catalog.filmsForPicker).filter {
             (query.isEmpty || $0.name.localizedStandardContains(query)) && filter.includes($0, favorites: favorites, recent: recent)
@@ -133,6 +147,7 @@ struct MaterialChooser: View {
                         }.frame(height: EditorDesign.cardHeight)
                     }
                 }.clipped()
+                .accessibilityIdentifier("materials.stock-scroll")
                 .onChange(of: paper) { _, _ in reveal(proxy) }
                 .onChange(of: filter) { _, _ in reveal(proxy) }
                 .onAppear { reveal(proxy) }
@@ -141,10 +156,11 @@ struct MaterialChooser: View {
         .padding(.vertical, EditorDesign.cardInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .disabled(document.current == nil || document.delivering)
-        .onAppear { wantsPaper = startsWithPaper && !paperUnavailable }
-        .onChange(of: startsWithPaper) { _, value in wantsPaper = value && !paperUnavailable; filter = .all }
+        .onChange(of: startsWithPaper) { _, value in wantsPaper = value; filter = .all }
         .onChange(of: paperUnavailable) { _, unavailable in
-            if unavailable && wantsPaper { wantsPaper = false; filter = .all; searching = false; query = "" }
+            // Do not erase the tab intent as the hidden shelf animates out.
+            // Repeated Digital → Optical restores Paper, not Film.
+            if unavailable && wantsPaper { filter = .all; searching = false; query = "" }
         }
     }
     @ViewBuilder private func materialItems(cardWidth: CGFloat? = nil) -> some View {
