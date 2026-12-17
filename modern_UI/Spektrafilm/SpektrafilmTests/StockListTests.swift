@@ -170,8 +170,11 @@ final class StockListTests: XCTestCase {
         XCTAssertEqual(recent.map(\.id), ["kodak_portra_400", "fujifilm_velvia_100"])
         let paper = MaterialBrowserChoice.choices(catalog: catalog, tab: .paper, filter: .all,
                                                  query: "", favorites: [], recent: [])
-        XCTAssertEqual(paper.count, catalog.papers.count + 2)
-        XCTAssertEqual(Array(paper.prefix(2).map(\.id)), [MaterialBrowserChoice.scanID, MaterialBrowserChoice.diID])
+        XCTAssertEqual(paper.count, catalog.papers.count + (DarkroomRoute.offersDigitalScan ? 1 : 0))
+        XCTAssertFalse(paper.contains { $0.id == MaterialBrowserChoice.diID || $0.id == MaterialBrowserChoice.scanID })
+        XCTAssertEqual(DarkroomRoute.paper.choices(positive: true), [.direct])
+        XCTAssertTrue(DarkroomRoute.cineon.choices(positive: false).contains(.cineon))
+        XCTAssertFalse(DarkroomRoute.paper.choices(positive: false).contains(.cineon))
     }
 
     func testNegativeFilterDoesNotMixInExperimentalFilms() {

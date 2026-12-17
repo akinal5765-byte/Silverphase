@@ -499,6 +499,22 @@ kernel void spk_di_encode(device const float* y [[buffer(0)]],
                          p[27] * lms.x + p[28] * lms.y + p[29] * lms.z);
         }
     }
+    if (p[42] > 0.0f) {
+        // Float positive, before the bounded Cineon code. Map the RGB peak
+        // once to preserve ratios and prevent single-channel highlight clips.
+        // The shoulder joins with slope 1 and has a strictly positive tail.
+        float3 rgb = max(lin, 0.0f);
+        float peak = max(rgb.x, max(rgb.y, rgb.z));
+        float value = 0.18f * pow(peak / 0.18f, p[43]);
+        float knee = p[44];
+        if (value > knee) {
+            float room = 1.0f - knee;
+            value = 1.0f - room / sqrt(1.0f + 2.0f * (value - knee) / room);
+        }
+        rgb *= value / max(peak, 1e-12f);
+        out[3u * i] = rgb.x; out[3u * i + 1u] = rgb.y; out[3u * i + 2u] = rgb.z;
+        return;
+    }
     // Kodak's Cineon encode with the black offset (`log_encoding_Cineon`).
     float3 code = (p[37] + p[38] * log10(max(lin, 0.0f) * (1.0f - p[41]) + p[41])) / p[39];
     code = clamp(code, 0.0f, 1.0f);

@@ -45,6 +45,7 @@ enum MaterialBrowserFilter: CaseIterable {
 
 @MainActor struct MaterialBrowserChoice: Identifiable {
     static let scanID = "__scan_film__"
+    static let digitalScanID = "__digital_scan__"
     static let diID = "__digital_intermediate__"
     let id: String
     let stock: Stock?
@@ -54,7 +55,7 @@ enum MaterialBrowserFilter: CaseIterable {
                         favorites: Set<String>, recent: [String]) -> [Self] {
         var choices = tab == .film
             ? catalog.filmGroups.flatMap(\.films).map { Self(id: $0.id, stock: $0) }
-            : [Self(id: scanID, stock: nil), Self(id: diID, stock: nil)]
+            : (DarkroomRoute.offersDigitalScan ? [Self(id: digitalScanID, stock: nil)] : [])
                 + catalog.papers.map { Self(id: $0.id, stock: $0) }
         switch filter {
         case .all: break
@@ -81,7 +82,8 @@ enum MaterialBrowserFilter: CaseIterable {
         if let stock {
             return stock.displayName.replacingOccurrences(of: "Professional ", with: "")
         }
-        return id == Self.scanID ? L(.printNone) : L(.printDigitalIntermediate)
+        if id == Self.digitalScanID { return T("Digital Scan (Beta)", "数字冲扫（实验）", "數位沖掃（實驗）") }
+        return id == Self.scanID ? L(.printNone) : "Cineon Log"
     }
     /// Entity packaging and virtual workflow labels share the same renderer.
     var artworkURL: URL? {
@@ -104,7 +106,8 @@ enum MaterialBrowserFilter: CaseIterable {
 
     var subtitle: String {
         guard let stock else {
-            return id == Self.scanID ? T("Film scan", "原片扫描", "原片掃描") : T("Digital Intermediate", "数字中间片", "數位中間片")
+            if id == Self.digitalScanID { return T("Negative to Positive", "负片转正", "負片轉正") }
+            return id == Self.scanID ? T("Film scan", "原片扫描", "原片掃描") : "Cineon Log"
         }
         let type = stock.isMonochrome ? (stock.isFilm ? T("B&W negative", "黑白负片", "黑白負片") : T("B&W print", "黑白印相", "黑白印相")) :
             (stock.isFilm ? L(filmGroup: stock.isPositive ? "Positive" : "Negative") : L(.sectionPaper))

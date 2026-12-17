@@ -2,19 +2,25 @@ import SwiftUI
 
 struct ProcessControls: View {
     @MainActor enum Copy {
-        static var edgeFormat: String { T("Negative Format", "底片规格", "底片規格") }
+        static var edgeFormat: String { T("Format", "画幅", "畫幅") }
         static var edgeRendering: String { T("Edge Rendering", "片边呈现", "片邊呈現") }
         static var edgeGate: String { T("Gate", "片门", "片門") }
         static var edgeHoles: String { T("Sprocket holes", "齿孔", "齒孔") }
         static var edgeCarrier: String { T("Carrier", "片夹", "片夾") }
         static var edgeFrameNumber: String { T("Frame number · 0 = auto", "帧号 · 0 为自动", "幀號 · 0 為自動") }
         static var edgeFog: String { T("Edge fog", "边缘雾化", "邊緣霧化") }
-        static var edgeLeaks: String { T("Light leaks", "漏光", "漏光") }
+        static var edgeLeaks: String { T("Edge Leaks", "边缘漏光", "邊緣漏光") }
         static var edgeBody: String { T("Change Body", "更换机身", "更換機身") }
         static var edgeAdvance: String { T("Advance Film", "重新过片", "重新過片") }
         static var scannerStrength: String { T("Sharpening Strength · ×", "锐化强度 · 倍率", "銳化強度 · 倍率") }
         static var paperGlareStrength: String { T("Glare Strength", "耀光强度", "耀光強度") }
         static var matchCameraPreview: String { T("Match Camera Preview Brightness", "匹配相机预览亮度", "比對相機預覽亮度") }
+        static var basicExposure: String { T("Exposure", "曝光", "曝光") }
+        static var basicContrast: String { T("Contrast", "对比度", "對比度") }
+        static var basicHighlights: String { T("Highlights", "高光", "高光") }
+        static var basicShadows: String { T("Shadows", "阴影", "陰影") }
+        static var basicWhites: String { T("Whites", "白色色阶", "白色色階") }
+        static var basicBlacks: String { T("Blacks", "黑色色阶", "黑色色階") }
         static var prepExposure: String { T("Prep Exposure · EV", "入片曝光 · EV", "入片曝光 · EV") }
         static var brights: String { T("Brights", "亮部", "亮部") }
         static var darks: String { T("Darks", "暗部", "暗部") }
@@ -67,14 +73,9 @@ struct ProcessControls: View {
         VStack(alignment: .leading, spacing: 0) {
             switch stage {
             case .camera:
+                captureControls
+                basicControls
                 if usesColour {
-                    if let latitude = document.latitude {
-                        Text(materialPair).font(EditorDesign.panelSummary).foregroundStyle(MobileStyle.secondaryText).padding(.top, 8).padding(.bottom, 12)
-                        MobileLatitudeGraph(latitude: latitude).padding(.bottom, 8)
-                    } else {
-                        Text(document.busy ? T("Measuring the latitude of this film and paper…", "正在测量当前胶片与相纸的宽容度…", "正在測量目前膠片與相紙的寬容度…") : T("No latitude measurement is available for this pairing", "当前组合的宽容度测量不可用", "目前組合的寬容度測量不可用"))
-                            .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText).frame(maxWidth: .infinity, minHeight: 64)
-                    }
                     if (document.value("_placementHighlight")?.doubleValue ?? 0) > 0 ||
                         (document.value("_placementShadow")?.doubleValue ?? 0) > 0 {
                         Button(T("Clear old scene placement", "清除旧场景置位", "清除舊場景置位")) {
@@ -82,7 +83,9 @@ struct ProcessControls: View {
                         }.buttonStyle(.plain).font(EditorDesign.parameter).frame(minHeight: EditorDesign.hitSize)
                     }
                 }
-                prepControls
+                if MobileProcessContract.prepToneKeys.contains(where: { (document.current?.recipe[$0]?.doubleValue ?? 0) != 0 }) {
+                    prepControls
+                }
                 section(Copy.whiteBalance)
                 if document.value("_raw")?.boolValue == true {
                     choice(T("White Balance Preset", "白平衡预设", "白平衡預設"), "_whiteBalancePreset", [("asShot", T("As Shot", "拍摄时", "拍攝時")), ("daylight", T("Daylight", "日光", "日光")), ("cloudy", T("Cloudy", "多云", "多雲")), ("shade", T("Shade", "阴影", "陰影")), ("tungsten", T("Tungsten", "钨丝灯", "鎢絲燈")), ("fluorescent", T("Fluorescent", "荧光灯", "螢光燈")), ("custom", T("Custom", "自定", "自定"))])
@@ -112,27 +115,14 @@ struct ProcessControls: View {
                 flag(Copy.filmColour, "film_colour_active")
                 number(T("Simulation Strength · %", "模拟强度 · %", "模擬強度 · %"), "film_strength", 0...100, fractionDigits: 0)
                     .disabled(diActive || document.value("film_colour_active")?.boolValue == false)
-                number(T("Colour Concentration · %", "色彩浓度 · %", "色彩濃度 · %"), "film_concentration", 0...150, fractionDigits: 0)
-                    .disabled(diActive || !usesColour)
                 if !usesColour {
                     Text(T("Grain, halation and film edge still work without a film or paper look.", "不套用胶片或相纸色调，仍可独立使用颗粒、光晕和片边。", "不套用膠片或相紙色調，仍可獨立使用顆粒、光暈和片邊。"))
                         .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
                 }
-                section(T("Metering & Exposure", "测光与曝光", "測光與曝光"))
-                choice(Copy.metering, "_meter", MobileMeteringMode.allCases.map { ($0.rawValue, $0.title) }).disabled(!usesColour)
-                number(Copy.filmExposure, "exposure_compensation_ev", MobileCameraRecipe.exposureCompensationRange)
-                section(T("Full-frame Leak", "全片漏光", "全片漏光"))
-                flag(T("Enable Leak", "启用全片漏光", "啟用全片漏光"), "_wideEnabled")
-                if document.value("_wideEnabled")?.boolValue == true {
-                    number(T("Strength", "强度", "強度"), "overscan_wide_light", 0...2)
-                    number(T("Leak Angle · °", "漏光方向 · °", "漏光方向 · °"), "overscan_wide_angle", 0...360)
-                    number(T("Leak Reach", "漏光侵入范围", "漏光侵入範圍"), "overscan_wide_depth", 0...1)
-                    number(T("Leak Softness", "漏光柔化", "漏光柔化"), "overscan_wide_soft", 0...1)
-                    Button(T("Shuffle Full-frame Leak", "更换全片漏光", "更換全片漏光")) { document.setDiscrete("overscan_wide_seed", .double(Double(Int.random(in: 1...999999)))) }
-                }
+                if usesColour && !filmIsMonochrome { emulsionControls }
                 section(T("Frame", "画幅", "畫幅"))
                 if document.value("overscan_active")?.boolValue == true {
-                    Text(T("Frame size follows Film Edge.", "画幅尺寸由「片边」中的底片规格决定。", "畫幅尺寸由「片邊」中的底片規格決定。"))
+                    Text(T("Frame size follows the format in Film Appearance.", "画幅尺寸由「胶片外观」中的画幅决定。", "畫幅尺寸由「膠片外觀」中的畫幅決定。"))
                         .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
                 } else {
                     choice(Copy.filmFormat, "_filmFrame", MobileProcessContract.frames.map { ($0.id, $0.id == "Custom" ? T("Custom", "自定", "自定") : $0.id) })
@@ -158,21 +148,17 @@ struct ProcessControls: View {
                     }
                     number(Copy.scatter, "halation_scatter_amount", 0...1)
                 }.disabled(document.value("halation_active")?.boolValue == false)
-            case .development:
-                if usesColour {
-                    section(T("Negative Response", "负片响应", "負片響應"))
-                    number(Copy.developmentContrast, "density_curve_gamma", 0.5...1.5)
-                    flag(Copy.dirEffect, "dir_couplers_active").disabled(filmIsMonochrome)
-                    number(T("Couplers Strength", "成色剂强度", "成色劑強度"), "dir_couplers_amount", 0...1.4)
-                        .disabled(document.value("dir_couplers_active")?.boolValue == false || filmIsMonochrome)
-                } else {
-                    Text(T("Enable Film Colour and raise simulation strength to use this stage.", "开启胶片色彩并提高模拟强度后可使用此工序。", "開啟膠片色彩並提高模擬強度後可使用此工序。")).font(EditorDesign.help)
-                }
             case .print:
                 if usesColour {
-                    flag(T("Scan Film Directly", "直接扫描胶片", "直接掃描膠片"), "scan_film").disabled(positive || diActive)
-                    flag(T("Digital Intermediate", "数字中间片", "數位中間片"), "digital_intermediate").disabled(positive || document.value("scan_film")?.boolValue == true)
-                    if !positive && document.value("scan_film")?.boolValue != true && document.value("digital_intermediate")?.boolValue != true {
+                    developmentControls
+                    if routeOptions.count > 1 {
+                        choice(T("Process", "成像工艺", "成像工藝"), "_darkroom", routeOptions)
+                    } else if let only = routeOptions.first {
+                        section(only.1)
+                    }
+                    if digitalActive {
+                        digitalControls
+                    } else if !printBypassed {
                         section(T("Exposure & Filtration", "曝光与滤色", "曝光與濾色"))
                         printBrightness
                         number(Copy.paperContrast, "print_contrast", 0.7...1.3)
@@ -185,35 +171,27 @@ struct ProcessControls: View {
                         flag(Copy.printEffects, "_printEffects")
                         number(Copy.preflash, "preflash_exposure", 0...0.05, entryRange: 0...1).disabled(document.value("_printEffects")?.boolValue == false)
                         diffusion(Copy.enlargerDiffusion, prefix: "enlarger")
-                    } else {
-                        Text(T("Direct scan and Digital Intermediate bypass the paper print.", "直接扫描与数字中间片绕过相纸印相。", "直接掃描與數位中間片繞過相紙印相。")).font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText).padding(.vertical, 8)
+                        flag(Copy.paperGlare, "glare_active")
+                        number(Copy.paperGlareStrength, "glare_amount", 0...4)
+                            .disabled(document.value("glare_active")?.boolValue == false)
+                        flag(Copy.highlightExpansion, "extended_dynamic_range").disabled(paperIsMonochrome)
+                    }
+                    if !diActive {
+                        section(T("Scan Rendering", "扫描呈现", "掃描呈現"))
+                        flag(Copy.scannerSharpening, "_scannerActive")
+                        number(Copy.scannerStrength, "_scannerStrength", 0...2)
+                            .disabled(document.value("_scannerActive")?.boolValue == false)
                     }
                 } else {
                     Text(T("Enable Film Colour and raise simulation strength to use this stage.", "开启胶片色彩并提高模拟强度后可使用此工序。", "開啟膠片色彩並提高模擬強度後可使用此工序。")).font(EditorDesign.help)
                 }
-            case .output:
-                if usesColour {
-                    section(T("Scan Rendering", "扫描呈现", "掃描呈現"))
-                    flag(Copy.scannerSharpening, "_scannerActive").disabled(diActive)
-                    number(Copy.scannerStrength, "_scannerStrength", 0...2)
-                        .disabled(diActive || document.value("_scannerActive")?.boolValue == false)
-                    flag(Copy.paperGlare, "glare_active").disabled(printBypassed)
-                    number(Copy.paperGlareStrength, "glare_amount", 0...4)
-                        .disabled(printBypassed || document.value("glare_active")?.boolValue == false)
-                    flag(Copy.highlightExpansion, "extended_dynamic_range").disabled(printBypassed || paperIsMonochrome)
-                } else {
-                    Text(T("Enable Film Colour and raise simulation strength to use this stage.", "开启胶片色彩并提高模拟强度后可使用此工序。", "開啟膠片色彩並提高模擬強度後可使用此工序。")).font(EditorDesign.help)
-                }
-#if SILVERPHASE_FILM_DAMAGE_LAB
-                filmDamageControls
-#endif
             case .filmEdge:
                 section(T("Film Edge", "片边", "片邊"))
-                flag(Copy.filmEdge, "overscan_active")
                 let format = document.value("overscan_format")?.stringValue ?? "135"
                 let full = format == "135_full_67"
                 let central = full && document.value("_fullScan")?.stringValue == "center24"
                 let showEdge = document.value("overscan_active")?.boolValue == true
+                flag(Copy.filmEdge, "overscan_active")
                 let perforated = !format.hasPrefix("120_")
                 if showEdge {
                     choice(Copy.edgeFormat, "overscan_format", [("135", "135"), ("135_half", T("135 half-frame", "135 半格", "135 半格")), ("120_645", "645"), ("120_6x6", "6×6"), ("120_6x7", "6×7"), ("120_6x8", "6×8"), ("120_6x9", "6×9"), ("135_full_67", T("135 Full Width 6×7", "135 全宽 6×7", "135 全寬 6×7")), ("135_xpan", "XPan"), ("120_6x12", "6×12"), ("120_6x17", "6×17")])
@@ -247,36 +225,19 @@ struct ProcessControls: View {
                         Button(Copy.edgeAdvance) { document.setDiscrete("overscan_frame_seed", .double(Double(Int.random(in: 1...999999)))) }
                     }.font(EditorDesign.parameter).frame(minHeight: EditorDesign.hitSize).buttonStyle(.borderless)
                 }
-                if MobileFilmGate.supportsDate(format, edge: showEdge) {
-                    section(Copy.dateBack)
-                    flag(T("Date Exposure", "日期曝光", "日期曝光"), "date_imprint_active")
-                    if document.value("date_imprint_active")?.boolValue == true {
-                        if !showEdge && (document.value("date_imprint_placement")?.stringValue == "rebate" || document.value("date_imprint_style")?.stringValue == "data") {
-                            Text(T("Show the film edge to see inter-frame printing.", "开启显示片边才能看到片间打印。", "開啟顯示片邊才能看到片間列印。"))
-                                .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
-                        }
-                        text(T("Date Text", "日期文字", "日期文字"), "date_imprint_text")
-                        choice(T("Date Style", "日期样式", "日期樣式"), "date_imprint_style", [("lcd", T("LCD", "数码管", "數碼管")), ("dots", T("Dot matrix", "点阵", "點陣")), ("data", T("Data back", "数据后背", "數據後背"))].filter { showEdge || $0.0 != "data" || document.value("date_imprint_style")?.stringValue == "data" })
-                        number(T("Date Exposure · EV", "日期曝光 · EV", "日期曝光 · EV"), "date_imprint_ev", -2...8)
-                        number(T("Date Size", "日期尺寸", "日期尺寸"), "date_imprint_size", 0.4...3)
-                        if document.value("date_imprint_style")?.stringValue != "data" {
-                            choice(T("Date Format", "日期格式", "日期格式"), "_dateOrder", [("japan", T("Y · M · D", "年 · 月 · 日", "年 · 月 · 日")), ("us", T("M · D · Y", "月 · 日 · 年", "月 · 日 · 年"))])
-                            if showEdge {
-                                flag(T("Also print capture data", "同时打印拍摄数据", "同時列印拍攝數據"), "_dateWithData")
-                            }
-                            if perforated && (showEdge || document.value("date_imprint_placement")?.stringValue == "rebate") {
-                                choice(T("Date Position", "日期位置", "日期位置"), "date_imprint_placement", [("frame", T("In frame", "画面内", "畫面內")), ("rebate", T("Film Edge", "片边", "片邊"))])
-                                if document.value("date_imprint_placement")?.stringValue != "rebate" {
-                                    choice(T("Date Corner", "日期角落", "日期角落"), "date_imprint_corner", [("br", T("Bottom right", "右下", "右下")), ("bl", T("Bottom left", "左下", "左下")), ("tr", T("Top right", "右上", "右上")), ("tl", T("Top left", "左上", "左上"))])
-                                    number(T("Horizontal Inset · mm", "水平边距 · mm", "水平邊距 · mm"), "date_imprint_inset_x", 0...30)
-                                    number(T("Vertical Inset · mm", "垂直边距 · mm", "垂直邊距 · mm"), "date_imprint_inset_y", 0...30)
-                                }
-                            }
-                        }
-                        Text(T("Empty text uses the photo's EXIF capture date, and nothing is printed when there is none. A 120 date needs the rebate, and panoramic formats have no date back.", "未填文字时使用照片的 EXIF 拍摄日期；无拍摄日期时不打印。120 日期需要片边，全景画幅不支持日期背。", "未填文字時使用照片的 EXIF 拍攝日期；無拍攝日期時不列印。120 日期需要片邊，全景畫幅不支援日期背。"))
-                            .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText).fixedSize(horizontal: false, vertical: true).padding(.vertical, 8)
-                    }
+                dateControls
+                section(T("Full-frame Leak", "全片漏光", "全片漏光"))
+                flag(T("Enable Leak", "启用全片漏光", "啟用全片漏光"), "_wideEnabled")
+                if document.value("_wideEnabled")?.boolValue == true {
+                    number(T("Strength", "强度", "強度"), "overscan_wide_light", 0...2)
+                    number(T("Leak Angle · °", "漏光方向 · °", "漏光方向 · °"), "overscan_wide_angle", 0...360)
+                    number(T("Leak Reach", "漏光侵入范围", "漏光侵入範圍"), "overscan_wide_depth", 0...1)
+                    number(T("Leak Softness", "漏光柔化", "漏光柔化"), "overscan_wide_soft", 0...1)
+                    Button(T("Shuffle Full-frame Leak", "更换全片漏光", "更換全片漏光")) { document.setDiscrete("overscan_wide_seed", .double(Double(Int.random(in: 1...999999)))) }
                 }
+#if SILVERPHASE_FILM_DAMAGE_LAB
+                filmDamageControls
+#endif
             case .geometry:
                 section(T("Composition", "构图", "構圖"))
                 MobileCropControls(document: document)
@@ -333,13 +294,76 @@ struct ProcessControls: View {
     }
 #endif
 
-    private var materialPair: String {
-        let film = document.value("film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0)?.name } ?? T("Film", "胶片", "膠片")
-        if document.value("scan_film")?.boolValue == true { return film }
-        if document.value("digital_intermediate")?.boolValue == true { return film + T(" · Digital Intermediate", " · 数字中间片", " · 數位中間片") }
-        let paper = document.value("print_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0)?.name } ?? Copy.paper
-        return film + " · " + paper
+    @ViewBuilder private var emulsionControls: some View {
+        section(T("Emulsion", "乳剂特性", "乳劑特性"))
+        flag(T("DIR Couplers", "DIR 成色剂", "DIR 成色劑"), "dir_couplers_active")
+        number(Copy.dirEffect, "dir_couplers_amount", 0...1.4)
+            .disabled(document.value("dir_couplers_active")?.boolValue == false)
+        Button(T("Reset Emulsion", "重置乳剂特性", "重設乳劑特性")) {
+            document.resetKeys(MobileProcessContract.emulsionKeys)
+        }.buttonStyle(.plain).font(EditorDesign.parameter).frame(minHeight: EditorDesign.hitSize)
     }
+
+    @ViewBuilder private var developmentControls: some View {
+        section(T("Development", "显影", "顯影"))
+        number(Copy.developmentContrast, "density_curve_gamma", 0.5...1.5)
+        Button(T("Reset Development", "重置显影", "重設顯影")) {
+            document.resetKeys(MobileProcessContract.developmentKeys)
+        }.buttonStyle(.plain).font(EditorDesign.parameter).frame(minHeight: EditorDesign.hitSize)
+    }
+
+    @ViewBuilder private var captureControls: some View {
+        section(T("Metering & Exposure", "测光与曝光", "測光與曝光"))
+        choice(Copy.metering, "_meter", meterOptions).disabled(!usesColour)
+        if usesColour, let status = document.cameraBrightnessStatus {
+            Text(status).font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
+        }
+        number(Copy.basicExposure + " · EV", "basic_exposure_ev", -5...5, fractionDigits: 2)
+        if let offset = document.current?.recipe["exposure_compensation_ev"]?.doubleValue, offset != 0 {
+            let ev = String(format: "%+.2f EV", offset)
+            Text(T("Film exposure offset: \(ev)", "另有胶片曝光补偿 \(ev)", "另有膠片曝光補償 \(ev)"))
+                .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
+        }
+    }
+
+    @ViewBuilder private var dateControls: some View {
+        let format = document.value("overscan_format")?.stringValue ?? "135"
+        let showEdge = document.value("overscan_active")?.boolValue == true
+        let perforated = !format.hasPrefix("120_")
+        if MobileFilmGate.supportsDate(format, edge: showEdge) {
+            section(Copy.dateBack)
+            flag(Copy.dateBack, "date_imprint_active")
+            if document.value("date_imprint_active")?.boolValue == true {
+                if !showEdge && (document.value("date_imprint_placement")?.stringValue == "rebate" || document.value("date_imprint_style")?.stringValue == "data") {
+                    Text(T("Show the film edge to see inter-frame printing.", "开启显示片边才能看到片间打印。", "開啟顯示片邊才能看到片間列印。"))
+                        .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
+                }
+                text(T("Date Text", "日期文字", "日期文字"), "date_imprint_text")
+                choice(T("Date Style", "日期样式", "日期樣式"), "date_imprint_style", [("lcd", T("LCD", "数码管", "數碼管")), ("dots", T("Dot matrix", "点阵", "點陣")), ("data", T("Data back", "数据后背", "數據後背"))].filter { showEdge || $0.0 != "data" || document.value("date_imprint_style")?.stringValue == "data" })
+                number(T("Date Exposure · EV", "日期曝光 · EV", "日期曝光 · EV"), "date_imprint_ev", -2...8)
+                number(T("Date Size", "日期尺寸", "日期尺寸"), "date_imprint_size", 0.4...3)
+                if document.value("date_imprint_style")?.stringValue != "data" {
+                    choice(T("Date Format", "日期格式", "日期格式"), "_dateOrder", [("japan", T("Y · M · D", "年 · 月 · 日", "年 · 月 · 日")), ("us", T("M · D · Y", "月 · 日 · 年", "月 · 日 · 年"))])
+                    if showEdge {
+                        flag(T("Also print capture data", "同时打印拍摄数据", "同時列印拍攝數據"), "_dateWithData")
+                    }
+                    if perforated {
+                        if showEdge || document.value("date_imprint_placement")?.stringValue == "rebate" {
+                            choice(T("Date Position", "日期位置", "日期位置"), "date_imprint_placement", [("frame", T("In frame", "画面内", "畫面內")), ("rebate", T("Film Edge", "片边", "片邊"))])
+                        }
+                        if document.value("date_imprint_placement")?.stringValue != "rebate" {
+                            choice(T("Date Corner", "日期角落", "日期角落"), "date_imprint_corner", [("br", T("Bottom right", "右下", "右下")), ("bl", T("Bottom left", "左下", "左下")), ("tr", T("Top right", "右上", "右上")), ("tl", T("Top left", "左上", "左上"))])
+                            number(T("Horizontal Inset · mm", "水平边距 · mm", "水平邊距 · mm"), "date_imprint_inset_x", 0...30)
+                            number(T("Vertical Inset · mm", "垂直边距 · mm", "垂直邊距 · mm"), "date_imprint_inset_y", 0...30)
+                        }
+                    }
+                }
+                Text(T("Empty text uses the photo's EXIF capture date, and nothing is printed when there is none. A 120 date needs the rebate, and panoramic formats have no date back.", "未填文字时使用照片的 EXIF 拍摄日期；无拍摄日期时不打印。120 日期需要片边，全景画幅不支持日期背。", "未填文字時使用照片的 EXIF 拍攝日期；無拍攝日期時不列印。120 日期需要片邊，全景畫幅不支援日期背。"))
+                    .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText).fixedSize(horizontal: false, vertical: true).padding(.vertical, 8)
+            }
+        }
+    }
+
     private var filmIsMonochrome: Bool {
         document.value("film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isMonochrome == true
     }
@@ -355,24 +379,34 @@ struct ProcessControls: View {
             }.disabled(document.value(prefix + "_diffusion_active")?.boolValue != true)
         }
     }
+    private var meterOptions: [(String, String)] {
+        let selected = document.value("_meter")?.stringValue ?? "balanced"
+        return EditorMeter.options(raw: document.canMatchCameraBrightness, current: selected).map { id in
+            switch id {
+            case EditorMeter.legacy: return (id, T("Legacy Match", "旧版匹配", "舊版比對"))
+            case EditorMeter.original: return (id, T("Match Original", "匹配原图", "比對原圖"))
+            case EditorMeter.manual: return (id, T("Manual", "手动", "手動"))
+            default: return (id, MobileMeteringMode(rawValue: id)?.title ?? id)
+            }
+        }
+    }
+
+    @ViewBuilder private var basicControls: some View {
+        section(T("Basic Tone", "基础影调", "基礎影調"))
+        number(Copy.basicContrast, "basic_contrast", -100...100, fractionDigits: 0)
+        number(Copy.basicHighlights, "basic_highlights", -100...100, fractionDigits: 0)
+        number(Copy.basicShadows, "basic_shadows", -100...100, fractionDigits: 0)
+        number(Copy.basicWhites, "basic_whites", -100...100, fractionDigits: 0)
+        number(Copy.basicBlacks, "basic_blacks", -100...100, fractionDigits: 0)
+        Button(T("Reset Basic Tone", "重置基础影调", "重設基礎影調")) {
+            document.resetKeys(MobileProcessContract.basicToneKeys)
+        }.buttonStyle(.plain).font(EditorDesign.parameter).frame(minHeight: EditorDesign.hitSize)
+    }
+
     private var prepControls: some View {
         let range = MobileProcessContract.cameraToneRange
-        let baseline = usesColour ? document.current?.recipe[MobileCameraPrep.baseline]?.doubleValue : nil
         return Group {
-            section(T("Prep Tone", "入片影调", "入片影調"))
-            if usesColour && document.canMatchCameraBrightness {
-                flag(Copy.matchCameraPreview, MobileCameraPrep.match)
-                if let status = document.cameraBrightnessStatus {
-                    Text(status).font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
-                }
-            }
-            RulerParameterRow(title: Copy.prepExposure,
-                              value: Binding(get: { document.value(MobileCameraPrep.exposure)?.doubleValue ?? 0 },
-                                             set: { document.set(MobileCameraPrep.exposure, .double($0)) }),
-                              range: MobileCameraPrep.range, defaultValue: baseline ?? 0,
-                              step: MobileProcessContract.steps[MobileCameraPrep.exposure], referenceValue: baseline,
-                              onInteraction: document.parameterInteraction,
-                              onReset: { document.resetKeys([MobileCameraPrep.exposure]) })
+            section(T("Legacy Prep", "旧版入片调整", "舊版入片調整"))
             number(Copy.brights, "camera_local_tone_brights", range, fractionDigits: 0)
             number(Copy.darks, "camera_local_tone_darks", range, fractionDigits: 0)
             number(Copy.contrast, "camera_prep_contrast", range, fractionDigits: 0)
@@ -384,7 +418,7 @@ struct ProcessControls: View {
             number(Copy.colourBoost, "camera_prep_vibrance", range, fractionDigits: 0)
             number(Copy.saturation, "camera_prep_saturation", range, fractionDigits: 0)
             Button(T("Reset Prep", "重置入片调整", "重設入片調整")) {
-                document.resetKeys(MobileProcessContract.prepToneKeys + [MobileCameraPrep.match] + MobileCameraPrep.resultKeys)
+                document.resetKeys(MobileProcessContract.prepToneKeys)
             }.buttonStyle(.plain).font(EditorDesign.parameter).frame(minHeight: EditorDesign.hitSize)
             if MobileProcessContract.legacyToneKeys.contains(where: { document.current?.recipe[$0] != nil }) {
                 section(Copy.legacyTone)
@@ -402,7 +436,28 @@ struct ProcessControls: View {
     private var usesColour: Bool { MobileProcessContract.rendersFilmColour(document.current?.recipe ?? [:]) }
     private var positive: Bool { document.value("film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true }
     private var diActive: Bool { usesColour && document.value("digital_intermediate")?.boolValue == true && document.value("scan_film")?.boolValue != true }
-    private var printBypassed: Bool { positive || diActive || document.value("scan_film")?.boolValue == true }
+    private var digitalActive: Bool { !positive && document.value("_darkroom")?.stringValue == "digital" }
+    private var routeOptions: [(String, String)] {
+        let route = DarkroomRoute(rawValue: document.value("_darkroom")?.stringValue ?? "") ?? .paper
+        return route.choices(positive: positive).map { mode in
+            switch mode {
+            case .paper: (mode.rawValue, T("Optical Print", "光学印放", "光學印放"))
+            case .digital: (mode.rawValue, T("Digital Scan (Beta)", "数字冲扫（实验）", "數位沖掃（實驗）"))
+            case .direct: (mode.rawValue, T("Direct Scan", "底片直扫", "底片直掃"))
+            case .cineon: (mode.rawValue, T("Legacy Cineon", "旧版 Cineon", "舊版 Cineon"))
+            }
+        }
+    }
+    @ViewBuilder private var digitalControls: some View {
+        number(T("Scan Exposure · EV", "扫描曝光 · EV", "掃描曝光 · EV"), "scan_exposure_ev", -3...3)
+        number(T("Contrast", "反差", "反差"), "scan_contrast", -50...50, fractionDigits: 0)
+        number(T("Highlight Softness", "高光柔化", "高光柔化"), "scan_softness", -100...100, fractionDigits: 0)
+        if !filmIsMonochrome {
+            number(T("Warmth", "冷暖", "冷暖"), "scan_warmth", -100...100, fractionDigits: 0)
+            number(T("Tint", "色调", "色調"), "scan_tint", -100...100, fractionDigits: 0)
+        }
+    }
+    private var printBypassed: Bool { positive || digitalActive || diActive || document.value("scan_film")?.boolValue == true }
     private var paperIsMonochrome: Bool { document.value("print_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isMonochrome == true }
     private var sideLength: some View {
         let unit = document.value("_sideUnit")?.stringValue ?? "mm"

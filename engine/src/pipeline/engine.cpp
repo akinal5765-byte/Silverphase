@@ -1155,6 +1155,7 @@ bool render_companion(spk_session* session, const Image& source,
         params.camera.prep_exposure_ev = std::clamp(params.camera.prep_exposure_ev - params.film_render.match_ev, -3.0, 3.0);
     }
     // The normal output is RGB; a Cineon density plane is not a film edge.
+    params.io.digital_scan = false;
     params.io.digital_intermediate = false;
     Pipeline pipeline(engine->gpu, &engine->colour, &engine->blob, &engine->setup_cache);
     if (!pipeline.build(params, error)) return false;
@@ -1808,6 +1809,7 @@ spk_status spk_render_digital_intermediate(spk_session* session, spk_result* out
     // care which paper the canvas shows, and the session's pipeline and its
     // cached prints are untouched.
     Params params = session->params;
+    params.io.digital_scan = false;
     params.io.digital_intermediate = true;
     params.io.scan_film = false;
     gpu->begin_frame();
@@ -2036,6 +2038,12 @@ Params medium_probe_params(const Params& session) {
     p.camera.scene_latitude.split = 0;
     p.camera.scene_latitude.b_active = false;
     // The probe describes the material response, without local scene edits.
+    p.camera.basic_exposure_ev = 0.0;
+    p.camera.basic_contrast = 0.0;
+    p.camera.basic_highlights = 0.0;
+    p.camera.basic_shadows = 0.0;
+    p.camera.basic_whites = 0.0;
+    p.camera.basic_blacks = 0.0;
     p.camera.local_tone_brights = 0.0;
     p.camera.local_tone_darks = 0.0;
     p.camera.prep_exposure_ev = 0.0;

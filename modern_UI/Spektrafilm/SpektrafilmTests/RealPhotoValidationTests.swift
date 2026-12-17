@@ -139,12 +139,64 @@ final class RealPhotoValidationTests: XCTestCase {
         }
         XCTAssertEqual(try digest(original), record.sha256, "validation must never edit the source photo")
     }
+    func testNewRAWMatchesDisplayOnceBeforeManualCompensation() async throws {
+        let (session, original, _, record) = try await develop("raw-high-resolution")
+        defer { session.endBatchExport() }
+        XCTAssertEqual(session.params.editorMeter, EditorMeter.original)
+        XCTAssertFalse(session.params.autoExposure)
+        let start = try XCTUnwrap(session.params.cameraTone.matchedCameraExposure)
+        print("Original match baseline \(start) EV")
+        var p = session.params
+        p.exposureCompensationEV = 0.5
+        session.params = p
+        XCTAssertEqual(session.params.cameraTone.cameraExposureBaseline, start)
+        session.setEditorMeter(EditorMeter.manual)
+        XCTAssertEqual(session.params.prepEV, 0)
+        XCTAssertEqual(session.params.exposureCompensationEV, 0.5)
+        XCTAssertEqual(try digest(original), record.sha256)
+    }
+
+    func testDigitalScanRAWExportAndStrength() async throws {
+        let (session, original, copy, record) = try await develop("raw-high-resolution")
+        defer { session.endBatchExport() }
+        session.selectDigitalScan()
+        _ = await session.ensureDeveloped()
+        let baseline = try XCTUnwrap(session.params.cameraTone.matchedCameraExposure)
+        print("Digital scan matched exposure", baseline)
+        for strength in [100.0, 50.0, 0.0, 100.0] {
+            var p = session.params
+            p.filmStrength = strength
+            p.digitalScan.exposure = 0.25
+            session.params = p
+            let opened = await session.ensureDeveloped()
+            XCTAssertNotNil(opened)
+            XCTAssertEqual(session.params.cameraTone.matchedCameraExposure, baseline)
+            XCTAssertEqual(session.params.scansDigitally, strength > 0)
+            if strength == 50 {
+                let url = try await export(session, source: copy, format: .tiff)
+                let result = try XCTUnwrap(CIImage(contentsOf: url, options: [.applyOrientationProperty: true]))
+                XCTAssertEqual(result.extent.size, session.decoded?.pixelSize)
+            }
+        }
+        XCTAssertEqual(try digest(original), record.sha256)
+    }
+
     func testNeutralRAWExportMatchesDisplay() async throws {
+        try await checkNeutralExport(exposure: 0)
+    }
+
+    func testBasicExposureAtZeroStrengthMatchesReferenceTIFF() async throws {
+        try await checkNeutralExport(exposure: -1)
+    }
+
+    private func checkNeutralExport(exposure: Double) async throws {
         let (session, original, copy, record) = try await develop("raw-high-resolution")
         defer { session.endBatchExport() }
         var params = session.params
         params.halationActive = false
-        params.filmColourActive = false
+        params.filmColourActive = exposure != 0
+        params.filmStrength = exposure == 0 ? 100 : 0
+        params.basicTone.exposure = exposure
         session.params = params
         // Export immediately to exercise the pending source change.
         let sid = await session.ensureDeveloped()
@@ -175,7 +227,9 @@ final class RealPhotoValidationTests: XCTestCase {
             for i in actual.indices where i % 4 != 3 { sum += abs(Int(actual[i]) - Int(expected[i])) }
             return Double(sum) / (Double(actual.count / 4) * 3)
         }
-        let error = distance(decoded.display)
+        let reference = decoded.display.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: exposure])
+        let error = distance(reference)
+        if exposure != 0 { XCTAssertGreaterThan(distance(decoded.display), error + 2) }
         print("Neutral TIFF mean RGB error in Display P3 (8-bit): \(error), linear reference: \(distance(decoded.linear))")
         XCTAssertLessThan(error, 3)
         XCTAssertEqual(try digest(original), record.sha256)

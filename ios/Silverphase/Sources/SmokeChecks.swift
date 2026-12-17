@@ -342,6 +342,9 @@ enum MobileSmokeChecks {
             try require(!MobileClipboardItem.offered(for: second).contains(.whiteBalance)
                         && !MobileClipboardItem.offered(for: second).contains(.matchCameraPreview),
                         "flat sources do not show RAW-only choices")
+            try require(MobileClipboardItem.edgeFormat.group == .filmEdge &&
+                        MobileClipboardItem.wideLeak.group == .filmEdge && MobileClipboardItem.dateBack.group == .filmEdge,
+                        "appearance owns format and full-frame leaks")
             var edgeSource = source
             edgeSource.recipe = ["overscan_active": .bool(true), "overscan_gate": .string("rounded"),
                                  "overscan_holes": .string("white"), "scanner_sharpening_amount": .double(0.7)]
@@ -373,6 +376,15 @@ enum MobileSmokeChecks {
             while document.canUndo { document.undo() }
             try require(!document.photos.contains { $0.id == second.id }, "history never resurrects a removed target")
             document.select(first.id)
+            document.setValues(["basic_exposure_ev": .double(1.25), "basic_highlights": .double(-60),
+                                "exposure_compensation_ev": .double(-0.5)])
+            document.resetKeys(MobileProcessContract.basicToneKeys)
+            try require(document.current?.recipe["basic_highlights"] == nil &&
+                        document.current?.recipe["basic_exposure_ev"] == .double(1.25) &&
+                        document.current?.recipe["exposure_compensation_ev"] == .double(-0.5), "tone reset leaves both exposure offsets intact")
+            document.clearMeteringAndExposure()
+            try require(document.current?.recipe["basic_exposure_ev"] == .double(0) &&
+                        document.current?.recipe["exposure_compensation_ev"] == .double(0), "manual zero clears both offsets")
             let beforeDrag = document.current?.recipe
             document.beginParameterInteraction()
             document.set("exposure_compensation_ev", .double(0.33))
@@ -431,9 +443,9 @@ enum MobileSmokeChecks {
             && !MobileClipboardGroup.filmDamage.keys.contains(Damage.seed)
             && !MobileClipboardGroup.filmDamage.keys.contains(Damage.atlasVersion),
             "film damage offers four editor controls, not seed or atlas")
-        let scanAndDamage = MobileSettingsClip(source: source, items: Set(MobileClipboardGroup.output.pickerItems))
-        try require(scanAndDamage.summary == MobileClipboardGroup.output.title,
-            "clipboard notifications summarize Scan and its damage children as one group")
+        let scanAndDamage = MobileSettingsClip(source: source, items: Set(MobileClipboardGroup.filmEdge.pickerItems))
+        try require(scanAndDamage.summary == MobileClipboardGroup.filmEdge.title,
+            "clipboard notifications summarize Appearance and its damage children as one group")
         document.copySettings(request, items: selected)
         document.beginPhotoSelection(first.id)
         document.togglePhotoSelection(second.id)
@@ -1062,7 +1074,7 @@ enum MobileSmokeChecks {
         _ = try await engine.render(url: source, recipe: base)
         var toneRecipe = base
         for key in MobileProcessContract.cameraToneKeys {
-            toneRecipe[key] = .double(key == MobileCameraPrep.exposure ? -1.25 : -30)
+            toneRecipe[key] = .double((key == MobileCameraPrep.exposure || key == "basic_exposure_ev") ? -1.25 : -30)
         }
         let toned = try await engine.render(url: source, recipe: toneRecipe)
         try require(!toned.negativeWasCached && MobileProcessContract.cameraToneKeys.allSatisfy {

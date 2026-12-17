@@ -163,6 +163,13 @@ final class Session: CanvasHost {
               let old = sidecar.params
               var p = newValue
               resolveFilmPresentation(&p)
+              if p.editorMeter != old.editorMeter || p.filmStock != old.filmStock ||
+                  p.printStock != old.printStock || p.scanFilm != old.scanFilm ||
+                  p.darkroomRoute != old.darkroomRoute {
+                  cameraBrightnessRequest = UUID()
+                  cameraBrightnessFailure = nil
+                  if p.editorMeter == EditorMeter.original { p.cameraTone.clearCameraBrightnessMatch() }
+              }
               let sizeChanged = old.filmImageLongEdge != p.filmImageLongEdge
               let colourChanged = old.rendersFilmColour != p.rendersFilmColour || old.mixesFilm != p.mixesFilm
               let inputChanged = colourChanged || sizeChanged || old.filmEdge.effective != p.filmEdge.effective || old.filmEdge.format != p.filmEdge.format || old.filmPresentationActive != p.filmPresentationActive || (halfFramePair != nil && p.delta(from: old).layers.contains(.shoot))
@@ -213,6 +220,10 @@ final class Session: CanvasHost {
                 wantsDevelop = true
             }
             pushUndo()
+            if params.editorMeter == EditorMeter.original {
+                cameraBrightnessRequest = UUID()
+                sidecar.params.cameraTone.clearCameraBrightnessMatch()
+            }
             if parameterInteractionActive || interactiveDecodeTask != nil {
                 interactiveDecodeWanted = newValue
                 scheduleSave()
@@ -678,7 +689,7 @@ final class Session: CanvasHost {
             negativePending = false
             return
         }
-        renderer.developmentStyle = digitalIntermediateActive ? .scan : .paper
+        renderer.developmentStyle = (digitalIntermediateActive || params.scansDigitally) ? .scan : .paper
         renderer.filmScan = texture
         renderer.develop = 0
         renderer.holdForNegative = false
@@ -1758,6 +1769,7 @@ final class Session: CanvasHost {
         let sidecarStarted = Date()
         let saved = Sidecar.load(for: url)
         sidecar = saved ?? Sidecar()
+        if saved == nil { sidecar.params = .initial(for: url) }
         // Any existing sidecar wins, including a deliberate Reset or a file
         // from a newer build that this reader couldn't decode.
         let readCameraCrop = saved == nil && url.pathExtension.lowercased() == "3fr" &&
@@ -3241,7 +3253,11 @@ final class Session: CanvasHost {
     func flushSave() {
         saveTask?.cancel()
         guard let url = selection else { return }
-        if pendingInitialCameraCrop == url, sidecar == Sidecar() { return }
+        if pendingInitialCameraCrop == url {
+            var initial = Sidecar()
+            initial.params = .initial(for: url)
+            if sidecar == initial { return }
+        }
         try? editSnapshot.save(for: url)
         savedGeometry[url] = sidecar.geometry
     }
@@ -3402,8 +3418,7 @@ final class Session: CanvasHost {
         guard !filmIsPositive else { return }
         materialLibrary.recordUse(MaterialBrowserChoice.diID)
         var p = params
-        p.digitalIntermediate = true
-        p.scanFilm = false
+        p.darkroomRoute = .cineon
         params = p
     }
 
@@ -3433,11 +3448,18 @@ final class Session: CanvasHost {
     /// Observation hook for the Settings toggle; the value lives in defaults.
     private(set) var diBlueCompensationRevision = 0
 
+    func selectDigitalScan() {
+        guard !filmIsPositive else { return }
+        materialLibrary.recordUse(MaterialBrowserChoice.digitalScanID)
+        var p = params
+        p.darkroomRoute = .digital
+        params = p
+    }
+
     func selectScanFilm() {
         materialLibrary.recordUse(MaterialBrowserChoice.scanID)
         var p = params
-        p.scanFilm = true
-        p.digitalIntermediate = false
+        p.darkroomRoute = .direct
         params = p
     }
 
@@ -3447,11 +3469,10 @@ final class Session: CanvasHost {
         // a future caller cannot route around it.
         guard !filmIsPositive else { return }
         materialLibrary.recordUse(stock)
-        if fastStockPreview, printLUTStocks[stock] != nil { startStockPreview(stock) }
+        if !params.scansDigitally, fastStockPreview, printLUTStocks[stock] != nil { startStockPreview(stock) }
         var p = params
         p.printStock = StockCatalog.canonicalID(stock)
-        p.scanFilm = false
-        p.digitalIntermediate = false
+        p.darkroomRoute = .paper
         params = p
     }
 
@@ -3497,17 +3518,25 @@ final class Session: CanvasHost {
         set {
             guard newValue != aeMethod else { return }
             var p = params
+            p.selectMeter(EditorMeter.manual)
             newValue.apply(to: &p)
             params = p
             retargetSolvedEV()
         }
     }
 
-    func clearFilmMeteringAndExposure() {
-        guard params.autoExposure || params.exposureCompensationEV != 0 else { return }
+    func setEditorMeter(_ id: String) {
         var p = params
-        p.autoExposure = false
-        p.exposureCompensationEV = 0
+        p.selectMeter(id)
+        params = p
+        retargetSolvedEV()
+    }
+
+    func clearFilmMeteringAndExposure() {
+        guard params.editorMeter != EditorMeter.manual || params.hasExposureOffset else { return }
+        var p = params
+        p.selectMeter(EditorMeter.manual)
+        p.resetExposure()
         params = p
         retargetSolvedEV()
     }
@@ -3759,7 +3788,7 @@ final class Session: CanvasHost {
             await MainActor.run {
                 guard let self, self.selection == url, self.rendersLanded == landed,
                       self.params.printStock == stock, !self.params.scanFilm,
-                      !self.params.digitalIntermediate else { return }
+                      !self.params.digitalIntermediate, !self.params.scansDigitally else { return }
                 // Not `store.setPrint`: this is not the print, and caching it
                 // as one would hand it back on the next frame switch as
                 // though the pipeline had produced it. It goes on the canvas
@@ -3795,7 +3824,7 @@ final class Session: CanvasHost {
         }
         if let failure = cameraBrightnessFailure, failure.url == selection { return failure.reason }
         if params.cameraTone.matchedCameraExposure == nil {
-            return T("Could not match camera brightness.", "无法匹配相机亮度。", "無法比對相機亮度。")
+            return T("Could not match the original.", "无法匹配原图亮度。", "無法比對原圖亮度。")
         }
         return ""
     }
@@ -3836,13 +3865,13 @@ final class Session: CanvasHost {
             let reason: String
             switch error {
             case CameraBrightnessMatch.Failure.reference:
-                reason = T("No usable camera preview.", "没有可用的相机预览。", "沒有可用的相機預覽。")
+                reason = T("Original image unavailable.", "原图不可用。", "原圖不可用。")
             case CameraBrightnessMatch.Failure.midtones:
-                reason = T("Too few midtones in the camera preview.", "相机预览中可用的中间调太少。", "相機預覽中可用的中間調太少。")
+                reason = T("Too few midtones in the original.", "原图中可用的中间调太少。", "原圖中可用的中間調太少。")
             case CameraBrightnessMatch.Failure.range:
                 reason = T("The match is outside ±3 EV.", "亮度差超出 ±3 EV。", "亮度差超出 ±3 EV。")
             default:
-                reason = T("Could not match camera brightness.", "无法匹配相机亮度。", "無法比對相機亮度。")
+                reason = T("Could not match the original.", "无法匹配原图亮度。", "無法比對原圖亮度。")
             }
             sidecar.params.cameraTone.cameraBrightnessMatchFailed = true
             sidecar.params.cameraTone.matchedCameraHighlightLimited = nil
@@ -4497,6 +4526,7 @@ final class Session: CanvasHost {
     private func pasteOffline(_ clip: SettingsClip, to url: URL, placements: inout SettingsClip.PastePlacements) -> Bool {
         let size = clip.cropRatio != nil ? clipboardSize(for: url) : nil
         var current = Sidecar()
+        current.params = .initial(for: url)
         if let saved = Sidecar.load(for: url) { current = saved }
         else if size != nil, let seed = ImageDecoder.initialHasselbladGeometry(url) { current.geometry = seed }
         var next = pastedSidecar(clip, to: current, sourceSize: size, url: url)
@@ -4734,7 +4764,7 @@ final class Session: CanvasHost {
 
     // MARK: - reset helpers
 
-    func resetParams() { params = .default }
+    func resetParams() { params = selection.map { FilmParams.initial(for: $0) } ?? .default }
     func resetAdjustments() { adjustments = Adjustments(enabled: adjustments.enabled) }
 }
 

@@ -107,6 +107,25 @@ final class FilmPresentationTests: XCTestCase {
         XCTAssertEqual(saved.wideLight, 1.3)
     }
 
+    func testFullWidthCanBeSwitchedOffAndRestoredWithoutLosingScanArea() throws {
+        var p = FilmParams.default
+        p.filmEdge.active = true
+        p.filmEdge.format = .fullWidth
+        p.filmEdge.centerScan = true
+        p.filmEdge.wideEnabled = true
+        p.filmEdge.active = false
+        XCTAssertEqual(p.fullDelta["overscan_active"], .bool(false))
+        XCTAssertNil(p.fullDelta["overscan_format"])
+        XCTAssertEqual(p.fullDelta["overscan_wide_light"], .double(p.filmEdge.wideLight))
+        let data = try JSONEncoder().encode(p)
+        var restored = try JSONDecoder().decode(FilmParams.self, from: data)
+        restored.filmEdge.active = true
+        XCTAssertEqual(restored.fullDelta["overscan_format"], .string("135_full_67"))
+        XCTAssertEqual(restored.fullDelta["overscan_mode"], .string("center24"))
+        restored.filmEdge.format = .f6x6
+        XCTAssertTrue(restored.filmEdge.effective)
+    }
+
     func testFrameAndMarginDateAvailability() {
         var p = FilmParams.default
         p.dateBack.active = true

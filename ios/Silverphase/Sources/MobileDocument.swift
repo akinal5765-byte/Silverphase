@@ -22,7 +22,7 @@ enum MobileExportFormat: String, Codable, CaseIterable, Identifiable, Sendable {
     /// that stay in English everywhere.
     @MainActor var title: String {
         switch self {
-        case .di: T("Digital Intermediate", "数字中间片", "數位中間片")
+        case .di: "Cineon Log TIFF"
         default: rawValue
         }
     }
@@ -753,6 +753,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
                         throw MobileFailure.message(T("The file is marked RAW but could not be read as a RAW original.", "文件标为 RAW，但无法识别为 RAW 原片。", "檔案標為 RAW，但無法識別為 RAW 原片。"))
                     }
                     photo.sourceTypeIdentifier = metadata.typeIdentifier
+                    if metadata.isRaw && capturedRecipes[source] == nil && capturedFilm == nil {
+                        MobileCameraPrep.selectMeter(EditorMeter.original, in: &photo.recipe)
+                    }
                     photo.exifSummary = metadata.exifSummary
                     let date = metadata.captureDate ?? metadata.captureDay.flatMap(MobileImageMetadata.date(forDay:)) ?? .now
                     photo.libraryDate = date
@@ -838,23 +841,17 @@ final class MobileOriginalExport: Identifiable, Sendable {
 
     var cameraBrightnessStatus: String? {
         guard canMatchCameraBrightness, let recipe = current?.recipe, MobileCameraPrep.enabled(recipe) else { return nil }
-        if let match = recipe[MobileCameraPrep.baseline]?.doubleValue {
-            let ev = String(format: "%+.2f EV", match)
-            return recipe[MobileCameraPrep.limited]?.boolValue == true
-                ? T("Starts at \(ev) to protect highlights.", "起始曝光 \(ev)，提亮受高光保护限制。", "起始曝光 \(ev)，提亮受高光保護限制。")
-                : T("Matched starting exposure: \(ev)", "匹配后的起始曝光为 \(ev)", "比對後的起始曝光為 \(ev)")
-        }
+        guard recipe[MobileCameraPrep.baseline] == nil else { return nil }
         switch recipe[MobileCameraPrep.failure]?.stringValue {
         case CameraBrightnessFit.Failure.reference.rawValue:
-            return T("No usable camera preview.", "没有可用的相机预览。", "沒有可用的相機預覽。")
+            return T("Original image unavailable.", "原图不可用。", "原圖不可用。")
         case CameraBrightnessFit.Failure.midtones.rawValue:
-            return T("Too few midtones in the camera preview.", "相机预览中可用的中间调太少。", "相機預覽中可用的中間調太少。")
+            return T("Too few midtones in the original.", "原图中可用的中间调太少。", "原圖中可用的中間調太少。")
         case CameraBrightnessFit.Failure.range.rawValue:
             return T("The match is outside ±3 EV.", "亮度差超出 ±3 EV。", "亮度差超出 ±3 EV。")
-        case nil:
-            return T("Matching…", "正在匹配…", "正在比對…")
+        case nil: return nil
         default:
-            return T("Could not match camera brightness.", "无法匹配相机亮度。", "無法比對相機亮度。")
+            return T("Could not match the original.", "无法匹配原图亮度。", "無法比對原圖亮度。")
         }
     }
 
@@ -899,7 +896,24 @@ final class MobileOriginalExport: Identifiable, Sendable {
         }
         if key == MobileCameraPrep.exposure { return .double(MobileCameraPrep.totalExposure(current?.recipe ?? [:])) }
         if key == MobileCameraPrep.match { return .bool(MobileCameraPrep.enabled(current?.recipe ?? [:])) }
-        if key == "_meter" { return .string(raw("auto_exposure")?.boolValue == false ? "custom" : raw("auto_exposure_method")?.stringValue ?? "center_weighted") }
+        if DigitalScan.keys.contains(key) || key == "digital_scan" {
+            return current?.recipe[key] ?? MobileProcessContract.defaults[key]
+        }
+        if key == "_darkroom" {
+            if raw("film_stock")?.stringValue.flatMap({ StockCatalog.shared.stock($0) })?.isPositive == true {
+                return .string(DarkroomRoute.direct.rawValue)
+            }
+            let route = DarkroomRoute.resolve(direct: current?.recipe["scan_film"]?.boolValue == true,
+                                              cineon: current?.recipe["digital_intermediate"]?.boolValue == true,
+                                              digital: current?.recipe["digital_scan"]?.boolValue == true)
+            return .string(route.rawValue)
+        }
+        if key == "_meter" {
+            let recipe = current?.recipe ?? [:]
+            if MobileCameraPrep.enabled(recipe) { return .string(recipe["auto_exposure"]?.boolValue == false ? EditorMeter.original : EditorMeter.legacy) }
+            return .string(recipe["auto_exposure"]?.boolValue == false ? EditorMeter.manual :
+                recipe["auto_exposure_method"]?.stringValue ?? "center_weighted")
+        }
         if key == "_halation" { return .string(raw("halation_active")?.boolValue == false ? "off" : raw("antihalation_mode")?.stringValue ?? "profile") }
         for prefix in ["camera", "enlarger"] where key == "_" + prefix + "Diffusion" {
             return .string(raw(prefix + "_diffusion_active")?.boolValue == true ? raw(prefix + "_diffusion_family")?.stringValue ?? "black_pro_mist" : "off")
@@ -923,9 +937,17 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 photo.recipe[key] = abs(offset) < 1e-9 ? nil : .double(offset)
                 return
             }
+            if key == "overscan_active" || key == "overscan_format", photo.recipe["_wideEnabled"] == nil, photo.recipe["overscan_wide_light"] != nil {
+                photo.recipe["_wideEnabled"] = .bool(MobileProcessContract.wideEnabled(photo.recipe))
+            }
+            if key == "_darkroom", let id = value.stringValue, let route = DarkroomRoute(rawValue: id) {
+                photo.recipe["scan_film"] = .bool(route == .direct)
+                photo.recipe["digital_intermediate"] = .bool(route == .cineon)
+                photo.recipe["digital_scan"] = .bool(route == .digital)
+                return
+            }
             if key == "_meter", let method = value.stringValue {
-                photo.recipe["auto_exposure"] = .bool(method != "custom")
-                if method != "custom" { photo.recipe["auto_exposure_method"] = .string(method) }
+                MobileCameraPrep.selectMeter(method, in: &photo.recipe)
                 return
             }
             if key == "_halation", let mode = value.stringValue {
@@ -952,9 +974,6 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 photo.recipe[MobileFilmDamageRecipe.atlasVersion] = .string(MobileFilmDamageRecipe.version(photo.recipe).rawValue)
             }
 #endif
-            if key == "overscan_active", photo.recipe["_wideEnabled"] == nil, photo.recipe["overscan_wide_light"] != nil {
-                photo.recipe["_wideEnabled"] = .bool(MobileProcessContract.wideEnabled(photo.recipe))
-            }
             photo.recipe[key] = value
             if key == "_filmFrame" || key == "_filmSide" {
                 let name = photo.recipe["_filmFrame"]?.stringValue ?? "135"
@@ -1024,6 +1043,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
     func setPaper(_ paper: Stock?) {
         endParameterInteraction()
         edit {
+            $0.recipe["digital_scan"] = .bool(false)
             $0.recipe["scan_film"] = .bool(paper == nil)
             $0.recipe["digital_intermediate"] = .bool(false)
             $0.recipe.removeValue(forKey: "_paperGrade")
@@ -1051,20 +1071,27 @@ final class MobileOriginalExport: Identifiable, Sendable {
     func resetStage(_ stage: MobileStage) {
         let keys: [String]
         switch stage {
-        case .camera: keys = ["_temperature", "_tint", "_whiteBalancePreset", "_lens", "camera_filter", "camera_diffusion_active", "camera_diffusion_family", "camera_diffusion_strength", "camera_diffusion_range", "_placementHighlight", "_placementShadow"] + MobileProcessContract.cameraToneKeys + [MobileCameraPrep.match] + MobileCameraPrep.resultKeys
-        case .film: keys = Array(MobileClipboardItem.wideLeak.keys) + ["film_colour_active", "film_concentration", "film_strength", "auto_exposure", "auto_exposure_method", "exposure_compensation_ev", MobileSimulationSize.key, "film_format_mm", "_filmFrame", "_filmSide", "_sideLengthMM", "_sideUnit", "grain_active", "grain_sublayers_active", "_grainAmount", "grain_amount", "grain_size_scale", "_grainSoftness", "grain_softness", "halation_active", "antihalation_mode", "halation_headroom_ev", "halation_amount", "halation_scatter_amount"]
-        case .development: keys = ["density_curve_gamma", "dir_couplers_active", "dir_couplers_amount"]
-        case .print: keys = ["_printBrightnessStops", "print_exposure", "print_contrast", "_paperGrade", "y_filter_shift", "m_filter_shift", "preflash_exposure", "_printEffects", "enlarger_diffusion_active", "enlarger_diffusion_family", "enlarger_diffusion_strength", "enlarger_diffusion_range"]
-        case .output: keys = ["_scannerActive", "_scannerStrength", "scanner_sharpening_amount", "glare_active", "glare_amount", "extended_dynamic_range"]
-        case .filmEdge: keys = Array(MobileProcessContract.clientDefaults.keys.filter { ($0.hasPrefix("overscan_") && !$0.hasPrefix("overscan_wide_")) || $0 == "_fullScan" || $0.hasPrefix("date_imprint_") || $0.hasPrefix("_date") }) + ["overscan_active", "date_imprint_active"]
+        case .camera:
+            keys = ["auto_exposure", "auto_exposure_method", "exposure_compensation_ev", "_temperature", "_tint", "_whiteBalancePreset", "_lens", "camera_filter", "camera_diffusion_active", "camera_diffusion_family", "camera_diffusion_strength", "camera_diffusion_range", "_placementHighlight", "_placementShadow"] + MobileProcessContract.cameraToneKeys
+        case .film: keys = ["film_colour_active", "film_concentration", "film_strength", MobileSimulationSize.key, "film_format_mm", "_filmFrame", "_filmSide", "_sideLengthMM", "_sideUnit", "grain_active", "grain_sublayers_active", "_grainAmount", "grain_amount", "grain_size_scale", "_grainSoftness", "grain_softness", "halation_active", "antihalation_mode", "halation_headroom_ev", "halation_amount", "halation_scatter_amount"] + MobileProcessContract.emulsionKeys
+        case .print:
+            let scan = MobileProcessContract.developmentKeys + ["_scannerActive", "_scannerStrength", "scanner_sharpening_amount"]
+            let route = value("_darkroom")?.stringValue
+            if route == "digital" { keys = scan + DigitalScan.keys }
+            else if route == "paper" { keys = scan + ["glare_active", "glare_amount", "extended_dynamic_range", "_printBrightnessStops", "print_exposure", "print_contrast", "_paperGrade", "y_filter_shift", "m_filter_shift", "preflash_exposure", "_printEffects", "enlarger_diffusion_active", "enlarger_diffusion_family", "enlarger_diffusion_strength", "enlarger_diffusion_range"]
+            } else { keys = scan }
+        case .filmEdge:
+            keys = MobileProcessContract.clientDefaults.keys.filter {
+                $0.hasPrefix("overscan_")
+            } + ["overscan_active", "_fullScan", "_wideEnabled"] + Array(MobileClipboardItem.dateBack.keys)
         case .geometry: edit { $0.geometry = MobileGeometry() }; return
         }
         edit { photo in
             for key in keys { photo.recipe.removeValue(forKey: key) }
-            // Desktop's explicit output-section Reset turns highlight expansion
-            // off; creating/resetting the whole photo still defaults to on.
-            if stage == .output {
-                photo.recipe["extended_dynamic_range"] = .bool(false)
+            if stage == .camera {
+                MobileCameraPrep.selectMeter(photo.isRAWSource ? EditorMeter.original : "balanced", in: &photo.recipe)
+            }
+            if stage == .filmEdge {
 #if SILVERPHASE_FILM_DAMAGE_LAB
                 // Keep the same atlas when switches are re-enabled after reset.
                 if photo.recipe[MobileFilmDamageRecipe.dust] != nil || photo.recipe[MobileFilmDamageRecipe.scratches] != nil {
@@ -1077,7 +1104,21 @@ final class MobileOriginalExport: Identifiable, Sendable {
             }
         }
     }
-    func reset() { edit { $0.recipe = [:]; $0.geometry = MobileGeometry() } }
+    func clearMeteringAndExposure() {
+        edit {
+            MobileCameraPrep.selectMeter(EditorMeter.manual, in: &$0.recipe)
+            $0.recipe["basic_exposure_ev"] = .double(0)
+            $0.recipe["exposure_compensation_ev"] = .double(0)
+        }
+    }
+
+    func reset() {
+        edit {
+            $0.recipe = [:]
+            if $0.isRAWSource { MobileCameraPrep.selectMeter(EditorMeter.original, in: &$0.recipe) }
+            $0.geometry = MobileGeometry()
+        }
+    }
     private func invalidateNativeGeometry(from before: MobilePhoto, to after: MobilePhoto) {
         if before.geometry != after.geometry || [MobileSimulationSize.key, "overscan_active", "overscan_format", "overscan_mode", "_fullScan", "overscan_gate", "overscan_carrier", "overscan_camera_seed", "date_imprint_active", "_lens"].contains(where: { before.recipe[$0] != after.recipe[$0] }) {
             nativeCanvasSize = .zero; nativeCanvasSizeIsExact = false
@@ -1088,6 +1129,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         guard let index = photos.firstIndex(where: { $0.id == selection }) else { return }
         pickingNeutral = false; neutralPreview = nil
         let before = photos[index]; change(&photos[index])
+        MobileCameraPrep.invalidateMatch(from: before.recipe, in: &photos[index].recipe)
         invalidateNativeGeometry(from: before, to: photos[index])
         if interactionStart?.id == selection {
             interactionVersion += 1; scheduleInteraction(); return
@@ -1597,7 +1639,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
                     ? photosOfferedDevelopment.contains(photo.id) : !photosOfferedDevelopment.isEmpty
                 let shouldDevelop = !alreadyOffered && !UIAccessibility.isReduceMotionEnabled && result.resolved["scan_film"]?.boolValue != true
                 let developmentAssets = shouldDevelop ? try? await engine.developmentAssets(print: working, geometry: photo.geometry,
-                    framed: MobileFilmGate.presents(photo.recipe), scanStyle: result.resolved["digital_intermediate"]?.boolValue == true) : nil
+                    framed: MobileFilmGate.presents(photo.recipe), scanStyle: result.resolved["digital_intermediate"]?.boolValue == true || result.resolved["digital_scan"]?.boolValue == true) : nil
                 guard !Task.isCancelled, generation == revision, active else { return }
                 if developmentAssets != nil { photosOfferedDevelopment.insert(photo.id) }
                 image = display; original = displayOriginal; cropSourceImage = cropDisplay
@@ -1766,7 +1808,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         let targets = ids.map { selected in photos.filter { selected.contains($0.id) } } ?? current.map { [$0] } ?? []
         guard !targets.isEmpty else { return }
         var options = exportRecipe; options.format = format
-        if destination == .photos && format == .di { error = T("Digital Intermediate output goes to a file; it cannot be saved to Photos as a finished photo.", "数字中间片请导出到文件，不能作为成片存入照片图库。", "數位中間片請匯出到檔案，不能作為成片存入照片圖庫。"); return }
+        if destination == .photos && format == .di { error = T("Save Cineon Log TIFF to a file as it cannot be saved to Photos as a finished photo.", "Cineon Log TIFF 请导出到文件，不能作为成片存入照片图库。", "Cineon Log TIFF 請匯出到檔案，不能作為成片存入照片圖庫。"); return }
         busy = true; delivering = true; notice = nil; error = nil
         operation = MobileOperationProgress(kind: .exporting, stage: .preparing, total: targets.count)
         let operationID = operation!.id

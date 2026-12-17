@@ -133,7 +133,7 @@ extension FilmCanvasInput {
     }
 }
 
-/// Fits a single exposure through the selected look against the camera's embedded preview.
+/// Fits a single exposure through the selected look against the displayed RAW original.
 enum CameraBrightnessMatch {
     typealias Failure = CameraBrightnessFit.Failure
     typealias Fit = CameraBrightnessFit.Fit
@@ -145,8 +145,15 @@ enum CameraBrightnessMatch {
 
     nonisolated static func renderInputs(for params: FilmParams) -> [String: ParamValue] {
         var neutral = params
+        neutral.basicTone = BasicTone()
         neutral.cameraTone = CameraTone()
+        // Fit the full-strength look at zero manual compensation. Otherwise a
+        // later change to the user's offset or mix would move the zero point.
+        neutral.exposureCompensationEV = 0
+        neutral.filmStrength = 100
+        neutral.filmConcentration = 100
         neutral.printBrightnessStops = 0
+        neutral.digitalScan = DigitalScan(enabled: params.scansDigitally)
         var delta = neutral.fullDelta.filter { !$0.key.hasPrefix("grain_")
             && !$0.key.hasPrefix("glare_") && !$0.key.hasPrefix("overscan_")
             && !$0.key.hasPrefix("date_imprint_") }
@@ -165,8 +172,8 @@ enum CameraBrightnessMatch {
     nonisolated static func exposure(for decoded: DecodedImage, params: [String: ParamValue],
                                      device: MTLDevice) async throws -> Fit {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { throw Failure.render }
-        let reference = try CameraBrightnessFit.reference(at: decoded.sourceURL,
-            aspect: decoded.pixelSize.width / max(1, decoded.pixelSize.height), space: space)
+        let reference = try CameraBrightnessFit.reference(display: decoded.display,
+            context: ImageDecoder.context, space: space)
         let frame = try ImageDecoder.engineFrame(from: decoded.linear, device: device, maxEdge: CameraBrightnessFit.edge)
         let client = EngineClient(device: device)
         let result: Fit

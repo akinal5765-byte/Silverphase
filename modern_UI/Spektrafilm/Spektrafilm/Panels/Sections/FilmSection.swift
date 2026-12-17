@@ -122,13 +122,14 @@ struct FilmSection: View {
     /// parts rather than two files, because the halves share the catalogue, the
     /// stock rows and the selection — a split would have had to duplicate all
     /// three, and duplicated lists drift apart.
-    enum Part { case list, params }
+    enum Part { case list, params, capture }
     var part: Part = .params
 
     var body: some View {
         switch part {
         case .list: listSection
         case .params: paramSection
+        case .capture: captureSection
         }
     }
 
@@ -153,7 +154,31 @@ struct FilmSection: View {
         }
     }
 
-    /// The film's own parameters, on the right rail.
+    private var captureSection: some View {
+        PanelSection(T("Metering & Exposure", "测光与曝光", "測光與曝光"), key: "captureExposure",
+                     menu: { AnyView(exposureMenu) }) {
+            RailRows {
+                PillMenu(label: L(.cameraMetering),
+                         options: EditorMeter.options(raw: session.canMatchCameraBrightness, current: session.params.editorMeter),
+                         title: meterTitle, selection: Binding(get: { session.params.editorMeter },
+                                                            set: { session.setEditorMeter($0) }))
+                    .disabled(!session.params.rendersFilmColour || session.halfFramePair != nil)
+                if let message = matchedExposureReadout {
+                    Text(message).font(.caption).foregroundStyle(.secondary)
+                }
+                ScrubSlider(label: CameraSection.Copy.basicExposure,
+                            value: Binding(get: { session.params.basicTone.exposure },
+                                           set: { var p = session.params; p.basicTone.exposure = $0; session.params = p }),
+                            range: -5...5, zero: 0, snap: 0.05, format: { String(format: "%+.2f EV", $0) })
+                if session.params.exposureCompensationEV != 0 {
+                    let ev = String(format: "%+.2f EV", session.params.exposureCompensationEV)
+                    Text(T("Film exposure offset: \(ev)", "另有胶片曝光补偿 \(ev)", "另有膠片曝光補償 \(ev)"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
     private var paramSection: some View {
         PanelSection(L(.sectionFilm), key: "film",
                      blockTitle: T("Film Rendering", "胶片呈现", "膠片呈現")) {
@@ -165,11 +190,6 @@ struct FilmSection: View {
                                                set: { var p = session.params; p.filmStrength = $0; session.params = p }),
                                 range: 0...100, zero: 100, snap: 1, format: { String(format: "%.0f%%", $0) },
                                 disabled: !session.params.filmColourActive || session.digitalIntermediateActive)
-                    ScrubSlider(label: T("Colour Concentration · %", "色彩浓度 · %", "色彩濃度 · %"),
-                                value: Binding(get: { session.params.filmConcentration },
-                                               set: { var p = session.params; p.filmConcentration = $0; session.params = p }),
-                                range: 0...150, zero: 100, snap: 1, format: { String(format: "%.0f%%", $0) },
-                                disabled: !session.params.rendersFilmColour || session.digitalIntermediateActive)
                     if !session.params.rendersFilmColour {
                         Text(T("Manual exposure, grain, halation, leaks, borders and surface damage remain available.",
                                "仍可使用手动曝光、颗粒、光晕、漏光、片边、灰尘和划痕。",
@@ -177,34 +197,12 @@ struct FilmSection: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                InspectorSubblock(title: T("Metering & Exposure", "测光与曝光", "測光與曝光"),
-                                  menu: { AnyView(exposureMenu) }) {
-                    RailRows {
-                        PillMenu(label: L(.cameraMetering), options: AEMethod.offered, title: { L($0.key) },
-                                 selection: Binding(get: { session.aeMethod },
-                                                    set: { session.aeMethod = $0 }))
-                            .disabled(!session.params.rendersFilmColour || session.halfFramePair != nil)
-                        ScrubSlider(label: L(.filmExposure),
-                                    value: Binding(get: { session.params.exposureCompensationEV },
-                                                   set: { var p = session.params; p.exposureCompensationEV = $0; session.params = p }),
-                                    range: -4...4, snap: 1 / 3, format: { String(format: "%+.2f EV", $0) })
-                    }
-                }
-                InspectorSubblock(title: T("Full-frame Leak", "全片漏光", "全片漏光")) {
-                    RailRows {
-                        ToggleRow(label: T("Enable Leak", "启用全片漏光", "啟用全片漏光"), isOn: edge(\.wideEnabled))
-                        if session.params.filmEdge.wideEnabled {
-                            ScrubSlider(label: T("Strength", "强度", "強度"), value: edge(\.wideLight), range: 0...2, zero: 0.7)
-                            ScrubSlider(label: T("Leak Angle · °", "漏光方向 · °", "漏光方向 · °"), value: edge(\.wideAngle), range: 0...360, zero: 0)
-                            ScrubSlider(label: T("Leak Reach", "漏光侵入范围", "漏光侵入範圍"), value: edge(\.wideDepth), range: 0...1, zero: 0.65)
-                            ScrubSlider(label: T("Leak Softness", "漏光柔化", "漏光柔化"), value: edge(\.wideSoft), range: 0...1, zero: 0.5)
-                            Button(T("Shuffle Full-frame Leak", "更换全片漏光", "更換全片漏光")) { var p = session.params; p.filmEdge.wideSeed = Double.random(in: 1...999999).rounded(); session.params = p }
-                        }
-                    }
+                if session.params.rendersFilmColour && !session.filmIsMonochrome {
+                    EmulsionSection(session: session)
                 }
                 if session.params.filmEdge.effective {
                     RailRows {
-                        Text(T("Frame size follows Film Edge.", "画幅尺寸由「片边」中的画幅决定。", "畫幅尺寸由「片邊」中的畫幅決定。"))
+                        Text(T("Frame size follows the format in Film Appearance.", "画幅尺寸由「胶片外观」中的画幅决定。", "畫幅尺寸由「膠片外觀」中的畫幅決定。"))
                     }
                 } else {
                     InspectorSubblock(title: T("Frame", "画幅", "畫幅"), menu: { AnyView(formatMenu) }) {
@@ -307,11 +305,6 @@ struct FilmSection: View {
         .onChange(of: session.selection) { _, _ in showsSimulationSize = false }
     }
 
-    private func edge<V>(_ path: WritableKeyPath<FilmEdgeSettings, V>) -> Binding<V> {
-        Binding(get: { session.params.filmEdge[keyPath: path] }, set: {
-            var p = session.params; p.filmEdge[keyPath: path] = $0; session.params = p
-        })
-    }
     private func effect<V>(_ kp: WritableKeyPath<EffectStrengths, V>) -> Binding<V> {
         Binding(get: { session.params.effects[keyPath: kp] },
                 set: { var p = session.params; p.effects[keyPath: kp] = $0; session.params = p })
@@ -345,16 +338,41 @@ struct FilmSection: View {
                 set: { var p = session.params; p[keyPath: kp] = $0; session.params = p })
     }
 
+    private var matchedExposureReadout: String? {
+        let tone = session.params.cameraTone
+        guard session.params.rendersFilmColour && session.canMatchCameraBrightness, tone.matchesCameraBrightness == true else { return nil }
+        guard tone.matchedCameraExposure == nil, !tone.needsCameraBrightnessMatch else { return nil }
+        let message = session.cameraBrightnessMessage
+        return message.isEmpty ? nil : message
+    }
+
+    private func meterTitle(_ id: String) -> String {
+        switch id {
+        case EditorMeter.legacy: return T("Legacy Match", "旧版匹配", "舊版比對")
+        case EditorMeter.original: return T("Match Original", "匹配原图", "比對原圖")
+        case EditorMeter.manual: return T("Manual", "手动", "手動")
+        case "center_weighted": return L(AEMethod.legacy.key)
+        default: return ExposureMethod(rawValue: id).map { L(AEMethod.metered($0).key) } ?? id
+        }
+    }
+
     @ViewBuilder private var exposureMenu: some View {
-        Button(L(.helpResetFilmExposure)) {
+        Button(T("Reset Exposure", "重置曝光", "重設曝光")) {
             var p = session.params
-            p.exposureCompensationEV = 0
+            p.resetExposure()
             session.params = p
+        }.disabled(!session.params.hasExposureOffset)
+        if session.params.exposureCompensationEV != 0 {
+            Button(T("Clear Film Exposure Offset", "清除胶片曝光补偿", "清除膠片曝光補償")) {
+                var p = session.params
+                p.exposureCompensationEV = 0
+                session.params = p
+            }
         }
         Button(T("Turn Off Metering and Set 0 EV", "关闭测光并归零", "關閉測光並歸零")) {
             session.clearFilmMeteringAndExposure()
         }
-        .disabled(!session.params.autoExposure && session.params.exposureCompensationEV == 0)
+        .disabled(session.params.editorMeter == EditorMeter.manual && !session.params.hasExposureOffset)
     }
 
     @ViewBuilder private var formatMenu: some View {

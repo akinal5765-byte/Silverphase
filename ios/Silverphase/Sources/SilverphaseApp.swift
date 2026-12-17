@@ -253,7 +253,7 @@ import OSLog
 }
 
 enum MobileStage: String, CaseIterable, Identifiable {
-    case camera = "拍摄", film = "胶片", development = "显影", print = "彩色放大", output = "扫描", geometry = "构图", filmEdge = "片边"
+    case camera = "拍摄", film = "胶片", print = "彩色放大", filmEdge = "片边", geometry = "构图"
 
     /// The stage's name, for the toolbar and for the clipboard's group headers.
     ///
@@ -265,13 +265,11 @@ enum MobileStage: String, CaseIterable, Identifiable {
 
     func title(in language: MobileLanguage) -> String {
         switch self {
-        case .camera: T("Prep", "预处理", "預處理", in: language)
+        case .camera: T("Capture", "拍摄", "拍攝", in: language)
         case .film: T("Film", "胶片", "膠片", in: language)
-        case .development: T("Development", "显影", "顯影", in: language)
-        case .print: T("Color Enlargement", "彩色放大", "彩色放大", in: language)
-        case .output: T("Scan", "扫描", "掃描", in: language)
+        case .print: T("Darkroom", "暗房", "暗房", in: language)
         case .geometry: T("Crop", "构图", "構圖", in: language)
-        case .filmEdge: T("Film Edge", "片边", "片邊", in: language)
+        case .filmEdge: T("Film Appearance", "胶片外观", "膠片外觀", in: language)
         }
     }
 
@@ -281,8 +279,8 @@ enum MobileStage: String, CaseIterable, Identifiable {
 
     func shortTitle(in language: MobileLanguage) -> String {
         switch self {
-        case .development: T("Develop", "显影", "顯影", in: language)
-        case .print: T("Print", "印相", "印相", in: language)
+        case .filmEdge: T("Appearance", "外观", "外觀", in: language)
+        case .print: T("Darkroom", "暗房", "暗房", in: language)
         default: title(in: language)
         }
     }
@@ -291,9 +289,7 @@ enum MobileStage: String, CaseIterable, Identifiable {
         switch self {
         case .camera: "camera"
         case .film: "film"
-        case .development: "development"
         case .print: "print"
-        case .output: "output"
         case .geometry: "geometry"
         case .filmEdge: "filmEdge"
         }
@@ -302,9 +298,7 @@ enum MobileStage: String, CaseIterable, Identifiable {
         switch self {
         case .camera: "camera.aperture"
         case .film: "film"
-        case .development: "drop.fill"
         case .print: "photo.on.rectangle.angled"
-        case .output: "scanner"
         case .geometry: "aspectratio"
         case .filmEdge: "rectangle.dashed"
         }
@@ -813,12 +807,21 @@ struct MobileEditor: View {
                 }
                 if !exporting && !(ordinaryPhone && materials) {
                     Menu {
-                        if stage == .film {
-                            Button(T("Turn Off Metering and Set 0 EV", "关闭测光并归零", "關閉測光並歸零")) {
-                                document.setValues(["auto_exposure": .bool(false), "exposure_compensation_ev": .double(0)])
+                        if stage == .camera {
+                            let legacyEV = document.current?.recipe["exposure_compensation_ev"]?.doubleValue ?? 0
+                            let hasExposure = legacyEV != 0 || (document.current?.recipe["basic_exposure_ev"]?.doubleValue ?? 0) != 0
+                            Button(T("Reset Exposure", "重置曝光", "重設曝光")) {
+                                document.resetKeys(["basic_exposure_ev", "exposure_compensation_ev"])
+                            }.disabled(!hasExposure)
+                            if legacyEV != 0 {
+                                Button(T("Clear Film Exposure Offset", "清除胶片曝光补偿", "清除膠片曝光補償")) {
+                                    document.resetKeys(["exposure_compensation_ev"])
+                                }
                             }
-                            .disabled(document.current == nil || (document.value("_meter")?.stringValue == "custom"
-                                      && document.value("exposure_compensation_ev")?.doubleValue == 0))
+                            Button(T("Turn Off Metering and Set 0 EV", "关闭测光并归零", "關閉測光並歸零")) {
+                                document.clearMeteringAndExposure()
+                            }
+                            .disabled(document.current == nil || (document.value("_meter")?.stringValue == EditorMeter.manual && !hasExposure))
                         }
                         if stage == .film, document.current?.recipe[MobileSimulationSize.key] != nil {
                             Button(T("Restore Original Simulation Size", "恢复原始模拟尺寸", "恢復原始模擬尺寸"),

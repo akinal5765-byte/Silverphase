@@ -316,6 +316,12 @@ struct CameraParams {
     double filter_ir[3] = {0.0, 675.0, 15.0};
     DiffusionFilterParams diffusion_filter;
     SceneLatitudeParams scene_latitude;
+    double basic_exposure_ev = 0.0;
+    double basic_contrast = 0.0;
+    double basic_highlights = 0.0;
+    double basic_shadows = 0.0;
+    double basic_whites = 0.0;
+    double basic_blacks = 0.0;
     double tone_highlights = 0.0;
     double tone_shadows = 0.0;
     double tone_whites = 0.0;
@@ -422,6 +428,13 @@ struct IOParams {
     /// own neutral curve, and written as Cineon-style log. It replaces the
     /// paper exactly as `scan_film` does, and `scan_film` wins if both are set.
     /// Ignored for a positive film, which has no mask and no paper.
+    // Display positive from the developed negative, independent of Cineon export.
+    bool digital_scan = false;
+    double scan_exposure_ev = 0.0;
+    double scan_contrast = 0.0;
+    double scan_softness = 0.0;
+    double scan_warmth = 0.0;
+    double scan_tint = 0.0;
     bool digital_intermediate = false;
     /// RFC-028 §10: the optional blue-sector correction of the DI's colour
     /// step. Off by default, by the user's decision of 2026-09-29.

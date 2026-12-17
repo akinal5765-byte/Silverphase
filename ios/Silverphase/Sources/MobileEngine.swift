@@ -152,7 +152,15 @@ actor MobileEngine {
         guard metadata.isRaw, let space = CGColorSpace(name: CGColorSpace.sRGB) else {
             throw CameraBrightnessFit.Failure.reference
         }
-        let reference = try CameraBrightnessFit.reference(at: url, aspect: metadata.aspect, space: space)
+        guard let device, let display = CIRAWFilter(imageURL: url) else { throw CameraBrightnessFit.Failure.reference }
+        MobileInputColor.applyRAWDecodeSharpening(display, recipe: recipe)
+        display.scaleFactor = Float(min(1, 1024 / max(1, max(display.nativeSize.width, display.nativeSize.height))))
+        display.isDraftModeEnabled = false
+        display.isLensCorrectionEnabled = recipe["_lens"]?.boolValue ?? false
+        if let temperature = recipe["_temperature"]?.doubleValue { display.neutralTemperature = Float(temperature) }
+        if let tint = recipe["_tint"]?.doubleValue { display.neutralTint = Float(tint) }
+        guard let image = display.outputImage else { throw CameraBrightnessFit.Failure.reference }
+        let reference = try CameraBrightnessFit.reference(display: image, context: MobileInputColor.context(device: device), space: space)
         var neutral = recipe.filter { key, _ in
             !MobileProcessContract.cameraToneKeys.contains(key) &&
                 ![MobileCameraPrep.match, MobileSimulationSize.key, "_printBrightnessStops", "print_exposure",
@@ -161,7 +169,11 @@ actor MobileEngine {
         for key in ["overscan_active", "date_imprint_active", "grain_active", "glare_active", "extended_dynamic_range"] {
             neutral[key] = .bool(false)
         }
+        for key in DigitalScan.keys { neutral[key] = nil }
         neutral["_wideEnabled"] = .bool(false)
+        neutral["exposure_compensation_ev"] = .double(0)
+        neutral["film_strength"] = .double(100)
+        neutral["film_concentration"] = .double(100)
         let settings = neutral
         let mp = MobilePreviewPolicy.megapixels(edge: CameraBrightnessFit.edge, aspect: metadata.aspect)
         return try await CameraBrightnessFit.fit(reference) { ev in
@@ -319,7 +331,7 @@ actor MobileEngine {
 #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--audit-export-legacy-work") { needsLatitude = true }
 #endif
-            if needsLatitude && MobileProcessContract.rendersFilmColour(recipe) {
+            if needsLatitude && delta["digital_scan"]?.boolValue != true && MobileProcessContract.rendersFilmColour(recipe) {
             galleryTrace?.mark("scene latitude start")
             defer { galleryTrace?.mark("scene latitude end") }
             let request = String(decoding: try JSONEncoder().encode(["highlight_pull_back": h, "shadow_pull_back": sh]), as: UTF8.self)

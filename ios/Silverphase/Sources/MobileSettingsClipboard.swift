@@ -16,9 +16,9 @@ enum MobileClipboardGroup: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .camera: MobileStage.camera.title
         case .film: MobileStage.film.title
-        case .development: MobileStage.development.title
+        case .development: T("Development", "显影", "顯影")
         case .print: MobileStage.print.title
-        case .output: MobileStage.output.title
+        case .output: T("Scan", "扫描", "掃描")
 #if SILVERPHASE_FILM_DAMAGE_LAB
         case .filmDamage: ProcessControls.Copy.filmDamage
 #endif
@@ -29,13 +29,13 @@ enum MobileClipboardGroup: String, CaseIterable, Identifiable, Sendable {
     @MainActor var detail: String {
         switch self {
         case .camera:
-            T("Prep tone, white balance, filters and scene placement.", "入片影调、白平衡、滤镜与场景置位。", "入片影調、白平衡、濾鏡與場景置位。")
+            T("Exposure, basic tone, white balance, filters and scene placement.", "曝光、基础影调、白平衡、滤镜与场景置位。", "曝光、基礎影調、白平衡、濾鏡與場景置位。")
         case .film:
-            T("Film stock, metering, film exposure, full-frame leak, physical frame, grain, halation and scatter.", "胶片型号、测光、胶片曝光、全片漏光、物理画幅、颗粒、光晕与散射。", "膠片型號、測光、膠片曝光、全片漏光、物理畫幅、顆粒、光暈與散射。")
+            T("Film stock, metering, physical frame, grain, halation and scatter.", "胶片型号、测光、物理画幅、颗粒、光晕与散射。", "膠片型號、測光、物理畫幅、顆粒、光暈與散射。")
         case .development:
-            T("Development contrast and the DIR effect.", "显影反差与 DIR 效应。", "顯影反差與 DIR 效應。")
+            ProcessControls.Copy.developmentContrast
         case .print:
-            T("Paper, direct scan or Digital Intermediate, enlarger exposure, filtration and soft-focus enlargement.", "相纸、直扫／中间片、放大曝光、滤色与柔光放大。", "相紙、直掃／中間片、放大曝光、濾色與柔光放大。")
+            T("Development, imaging process and scanning.", "显影、成像工艺与扫描。", "顯影、成像工藝與掃描。")
         case .output:
             T("Scan sharpening, paper glare and highlight expansion.", "扫描锐化、相纸眩光与高光层次展开。", "掃描銳化、相紙眩光與高光層次展開。")
 #if SILVERPHASE_FILM_DAMAGE_LAB
@@ -43,7 +43,7 @@ enum MobileClipboardGroup: String, CaseIterable, Identifiable, Sendable {
             T("Copies the selected settings with a new pattern for each photo.", "复制所选设置，每张照片上的痕迹会重新生成。", "複製所選設定，每張照片上的痕跡會重新產生。")
 #endif
         case .filmEdge:
-            T("Gate, edge, fog, light leaks and the date back; an automatic date comes from the target photo.", "片门、片边、灰雾、漏光及日期后背；自动日期取目标照片。", "片門、片邊、灰霧、漏光及日期背；自動日期取目標照片。")
+            T("Format, edges, fog, light leaks and the date back; an automatic date comes from the target photo.", "画幅、片边、灰雾、全片与边缘漏光及日期后背；自动日期取目标照片。", "畫幅、片邊、灰霧、全片與邊緣漏光及日期背；自動日期取目標照片。")
         case .geometry:
             T("Copies the aspect ratio only, following the target's orientation; the target's crop centre, straightening, rotation and flip are kept.", "仅复制宽高比例，横竖跟随目标；保留目标的构图中心、校直、旋转与翻转。", "僅複製寬高比例，橫豎跟隨目標；保留目標的構圖中心、校直、旋轉與翻轉。")
         }
@@ -51,18 +51,13 @@ enum MobileClipboardGroup: String, CaseIterable, Identifiable, Sendable {
     var items: [MobileClipboardItem] { MobileClipboardItem.allCases.filter { $0.group == self } }
     var keys: Set<String> { Set(items.flatMap(\.keys)) }
 
-    /// Film Damage has its own paste scope but lives under Scan in the picker,
-    /// just as it does in the editor. Keep ownership separate from selection.
     static var pickerRoots: [Self] {
-#if SILVERPHASE_FILM_DAMAGE_LAB
-        allCases.filter { $0 != .filmDamage }
-#else
-        allCases
-#endif
+        allCases.filter { group in !allCases.contains { $0.pickerChildren.contains(group) } }
     }
     var pickerChildren: [Self] {
+        if self == .print { return [.development, .output] }
 #if SILVERPHASE_FILM_DAMAGE_LAB
-        if self == .output { return [.filmDamage] }
+        if self == .filmEdge { return [.filmDamage] }
 #endif
         return []
     }
@@ -75,6 +70,11 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
 
     static func offered(for source: MobilePhoto) -> Set<Self> {
         var result = Set(allCases)
+        result.subtract([.matchCameraPreview, .prepExposure]) // Metering owns the automatic baseline.
+        if (source.recipe["exposure_compensation_ev"]?.doubleValue ?? 0) == 0 { result.remove(.filmExposure) }
+        if !MobileProcessContract.prepToneKeys.contains(where: { (source.recipe[$0]?.doubleValue ?? 0) != 0 }) {
+            result.subtract([.brights, .darks, .contrast, .lift, .gain, .midtones, .colourBoost, .saturation])
+        }
         if !source.isRAWSource {
             result.subtract([.matchCameraPreview, .whiteBalance])
         }
@@ -92,6 +92,7 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
     }
 
     case matchCameraPreview
+    case basicExposure, basicContrast, basicHighlights, basicShadows, basicWhites, basicBlacks
     case prepExposure
     case brights
     case darks
@@ -153,19 +154,21 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
 
     var group: MobileClipboardGroup {
         switch self {
+        case .basicExposure, .basicContrast, .basicHighlights, .basicShadows, .basicWhites, .basicBlacks: .camera
         case .matchCameraPreview, .prepExposure, .brights, .darks, .contrast,
              .lift, .gain, .midtones, .colourBoost, .saturation,
              .legacyTone, .whiteBalance, .colourFilter, .cameraDiffusion, .legacyPlacement: .camera
-        case .filmStock, .filmColour, .metering, .filmExposure, .wideLeak, .filmFormat,
+        case .filmStock, .filmColour, .metering, .filmExposure, .filmFormat,
              .grain, .halation, .scatter: .film
-        case .developmentContrast, .dirEffect: .development
+        case .developmentContrast: .development
+        case .dirEffect: .film
         case .paper, .enlargerExposure, .paperContrast, .paperGrade, .yellow,
              .magenta, .printEffects, .preflash, .enlargerDiffusion: .print
         case .scannerSharpening, .scannerStrength, .paperGlare, .paperGlareStrength, .highlightExpansion: .output
 #if SILVERPHASE_FILM_DAMAGE_LAB
         case .damageDust, .damageCleanliness, .damageScratches, .damageAdvance: .filmDamage
 #endif
-        case .filmEdge, .edgeFormat, .edgeRendering, .edgeGate, .edgeHoles,
+        case .wideLeak, .filmEdge, .edgeFormat, .edgeRendering, .edgeGate, .edgeHoles,
              .edgeCarrier, .edgeFrameNumber, .edgeFog, .edgeLeaks, .edgeBody, .edgeAdvance, .dateBack: .filmEdge
         case .cropRatio: .geometry
         }
@@ -174,6 +177,12 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
     var keys: Set<String> {
         switch self {
         case .matchCameraPreview: [MobileCameraPrep.match]
+        case .basicExposure: ["basic_exposure_ev"]
+        case .basicContrast: ["basic_contrast"]
+        case .basicHighlights: ["basic_highlights"]
+        case .basicShadows: ["basic_shadows"]
+        case .basicWhites: ["basic_whites"]
+        case .basicBlacks: ["basic_blacks"]
         case .prepExposure: [MobileCameraPrep.exposure]
         case .brights: ["camera_local_tone_brights"]
         case .darks: ["camera_local_tone_darks"]
@@ -198,7 +207,7 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .scatter: ["halation_scatter_amount"]
         case .developmentContrast: ["density_curve_gamma"]
         case .dirEffect: ["dir_couplers_active", "dir_couplers_amount"]
-        case .paper: ["print_stock", "scan_film", "digital_intermediate"]
+        case .paper: Set(["print_stock", "scan_film", "digital_intermediate", "digital_scan"] + DigitalScan.keys)
         case .enlargerExposure: ["_printBrightnessStops", "print_exposure"]
         case .paperContrast: ["print_contrast"]
         case .paperGrade: ["_paperGrade", "c_filter_neutral", "m_filter_neutral", "y_filter_neutral"]
@@ -238,6 +247,12 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
     @MainActor var title: String {
         switch self {
         case .matchCameraPreview: ProcessControls.Copy.matchCameraPreview
+        case .basicExposure: ProcessControls.Copy.basicExposure
+        case .basicContrast: ProcessControls.Copy.basicContrast
+        case .basicHighlights: ProcessControls.Copy.basicHighlights
+        case .basicShadows: ProcessControls.Copy.basicShadows
+        case .basicWhites: ProcessControls.Copy.basicWhites
+        case .basicBlacks: ProcessControls.Copy.basicBlacks
         case .prepExposure: ProcessControls.Copy.prepExposure
         case .brights: ProcessControls.Copy.brights
         case .darks: ProcessControls.Copy.darks
@@ -263,7 +278,7 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .scatter: ProcessControls.Copy.scatter
         case .developmentContrast: ProcessControls.Copy.developmentContrast
         case .dirEffect: ProcessControls.Copy.dirEffect
-        case .paper: ProcessControls.Copy.paper
+        case .paper: T("Process & Profile", "工艺与冲扫配置", "工藝與沖掃配置")
         case .enlargerExposure: ProcessControls.Copy.enlargerExposure
         case .paperContrast: ProcessControls.Copy.paperContrast
         case .paperGrade: ProcessControls.Copy.paperGrade
@@ -375,8 +390,11 @@ struct MobileSettingsClip {
 
     private func applyingSelectedSettings(to target: MobilePhoto) -> MobilePhoto {
         var result = target
-        let applicable = target.isRAWSource || target.recipe["_raw"]?.boolValue == true
+        var applicable = target.isRAWSource || target.recipe["_raw"]?.boolValue == true
             ? items : items.subtracting([.matchCameraPreview, .whiteBalance])
+        if MobileCameraPrep.enabled(recipe) && (!target.isRAWSource || target.recipe["digital_intermediate"]?.boolValue == true) {
+            applicable.remove(.metering)
+        }
         for key in applicable.reduce(into: Set<String>()) { $0.formUnion($1.keys) }
             where ![MobileCameraPrep.match, "_scannerActive", "_scannerStrength"].contains(key) {
             result.recipe[key] = recipe[key]
@@ -401,7 +419,7 @@ struct MobileSettingsClip {
                 ?? target.recipe["scanner_sharpening_amount"]?.doubleValue.map { $0 / 0.7 } ?? 1
             if strength != targetStrength { result.recipe["_scannerStrength"] = .double(strength) }
         }
-        if applicable.contains(.matchCameraPreview),
+        if applicable.contains(.matchCameraPreview) || applicable.contains(.metering),
            result.recipe["digital_intermediate"]?.boolValue != true {
             let enabled = MobileCameraPrep.enabled(recipe)
             if enabled != MobileCameraPrep.enabled(target.recipe) {
@@ -437,6 +455,7 @@ struct MobileSettingsClip {
             g.intendedSize = CGSize(width: g.crop.width, height: g.crop.height)
             result.geometry = MobileGeometry(value: g)
         }
+        MobileCameraPrep.invalidateMatch(from: target.recipe, in: &result.recipe)
         return result
     }
 }

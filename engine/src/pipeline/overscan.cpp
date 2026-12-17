@@ -2284,10 +2284,11 @@ bool Pipeline::pack_film_edge_composite(const Image& picture, const Image& scann
     else P.push_back(0.f);
     auto layout = gpu_->upload(P.data(), P.size() * sizeof(float), error);
     const float weight = params_.film_render.colour_active ? float(1.0 - params_.film_render.strength / 100.0) : 1.f;
-    const uint32_t meta[4] = {uint32_t(picture.pixels()), picture.w, stride, uint32_t(framed)};
+    const uint32_t meta[5] = {uint32_t(picture.pixels()), picture.w, stride, uint32_t(framed),
+                              uint32_t(params_.io.digital_scan && !params_.io.scan_film && !params_.io.digital_intermediate)};
     return layout && gpu_->dispatch("spk_pack_film_edge_composite",
                         {gpu::Arg::buf(picture.buf), gpu::Arg::buf(scanned_edge.buf),
-                         gpu::Arg::buf(layout), gpu::Arg::inline_bytes(meta, 4), gpu::Arg::buf(dest), gpu::Arg::inline_bytes(&weight, 1)},
+                         gpu::Arg::buf(layout), gpu::Arg::inline_bytes(meta, 5), gpu::Arg::buf(dest), gpu::Arg::inline_bytes(&weight, 1)},
                         picture.pixels(), error);
 }
 

@@ -41,6 +41,31 @@ bool Pipeline::node_camera_tone(const Image& in, Image& out, std::string& error)
                           in.pixels(), error);
 }
 
+bool Pipeline::basic_tone_wanted() const {
+    const auto& c = params_.camera;
+    return !params_.debug.lut_mode && (c.basic_exposure_ev || c.basic_contrast ||
+        c.basic_highlights || c.basic_shadows || c.basic_whites || c.basic_blacks);
+}
+
+bool Pipeline::node_basic_tone(const Image& in, Image& out, std::string& error) {
+    Timer timer(this, "preprocess.basic_tone");
+    const auto& c = params_.camera;
+    const auto& y = rgb_to_xyz_ae_.m[1];
+    const float luma[] = {float(y[0]), float(y[1]), float(y[2]), float(slm::kMidgray)};
+    // Contrast scales both sides of middle grey. The four region controls
+    // change positive slopes, so even opposing extreme edits preserve order.
+    const double contrast = std::exp2(c.basic_contrast * 0.006);
+    const float slopes[] = {float(contrast * (1 + 0.0075 * c.basic_highlights)),
+                            float(contrast * (1 + 0.0075 * c.basic_whites)),
+                            float(contrast * (1 - 0.0075 * c.basic_shadows)),
+                            float(contrast * (1 - 0.0075 * c.basic_blacks))};
+    const float exposure[] = {float(std::exp2(c.basic_exposure_ev))};
+    if (!alloc_like(in, out, error)) return false;
+    return gpu_->dispatch("spk_basic_tone", {gpu::Arg::buf(in.buf), gpu::Arg::inline_bytes(luma, 4),
+        gpu::Arg::inline_bytes(slopes, 4), gpu::Arg::inline_bytes(exposure, 1),
+        gpu::Arg::buf(out.buf)}, in.pixels(), error);
+}
+
 bool Pipeline::local_camera_tone_wanted() const {
     const auto& camera = params_.camera;
     return !params_.debug.lut_mode && !params_.debug.deactivate_spatial_effects &&

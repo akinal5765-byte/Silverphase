@@ -517,7 +517,10 @@ kernel void spk_pack_film_edge_composite(device const float* picture [[buffer(0)
     for (uint c = 0; c < 3u; ++c) {
         const float v = amount == 0.0f ? edge[k + c] :
                         amount == 1.0f ? picture[k + c] :
-                        mix(edge[k + c], picture[k + c], amount);
+                        // Partial looks interpolate the two displayable endpoints on both routes.
+                        // Out-of-range source highlights would otherwise clip even a 50% mix.
+                        (weight < 1.0f || meta[4]) ? mix(saturate(edge[k + c]), saturate(picture[k + c]), amount) :
+                                  mix(edge[k + c], picture[k + c], amount);
         out[target + c] = ushort(clamp(v, 0.0f, 1.0f) * 65535.0f + 0.5f);
     }
     out[target + 3u] = 65535;

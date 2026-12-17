@@ -287,6 +287,8 @@ struct MobilePhotoInfoPage: View {
                     rows([Row(id: "output", label: T("Output", "输出", "輸出"), value: T("Digital intermediate", "数字中间片", "數位中間片"))])
                 } else if direct {
                     rows([Row(id: "output", label: T("Output", "输出", "輸出"), value: T("Direct film scan", "胶片直扫", "底片直掃"))])
+                } else if value("digital_scan")?.boolValue == true {
+                    rows([Row(id: "output", label: T("Output", "输出", "輸出"), value: T("Digital Scan", "数字冲扫", "數位沖掃"))])
                 } else if let paper = material("print_stock") {
                     rows([Row(id: "paper", label: T("Print paper", "相纸", "相紙"), value: paper.displayName)])
                 }

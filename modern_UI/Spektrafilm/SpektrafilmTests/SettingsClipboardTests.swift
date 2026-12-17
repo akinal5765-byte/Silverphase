@@ -6,9 +6,14 @@ import XCTest
 
 final class SettingsClipboardTests: XCTestCase {
     @MainActor func testProcessGroupsReuseInspectorTitlesAndOrder() {
-        let groups: [ClipboardGroup] = [.camera, .film, .development, .print, .output]
-        let stages: [InspectorStage] = [.camera, .film, .development, .print, .output]
-        XCTAssertEqual(Array(ClipboardGroup.topLevel.prefix(5)), groups)
+        let groups: [ClipboardGroup] = [.camera, .film, .print, .filmEdge]
+        let stages: [InspectorStage] = [.camera, .film, .print, .filmEdge]
+        XCTAssertEqual(Array(ClipboardGroup.topLevel.prefix(groups.count)), groups)
+        XCTAssertEqual(InspectorStage.allCases, stages + [.geometry])
+        XCTAssertEqual(ClipboardGroup.print.presentedSubgroups, [.development, .output])
+        XCTAssertEqual(ClipboardItem.colourSeparation.group, .film)
+        XCTAssertTrue(ClipboardGroup.print.selectionItems.contains(.developmentContrast))
+        XCTAssertFalse(ClipboardGroup.print.selectionItems.contains(.colourSeparation))
         XCTAssertEqual(groups.map(\.title), stages.map(\.title))
     }
 
@@ -18,6 +23,18 @@ final class SettingsClipboardTests: XCTestCase {
         XCTAssertEqual(ClipboardGroup.fromStored(["printEffects"]), [.print, .output])
         XCTAssertEqual(ClipboardGroup.fromStored(["exposure", "whiteBalance", "scenePlacement"]), [.camera, .film, .filmEdge, .print])
         XCTAssertEqual(ClipboardGroup.fromStored(["output", "development", "unknown"]), [.output, .development])
+    }
+
+    func testAppearanceOwnsGateAndIndependentLeak() {
+        XCTAssertTrue(ClipboardGroup.filmEdge.items.contains(.filmEdge))
+        XCTAssertTrue(ClipboardGroup.filmEdge.items.contains(.dateBack))
+        XCTAssertTrue(ClipboardGroup.filmEdge.items.contains(.wideLeak))
+        let t = target()
+        let leak = SettingsClip(items: [.wideLeak], settings: source(), sourceName: "src").applied(to: t)
+        XCTAssertTrue(leak.params.filmEdge.wideEnabled)
+        XCTAssertEqual(leak.params.filmEdge.active, t.params.filmEdge.active)
+        XCTAssertEqual(leak.params.filmEdge.format, t.params.filmEdge.format)
+        XCTAssertEqual(leak.params.exposureCompensationEV, t.params.exposureCompensationEV)
     }
 
     func testEachItemOnlyCopiesItsOwnFields() {
@@ -70,7 +87,14 @@ final class SettingsClipboardTests: XCTestCase {
         XCTAssertFalse(r.items.contains(.matchCameraPreview))
         XCTAssertFalse(r.items.contains(.scenePlacement))
         XCTAssertFalse(r.items.contains(.legacyTone))
-        XCTAssertTrue(r.items.contains(.prepDetail))
+        XCTAssertTrue(r.items.contains(.basicExposure))
+        XCTAssertFalse(r.items.contains(.filmExposure))
+        XCTAssertFalse(r.items.contains(.prepDetail))
+        var prior = Sidecar()
+        prior.params.cameraTone.prepDetail = 12
+        let legacy = SettingsCopyRequest(settings: prior, sourceName: "legacy.tif", items: ClipboardItem.offered,
+                                         sourceSize: nil, supportsCameraMatch: false, isPair: false)
+        XCTAssertTrue(legacy.items.contains(.prepDetail))
     }
 
     func testPreflashDoesNotChangeTheLegacyMasterSwitchOrGlare() {
@@ -91,12 +115,12 @@ final class SettingsClipboardTests: XCTestCase {
                       FilmDamageSection.Copy.scratches, FilmDamageSection.Copy.advance]
         let request = SettingsCopyRequest(settings: Sidecar(), sourceName: "src", items: Set(choices),
                                           sourceSize: nil, supportsCameraMatch: false, isPair: false)
-        XCTAssertTrue(ClipboardGroup.topLevel.contains(.output))
+        XCTAssertFalse(ClipboardGroup.topLevel.contains(.output))
         XCTAssertFalse(ClipboardGroup.topLevel.contains(.filmDamage))
-        XCTAssertEqual(ClipboardGroup.topLevel.flatMap(\.presentedSubgroups), [.filmDamage])
-        XCTAssertEqual(ClipboardGroup.output.presentedSubgroups, [.filmDamage])
+        XCTAssertEqual(ClipboardGroup.topLevel.flatMap(\.presentedSubgroups), [.development, .output, .filmDamage])
+        XCTAssertEqual(ClipboardGroup.filmEdge.presentedSubgroups, [.filmDamage])
         XCTAssertEqual(ClipboardGroup.output.items, [.hdr, .glare, .scannerSharpening])
-        XCTAssertEqual(ClipboardGroup.output.selectionItems, ClipboardGroup.output.items + choices)
+        XCTAssertEqual(ClipboardGroup.filmEdge.selectionItems, ClipboardGroup.filmEdge.items + choices)
         XCTAssertEqual(ClipboardGroup.filmDamage.selectionItems, choices)
         XCTAssertEqual(ClipboardGroup.filmDamage.title, FilmDamageSection.Copy.damage)
         XCTAssertEqual(choices.map(\.title), labels)
@@ -237,6 +261,7 @@ final class SettingsClipboardTests: XCTestCase {
         p.filmSide = FilmSide.long.rawValue
         p.sideLengthMM = 56
         p.grainActive = false
+        p.basicTone = BasicTone(exposure: 1, contrast: 2, highlights: -30, shadows: 4, whites: 5, blacks: -6)
         p.grainSoftness = 1.6
         p.halationActive = false
         p.glareActive = false
