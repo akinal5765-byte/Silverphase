@@ -3,6 +3,30 @@ import XCTest
 final class PhotoImportTests: XCTestCase {
     private typealias LocalizedCase = (String, String, String, String, String, String)
 
+    @MainActor func testCaptureExposureReferenceMenu() {
+        let app = XCUIApplication()
+        let language = ProcessInfo.processInfo.environment["DARKROOM_LANGUAGE"] ?? "english"
+        let labels = ["english": ["Use Original Brightness", "Center weighted"], "simplifiedChinese": ["以原片亮度为基准", "中央加权"],
+                      "german": ["Originalhelligkeit als Referenz", "Mittenbetont"]]
+        guard let options = labels[language] else { return XCTFail("Missing menu fixture for " + language) }
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--camera-layout-check", "-mobile.language", language]
+        app.launch(); defer { app.terminate() }
+        let camera = app.buttons["library.camera"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20)); camera.tap()
+        let meter = app.buttons["camera.metering"]
+        XCTAssertTrue(meter.waitForExistence(timeout: 12))
+        XCTAssertEqual(meter.value as? String, options[0], "Fresh test device starts on original brightness")
+        meter.tap()
+        let evidence = XCTAttachment(screenshot: app.screenshot()); evidence.name = "Camera film exposure"; evidence.lifetime = .keepAlways; add(evidence)
+        let other = app.buttons[options[1]].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 3)); other.tap()
+        XCTAssertEqual(meter.value as? String, options[1])
+        // Reopen in the same clean test library and verify explicit preferences survive.
+        app.terminate(); app.launch(); app.buttons["library.camera"].tap()
+        XCTAssertTrue(meter.waitForExistence(timeout: 12)); XCTAssertEqual(meter.value as? String, options[1])
+        meter.tap(); app.buttons[options[0]].firstMatch.tap()
+    }
+
     @MainActor func testJapaneseKoreanGermanLibraryCameraAndExport() {
         checkLocalizedLibraryCameraAndExport([
             ("ja", "ja_JP", "system", "写真情報", "キャンセル", "フィルムを選ぶ"),
