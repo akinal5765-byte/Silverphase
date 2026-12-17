@@ -1700,6 +1700,7 @@ final class PhotoImportTests: XCTestCase {
     }
 
     @MainActor func testDarkroomMethodOnEligibleNegative() throws {
+        XCUIDevice.shared.orientation = ProcessInfo.processInfo.environment["DARKROOM_LANDSCAPE"] == "1" ? .landscapeLeft : .portrait
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture"]
         let language = ProcessInfo.processInfo.environment["DARKROOM_LANGUAGE"] ?? "english"
@@ -1720,7 +1721,8 @@ final class PhotoImportTests: XCTestCase {
         }
         XCTAssertTrue(method.isHittable); method.tap()
         let screen = XCTAttachment(screenshot: app.screenshot()); screen.name = "Darkroom method menu"; screen.lifetime = .keepAlways; add(screen)
-        let options = ["english": ["Digital Scan (Beta)", "Direct Film Scan"], "simplifiedChinese": ["数字冲扫（实验）", "胶片直扫"]]
+        let options = ["english": ["Digital Scan (Beta)", "Direct Film Scan"], "simplifiedChinese": ["数字冲扫（实验）", "胶片直扫"],
+                       "german": ["Digitalscan (Beta)", "Film direkt scannen"]]
         if let titles = options[language] {
             for (index, title) in titles.enumerated() {
                 if index > 0 { method.tap() }
