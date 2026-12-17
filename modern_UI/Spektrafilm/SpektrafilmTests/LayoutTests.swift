@@ -43,19 +43,38 @@ final class LayoutTests: XCTestCase {
         session.inspectorStage = .film
         session.rightCollapsed = false
         let strip = FilmChoiceStrip(session: session)
-        let host = NSHostingView(rootView: strip)
-        host.frame = CGRect(x: 0, y: 0, width: 900, height: Theme.Metric.modernBottomStripHeight)
+        let domain = "Silverphase.PaperStrip.QA." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: domain)!
+        defaults.set(MaterialBrowserTab.paper.rawValue, forKey: "ui2.materialBrowser.tab")
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let size = CGSize(width: 900, height: Theme.Metric.modernBottomStripHeight)
+        let host = NSHostingView(rootView: strip.defaultAppStorage(defaults).frame(width: size.width, height: size.height))
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        func capture(_ name: String) {
+            host.layoutSubtreeIfNeeded()
+            host.displayIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            guard let png = rep.representation(using: .png, properties: [:]) else { return }
+            let screenshot = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+            screenshot.name = name
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+        }
         XCTAssertTrue(session.modernFilmChooserActive)
-        for _ in 0..<2 {
+        for cycle in 0..<2 {
             XCTAssertFalse(strip.paperUnavailable)
             XCTAssertEqual(strip.visibleTab(preferring: .paper), .paper)
-            host.layoutSubtreeIfNeeded()
+            if cycle == 0 { capture("macOS optical paper strip") }
             session.selectDigitalScan()
             XCTAssertTrue(strip.paperUnavailable)
             XCTAssertEqual(strip.visibleTab(preferring: .paper), .film)
             XCTAssertTrue(session.modernFilmChooserActive, "Film browsing must remain available")
             XCTAssertEqual(session.params.printStock, initial.printStock)
-            host.layoutSubtreeIfNeeded()
+            if cycle == 0 { capture("macOS digital film strip") }
             session.selectPrintStock(session.params.printStock)
             XCTAssertFalse(strip.paperUnavailable)
             XCTAssertEqual(session.params.printStock, initial.printStock)
