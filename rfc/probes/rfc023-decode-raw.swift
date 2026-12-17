@@ -4,12 +4,33 @@
 import Foundation
 import CoreImage
 import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 
-let args = CommandLine.arguments
-guard args.count >= 3 else { FileHandle.standardError.write("usage: decode <in> <out.f32> [longEdge]\n".data(using:.utf8)!); exit(2) }
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    exit(1)
+}
+
+let matched = CommandLine.arguments.last == "--matched"
+let args = matched ? Array(CommandLine.arguments.dropLast()) : CommandLine.arguments
+guard (3...4).contains(args.count),
+      let longEdge = Double(args.count == 4 ? args[3] : "0"),
+      longEdge.isFinite, longEdge >= 0 else {
+    fail("usage: decode <in> <out.f32> [longEdge] [--matched]")
+}
 let url = URL(fileURLWithPath: args[1])
 let outPath = args[2]
-let longEdge = args.count > 3 ? Double(args[3])! : 0.0
+var rawType: String?
+if matched {
+    // Reject RGB TIFF/JPEG/HEIF even if they have been renamed with a RAW suffix.
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+          let identifier = CGImageSourceGetType(source),
+          UTType(identifier as String)?.conforms(to: .rawImage) == true else {
+        fail("input is not a recognized camera RAW")
+    }
+    rawType = identifier as String
+}
 
 let linearProPhoto: CGColorSpace = {
     let d50: [CGFloat] = [0.9642, 1.0000, 0.8249]
@@ -29,6 +50,7 @@ let linearProPhoto: CGColorSpace = {
 let linearP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)!
 
 guard let filter = CIRAWFilter(imageURL: url) else { FileHandle.standardError.write("no RAW decoder\n".data(using:.utf8)!); exit(1) }
+if matched && filter.isSharpnessSupported { filter.sharpnessAmount = 0 }
 filter.isDraftModeEnabled = false
 filter.isLensCorrectionEnabled = false
 // The `.linear` look, verbatim from ImageDecoder.rawFilter.
@@ -66,4 +88,23 @@ var rgb = [Float](repeating: 0, count: w * h * 3)
 for i in 0..<(w * h) { rgb[3*i] = rgba[4*i]; rgb[3*i+1] = rgba[4*i+1]; rgb[3*i+2] = rgba[4*i+2] }
 let data = rgb.withUnsafeBufferPointer { Data(buffer: $0) }
 try! data.write(to: URL(fileURLWithPath: outPath))
-print("\(w) \(h)")
+if let rawType {
+    let metadata: [String: Any] = [
+        "width": w, "height": h,
+        "native_width": filter.nativeSize.width, "native_height": filter.nativeSize.height,
+        "format": "RGB float32 LE, packed, top row first", "color_space": "linear ProPhoto RGB",
+        "raw_uti": rawType, "orientation": filter.orientation.rawValue,
+        "white_balance": ["mode": "as-shot", "temperature": filter.neutralTemperature,
+                          "tint": filter.neutralTint] as [String: Any],
+        "exposure_ev": filter.exposure, "baseline_exposure_ev": filter.baselineExposure,
+        "sharpness": filter.isSharpnessSupported ? filter.sharpnessAmount as Any : NSNull(),
+    ]
+    do {
+        let json = try JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys])
+        print(String(decoding: json, as: UTF8.self))
+    } catch {
+        fail("cannot record RAW decode settings: \(error)")
+    }
+} else {
+    print("\(w) \(h)")
+}

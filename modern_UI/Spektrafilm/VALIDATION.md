@@ -156,6 +156,56 @@ python3 engine/tests/fotufilm_dir_edges.py \
 
 [富士 Pro 160NS 原厂资料，第 22 节](https://asset.fujifilm.com/www/jp/files/2024-04/6b75b1c1cb4253623fb2cd7a56ff7443/datasheet_pro160ns_01.pdf) · [富士研发报告，第 3.2.2 节](https://asset.fujifilm.com/www/jp/files/2019-10/a2b78141b856eedf5ba0bb0c403c69fc/rd_report_ff_rd051_all.pdf)
 
+### RAW 配对 A/B 与逐像素一致性
+
+用 [`matched_raw_ab.py`](../../engine/tests/matched_raw_ab.py) 对同一输入运行两套
+原生 Metal 引擎，也可要求 RGBA16 成片逐像素一致。在 macOS 上使用已安装的
+Xcode／Metal 和现有 Python 3.9+／NumPy 测试环境。各版本在自己的检出目录运行
+`engine/build.sh dylib`，传入配套的动态库和带 `spektrafilm.metallib` 的资源目录。
+两边除 shader 库以外的资源须完全一致。下面用同一构建跑两次验收；比较两版时，
+把 `--engine-b` 换成另一构建对应的路径。
+
+```sh
+engine/build.sh dylib
+python3 engine/tests/matched_raw_ab.py \
+  --raw /path/to/authorized.CR2 --raw-sha256 "$FIXTURE_SHA256" \
+  --engine-a engine/build/libspektrafilm_engine.dylib engine/resources \
+  --engine-b engine/build/libspektrafilm_engine.dylib engine/resources \
+  --route digital --expect exact --output /tmp/silverphase-raw-ab
+```
+
+- `FIXTURE_SHA256` 取自原片清单。Apple RAW 解码器会拒绝改名冒充 RAW 的
+  编码 RGB 文件，按拍摄白平衡只解码一次，记录解码曝光、方向与锐化。两边使用
+  完全相同的紧凑线性 ProPhoto RGB float32 缓冲。`--ev` 仅在送入引擎前共同调整
+  一次；自动测光和其他曝光偏移停用。默认长边最多 1600 像素，不放大小图。
+  `full` 是**该缓冲的完整尺寸**，不是原片的传感器分辨率。
+- `--route digital` 将负片转为数字正片；`direct` 不转正，保留胶片原本的极性；
+  `optical` 使用所选相纸。两边固定同一个 `--film`，不同工艺分开跑。颗粒、
+  相纸眩光和扫描锐化停用，光晕默认保留，除非两边都用 `--no-halation`。
+  用同配方、同非 shader 资源，才能把差异归因于代码。
+- `report.json` 记录原片、解码缓冲、EV 后缓冲、引擎和资源的哈希，以及请求与
+  实际配方、重复渲染稳定性和包含 alpha 的 RGBA16 逐像素比较。默认比较编码后的
+  16 位 sRGB；可用 `--output-space 'ProPhoto RGB'` 检查更宽色域的编码结果。
+  `--expect exact` 不设误差容限。`--expect different` 只要求有变化，不代表改善。
+  像素预期不符退出 1 并保留报告；输入错误、工艺不适用或渲染不稳定退出 2。
+- `--previews` 可生成 8 位 sRGB PNG，其文件哈希不等于引擎像素一致。
+  `--previews --blind` 随机放置两版，只在本地报告中记录对应关系。先盲看后
+  解盲，只分享可再分发且已署名的预览；多组时平衡左右顺序，并分别看全图和同位置
+  局部。原片、预览和报告不进 Git；这不是导出容器／元数据、App 界面、扫描仪或
+  实体底片验证。
+- 没有素材时，把两项 RAW 参数换成 `--synthetic` 检查工具和引擎是否连通，
+  不计入 RAW 验证。快速测试：
+  `python3 -m unittest discover -s engine/tests -p 'test_matched_raw_ab.py'`。
+
+历史研究，仅供追溯，不是运行本工具的依赖：
+[#108 数字正片模型](https://github.com/akinal5765-byte/Silverphase/pull/108)
+（[快照](https://github.com/akinal5765-byte/Silverphase/tree/50fc1ccb1559aa212baa37f39b9ca252561da71e)）、
+[#110 反演与密度诊断](https://github.com/akinal5765-byte/Silverphase/pull/110)
+（[快照](https://github.com/akinal5765-byte/Silverphase/tree/a6f75359f1e425e3c28bb8aa79fd8e764759391e)）、
+[#112 暖高光与独立 RAW 验证](https://github.com/akinal5765-byte/Silverphase/pull/112)
+（[报告](https://github.com/akinal5765-byte/Silverphase/blob/58aa3b12cf57e22ce357446f6e1e18b84d9055bf/engine/tests/warm_highlight/RAW-HOLDOUT.md)）。
+旧实验不定义当前渲染和验收门槛。
+
 ### 真实照片
 
 在仓库根目录，先完成引擎资源构建，再执行标准库 Python 验证入口：

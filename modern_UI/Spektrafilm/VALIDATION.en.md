@@ -118,6 +118,69 @@ The report measures finished RGB code-value differences, not negative density. I
 
 [Fujifilm Pro 160NS data sheet, §22](https://asset.fujifilm.com/www/jp/files/2024-04/6b75b1c1cb4253623fb2cd7a56ff7443/datasheet_pro160ns_01.pdf) · [Fujifilm research report, §3.2.2](https://asset.fujifilm.com/www/jp/files/2019-10/a2b78141b856eedf5ba0bb0c403c69fc/rd_report_ff_rd051_all.pdf)
 
+### Matched RAW A/B and exact pixel parity
+
+Use [`matched_raw_ab.py`](../../engine/tests/matched_raw_ab.py) to compare two
+native Metal builds on one input, or to require exact RGBA16 output across
+them. Run from the repository root on macOS with Xcode/Metal and the existing
+Python 3.9+ / NumPy test environment. Build each checkout with
+`engine/build.sh dylib`. Supply each dylib with its own matching
+`spektrafilm.metallib` and resource directory; all non-shader resource files
+must match. The example uses one build twice to establish parity. To compare
+two builds, replace `--engine-b` with the other build's paired paths.
+
+```sh
+engine/build.sh dylib
+python3 engine/tests/matched_raw_ab.py \
+  --raw /path/to/authorized.CR2 --raw-sha256 "$FIXTURE_SHA256" \
+  --engine-a engine/build/libspektrafilm_engine.dylib engine/resources \
+  --engine-b engine/build/libspektrafilm_engine.dylib engine/resources \
+  --route digital --expect exact --output /tmp/silverphase-raw-ab
+```
+
+- Use the original file's pinned SHA-256 in `FIXTURE_SHA256`. The Apple RAW
+  decoder rejects encoded RGB masquerading as RAW, decodes once at as-shot
+  white balance, and records its exposure, orientation and sharpening. Both
+  builds consume the exact same packed linear ProPhoto RGB float32 buffer.
+  `--ev` is a single shared exposure adjustment before the engine; auto
+  metering and other exposure offsets are off. The default long edge is 1600
+  pixels and is not upscaled. `full` means full size **of that raster**, not
+  native RAW resolution.
+- `--route digital` makes a digital positive from a negative stock;
+  `direct` bypasses that conversion and preserves film polarity.
+  `optical` uses the selected paper. Select the same `--film` in both and run
+  different routes separately. Grain, paper glare and scanner sharpening are
+  off; halation is on unless both sides use `--no-halation`. Keep the recipe
+  and non-shader resources matched when attributing differences to code.
+- `report.json` stores the original RAW hash, decoded/EV-adjusted RGB hashes,
+  engine/resource hashes, requested and resolved recipes, repeated-render
+  stability, and the exact packed RGBA16 comparison including alpha. The
+  default compares 16-bit encoded sRGB output; use
+  `--output-space 'ProPhoto RGB'` for wider-gamut encoded output. There is no
+  tolerance under `--expect exact`. `--expect different` requires a change,
+  not an improvement. Expectation mismatch exits 1 with a report; invalid
+  input, unsupported routes or an unstable render exit 2.
+- `--previews` writes 8-bit sRGB PNGs only; their file hashes are not pixel
+  parity. `--previews --blind` randomizes the two labels and puts the answer
+  only in the local report. Share only authorized previews with required
+  attribution; keep the report/key private until after judging. For a series,
+  balance sides across independent scenes and check both whole frames and
+  matching crops. Keep originals, previews and reports outside Git. No result
+  here validates the file export container/metadata, app UI, scanner or
+  physical negative.
+- For a fixture-free **wiring** check, replace the two RAW options with
+  `--synthetic`. A passing synthetic check does not count as RAW coverage.
+  Fast harness tests: `python3 -m unittest discover -s engine/tests -p 'test_matched_raw_ab.py'`.
+
+Historical, model-bound research (not required by this tool):
+[#108 digital-positive model](https://github.com/akinal5765-byte/Silverphase/pull/108)
+([snapshot](https://github.com/akinal5765-byte/Silverphase/tree/50fc1ccb1559aa212baa37f39b9ca252561da71e)),
+[#110 inverse and density diagnostics](https://github.com/akinal5765-byte/Silverphase/pull/110)
+([snapshot](https://github.com/akinal5765-byte/Silverphase/tree/a6f75359f1e425e3c28bb8aa79fd8e764759391e)), and
+[#112 warm-highlight / RAW holdout](https://github.com/akinal5765-byte/Silverphase/pull/112)
+([report](https://github.com/akinal5765-byte/Silverphase/blob/58aa3b12cf57e22ce357446f6e1e18b84d9055bf/engine/tests/warm_highlight/RAW-HOLDOUT.md)).
+These experiments do not define the current renderer or pass/fail thresholds.
+
 ### Real photos
 
 From the repository root, build the engine bundle and run the Python standard-library validation entry point:
