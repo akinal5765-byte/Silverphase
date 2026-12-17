@@ -590,7 +590,14 @@ inline float3 virtual_warm_candidate(float3 d,float3 rgb,device const float* p) 
     const float s=smoothstep(1.04f,1.13f,rgb.x/rgb.y)*
                   smoothstep(.13f,.29f,hue)*(1.f-smoothstep(.78f,.91f,hue))*
                   smoothstep(.042f,.09f,gamut)*(1.f-smoothstep(.59f,.76f,gamut));
+#if defined(SILVERPHASE_RESEARCH_WEAK_CHANNEL_FLOOR) && SILVERPHASE_RESEARCH_WEAK_CHANNEL_FLOOR
+    // Independent RAW experiment only. In this ordered warm sector B is
+    // the least-exposed channel. Use the fixed default shoulder knee, not
+    // image or stock labels; do not let a user control change the gate.
+    delta *= s * smoothstep(.21f,.42f,rgb.z);
+#else
     delta *= s;
+#endif
     const float3 margin=rgb/max(-delta,1.e-12f);
     return rgb+delta*smoothstep(1.f,1.17f,min(margin.x,min(margin.y,margin.z)));
 }

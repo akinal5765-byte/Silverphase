@@ -107,3 +107,98 @@ below 95%**, after writing the measurements, not a passing acceptance check.
 Processing the whole image with locked development is intentional; reconstructing
 from an embedded JPEG, clamping prefilm RGB to 0–1, or selecting a fresh
 auto-exposure per variant is not a substitute.
+
+## Follow-up: why the two stocks converged
+
+The birthday candles and the red-wall cheek are not the same failure. To
+diagnose them we tapped the **actual full-frame** research Metal shader just
+before the display shoulder (original developed CMY density, lookup-grid
+coordinate and ungated linear readout). The temporary diagnostic encoded
+these values into 16-bit channels; a constant-color pass checked the scaling.
+The three-component trace is diagnostic, not a new RAW rendering path.
+
+- At +1.45 EV on the birthday frame, the candle/cake rectangle accounts for
+  84.7% of the **net loss** of Portra/Ektar separation within the prescribed
+  mask. Both profiles move: averaging the two orders of replacing their
+  outputs with the candidate attributes 39.0% of the net narrowing to
+  Portra and 61.0% to Ektar. The two preselected facial patches themselves
+  showed no measurable Ektar hue-stability gain there.
+- The mask matters but the loss is not a division artifact: at +1.45 EV the
+  retained distance is 93.32% on the predeclared mask and 99.23% when the
+  whole (mostly dark) birthday frame is included. On the window-lit portrait,
+  the Gold/Ektar figures are 93.56% masked and 97.20% unmasked; Gold accounts
+  for 73.3% of that masked net loss. Do not switch the metric after seeing it.
+- On the Ektar leg, the old color-sector gate was already fully open at the
+  weighted 10th, 50th and 90th percentiles of both birthday-loss and
+  cheek-benefit samples. Their neutral-relative density-exposure coordinates
+  overlap (median 1.87 vs 2.04 EV); an exposure cutoff alone cannot cleanly
+  identify them. A useful difference was the weakest/strongest pre-shoulder
+  channel ratio: median 0.112 in the birthday loss, versus 0.304 at the
+  cheek benefit. These are weighted, affected samples, not whole-image
+  statistics or measurements of physical film. Some interpolation cells
+  occur in both groups: a list of scene-specific blocked cells is unjustified.
+
+### One fixed intervention, then a genuinely untouched set
+
+Try a narrower scope, **not** another fit: in the existing warm sector
+(R > G > B), multiply the correction by `smoothstep(0.21, 0.42, B)` in the
+linear virtual readout, before scan controls. These constants are half and
+all of the study's existing nominal 0.42 shoulder knee. This withholds most
+correction when the weakest channel has not entered the shoulder region; it
+does not claim photon statistics, measured clipping, or a skin classifier.
+No stock labels, new LUT values, per-image thresholds or second pass.
+The change exists only in the explicitly separate `virtual-warm-floor-test`
+Metal build. Compiling the touched shader from before/after sources with the
+ordinary flags and, separately, with the original unguarded study flags
+produced byte-identical AIR objects in each comparison. We did not build,
+install or run a new application.
+
+On the seven initial diagnostic frames, the weakest retained separation rose
+to 98.84% (0/210 below 95%; 105/105 off exact). Ektar red-wall cheek drift
+went from baseline 2.71° to 1.56° with the floor, rather than the unguarded
+trial's 1.04°. That is a tradeoff on a diagnostic example, **not** independent
+evidence of a general benefit.
+
+Six new FiveK RAWs (same licenses, decoder, controls, five stocks and three
+pre-film exposures) were fixed before observing their A/B outputs; tables
+and formula were frozen. Each row is the minimum of ten distinct stock pairs
+at three exposures in that one scene:
+
+| Independent ID | Scene | Original #112 retention | Weak-channel floor retention |
+|---|---|---:|---:|
+| a0015 | Person at the beach | 97.99% | 98.47% |
+| a0192 | Small candles against a dark surround | **78.00%** | 98.49% |
+| a0239 | Backlit adult and child | 95.92% | 97.92% |
+| a0281 | Night street, signs and shop lighting | 97.56% | 99.77% |
+| a0285 | Two people, warm interior and window | **89.13%** | **96.31%** |
+| a0323 | Child against a bright window | 100.00%* | 100.00%* |
+
+\* Rounded; not a claim of pixel identity when enabled.
+
+The weakest original result is a0192 at +1.45 EV, Portra/Ektar (0.008805 →
+0.006868). With the floor, the new weakest is a0285 at +1.45 EV, Gold/Ektar
+(0.004012 → 0.003864). The original variant failed 6/180 comparisons; the
+floor failed 0/180. With tables **absent**, both matched #108 in all 90
+independent frames each. With tables **enabled**, the floor made changes
+greater than two 16-bit levels in 69/90 frames; this is not an inert pass.
+
+**Why we stop:** of 32 eligible skin-region/stock comparisons between 0 and
++1.45 EV on these new photos, 27 changed mean hue drift by less than 0.01°.
+The largest improvement was just 0.275° on a sunlit shoulder. The largest
+mean Oklab pixel displacement in any of these preselected skin patches was
+0.000724 (scale 0–1). Normal side-by-side crops and frames did not establish
+a repeatable visible skin benefit. These numbers do not define a universal
+perceptibility threshold. The stock-separation regression is reduced, but
+the improvement in photographic appearance does not justify a product change.
+Do not fit another threshold to these images, enable a default, or add scanner
+color on this evidence.
+
+To reproduce: use the same original/decoded-file conventions above for each
+separate cohort. Build `engine/build.sh virtual-warm-floor-test` in addition
+to the two earlier research engines. Run `check_raw_holdout.py` with
+`--cohort independent` for the six new files, then repeat with
+`--cohort independent --weak-channel-floor` and a fresh output path.
+For the initial seven, omit `--cohort independent`. All four combinations
+use the same test program and fixed input checksums. The ungated research
+target is expected to report failed comparisons; the guarded target is
+expected to pass the numerical gate on these limited sets only.

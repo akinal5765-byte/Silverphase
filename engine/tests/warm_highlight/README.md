@@ -131,3 +131,6 @@ adding scanner color at this stage.
 [Independent RAW holdout](RAW-HOLDOUT.md): four of 210 between-stock
 comparisons fell below the 95% floor on two of seven new DNGs. Keep #108 as
 the appearance baseline; do not generalize the two-JPEG retention floor.
+The follow-up in the same report tests a separately built weakest-channel
+floor on six additional RAWs. It preserves the stock-distance floor there
+but does not establish a visible skin-color benefit; no product change.

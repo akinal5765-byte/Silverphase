@@ -9,6 +9,7 @@
 #   engine/build.sh virtual-scan  isolated research dylib + resources; never staged into the app
 #   engine/build.sh virtual-negative-probe  test-only exact density tap
 #   engine/build.sh virtual-warm-highlight-test  opt-in ProPhoto research dylib
+#   engine/build.sh virtual-warm-floor-test  isolated weakest-channel RAW holdout variant
 #
 # bash, and arrays throughout, because the repository path contains a space
 # ("Summer 2026") and every unquoted expansion of a path list is a build that
@@ -171,13 +172,16 @@ bundle_resources() {
 }
 
 case "${1:-all}" in
-  virtual-warm-highlight-test)
-    out="$out/virtual-warm-highlight-test"
+  virtual-warm-highlight-test|virtual-warm-floor-test)
+    out="$out/$1"
     resources="$out/resources"
     mkdir -p "$resources"
     rsync -a --delete --exclude=spektrafilm.metallib "$here/resources/" "$resources/"
     cxxflags+=(-DSILVERPHASE_VIRTUAL_SCAN_STUDY=1 -DSILVERPHASE_LOCAL_WARM_HIGHLIGHT_TEST=1)
     math_flags+=(-DSILVERPHASE_VIRTUAL_SCAN_STUDY=1 -DSILVERPHASE_LOCAL_WARM_HIGHLIGHT_TEST=1 -fmodules-cache-path="$out/modules")
+    if [[ "$1" == virtual-warm-floor-test ]]; then
+      math_flags+=(-DSILVERPHASE_RESEARCH_WEAK_CHANNEL_FLOOR=1)
+    fi
     build_metallib; build_dylib ;;
   virtual-negative-probe)
     out="$out/virtual-negative-probe"
@@ -205,5 +209,5 @@ case "${1:-all}" in
   tests)    build_tests ;;
   bundle)   build_metallib; bundle_resources ;;
   all)      build_metallib; build_lib; build_dylib; build_tests; bundle_resources ;;
-  *) echo "usage: build.sh [all|lib|dylib|tests|metallib|bundle|virtual-scan|virtual-negative-probe|virtual-warm-highlight-test]" >&2; exit 2 ;;
+  *) echo "usage: build.sh [all|lib|dylib|tests|metallib|bundle|virtual-scan|virtual-negative-probe|virtual-warm-highlight-test|virtual-warm-floor-test]" >&2; exit 2 ;;
 esac
