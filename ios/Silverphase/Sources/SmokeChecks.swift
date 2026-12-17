@@ -265,6 +265,7 @@ enum MobileSmokeChecks {
                             "_temperature": .double(3200), "_tint": .double(25), "_whiteBalancePreset": .string("custom"),
                             "_lens": .bool(false), "_raw": .bool(true), "camera_filter": .string("w25")]
             var second = MobilePhoto(name: "Target B", filename: "b.tif")
+            second.sourceAspect = 1.5 // Different from the source square crop.
             second.recipe = ["exposure_compensation_ev": .double(-2), "film_stock": .string("kodak_portra_400")]
             let untouched = MobilePhoto(name: "Unselected", filename: "c.tif")
             document.photos = [source, first, second, untouched]; document.selection = first.id
@@ -316,9 +317,11 @@ enum MobileSmokeChecks {
             let clip = document.settingsClipboard
             document.copySettings(source, groups: [])
             try require(document.settingsClipboard?.summary == clip?.summary, "empty copy leaves confirmed clipboard untouched")
+            let beforeCrop = document.photos[2]
             document.copySettings(source, groups: [.geometry])
             document.pasteSettings(to: [second.id])
-            try require(document.photos[2].geometry != second.geometry && document.photos[2].recipe["exposure_compensation_ev"] == second.recipe["exposure_compensation_ev"], "geometry is opt-in and does not replace recipe")
+            try require(document.photos[2].geometry != beforeCrop.geometry && document.photos[2].recipe == beforeCrop.recipe,
+                        "geometry is opt-in and does not replace any current recipe field")
             document.undo()
             try require(document.photos[2].geometry == second.geometry, "geometry paste is undoable")
             var manual = source
