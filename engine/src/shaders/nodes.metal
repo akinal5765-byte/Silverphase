@@ -1,6 +1,6 @@
 // nodes.metal -- the pointwise and per-node kernels.
 //
-// Every body below is transferred verbatim from
+// Except for the HSL mixer documented below, kernels were transferred from
 // `src/spektrafilm/backends/metal/kernels.py`, where it was held to float32
 // storage epsilon against the numba reference. The only change is the
 // signature: `mx.fast.metal_kernel` wrapped each body in one at run time from
@@ -596,19 +596,89 @@ inline float mixer_shift(uint k, float amount) {
     return .32f * gap * amount;
 }
 
+// A spatial reference for hue selection. Read the finished image before
+// in-place grading, so the grid uses the same film mix as the final pixel.
+inline float3 mixer_decode(float3 v) {
+    return mixer_lab(float3(cctf_decode_mode(v.r, 1), cctf_decode_mode(v.g, 1),
+                            cctf_decode_mode(v.b, 1)));
+}
+
+kernel void spk_hsl_reference(device const ushort4* pixels [[buffer(0)]],
+                              constant uint* meta [[buffer(1)]],
+                              device packed_float3* guide [[buffer(2)]],
+                              uint i [[thread_position_in_grid]]) {
+    const uint width = meta[1], height = meta[0]/width, step = meta[3];
+    uint x0 = (i % meta[4]) * step, y0 = (i / meta[4]) * step;
+    if (y0 >= height) return;
+    uint x1 = min(x0 + step, width), y1 = min(y0 + step, height);
+    float3 sum = 0;
+    for (uint y = y0; y < y1; ++y)
+        for (uint x = x0; x < x1; ++x)
+            sum += float3(pixels[y * meta[2] + x].rgb);
+    guide[i] = mixer_decode(sum / (65535.0f * float((x1 - x0) * (y1 - y0))));
+}
+
+// Adapted 2026-12-18 from darktable's colorequal.cl prepare_prefilter
+// and apply_prefilter, Copyright (C) 2024 darktable developers.
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Fit the two-channel guided filter in OKLab a,b. Gather the local moments
+// from the small grid at the pixel's actual position, avoiding full-size
+// coefficient images. A lightness range weight limits mixing across edges.
+inline float2 mixer_reference(float3 lab, uint i, constant uint* meta,
+                              device const packed_float3* guide) {
+    if (!meta[3]) return lab.yz;
+    int width = int(meta[4]), height = int((meta[0]/meta[1] + meta[3] - 1)/meta[3]);
+    float2 pos = (float2(i % meta[1], i / meta[1]) + .5f) / float(meta[3]) - .5f;
+    int2 cell = int2(floor(pos));
+    float2 sum = 0;
+    float3 moments = 0;
+    float total = 0;
+    for (int y = max(0, cell.y - 2); y <= min(height - 1, cell.y + 3); ++y) {
+        for (int x = max(0, cell.x - 2); x <= min(width - 1, cell.x + 3); ++x) {
+            float3 sample = guide[y * width + x];
+            float2 delta = float2(x, y) - pos;
+            float spatial = max(0.0f, 1.0f - dot(delta, delta) / 9.0f);
+            // Suppress cross-edge samples even for equal-lightness colours.
+            float3 diff = (sample - lab) * float3(8, 12, 12);
+            float dist = dot(diff, diff);
+            float w = spatial * spatial / (1 + dist * dist);
+            float2 uv = sample.yz;
+            sum += w * uv;
+            moments += w * uv.xxy * uv.xyy;
+            total += w;
+        }
+    }
+    if (total < .01f) return lab.yz;
+    float2 mean = sum / total;
+    float3 cov = moments / total - mean.xxy * mean.xyy;
+    // A = cov * inverse(cov + eps I), b = mean - A * mean.
+    // The positive diagonal regulariser keeps the covariance invertible.
+    const float eps = .00065f;
+    float3 sigma = cov + float3(eps, 0, eps);
+    float det = sigma.x * sigma.z - sigma.y * sigma.y;
+    if (det <= 0) return mean;
+    float3 inv = float3(sigma.z, -sigma.y, sigma.x) / det;
+    float2 residual = lab.yz - mean;
+    float2 q = float2(dot(inv.xy, residual), dot(inv.yz, residual));
+    float2 fit = mean + float2(dot(cov.xy, q), dot(cov.yz, q));
+    return mix(lab.yz, fit, smoothstep(.01f, .9f, total));
+}
+
 kernel void spk_hsl_mixer(device ushort4* pixels [[buffer(0)]],
                          constant uint* meta [[buffer(1)]],
                          constant packed_float3* controls [[buffer(2)]],
+                         device const packed_float3* guide [[buffer(3)]],
                          uint i [[thread_position_in_grid]]) {
     if (i >= meta[0]) return;
     uint offset = (i / meta[1]) * meta[2] + i % meta[1];
     ushort4 pixel = pixels[offset];
     float3 v = float3(pixel.rgb) / 65535.0f;
-    float3 lab = mixer_lab(float3(cctf_decode_mode(v.r, 1), cctf_decode_mode(v.g, 1),
-                                  cctf_decode_mode(v.b, 1)));
-    float chroma = length(lab.yz);
+    float3 lab = mixer_decode(v);
+    if (length_squared(lab.yz) <= 2.5e-7f) return;
+    float2 reference = mixer_reference(lab, i, meta, guide);
+    float chroma = length(reference);
     if (chroma <= .0005f) return;
-    float h = atan2(lab.z, lab.y) * (180.0f / M_PI_F);
+    float h = atan2(reference.y, reference.x) * (180.0f / M_PI_F);
     if (h < mixer_centres[0]) h += 360;
     uint k = 0;
     while (k < 7 && h >= mixer_centres[k+1]) ++k;
@@ -620,12 +690,18 @@ kernel void spk_hsl_mixer(device ushort4* pixels [[buffer(0)]],
     // Desaturation can remove faint casts. Hue, lightness and positive
     // saturation have a wider guard against tinting near-neutral pixels.
     float protection = smoothstep(.008f, .045f, chroma);
-    edit.xz *= protection;
+    edit.x *= protection;
+    // SpektraLab Layer2Kernel.swift, l2Hsl (Hanze Qiu), adapted for
+    // OKLab chroma and bounded lightness instead of encoded Display P3.
+    edit.z *= smoothstep(0.0f, 0.2f, 2.0f * chroma);
     edit.y *= edit.y < 0 ? smoothstep(.0005f, .008f, chroma) : protection;
     if (all(edit == 0)) return;
 
     float angle = (M_PI_F / 180.0f) * edit.x;
-    float2 ab = (lab.yz * cos(angle) + float2(-lab.z, lab.y) * sin(angle)) * (1 + edit.y);
+    // Add the colour change without multiplying the high-frequency residual.
+    // A reduction in saturation should still remove chroma from that residual.
+    float2 ab = (reference * cos(angle) + float2(-reference.y, reference.x) * sin(angle)) * (1 + edit.y)
+              + (lab.yz - reference) * (1 + min(edit.y, 0.0f));
     float L = lab.x + .72f * edit.z * lab.x * (1 - lab.x);
     float3 rgb = mixer_rgb(L, ab);
     // Preserve the requested lightness and hue at the ProPhoto boundary.

@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -1153,8 +1154,36 @@ bool materialise(spk_session* session, const Image& rgb, spk_result* out, std::s
         float controls[24];
         std::transform(params.hsl.begin(), params.hsl.end(), controls,
                        [](double value) { return float(value * 0.01); });
-        ok = gpu->dispatch("spk_hsl_mixer", {gpu::Arg::buf(buffer), gpu::Arg::inline_bytes(meta, 3),
-                            gpu::Arg::inline_bytes(controls, 24)}, rgb.pixels(), error) && gpu->flush(error);
+        // Use a small, immutable colour guide when the film grain is active.
+        // A cell spans about 19 µm at native scale. Preview and full-frame
+        // estimates both follow the physical grain size, bounded on mobile.
+        const auto& grain = params.film_render.grain;
+        uint32_t step = 0;
+        if (grain.active && grain.amount > 0 && !params.debug.deactivate_stochastic_effects) {
+            // Use the same sampling pitch as the grain model, including
+            // overscan. Cap the longest guide edge on large-format images.
+            const double pitch = gate->pixel_size_um();
+            const double pixels = pitch > 0 ? 19.0 / pitch : 2.0;
+            const uint32_t min_step = (std::max(rgb.w, rgb.h) + 2559) / 2560;
+            step = std::max(min_step, uint32_t(std::clamp(std::round(pixels), 2.0, 6.0)));
+        }
+        const uint32_t cols = step ? (rgb.w + step - 1) / step : 0;
+        const uint32_t rows = step ? (rgb.h + step - 1) / step : 0;
+        const uint32_t layout[] = {meta[0], rgb.w, stride, step, cols};
+        gpu::BufferRef guide;
+        if (step) {
+            guide = gpu->alloc(size_t(cols) * rows * 3 * sizeof(float), error);
+            ok = guide && gpu->dispatch("spk_hsl_reference",
+                  {gpu::Arg::buf(buffer), gpu::Arg::inline_bytes(layout, 5), gpu::Arg::buf(guide)},
+                  size_t(cols) * rows, error) && gpu->flush(error);
+        }
+        if (ok) {
+            // Metal still requires a valid read-only binding with the guide off.
+            const auto& reference = step ? guide : rgb.buf;
+            ok = gpu->dispatch("spk_hsl_mixer", {gpu::Arg::buf(buffer), gpu::Arg::inline_bytes(layout, 5),
+                               gpu::Arg::inline_bytes(controls, 24), gpu::Arg::buf(reference)},
+                               rgb.pixels(), error) && gpu->flush(error);
+        }
     }
     if (ok) {
         out->rgba16 = static_cast<const uint16_t*>(gpu->contents(buffer.get()));

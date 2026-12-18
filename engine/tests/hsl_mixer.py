@@ -33,6 +33,32 @@ def check_hue_order(engine, options, bands):
             assert abs(steps.sum() - 360) < .01
 
 
+def check_grain(engine):
+    # Keep the same negative for all reprints. Only the edit should change.
+    patches = np.array([[.24, .16, .13], [.32, .21, .13], [.4, .25, .14], [.45, .24, .10],
+                        [.3, .14, .06], [.4, .17, .04], [.42, .31, .2]], np.float32)
+    chart = np.repeat(np.repeat(patches[None, :, :], 150, axis=1), 127, axis=0)
+    options = settings | dict(film_colour_active=True, digital_scan=True, grain_active=True,
+                              grain_sublayers_active=True, film_format_mm=4, grain_softness=.65,
+                              input_color_space="ProPhoto RGB", output_color_space="ProPhoto RGB")
+    with engine.open(chart, options) as session:
+        base = session.render("full")[0]
+        grain = np.diff(base[:, 20:130, :3].astype(float), axis=1) / 65535
+        assert grain.std() > .005
+        for axes in (("lightness",), ("hue", "saturation", "lightness")):
+            edit = {f"hsl_orange_{axis}": 100 for axis in axes}
+            session.set_params(edit)
+            graded, report = session.render("full", reprint=True)
+            assert report.negative_was_cached
+            delta = (graded[..., :3].astype(float) - base[..., :3]) / 65535
+            # Discard patch edges. Reject both a no-op and a highly speckled edit.
+            inner = delta.reshape(127, len(patches), 150, 3)[:, :, 18:-18]
+            assert inner.mean(axis=(0, 2, 3)).max() > .04
+            assert np.diff(inner, axis=2).std(axis=(0, 2, 3)).max() < .012
+        session.set_params(dict.fromkeys(edit, 0))
+        np.testing.assert_array_equal(base, session.render("full", reprint=True)[0])
+
+
 def run():
     bands = "red orange yellow green aqua blue purple magenta".split()
     axes = ("hue", "saturation", "lightness")
@@ -46,6 +72,7 @@ def run():
                               extended_dynamic_range=False)
     with Engine() as engine:
         check_hue_order(engine, options, bands)
+        check_grain(engine)
         schema = {field["name"]: field for field in engine.params_schema()["fields"]}
         assert {name for name in schema if name.startswith("hsl_")} == set(keys)
         for key in keys:

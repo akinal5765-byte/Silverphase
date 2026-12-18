@@ -10,6 +10,18 @@ without them is not licensed to be shipped.
       the right to the corresponding source code of this application:
       https://github.com/akinal5765-byte/Silverphase
 
+  HSL mixer changes in Silverphase, 2026-12-18 (GPL-3.0-or-later)
+      Adapted the chroma-dependent lightness response from SpektraLab's
+      l2Hsl by Hanze Qiu to Oklab and bounded lightness in ProPhoto RGB.
+      https://github.com/JamesQiu2005/SpektraLab/blob/8c8a8802ad4a09e55e679a3f1262ceec449f8ba2/app/SpektraLab/Sources/Engine/Layer2Kernel.swift
+
+      Adapted prepare_prefilter and apply_prefilter from darktable's
+      color equalizer, Copyright (C) 2024 darktable developers.
+      The Metal version fits the two chroma channels on a coarse grid
+      with edge weights and preserves grain in the original image.
+      https://github.com/darktable-org/darktable/blob/43924cabe0316a0f0c3f92ff32004f0b1a892b69/data/kernels/colorequal.cl
+      See Silverphase-GPL-3.0.txt for the licence and warranty disclaimer.
+
   Profiles-and-LUTs-CC-BY-SA-4.0.txt
       The 28 film and paper profiles, and the 8 baked print-preview LUTs
       derived from them, by Andrea Volpato, CC BY-SA 4.0.

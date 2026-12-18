@@ -2,6 +2,24 @@
   "repository": "https://github.com/JamesQiu2005/SpektraLab",
   "commit": "01d32a2b767fbdb447bbc3ab156dfa1f2388580c",
   "author": "Hanze Qiu",
+  "hsl_mixer": [
+    {
+      "repository": "https://github.com/JamesQiu2005/SpektraLab",
+      "commit": "8c8a8802ad4a09e55e679a3f1262ceec449f8ba2",
+      "source": "app/SpektraLab/Sources/Engine/Layer2Kernel.swift",
+      "git_blob": "fc50990f03e2cedfef3988573ed891afcce2514d",
+      "author": "Hanze Qiu",
+      "license": "GPL-3.0-or-later"
+    },
+    {
+      "repository": "https://github.com/darktable-org/darktable",
+      "commit": "43924cabe0316a0f0c3f92ff32004f0b1a892b69",
+      "source": "data/kernels/colorequal.cl",
+      "git_blob": "c848e52f1627d8e0f612fb301d8e2aea301979a8",
+      "author": "darktable developers",
+      "license": "GPL-3.0-or-later"
+    }
+  ],
   "sha256": {
     "NOTICE.md": "c66d8348372bc71b03270245baa8f9c5d2ab6dc83eb7d2da57b1c6b43523e750",
     "paper_grades.json": "a6a2f689c73b104880d965519586db7c0976027aad05b6103872537f81b76ce9",
