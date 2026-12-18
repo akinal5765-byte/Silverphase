@@ -405,7 +405,7 @@ struct FilmParams: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case basicTone
         case filmStock, printStock, exposureCompensationEV, autoExposureMethod, autoExposure, cameraTone
-        case filmConcentration, filmStrength, filmColourActive, filmFormatMM, filmFrame, filmSide, sideLengthMM, grainActive, grainSizeScale, halationActive
+        case hsl, hslEnabled, filmConcentration, filmStrength, filmColourActive, filmFormatMM, filmFrame, filmSide, sideLengthMM, grainActive, grainSizeScale, halationActive
         case filmImageLongEdge
         case grainSoftness
         case cameraDiffusion, cameraDiffusionStrength, cameraDiffusionRange
@@ -482,6 +482,8 @@ struct FilmParams: Codable, Equatable, Sendable {
     var filmFrame: String = "135"
     var filmSide: String = FilmSide.short.rawValue
     var sideLengthMM: Double = 24
+    var hsl: [String: Double] = [:]
+    var hslEnabled = true
     var filmStrength: Double = 100
     var filmConcentration: Double = 100
     var filmColourActive: Bool = true
@@ -734,6 +736,10 @@ struct FilmParams: Codable, Equatable, Sendable {
         filmFrame = try c.decode(String.self, forKey: .filmFrame)
         filmSide = try c.decode(String.self, forKey: .filmSide)
         sideLengthMM = try c.decode(Double.self, forKey: .sideLengthMM)
+        let stored = try c.decodeIfPresent([String: Double].self, forKey: .hsl) ?? [:]
+        hsl = stored.filter { MixerBand.allKeys.contains($0.key) && $0.value != 0 }
+            .mapValues { $0.clamped(to: -100...100) }
+        hslEnabled = try c.decodeIfPresent(Bool.self, forKey: .hslEnabled) ?? true
         filmStrength = (try c.decodeIfPresent(Double.self, forKey: .filmStrength) ?? 100).clamped(to: 0...100)
         filmConcentration = (try c.decodeIfPresent(Double.self, forKey: .filmConcentration) ?? 100).clamped(to: 0...150)
         filmColourActive = try c.decodeIfPresent(Bool.self, forKey: .filmColourActive) ?? true
@@ -911,6 +917,10 @@ struct FilmParams: Codable, Equatable, Sendable {
                        ("scene_latitude_b_shadow_knee", .double(second.shadowKnee), .shoot),
                        ("scene_latitude_b_shadow_room", .double(second.shadowRoom), .shoot)]
         }
+        for key in MixerBand.allKeys {
+            let amount = hslEnabled ? hsl[key, default: 0].clamped(to: -100...100) : 0
+            fields.append((key, .double(amount), .print))
+        }
         fields += filmEdge.wire
         fields += dateBack.wire(filmEdge: filmEdge, scale: dateScale)
         return fields
@@ -955,5 +965,5 @@ struct FilmParams: Codable, Equatable, Sendable {
     /// (`schema.LIVE_MUTABLE`). Informational — the client sends the same
     /// delta either way — but the scheduler uses it to pick the tighter
     /// debounce.
-    static let liveMutable: Set<String> = ["print_exposure", "m_filter_shift", "y_filter_shift", "preflash_exposure"]
+    static let liveMutable: Set<String> = Set(MixerBand.allKeys).union(["print_exposure", "m_filter_shift", "y_filter_shift", "preflash_exposure"])
 }

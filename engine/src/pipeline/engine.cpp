@@ -1144,6 +1144,18 @@ bool materialise(spk_session* session, const Image& rgb, spk_result* out, std::s
         : gpu->dispatch("spk_to_rgba16",
                         {gpu::Arg::buf(rgb.buf), gpu::Arg::inline_bytes(meta, 3), gpu::Arg::buf(buffer)},
                         rgb.pixels(), error)) && gpu->flush(error);
+    // This is the first common buffer after the neutral/film blend. Never
+    // grade density exports, calibration probes or intermediate LUTs.
+    const auto& params = session->params;
+    if (ok && gate && !gate->digital_intermediate_active() &&
+        params.io.output_color_space == "ProPhoto RGB" && params.io.output_cctf_encoding &&
+        std::any_of(params.hsl.begin(), params.hsl.end(), [](double v) { return v != 0; })) {
+        float controls[24];
+        std::transform(params.hsl.begin(), params.hsl.end(), controls,
+                       [](double value) { return float(value * 0.01); });
+        ok = gpu->dispatch("spk_hsl_mixer", {gpu::Arg::buf(buffer), gpu::Arg::inline_bytes(meta, 3),
+                            gpu::Arg::inline_bytes(controls, 24)}, rgb.pixels(), error) && gpu->flush(error);
+    }
     if (ok) {
         out->rgba16 = static_cast<const uint16_t*>(gpu->contents(buffer.get()));
         out->width = rgb.w;

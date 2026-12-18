@@ -207,7 +207,8 @@ final class SettingsClipboardSessionTests: XCTestCase {
         var source = Sidecar()
         source.params.filmStock = "kodak_gold_200"
         source.params.printStock = "kodak_portra_endura"
-        let request = SettingsCopyRequest(settings: source, sourceName: "Source", items: [.filmStock, .paper, .method],
+        source.params.hsl = ["hsl_green_saturation": -30, "hsl_blue_lightness": 10]
+        let request = SettingsCopyRequest(settings: source, sourceName: "Source", items: [.filmStock, .paper, .method, .hsl],
                                           sourceSize: nil, supportsCameraMatch: false, isPair: false)
         let preset = EditPreset(name: "Gold", fields: SettingsClip.capturePreset(request))
         let result = session.applyPreset(preset, to: [a, b, c])
@@ -216,7 +217,11 @@ final class SettingsClipboardSessionTests: XCTestCase {
         XCTAssertEqual(Sidecar.load(for: b)?.params.printStock, "kodak_portra_endura")
         XCTAssertEqual(Sidecar.load(for: c)?.params.filmStock, "kodak_gold_200")
         XCTAssertEqual(Sidecar.load(for: c)?.params.printStock, "kodak_portra_endura")
+        XCTAssertEqual(session.params.hsl, source.params.hsl)
+        XCTAssertEqual(Sidecar.load(for: b)?.params.hsl, source.params.hsl)
+        XCTAssertEqual(Sidecar.load(for: c)?.params.hsl, source.params.hsl)
         session.undo()
+        XCTAssertTrue(session.params.hsl.isEmpty)
         XCTAssertEqual(session.params.filmStock, "kodak_portra_400")
         XCTAssertEqual(Sidecar.load(for: b)?.params, old.params)
         XCTAssertNil(Sidecar.load(for: c))

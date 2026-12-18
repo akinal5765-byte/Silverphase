@@ -23,6 +23,7 @@ enum MobileProcessContract {
     static var defaults: [String: WireValue] { (try? loaded.get().wire) ?? [:] }
     static var frames: [Frame] { (try? loaded.get().ui.frames) ?? [] }
     static let clientDefaults: [String: WireValue] = [
+        "_hslEnabled": .bool(true),
         "film_strength": .double(100),
         "film_concentration": .double(100),
         "film_colour_active": .bool(true),
@@ -72,7 +73,7 @@ enum MobileProcessContract {
         "preflash_exposure": 0.005, "_scannerStrength": 0.1, "glare_amount": 0.1,
         "camera_diffusion_strength": 0.125, "enlarger_diffusion_strength": 0.125,
         "camera_diffusion_range": 0.1, "enlarger_diffusion_range": 0.1, "overscan_frame_number": 1,
-    ]
+    ].merging(Dictionary(uniqueKeysWithValues: MixerBand.allKeys.map { ($0, 1.0) })) { old, _ in old }
     static func ownGrain(_ id: String) -> Double {
         switch StockCatalog.canonicalID(id) {
         case "kodak_tri_x_400": 1.70
@@ -131,6 +132,10 @@ enum MobileProcessContract {
         }
         values["digital_scan"] = .bool(digital)
         values["digital_intermediate"] = .bool(di)
+        for key in MixerBand.allKeys {
+            let amount = bool("_hslEnabled", true) ? number(key, 0).clamped(to: -100...100) : 0
+            values[key] = .double(amount)
+        }
         values["digital_intermediate_blue_compensation"] = .bool(di && bool("_diBlue", false))
         values["grain_amount"] = .double(min(2, number("_grainAmount", recipe["grain_amount"]?.doubleValue.map { $0 / ownGrain(film) } ?? 1) * ownGrain(film)))
         values["grain_softness"] = .double(number("_grainSoftness", number("grain_softness", 0.65) / 0.65) * 0.65)

@@ -24,6 +24,7 @@ void apply_halation_preset(Params& p);
 // these three specifically; everything else gets a rebuild, which measured
 // 18.8 ms against a 190 ms reprint, so the conservative default is nearly free.
 bool is_live(const char* name) {
+    if (std::strncmp(name, "hsl_", 4) == 0) return true;
     // RFC-020 §4's three execution fields, and they belong here for the same
     // reason the others do: a change that cannot move a pixel must not cost a
     // pipeline rebuild. This is also what `parity_render`'s strip axis leans
@@ -35,6 +36,14 @@ bool is_live(const char* name) {
     return std::strcmp(name, "print_exposure") == 0 || std::strcmp(name, "m_filter_shift") == 0 ||
            std::strcmp(name, "y_filter_shift") == 0 || std::strcmp(name, "preflash_exposure") == 0;
 }
+
+// Keep schema and slot order aligned with the eight Metal hue centres.
+#define HSL_CHANNELS(X) X(red, 0) X(orange, 1) X(yellow, 2) X(green, 3) \
+                        X(aqua, 4) X(blue, 5) X(purple, 6) X(magenta, 7)
+#define HSL_FIELDS(name, index) \
+    {"hsl_" #name "_hue", "hsl." #name ".hue", F, PRINT, true, -100, 100, true}, \
+    {"hsl_" #name "_saturation", "hsl." #name ".saturation", F, PRINT, true, -100, 100, true}, \
+    {"hsl_" #name "_lightness", "hsl." #name ".lightness", F, PRINT, true, -100, 100, true},
 
 const SchemaField kFields[] = {
     {"film_stock",               "film.info.stock",                       S, SHOOT, false, 0, 0, false},
@@ -233,7 +242,10 @@ const SchemaField kFields[] = {
     // the few print-layer fields that still invalidates a cached negative: the
     // live tier's was made at the old size, and `spk_set_params` drops that
     // tier's state when this changes.
-    {"preview_long_edge",        "io.preview_long_edge",                  I, PRINT, true, 800.0, 8192.0, false},};
+    {"preview_long_edge",        "io.preview_long_edge",                  I, PRINT, true, 800.0, 8192.0, false},
+    HSL_CHANNELS(HSL_FIELDS)
+};
+#undef HSL_FIELDS
 
 const SchemaField* find_field(const std::string& name) {
     for (const SchemaField& f : kFields) if (name == f.name) return &f;
@@ -247,6 +259,15 @@ const SchemaField* find_field(const std::string& name) {
 // error here and a test failure there, never a silently ignored slider.
 
 double* float_slot(Params& p, const std::string& path) {
+    if (path.starts_with("hsl.")) {
+#define HSL_SLOT(name, index) \
+        if (path == "hsl." #name ".hue") return &p.hsl[3 * index]; \
+        if (path == "hsl." #name ".saturation") return &p.hsl[3 * index + 1]; \
+        if (path == "hsl." #name ".lightness") return &p.hsl[3 * index + 2];
+        HSL_CHANNELS(HSL_SLOT)
+#undef HSL_SLOT
+#undef HSL_CHANNELS
+    }
     if (path == "camera.exposure_compensation_ev") return &p.camera.exposure_compensation_ev;
     if (path == "camera.tone_highlights") return &p.camera.tone_highlights;
     if (path == "camera.tone_shadows") return &p.camera.tone_shadows;

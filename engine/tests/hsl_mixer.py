@@ -1,0 +1,102 @@
+"""Real Metal mixer checks. Run after engine/build.sh dylib and bundle."""
+import numpy as np
+
+from digital_scan import Engine, settings
+from spk_ctypes import EngineError
+
+
+def check_hue_order(engine, options, bands):
+    # An sRGB colour wheel at moderate chroma stays inside ProPhoto through
+    # all edits. Measure the angle in Oklab after the native render. Use XYZ
+    # and a separate white-point transform here, not the shader's fused matrix.
+    from colorsys import hls_to_rgb
+    wheel = np.array([hls_to_rgb(i / 720, .30, .55) for i in range(721)], np.float32)
+    chart = np.tile(wheel[None, :, :], (32, 1, 1))
+    romm_xyz = np.array([[.797675, .135192, .031353], [.28804, .711874, .000086],
+                         [0, 0, .82521]])
+    d65 = np.array([[.955577, -.023039, .063164], [-.02829, 1.009942, .021008],
+                    [.012298, -.020483, 1.32991]])
+    lms = np.array([[.819022, .361906, -.128874], [.032984, .929287, .036145],
+                    [.048177, .26424, .633548]])
+    ab = np.array([[1.9779985, -2.4285922, .4505937], [.025904, .7827718, -.8086758]])
+    with engine.open(chart, options) as session:
+        for direction in (-1, 1):
+            session.set_params({f"hsl_{name}_hue": direction * (-1)**i * 100
+                                for i, name in enumerate(bands)})
+            rgba = session.render("full", reprint=True)[0]
+            encoded = rgba[16, :, :3].astype(float).T / 65535
+            rgb = np.where(encoded < 1/32, encoded / 16, encoded ** 1.8)
+            a, b = ab @ np.cbrt(lms @ d65 @ romm_xyz @ rgb)
+            steps = np.diff(np.degrees(np.unwrap(np.arctan2(b, a))))
+            np.testing.assert_array_equal(rgba[16, 0], rgba[16, -1])
+            assert steps.min() >= 0 and steps.max() < 4, (steps.min(), steps.max())
+            assert abs(steps.sum() - 360) < .01
+
+
+def run():
+    bands = "red orange yellow green aqua blue purple magenta".split()
+    axes = ("hue", "saturation", "lightness")
+    keys = [f"hsl_{band}_{axis}" for band in bands for axis in axes]
+    # An independent sRGB chart. Its hues are not ProPhoto RGB wheel angles.
+    patches = np.array([[1, 0, 0], [1, .22, 0], [1, 1, 0], [0, 1, 0],
+                        [0, 1, 1], [0, 0, 1], [.42, 0, 1], [1, 0, .44],
+                        [0, 0, 0], [.18, .18, .18], [1, 1, 1]], np.float32)
+    chart = np.tile(patches[None, :, :] * .6, (64, 11, 1))
+    options = settings | dict(output_color_space="ProPhoto RGB", film_colour_active=False,
+                              extended_dynamic_range=False)
+    with Engine() as engine:
+        check_hue_order(engine, options, bands)
+        schema = {field["name"]: field for field in engine.params_schema()["fields"]}
+        assert {name for name in schema if name.startswith("hsl_")} == set(keys)
+        for key in keys:
+            assert schema[key]["layer"] == "print" and schema[key]["live"]
+            assert schema[key]["range"] == [-100, 100] and schema[key]["default"] == 0
+        with engine.open(chart, options) as session:
+            clean, _ = session.render("full")
+            assert all(session.get_params()[k] == 0 for k in keys)
+            for i, band in enumerate(bands):
+                for axis in axes:
+                    key = f"hsl_{band}_{axis}"
+                    session.set_params({key: 85})
+                    graded, report = session.render("full", reprint=True)
+                    assert report.negative_was_cached
+                    diff = np.abs(graded.astype(int) - clean.astype(int))[32, :11]
+                    assert diff[i].max() > 200, (key, diff)
+                    assert not diff[(i + 4) % 8].any(), key
+                    assert not diff[8:].any(), key
+                    assert not diff[:, 3].any(), key
+                    if axis == "lightness":
+                        assert graded[32, i, :3].sum() > clean[32, i, :3].sum()
+                    session.set_params({key: 0})
+            np.testing.assert_array_equal(clean, session.render("full", reprint=True)[0])
+            try:
+                session.set_params({keys[0]: 101})
+            except EngineError:
+                pass
+            else:
+                raise AssertionError("out-of-range mixer edit accepted")
+        edit = {f"hsl_{band}_saturation": -100 for band in bands}
+        for route in ({}, {"digital_scan": True}, {"scan_film": True}):
+            for strength in (0, 50, 100):
+                recipe = options | route | dict(film_strength=strength, film_colour_active=strength > 0)
+                with engine.open(chart, recipe) as session:
+                    original = session.render("full")[0]
+                    session.set_params(edit)
+                    result = session.render("full", reprint=True)[0]
+                    assert not np.array_equal(original, result)
+                    assert np.ptp(result[32, :8, :3].astype(int), axis=1).max() < 5
+                    for tier in ("live", "preview"):
+                        np.testing.assert_array_equal(result, session.render(tier)[0])
+                    session.set_params({"striped": True})
+                    np.testing.assert_array_equal(result, session.render("full", reprint=True)[0])
+        for bypass in (dict(output_color_space="sRGB"), dict(output_cctf_encoding=False),
+                       dict(film_colour_active=True, digital_intermediate=True)):
+            with engine.open(chart, options | bypass) as session:
+                clean = session.render("full")[0]
+                session.set_params(edit)
+                np.testing.assert_array_equal(clean, session.render("full", reprint=True)[0])
+    print("HSL mixer PASS")
+
+
+if __name__ == "__main__":
+    run()

@@ -3,7 +3,7 @@ import Foundation
 /// Copy user intent, never resolved meter/scene/EXIF values. Each selected
 /// group replaces its overrides, including removing overrides absent at source.
 enum MobileClipboardGroup: String, CaseIterable, Identifiable, Sendable {
-    case camera, film, development, print, output
+    case camera, film, development, print, output, grading
 #if SILVERPHASE_FILM_DAMAGE_LAB
     case filmDamage
 #endif
@@ -22,6 +22,7 @@ enum MobileClipboardGroup: String, CaseIterable, Identifiable, Sendable {
 #if SILVERPHASE_FILM_DAMAGE_LAB
         case .filmDamage: ProcessControls.Copy.filmDamage
 #endif
+        case .grading: MobileStage.grading.title
         case .filmEdge: MobileStage.filmEdge.title
         case .geometry: T("Crop ratio", "裁切比例", "裁切比例")
         }
@@ -42,6 +43,7 @@ enum MobileClipboardGroup: String, CaseIterable, Identifiable, Sendable {
         case .filmDamage:
             T("Copies the selected settings with a new pattern for each photo.", "复制所选设置，每张照片上的痕迹会重新生成。", "複製所選設定，每張照片上的痕跡會重新產生。")
 #endif
+        case .grading: T("Hue, saturation and lightness by colour.", "各颜色的色相、饱和度和明度。", "各顏色的色相、飽和度和明度。")
         case .filmEdge:
             T("Format, edges, fog, light leaks and the date back; an automatic date comes from the target photo.", "画幅、片边、灰雾、全片与边缘漏光及日期后背；自动日期取目标照片。", "畫幅、片邊、灰霧、全片與邊緣漏光及日期背；自動日期取目標照片。")
         case .geometry:
@@ -114,7 +116,7 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
             else { result.remove(.paperGrade) }
             if route != .digital { result.subtract(digital) }
             if stock?.isMonochrome == true { result.subtract([.scanWarmth, .scanTint, .dirEffect]) }
-            if route == .cineon { result.subtract([.scannerSharpening, .scannerStrength]) }
+            if route == .cineon { result.subtract([.hsl, .scannerSharpening, .scannerStrength]) }
             // A reversal stock implies direct output; it is not an explicit
             // request to change another negative's method.
             if stock?.isPositive == true { result.remove(.method) }
@@ -140,6 +142,7 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
     case legacyPlacement
     case filmStock
     case filmColour
+    case hsl
     case metering
     case filmExposure
     case wideLeak
@@ -202,6 +205,7 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
 #if SILVERPHASE_FILM_DAMAGE_LAB
         case .damageDust, .damageCleanliness, .damageScratches, .damageAdvance: .filmDamage
 #endif
+        case .hsl: .grading
         case .wideLeak, .filmEdge, .edgeFormat, .edgeRendering, .edgeGate, .edgeHoles,
              .edgeCarrier, .edgeFrameNumber, .edgeFog, .edgeLeaks, .edgeBody, .edgeAdvance, .dateBack: .filmEdge
         case .cropRatio: .geometry
@@ -232,6 +236,7 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .cameraDiffusion: ["camera_diffusion_active", "camera_diffusion_family", "camera_diffusion_strength", "camera_diffusion_range"]
         case .legacyPlacement: ["_placementHighlight", "_placementShadow"]
         case .filmStock: ["film_stock"]
+        case .hsl: Set(MixerBand.allKeys + ["_hslEnabled"])
         case .filmColour: ["film_colour_active", "film_concentration", "film_strength"]
         case .metering: ["auto_exposure", "auto_exposure_method"]
         case .filmExposure: ["exposure_compensation_ev"]
@@ -315,6 +320,7 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .cameraDiffusion: ProcessControls.Copy.cameraDiffusion
         case .legacyPlacement: T("Legacy Scene Placement", "旧场景置位", "舊場景置位")
         case .filmStock: T("Film Stock", "胶片型号", "膠片型號")
+        case .hsl: T("Colour Mixer", "色彩混合器", "色彩混合器")
         case .filmColour: ProcessControls.Copy.filmColour
         case .metering: ProcessControls.Copy.metering
         case .wideLeak: T("Full-frame Leak", "全片漏光", "全片漏光")
@@ -488,7 +494,7 @@ struct MobileSettingsClip {
             else { applicable.remove(.paperGrade) }
             if route != .digital { applicable.subtract(MobileClipboardItem.digital) }
             if stock?.isMonochrome == true { applicable.subtract([.scanWarmth, .scanTint, .dirEffect]) }
-            if route == .cineon { applicable.subtract([.scannerSharpening, .scannerStrength]) }
+            if route == .cineon { applicable.subtract([.hsl, .scannerSharpening, .scannerStrength]) }
         }
         return applicable
     }

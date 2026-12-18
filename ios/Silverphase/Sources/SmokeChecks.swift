@@ -337,6 +337,7 @@ enum MobileSmokeChecks {
             try require(pastedFilm.recipe["print_stock"] == materialTarget.recipe["print_stock"]
                         && pastedPair.recipe["print_stock"] == materialSource.recipe["print_stock"],
                         "Clipboard keeps the target paper or the explicitly copied paper, never substitutes a default")
+            materialSource.recipe["hsl_green_saturation"] = .double(-36)
             let fields = MobileSettingsClip.capturePreset(materialSource)
             let preset = EditPreset(name: "Material test", fields: fields)
             try require(fields["paper"] != nil && fields["method"] != nil && fields["filmStock"] != nil,
@@ -346,6 +347,18 @@ enum MobileSmokeChecks {
             var digital = second
             digital.recipe["digital_scan"] = .bool(true)
             digital.recipe["scan_tint"] = .double(4)
+            digital.recipe["hsl_red_hue"] = .double(14)
+            let legacy = EditPreset(name: "Before HSL", fields: fields.filter { $0.key != "hsl" })
+            try require(MobileSettingsClip(preset: legacy)?.applied(to: digital).recipe["hsl_red_hue"] == .double(14),
+                        "older presets preserve the target's HSL edits")
+            var graded = digital.recipe
+            graded["hsl_red_hue"] = nil
+            graded["hsl_green_saturation"] = .double(-36)
+            let mixer = MobileSettingsClip(source: materialSource, items: [.hsl])
+            try require(mixer.applied(to: digital).recipe == graded, "copying HSL only changes the mixer")
+            graded["_hslEnabled"] = .bool(false)
+            let bypassed = try MobileProcessContract.wire(graded, aspect: 1)
+            try require(bypassed["hsl_green_saturation"] == .double(0), "HSL bypass sends neutral controls")
             let paperClip = MobileSettingsClip(preset: EditPreset(name: "Paper test", fields: fields.filter { $0.key == "paper" }))
             let copyPaper = MobileSettingsClip(source: materialSource, items: [.paper])
             try require(paperClip?.applied(to: digital).recipe == digital.recipe && copyPaper.applied(to: digital).recipe == digital.recipe,
@@ -360,6 +373,8 @@ enum MobileSmokeChecks {
             try require(document.photos[1].recipe["film_stock"] == .string(nextFilm.id)
                         && document.photos[1].recipe["print_stock"] == .string("kodak_ultra_endura"),
                         "full preset applies both stored materials")
+            try require(document.photos[1...2].allSatisfy { $0.recipe["hsl_green_saturation"] == .double(-36) },
+                        "full preset applies HSL to both photos")
             document.undo()
             try require(document.photos.map(\.recipe) == before.map(\.recipe), "one undo restores the whole preset batch")
             document.copySettings(source, groups: [.camera])
@@ -675,6 +690,10 @@ enum MobileSmokeChecks {
         guard let image = CIContext().createCGImage(input, from: input.extent) else { return }
         var photo = MobilePhoto(name: "Compact layout fixture", filename: "compact-layout-fixture.tif")
         photo.sourceMegapixels = 0.055296; photo.sourceAspect = 2.0 / 3
+        if ProcessInfo.processInfo.arguments.contains("--show-grading") {
+            photo.recipe["hsl_red_hue"] = .double(18)
+            document.resolved = MobileProcessContract.defaults
+        }
         document.photos = [photo]; document.selection = photo.id
         document.image = image; document.original = image
         document.canvasState.reset()
