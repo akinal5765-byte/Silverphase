@@ -245,7 +245,7 @@ actor MobileCameraFastLookEngine {
 #endif
 
     private func meteredEV(_ source: CIImage, mode: MobileMeteringMode, context: CIContext) throws -> Double {
-        if mode == .custom { return 0 }
+        if !mode.usesFilmMeter { return 0 }
         let edge = max(source.extent.width, source.extent.height)
         let w = max(1, Int(64 * source.extent.width / edge)), h = max(1, Int(64 * source.extent.height / edge))
         let image = source.transformed(by: .init(scaleX: CGFloat(w) / source.extent.width, y: CGFloat(h) / source.extent.height))
@@ -271,7 +271,7 @@ actor MobileCameraFastLookEngine {
         } }
         let ev: Double
         switch mode {
-        case .custom: ev = 0
+        case .custom, .sourceBrightness: ev = 0
         case .balanced: ev = balanced
         case .center: ev = -log2(exp(weighted / mass) / 0.184)
         case .center_weighted: ev = -log2(weighted / mass / 0.184)

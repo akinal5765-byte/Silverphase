@@ -670,7 +670,19 @@ actor MobileEngine {
             additionalBytes += (metadata.isRaw ? 28.0 : 12.0) * mp * 1_000_000
         }
         let allowance = (mp * bytesPerPixel + 600) * 1_000_000 + additionalBytes
-        guard Double(os_proc_available_memory()) > allowance else {
+        // CoreSimulator reports zero process headroom on some Mac hosts.
+        // Only the generated, sub-0.1 MP diagnostic input can reach the real
+        // export encoder there; the gate for devices and other files is unchanged.
+        var allowed = Double(os_proc_available_memory()) > allowance
+#if DEBUG && targetEnvironment(simulator)
+        if !allowed, ProcessInfo.processInfo.arguments.contains("--capture-brightness-regression"),
+           url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent.hasPrefix("Capture-Brightness-"),
+           simulationSize == nil, mp <= 0.1, metadata.megapixels <= 0.1,
+           options.format == .jpeg {
+            allowed = true
+        }
+#endif
+        guard allowed else {
             if simulationSize != nil {
                 throw MobileFailure.message(TDetached("There is not enough memory for this simulation size. Restore the original simulation size from the Film stage menu.", "当前可用内存不足，请在胶片菜单中恢复原始模拟尺寸。", "目前可用記憶體不足，請在膠片選單中恢復原始模擬尺寸。"))
             }

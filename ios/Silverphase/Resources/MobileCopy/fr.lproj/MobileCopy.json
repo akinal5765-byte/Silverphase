@@ -1,4 +1,10 @@
 {
+  "MobileCamera|About the Exposure Reference": "À propos de la référence d’exposition",
+  "MobileCamera|Exposure Reference": "Référence d’exposition",
+  "MobileCamera|Automatic Film Metering": "Mesure automatique du film",
+  "MobileCameraRecipe|Use Original Brightness": "Prendre la luminosité d’origine comme référence",
+  "MobileCamera|Film Exposure": "Exposition du film",
+  "MobileCamera|After capture, RAW uses the brightness of its standard rendering as a reference. Other formats keep their input exposure.": "Après la prise de vue, la luminosité du développement RAW standard sert de référence. Les autres formats conservent leur exposition d’origine.",
   "AdaptivePreview|Not enough memory to load the original detail; keeping the current preview": "La mémoire disponible ne permet pas d’afficher les détails à pleine résolution. L’aperçu actuel est conservé.",
   "AdaptivePreview|The detail preview could not be created": "Impossible de créer l’aperçu détaillé.",
   "AdaptivePreview|The detail preview pixels could not be read": "Impossible de lire les pixels de l’aperçu détaillé.",
@@ -112,7 +118,6 @@
   "MobileCamera|Keeps the input exposure; the system video viewfinder and the RAW-finished photo may differ in brightness.": "Conserve l’exposition de la prise de vue. La luminosité du viseur système peut différer de celle de la photo développée à partir du RAW.",
   "MobileCamera|Level": "Niveau",
   "MobileCamera|Live film preview": "Aperçu de la pellicule en direct",
-  "MobileCamera|Metering Mode": "Mode de mesure",
   "MobileCamera|Native engine preview": "Aperçu du moteur natif",
   "MobileCamera|OK": "OK",
   "MobileCamera|Off": "Désactivé",

@@ -278,6 +278,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
     // get their own engine; saving to Photos reuses the export engine so it
     // obeys the same background protection as the normal export path.
     private let cameraEngine = MobileEngine()
+#if DEBUG
+    private(set) var captureBrightnessFitAttempts = 0
+#endif
     private var previewAfterExport = false
     private var exportInterruptedByBackground = false
     private var renderTask: Task<Void, Never>?
@@ -407,13 +410,15 @@ final class MobileOriginalExport: Identifiable, Sendable {
         return recipe
     }
 
-    func developCameraPhoto(_ photo: MobilePhoto, animate: Bool) async throws -> MobileCameraDevelopment {
+    func developCameraPhoto(_ captured: MobilePhoto, animate: Bool) async throws
+        -> (photo: MobilePhoto, presentation: MobileCameraDevelopment) {
+        let photo = try await resolveCapturedBrightness(captured, using: cameraEngine)
         let key = libraryPreviewURL(photo)
         let preview = try await cameraEngine.cameraDevelopment(url: url(for: photo), recipe: cameraRenderRecipe(photo),
                                                               geometry: photo.geometry, animate: animate)
         if key == libraryPreviewURL(photo) { cacheLibraryPreview(preview.image, photo: photo, key: key) }
         if preview.animation != nil { photosOfferedDevelopment.insert(photo.id) }
-        return preview
+        return (photo, preview)
     }
 
     /// Render the current edit independently of the editor's Metal session.
@@ -637,8 +642,17 @@ final class MobileOriginalExport: Identifiable, Sendable {
         let source = url(for: photo)
         let isRAW = photo.sourceTypeIdentifier.flatMap(UTType.init)?.conforms(to: .rawImage) == true
         let pairedRAW = preferences.values.cameraSavePolicy == .rawAndFinishedPhoto && isRAW ? source : nil
-        let recipe = cameraRenderRecipe(photo)
         try await PhotoLibraryWriter.authorize()
+        let finished = try await renderFinishedCameraPhoto(photo)
+        defer { try? FileManager.default.removeItem(at: finished.deletingLastPathComponent()) }
+        try await PhotoLibraryWriter.save(finished, pairedRAW: pairedRAW)
+    }
+
+    /// Shared by the in-app shutter and the unlocked handoff. The handoff
+    /// may not have produced any film preview before the Photos write.
+    func renderFinishedCameraPhoto(_ captured: MobilePhoto) async throws -> URL {
+        let renderer = exportEngine
+        let photo = try await resolveCapturedBrightness(captured, using: renderer)
         let stem = URL(fileURLWithPath: photo.name).deletingPathExtension().lastPathComponent
         var options = MobileExportRecipe()
         options.sizeMode = "original"
@@ -647,12 +661,26 @@ final class MobileOriginalExport: Identifiable, Sendable {
             // ImageIO's HEIF and JPEG quality scales behave differently.
             options.quality = 0.85
         }
-        let renderer = exportEngine
-        let files = try await renderer.exportFiles(url: source, recipe: recipe, geometry: photo.geometry,
-                                                   options: options, stem: stem, rating: photo.rating)
+        let files = try await renderer.exportFiles(url: url(for: photo), recipe: cameraRenderRecipe(photo),
+                                                   geometry: photo.geometry, options: options, stem: stem, rating: photo.rating)
         guard let finished = files.first else { throw MobileFailure.message(T("No finished photo was produced", "未生成成片", "未生成成片")) }
-        defer { try? FileManager.default.removeItem(at: finished.deletingLastPathComponent()) }
-        try await PhotoLibraryWriter.save(finished, pairedRAW: pairedRAW)
+        return finished
+    }
+
+    private func resolveCapturedBrightness(_ captured: MobilePhoto, using renderer: MobileEngine) async throws -> MobilePhoto {
+        guard MobileCameraPrep.enabled(captured.recipe), captured.recipe[MobileCameraPrep.baseline] == nil,
+              captured.recipe[MobileCameraPrep.failure] == nil else { return captured }
+        // The shutter retains its original MobilePhoto through development
+        // and background save retry. Adopt ONLY the fit from the library if
+        // it is for that same intent; never silently substitute later edits.
+        let fitKeys = Set(MobileCameraPrep.resultKeys)
+        if let stored = libraryPhoto(withID: captured.id),
+           stored.recipe.filter({ !fitKeys.contains($0.key) }) == captured.recipe.filter({ !fitKeys.contains($0.key) }) {
+            var snapshot = captured
+            for key in fitKeys { snapshot.recipe[key] = stored.recipe[key] }
+            return try await resolveCameraBrightness(snapshot, using: renderer)
+        }
+        return try await resolveCameraBrightness(captured, using: renderer)
     }
 
     private func cacheLibraryPreview(_ image: CGImage, photo: MobilePhoto, key: URL, longerEdgeOnly: Bool = false) {
@@ -753,9 +781,8 @@ final class MobileOriginalExport: Identifiable, Sendable {
                         throw MobileFailure.message(T("The file is marked RAW but could not be read as a RAW original.", "文件标为 RAW，但无法识别为 RAW 原片。", "檔案標為 RAW，但無法識別為 RAW 原片。"))
                     }
                     photo.sourceTypeIdentifier = metadata.typeIdentifier
-                    if metadata.isRaw && capturedRecipes[source] == nil && capturedFilm == nil {
-                        MobileCameraPrep.selectMeter(EditorMeter.original, in: &photo.recipe)
-                    }
+                    Self.applyOriginalBrightnessIfNeeded(raw: metadata.isRaw, capture: capturedRecipes[source],
+                                                         legacyFilmOnly: capturedFilm != nil, to: &photo.recipe)
                     photo.exifSummary = metadata.exifSummary
                     let date = metadata.captureDate ?? metadata.captureDay.flatMap(MobileImageMetadata.date(forDay:)) ?? .now
                     photo.libraryDate = date
@@ -865,6 +892,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
         guard type?.conforms(to: .rawImage) == true || (photo.id == selection && resolved["_raw"]?.boolValue == true)
         else { return photo }
         var matched = photo
+#if DEBUG
+        captureBrightnessFitAttempts += 1
+#endif
         do {
             let fit = try await renderer.matchCameraBrightness(url: source, recipe: cameraRenderRecipe(photo))
             matched.recipe[MobileCameraPrep.baseline] = .double(fit.exposure)
@@ -1023,6 +1053,14 @@ final class MobileOriginalExport: Identifiable, Sendable {
         if recipe["film_colour_active"]?.boolValue == false {
             recipe["film_colour_active"] = .bool(true)
         }
+    }
+
+    /// Decide only after reading the actual file, never from the requested
+    /// capture format (portrait/compatibility fallbacks may produce HEIF).
+    nonisolated static func applyOriginalBrightnessIfNeeded(raw: Bool, capture: MobileCameraRecipe?,
+                                                            legacyFilmOnly: Bool, to values: inout [String: WireValue]) {
+        guard raw, capture?.metering == .sourceBrightness || (capture == nil && !legacyFilmOnly) else { return }
+        MobileCameraPrep.selectMeter(EditorMeter.original, in: &values)
     }
 
     nonisolated static func applyCapturedRecipe(_ captured: MobileCameraRecipe, to recipe: inout [String: WireValue]) throws {

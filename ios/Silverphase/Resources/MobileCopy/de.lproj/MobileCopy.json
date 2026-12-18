@@ -1,4 +1,10 @@
 {
+  "MobileCamera|About the Exposure Reference": "Zur Belichtungsreferenz",
+  "MobileCamera|Exposure Reference": "Belichtungsreferenz",
+  "MobileCamera|Automatic Film Metering": "Automatische Filmbelichtungsmessung",
+  "MobileCameraRecipe|Use Original Brightness": "Originalhelligkeit als Referenz",
+  "MobileCamera|Film Exposure": "Filmbelichtung",
+  "MobileCamera|After capture, RAW uses the brightness of its standard rendering as a reference. Other formats keep their input exposure.": "Bei RAW dient die Helligkeit der Standardentwicklung nach der Aufnahme als Referenz. Andere Formate behalten ihre ursprüngliche Belichtung.",
   "AdaptivePreview|Not enough memory to load the original detail; keeping the current preview": "Für die Originaldetails ist nicht genügend Arbeitsspeicher verfügbar. Die aktuelle Vorschau bleibt erhalten.",
   "AdaptivePreview|The detail preview could not be created": "Die Detailvorschau konnte nicht erstellt werden",
   "AdaptivePreview|The detail preview pixels could not be read": "Die Pixel der Detailvorschau konnten nicht gelesen werden",
@@ -112,7 +118,6 @@
   "MobileCamera|Keeps the input exposure; the system video viewfinder and the RAW-finished photo may differ in brightness.": "Übernimmt die Belichtung der Aufnahme unverändert. Der Sucher und das aus RAW entwickelte Foto können unterschiedlich hell sein.",
   "MobileCamera|Level": "Wasserwaage",
   "MobileCamera|Live film preview": "Live-Filmvorschau",
-  "MobileCamera|Metering Mode": "Belichtungsmessung",
   "MobileCamera|Native engine preview": "Engine-Vorschau",
   "MobileCamera|OK": "OK",
   "MobileCamera|Off": "Aus",

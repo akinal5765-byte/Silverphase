@@ -235,6 +235,8 @@ import OSLog
             await MobileCameraLocationChecks.run()
         } else if ProcessInfo.processInfo.arguments.contains("--camera-exposure-regression") {
             MobileCameraExposureProbe.runChecks()
+        } else if ProcessInfo.processInfo.arguments.contains("--capture-brightness-regression") {
+            await MobileCameraLookChecks.runCaptureBrightness()
         } else if ProcessInfo.processInfo.arguments.contains("--camera-look-regression") {
             await MobileCameraLookChecks.run()
         } else if ProcessInfo.processInfo.arguments.contains("--material-artwork-cache-regression") {
