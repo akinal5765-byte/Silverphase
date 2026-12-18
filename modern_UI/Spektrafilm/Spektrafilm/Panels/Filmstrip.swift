@@ -679,7 +679,7 @@ struct FilmChoiceStrip: View {
 
     @ViewBuilder private var materialTabs: some View {
         if paperOnly {
-            Text(L(.sectionPaper)).bottomStripToolbarControl()
+            Text(L(.sectionPaper)).foregroundStyle(Theme.Ink.secondary).bottomStripToolbarControl()
         } else {
             tabButton(L(.sectionFilm), target: .film)
             if !paperUnavailable { tabButton(L(.sectionPaper), target: .paper) }

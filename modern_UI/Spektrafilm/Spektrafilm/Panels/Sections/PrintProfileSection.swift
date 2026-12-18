@@ -175,15 +175,16 @@ struct PrintProfileSection: View {
     }
 
     private var paperBrowserEntry: some View {
-        let paper = session.catalog.stock(session.params.printStock)
-        let title = paper?.displayName ?? session.params.printStock
+        let id = session.params.printStock
+        let paper = session.catalog.stock(id)
+        let title = paper.map { MaterialBrowserChoice(id: id, stock: $0).title } ?? id
         let label = L(.sectionPaper)
         return Button(action: session.toggleDarkroomPaperBrowser) {
             ParameterMenuFace(label: label, title: title,
                               indicator: session.darkroomPaperBrowserActive ? "chevron.up" : "chevron.down") { EmptyView() }
         }
         .buttonStyle(.plain)
-        .help(title)
+        .help(paper?.displayName ?? title)
         .disabled(!session.canOpenDarkroomPaperBrowser)
         .accessibilityLabel(label)
         .accessibilityValue(title)
