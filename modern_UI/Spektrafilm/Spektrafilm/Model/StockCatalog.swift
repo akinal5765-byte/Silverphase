@@ -55,7 +55,7 @@ enum MaterialBrowserFilter: CaseIterable {
                         favorites: Set<String>, recent: [String]) -> [Self] {
         var choices = tab == .film
             ? catalog.filmGroups.flatMap(\.films).map { Self(id: $0.id, stock: $0) }
-            : (DarkroomRoute.offersDigitalScan ? [Self(id: digitalScanID, stock: nil)] : [])
+            : (DarkroomRoute.offersDigitalScanInMaterialBrowser ? [Self(id: digitalScanID, stock: nil)] : [])
                 + catalog.papers.map { Self(id: $0.id, stock: $0) }
         switch filter {
         case .all: break

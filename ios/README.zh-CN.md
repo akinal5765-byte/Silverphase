@@ -121,6 +121,8 @@ DEVELOPER_DIR=/Applications/Xcode-27.1.app/Contents/Developer \
 
 架构与历史范围请参阅 [共享引擎架构](../ARCHITECTURE.md)、[文档索引](../docs/README.md)。此中文页解释当前使用和验证范围；[英文原文](README.md)保留完整的诊断命令参数、样本条件与时间记录。
 
-## 本地数字暗房预览
+## 暗房的成像方式
 
-在仓库根目录给 iOS 的 `xcodebuild build` 或 `test` 命令加上 `-xcconfig ios/Silverphase/Config/DigitalScanPreview.xcconfig`。这是显式开启的实验配置，**不改变应用标识**；请使用模拟器或已单独备份的测试设备，勿用于商店归档。普通构建保留旧编辑选择，新负片默认只显示光学印放。实验版在「暗房 → 成像工艺 → 方式」里提供光学印放、数字冲扫（实验）、胶片直扫。反转片只能直扫，不显示伪下拉菜单。是否为反转片由胶片型号决定，与输入文件是否为 RAW 无关。
+普通构建即可在「暗房 → 成像工艺 → 方式」选择光学印放（默认）、数字冲扫（实验）或胶片直扫。只有数字冲扫是实验功能。胶片直扫保留胶片的正负极性；反转片只能直扫，不显示方式下拉菜单。胶片型号而非输入文件格式决定正负极性。已有 Cineon 编辑仍可打开和调整。
+
+可选的 `-xcconfig ios/Silverphase/Config/DigitalScanPreview.xcconfig` 只为相纸选择器增加一个实验用快捷入口，使用上述三种方式不需要它。它不改变应用标识，不用于商店归档。

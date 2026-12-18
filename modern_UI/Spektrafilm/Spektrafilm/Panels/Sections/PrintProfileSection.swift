@@ -81,7 +81,7 @@ struct PrintProfileSection: View {
                               disabledReason: filmIsPositive ? Self.positiveOnlyReason : "")
             }
         }
-        if DarkroomRoute.offersDigitalScan || session.params.scansDigitally {
+        if DarkroomRoute.offersDigitalScanInMaterialBrowser || session.params.scansDigitally {
             out.append(StockList.Row(id: "__digital_scan__", name: routeTitle(.digital),
                                     help: routeTitle(.digital), enabled: !filmIsPositive,
                                     disabledReason: filmIsPositive ? Self.positiveOnlyReason : ""))

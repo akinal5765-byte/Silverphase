@@ -185,7 +185,7 @@ struct MaterialChooser: View {
                 .accessibilityIdentifier("materials.stock.no-film-colour")
                 .accessibilityAddTraits(document.value("film_colour_active")?.boolValue == false ? .isSelected : [])
         }
-        if paper && filter == .all && query.isEmpty && DarkroomRoute.offersDigitalScan && !selectedFilmIsPositive {
+        if paper && filter == .all && query.isEmpty && DarkroomRoute.offersDigitalScanInMaterialBrowser && !selectedFilmIsPositive {
             specialCard(T("Digital Scan (Beta)", "数字冲扫（实验）", "數位沖掃（實驗）"), subtitle: T("Negative to positive", "负片转正", "負片轉正"), symbol: "film.circle", selected: document.value("_darkroom")?.stringValue == "digital", cardWidth: cardWidth) {
                 document.setDiscrete("_darkroom", .string("digital"))
             }.id("digital-scan").accessibilityIdentifier("materials.stock.digital-scan")
@@ -352,7 +352,7 @@ struct PhoneMaterialModule: View {
 
     private var choices: [PhoneMaterialChoice] {
         if paper {
-            let extras: [PhoneMaterialChoice] = DarkroomRoute.offersDigitalScan ? [.digitalScan] : []
+            let extras: [PhoneMaterialChoice] = DarkroomRoute.offersDigitalScanInMaterialBrowser ? [.digitalScan] : []
             return extras + StockCatalog.shared.papers.map(PhoneMaterialChoice.stock)
         }
         return [.noColour] + StockCatalog.shared.filmsForPicker.map(PhoneMaterialChoice.stock)

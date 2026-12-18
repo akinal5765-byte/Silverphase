@@ -1749,32 +1749,28 @@ final class PhotoImportTests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 8), .completed, "Do not mistake a rotated device for an actual wide app window")
         }
         let method = app.buttons["editor.darkroom.method"]
-#if SILVERPHASE_DIGITAL_SCAN_LAB
         XCTAssertTrue(method.waitForExistence(timeout: 10))
         if !method.isHittable {
             let panel = app.descendants(matching: .any)["editor.parameters"].firstMatch
             for _ in 0..<3 where !method.isHittable { panel.swipeUp() }
         }
-        XCTAssertTrue(method.isHittable); method.tap()
-        let options = ["english": ["Digital Scan (Beta)", "Direct Film Scan"], "simplifiedChinese": ["数字冲扫（实验）", "胶片直扫"],
-                       "german": ["Digitalscan (Beta)", "Film direkt scannen"]]
-        if let titles = options[language] {
-            for (index, title) in titles.enumerated() {
-                if index > 0 { method.tap() }
-                let option = app.buttons[title].firstMatch
-                XCTAssertTrue(option.waitForExistence(timeout: 3), app.debugDescription)
-                if index == 0 {
-                    RunLoop.current.run(until: Date().addingTimeInterval(0.7)) // Capture the menu after its glass animation.
-                    let screen = XCTAttachment(screenshot: app.screenshot()); screen.name = "Darkroom method menu"; screen.lifetime = .keepAlways; add(screen)
-                }
-                option.tap()
-                XCTAssertEqual(method.value as? String, title)
-            }
+        XCTAssertTrue(method.isHittable)
+        let options = [
+            "english": ["Optical Print", "Digital Scan (Beta)", "Direct Film Scan"],
+            "simplifiedChinese": ["光学印放", "数字冲扫（实验）", "胶片直扫"],
+            "traditionalChinese": ["光學印放", "數位沖掃（實驗）", "膠片直掃"],
+            "german": ["Optischer Abzug", "Digitalscan (Beta)", "Film direkt scannen"],
+        ]
+        let titles = try XCTUnwrap(options[language], "Add localized expectations for this test language")
+        XCTAssertEqual(method.value as? String, titles[0], "Optical Print remains the initial method")
+        // Select all three, including a return to optical. No Lab configuration.
+        for title in [titles[1], titles[2], titles[0]] {
+            method.tap()
+            let option = app.buttons[title].firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 5), app.debugDescription)
+            option.tap()
+            XCTAssertEqual(method.value as? String, title)
         }
-#else
-        XCTAssertFalse(method.exists)
-        XCTAssertTrue(app.descendants(matching: .any)["editor.darkroom.fixed"].firstMatch.waitForExistence(timeout: 10))
-#endif
     }
 
     @MainActor func testDarkroomPaperFollowsSelectedMethod() throws {
@@ -1786,7 +1782,6 @@ final class PhotoImportTests: XCTestCase {
     }
 
     @MainActor private func checkDarkroomPaper(pasteMethod: Bool) throws {
-#if SILVERPHASE_DIGITAL_SCAN_LAB
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
@@ -1927,9 +1922,6 @@ final class PhotoImportTests: XCTestCase {
             XCTAssertTrue(paper.waitForExistence(timeout: 5))
             XCTAssertEqual(paper.value as? String, "Selected")
         }
-#else
-        throw XCTSkip("The digital darkroom is opt-in; do not expose it in this build.")
-#endif
     }
 
     @MainActor func testCameraPrepAndHiddenSimulationSizeInEditor() {
