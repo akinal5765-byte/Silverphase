@@ -2699,6 +2699,19 @@ final class PhotoImportTests: XCTestCase {
             entry.tap()
             XCTAssertTrue(create.waitForExistence(timeout: 8))
         }
+        XCTAssertTrue(more.waitForExistence(timeout: 10))
+        more.tap()
+        app.buttons["复制编辑项"].tap()
+        XCTAssertTrue(app.buttons["clipboard.confirm-copy"].waitForExistence(timeout: 8))
+        app.buttons["清除"].tap()
+        app.buttons["clipboard.expand.film"].tap()
+        app.buttons["clipboard.item.filmStock"].tap()
+        XCTAssertEqual(app.buttons["clipboard.group.film"].value as? String, "部分选中")
+        let reference = XCTAttachment(screenshot: app.screenshot())
+        reference.name = "Copy Reference — Partially Selected Film"
+        reference.lifetime = .keepAlways
+        add(reference)
+        app.buttons["取消"].tap()
         openPresets()
         XCTAssertTrue(app.staticTexts["保存一张照片上的可复用编辑，之后就能应用到其他照片。"].waitForExistence(timeout: 5),
                       "The fixture preset domain starts empty")
@@ -2740,21 +2753,23 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(scope.waitForExistence(timeout: 5))
         XCTAssertEqual(scope.value as? String, "全部项目")
         scope.tap()
-        let clear = app.buttons["清除选择"]
+        let clear = app.buttons["清除"]
         XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        clear.tap()
+        let filmGroup = app.buttons["clipboard.expand.film"]
+        XCTAssertTrue(filmGroup.waitForExistence(timeout: 5))
+        filmGroup.tap()
+        let film = app.buttons["clipboard.item.filmStock"]
+        XCTAssertTrue(film.waitForExistence(timeout: 5))
+        film.tap()
+        XCTAssertEqual(app.buttons["clipboard.group.film"].value as? String, "部分选中")
         let scopePhoto = XCTAttachment(screenshot: app.screenshot())
-        scopePhoto.name = "Preset Apply Scope"
+        scopePhoto.name = "Preset Scope — Partially Selected Film"
         scopePhoto.lifetime = .keepAlways
         add(scopePhoto)
-        clear.tap()
-        let film = app.switches.matching(NSPredicate(format: "identifier == %@ OR label == %@", "presets.field.filmStock", "胶片型号")).firstMatch
-        XCTAssertTrue(film.waitForExistence(timeout: 5))
-        let control = film.switches.firstMatch
-        if control.exists { control.tap() }
-        else { film.tap() }
-        let confirmScope = app.buttons["presets.scope-done"]
-        XCTAssertTrue(confirmScope.isEnabled)
-        confirmScope.tap()
+        XCTAssertEqual(scope.value as? String, "已选 1 项")
+        scope.tap()
+        XCTAssertTrue(clear.waitForNonExistence(timeout: 5), "The inline rows collapse without a second dialog")
         XCTAssertEqual(scope.value as? String, "已选 1 项")
         let apply = app.buttons["presets.apply"]
         XCTAssertTrue(apply.isEnabled)

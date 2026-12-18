@@ -5,8 +5,6 @@ struct CopySettingsDialog: View {
     @Bindable var session: Session
     let request: SettingsCopyRequest
     @State private var items: Set<ClipboardItem>
-    @State private var expanded: ClipboardGroup?
-    @State private var expandedSubgroup: ClipboardGroup?
     @Environment(\.dismiss) private var dismiss
 
     init(session: Session, request: SettingsCopyRequest) {
@@ -25,25 +23,7 @@ struct CopySettingsDialog: View {
                     .foregroundStyle(Theme.Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            VStack(alignment: .leading, spacing: Theme.Metric.space12) {
-                HStack(spacing: Theme.Metric.space12) {
-                    Text(T("Select Settings", "选择设置", "選擇設定"))
-                        .font(Theme.Font.modernSectionTitle).foregroundStyle(Theme.Ink.primary)
-                    Spacer()
-                    Button(T("Select All", "全选", "全選")) { items = request.offered }
-                        .buttonStyle(.plain).font(Theme.Font.label).foregroundStyle(Theme.accent)
-                    Rectangle().fill(Theme.ruleSoft)
-                        .frame(width: Theme.Metric.rule, height: Theme.Metric.gridControl)
-                    Button(T("Clear", "清除", "清除")) { items.removeAll() }
-                        .buttonStyle(.plain).font(Theme.Font.label).foregroundStyle(Theme.Ink.secondary)
-                }
-                Rectangle().fill(Theme.ruleSoft).frame(height: Theme.Metric.rule)
-                HStack(alignment: .top, spacing: Theme.Metric.space20) {
-                    let groups = ClipboardGroup.topLevel.filter { !request.offered.isDisjoint(with: $0.selectionItems) }
-                    groupColumn(groups.indices.filter { $0.isMultiple(of: 2) }.map { groups[$0] })
-                    groupColumn(groups.indices.filter { !$0.isMultiple(of: 2) }.map { groups[$0] })
-                }
-            }
+            ClipboardSelectionGrid(offered: request.offered, items: $items)
             Rectangle().fill(Theme.ruleSoft).frame(height: Theme.Metric.rule)
             HStack(spacing: Theme.Metric.space12) {
                 Text(T("\(items.count) selected", "已选 \(items.count) 项", "已選 \(items.count) 項"))
@@ -63,22 +43,52 @@ struct CopySettingsDialog: View {
         .padding(Theme.Metric.space20)
         .frame(width: Theme.Metric.copySettingsDialogWidth)
     }
+}
+
+/// The clipboard and named presets edit exactly the same selection surface.
+struct ClipboardSelectionGrid: View {
+    let offered: Set<ClipboardItem>
+    @Binding var items: Set<ClipboardItem>
+    @State private var expanded: ClipboardGroup?
+    @State private var expandedSubgroup: ClipboardGroup?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Metric.space12) {
+            HStack(spacing: Theme.Metric.space12) {
+                Text(T("Select Settings", "选择设置", "選擇設定"))
+                    .font(Theme.Font.modernSectionTitle).foregroundStyle(Theme.Ink.primary)
+                Spacer()
+                Button(T("Select All", "全选", "全選")) { items = offered }
+                    .buttonStyle(.plain).font(Theme.Font.label).foregroundStyle(Theme.accent)
+                Rectangle().fill(Theme.ruleSoft)
+                    .frame(width: Theme.Metric.rule, height: Theme.Metric.gridControl)
+                Button(T("Clear", "清除", "清除")) { items.removeAll() }
+                    .buttonStyle(.plain).font(Theme.Font.label).foregroundStyle(Theme.Ink.secondary)
+            }
+            Rectangle().fill(Theme.ruleSoft).frame(height: Theme.Metric.rule)
+            HStack(alignment: .top, spacing: Theme.Metric.space20) {
+                let groups = ClipboardGroup.topLevel.filter { !offered.isDisjoint(with: $0.selectionItems) }
+                groupColumn(groups.indices.filter { $0.isMultiple(of: 2) }.map { groups[$0] })
+                groupColumn(groups.indices.filter { !$0.isMultiple(of: 2) }.map { groups[$0] })
+            }
+        }
+    }
 
     private func groupColumn(_ groups: [ClipboardGroup]) -> some View {
         VStack(alignment: .leading, spacing: Theme.Metric.space8) {
             ForEach(groups) { group in
                 VStack(alignment: .leading, spacing: Theme.Metric.space4) {
-                    let children = group.items.filter(request.offered.contains)
-                    let subgroups = group.presentedSubgroups.filter { !request.offered.isDisjoint(with: $0.selectionItems) }
+                    let children = group.items.filter(offered.contains)
+                    let subgroups = group.presentedSubgroups.filter { !offered.isDisjoint(with: $0.selectionItems) }
                     option(group,
-                           members: Set(group.selectionItems).intersection(request.offered),
+                           members: Set(group.selectionItems).intersection(offered),
                            canExpand: children.count + subgroups.count > 1,
                            isExpanded: expanded == group) {
                         expanded = expanded == group ? nil : group
                     }
                     if expanded == group {
                         let rowCount = children.count + subgroups.count +
-                            (subgroups.first { $0 == expandedSubgroup }?.items.filter(request.offered.contains).count ?? 0)
+                            (subgroups.first { $0 == expandedSubgroup }?.items.filter(offered.contains).count ?? 0)
                         ScrollView {
                             VStack(alignment: .leading, spacing: Theme.Metric.space4) {
                                 ForEach(children) { item in itemRow(item) }
@@ -97,7 +107,7 @@ struct CopySettingsDialog: View {
     }
 
     private func subgroupRows(_ subgroup: ClipboardGroup) -> some View {
-        let children = subgroup.items.filter(request.offered.contains)
+        let children = subgroup.items.filter(offered.contains)
         return VStack(alignment: .leading, spacing: Theme.Metric.space4) {
             option(subgroup, members: Set(children), canExpand: children.count > 1,
                    isExpanded: expandedSubgroup == subgroup, isSubgroup: true) {

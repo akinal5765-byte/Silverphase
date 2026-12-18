@@ -206,9 +206,7 @@ struct MobileCopySettingsSheet: View {
     let request: MobileSettingsCopyRequest
     let applyIDs: Set<UUID>?
     @State private var items: Set<MobileClipboardItem>
-    @State private var expanded: Set<MobileClipboardGroup> = []
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(document: MobileDocument, request: MobileSettingsCopyRequest, applyIDs: Set<UUID>? = nil) {
         self.document = document; self.request = request; self.applyIDs = applyIDs
@@ -221,14 +219,7 @@ struct MobileCopySettingsSheet: View {
                     overview
                 }
                 Section {
-                    ForEach(pickerRows) { row in
-                        switch row {
-                        case let .group(group, members, depth):
-                            groupRow(group, members: members, depth: depth).listRowInsets(copyRowInsets)
-                        case let .item(item, depth):
-                            itemRow(item, depth: depth).listRowInsets(copyRowInsets)
-                        }
-                    }
+                    MobileClipboardSelectionRows(offered: request.offered, items: $items)
                 }
             }
             .listSectionSpacing(.compact)
@@ -249,53 +240,12 @@ struct MobileCopySettingsSheet: View {
         }.tint(.primary).presentationDetents([.large]).presentationBackground(MobileStyle.canvas).preferredColorScheme(.dark)
     }
 
-    private enum PickerRow: Identifiable {
-        case group(MobileClipboardGroup, Set<MobileClipboardItem>, Int)
-        case item(MobileClipboardItem, Int)
-
-        var id: String {
-            switch self {
-            case let .group(group, _, _): "group." + group.id
-            case let .item(item, _): "item." + item.id
-            }
-        }
-    }
-
-    private var pickerRows: [PickerRow] {
-        let offered = request.offered
-        var rows: [PickerRow] = []
-        func append(_ group: MobileClipboardGroup, depth: Int) {
-            let members = Set(group.pickerItems).intersection(offered)
-            guard !members.isEmpty else { return }
-            // In a nested one-control group, expose the actual editable leaf.
-            // “Development Contrast” belongs next to paper contrast, not at
-            // the typography level of the top-level Darkroom group.
-            if depth > 0, group.pickerChildren.isEmpty, members.count == 1, let item = members.first {
-                rows.append(.item(item, depth)); return
-            }
-            rows.append(.group(group, members, depth))
-            guard expanded.contains(group) else { return }
-            for item in group.items where offered.contains(item) {
-                rows.append(.item(item, depth + 1))
-            }
-            for child in group.pickerChildren { append(child, depth: depth + 1) }
-        }
-        for root in MobileClipboardGroup.pickerRoots { append(root, depth: 0) }
-        return rows
-    }
-
     private let copyRowInsets = EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 16)
-    private let copyDisclosureWidth: CGFloat = 44
-    private let copyDisclosureSpacing: CGFloat = 4
-
-    private func childTitleInset(_ depth: Int) -> CGFloat {
-        56 + CGFloat(depth - 1) * 16
-    }
 
     private var overview: some View {
         HStack(alignment: .top, spacing: 8) {
             sourceName.frame(maxWidth: .infinity, alignment: .leading)
-            selectionActions.layoutPriority(1)
+            MobileClipboardSelectionActions(offered: request.offered, items: $items).layoutPriority(1)
         }
         .listRowInsets(copyRowInsets)
     }
@@ -334,10 +284,15 @@ struct MobileCopySettingsSheet: View {
         .accessibilityLabel(name)
         .accessibilityIdentifier("clipboard.source-name")
     }
+}
 
-    private var selectionActions: some View {
+/// Shared by the transient copy sheet and the in-place preset scope list.
+struct MobileClipboardSelectionActions: View {
+    let offered: Set<MobileClipboardItem>
+    @Binding var items: Set<MobileClipboardItem>
+    var body: some View {
         HStack(spacing: 12) {
-            Button(T("Select all", "全选", "全選")) { items = request.offered }
+            Button(T("Select all", "全选", "全選")) { items = offered }
                 .frame(minWidth: 44, minHeight: 44)
             Button(T("Clear", "清除", "清除")) { items = [] }
                 .frame(minWidth: 44, minHeight: 44)
@@ -345,6 +300,66 @@ struct MobileCopySettingsSheet: View {
         .font(.subheadline)
         .buttonStyle(.borderless)
         .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+struct MobileClipboardSelectionRows: View {
+    let offered: Set<MobileClipboardItem>
+    @Binding var items: Set<MobileClipboardItem>
+    @State private var expanded: Set<MobileClipboardGroup> = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ForEach(pickerRows) { row in
+            switch row {
+            case let .group(group, members, depth):
+                groupRow(group, members: members, depth: depth).listRowInsets(copyRowInsets)
+            case let .item(item, depth):
+                itemRow(item, depth: depth).listRowInsets(copyRowInsets)
+            }
+        }
+    }
+
+    private enum PickerRow: Identifiable {
+        case group(MobileClipboardGroup, Set<MobileClipboardItem>, Int)
+        case item(MobileClipboardItem, Int)
+
+        var id: String {
+            switch self {
+            case let .group(group, _, _): "group." + group.id
+            case let .item(item, _): "item." + item.id
+            }
+        }
+    }
+
+    private var pickerRows: [PickerRow] {
+        var rows: [PickerRow] = []
+        func append(_ group: MobileClipboardGroup, depth: Int) {
+            let members = Set(group.pickerItems).intersection(offered)
+            guard !members.isEmpty else { return }
+            // In a nested one-control group, expose the actual editable leaf.
+            // “Development Contrast” belongs next to paper contrast, not at
+            // the typography level of the top-level Darkroom group.
+            if depth > 0, group.pickerChildren.isEmpty, members.count == 1, let item = members.first {
+                rows.append(.item(item, depth)); return
+            }
+            rows.append(.group(group, members, depth))
+            guard expanded.contains(group) else { return }
+            for item in group.items where offered.contains(item) {
+                rows.append(.item(item, depth + 1))
+            }
+            for child in group.pickerChildren { append(child, depth: depth + 1) }
+        }
+        for root in MobileClipboardGroup.pickerRoots { append(root, depth: 0) }
+        return rows
+    }
+
+    private let copyRowInsets = EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 16)
+    private let copyDisclosureWidth: CGFloat = 44
+    private let copyDisclosureSpacing: CGFloat = 4
+
+    private func childTitleInset(_ depth: Int) -> CGFloat {
+        56 + CGFloat(depth - 1) * 16
     }
 
     private func groupRow(_ group: MobileClipboardGroup, members: Set<MobileClipboardItem>, depth: Int) -> some View {

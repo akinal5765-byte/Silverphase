@@ -955,8 +955,6 @@
   "EditPresets|Save the reusable edits from a photo to apply them again later.": "写真の編集内容を保存して、あとで別の写真にも適用できます。",
   "EditPresets|Rename…": "名前を変更…",
   "EditPresets|Delete": "削除",
-  "EditPresets|Select All": "すべて選択",
-  "EditPresets|Clear Selection": "選択を解除",
   "EditPresets|Choose Edits to Apply": "適用する編集項目を選択",
   "EditPresets|Undo Application": "適用を取り消す",
   "EditPresets|Apply to Photo": "写真に適用",
