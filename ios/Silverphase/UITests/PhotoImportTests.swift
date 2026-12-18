@@ -3,8 +3,10 @@ import XCTest
 final class PhotoImportTests: XCTestCase {
     private typealias LocalizedCase = (String, String, String, String, String, String)
 
-    @MainActor func testCaptureExposureReferenceMenu() {
+    @MainActor func testCaptureExposureReferenceMenu() throws {
+#if targetEnvironment(simulator)
         let app = XCUIApplication()
+        app.launchEnvironment["SILVERPHASE_TEST_CAMERA_PREFERENCES"] = UUID().uuidString
         let language = ProcessInfo.processInfo.environment["DARKROOM_LANGUAGE"] ?? "english"
         let labels = ["english": ["Use Original Brightness", "Center weighted"], "simplifiedChinese": ["以原片亮度为基准", "中央加权"],
                       "german": ["Originalhelligkeit als Referenz", "Mittenbetont"]]
@@ -15,7 +17,7 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(camera.waitForExistence(timeout: 20)); camera.tap()
         let meter = app.buttons["camera.metering"]
         XCTAssertTrue(meter.waitForExistence(timeout: 12))
-        XCTAssertEqual(meter.value as? String, options[0], "Fresh test device starts on original brightness")
+        XCTAssertEqual(meter.value as? String, options[0], "An unset preference starts on original brightness")
         meter.tap()
         let other = app.buttons[options[1]].firstMatch
         XCTAssertTrue(other.waitForExistence(timeout: 3))
@@ -28,10 +30,15 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(alert.staticTexts.allElementsBoundByIndex.contains { $0.label.contains("RAW") })
         alert.buttons.firstMatch.tap(); meter.tap(); other.tap()
         XCTAssertEqual(meter.value as? String, options[1])
-        // Reopen in the same clean test library and verify explicit preferences survive.
-        app.terminate(); app.launch(); app.buttons["library.camera"].tap()
-        XCTAssertTrue(meter.waitForExistence(timeout: 12)); XCTAssertEqual(meter.value as? String, options[1])
-        meter.tap(); app.buttons[options[0]].firstMatch.tap()
+        // The second launch uses the same test-only suite and must honor the
+        // manual choice, without setting or "resetting" any normal app preference.
+        app.terminate(); app.launch()
+        XCTAssertTrue(camera.waitForExistence(timeout: 20)); camera.tap()
+        XCTAssertTrue(meter.waitForExistence(timeout: 12))
+        XCTAssertEqual(meter.value as? String, options[1])
+#else
+        throw XCTSkip("This test uses simulator-only camera preference isolation.")
+#endif
     }
 
     @MainActor func testJapaneseKoreanGermanLibraryCameraAndExport() {
