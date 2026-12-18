@@ -296,12 +296,33 @@ final class MobileOriginalExport: Identifiable, Sendable {
 
     init(directory: URL? = nil) {
         // Every diagnostic launch is isolated from the user's durable library.
-        let diagnostic = ProcessInfo.processInfo.arguments.contains { $0.hasSuffix("regression") || $0 == "--smoke-test" || $0 == "--device-audit" }
+        let arguments = ProcessInfo.processInfo.arguments
+        let diagnostic = arguments.contains { $0.hasSuffix("regression") || $0 == "--smoke-test" || $0 == "--device-audit" }
         var diagnosticDirectory = URL.temporaryDirectory.appendingPathComponent("Silverphase-Diagnostics-" + UUID().uuidString, isDirectory: true)
+        let presetDefaults: UserDefaults
+#if DEBUG && targetEnvironment(simulator)
+        if arguments.contains("--library-ui-regression") {
+            // Unlike the standard app domain this belongs only to simulator
+            // fixtures. A subsequent launch without reset sees the same presets.
+            let suite = "com.silverphase.editor.tests.library-fixture"
+            guard let defaults = UserDefaults(suiteName: suite) else {
+                preconditionFailure("Cannot open isolated preset fixture defaults")
+            }
+            if arguments.contains("--reset-library-fixture") {
+                defaults.removeObject(forKey: EditPresetStore.key)
+            }
+            presetDefaults = defaults
+        } else {
+            presetDefaults = .standard
+        }
+#else
+        presetDefaults = .standard
+#endif
+        editPresets = EditPresetStore(defaults: presetDefaults)
 #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--library-ui-regression") {
+        if arguments.contains("--library-ui-regression") {
             diagnosticDirectory = URL.temporaryDirectory.appendingPathComponent("Silverphase-Library-UI-Fixture", isDirectory: true)
-            if ProcessInfo.processInfo.arguments.contains("--reset-library-fixture") { try? FileManager.default.removeItem(at: diagnosticDirectory) }
+            if arguments.contains("--reset-library-fixture") { try? FileManager.default.removeItem(at: diagnosticDirectory) }
         }
 #endif
         self.directory = directory ?? (diagnostic
@@ -1226,6 +1247,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
             return true
         } catch { self.error = T("Could not save the library: \(error.localizedDescription)", "保存图库失败：\(error.localizedDescription)", "儲存圖庫失敗：\(error.localizedDescription)"); return false }
     }
+    let editPresets: EditPresetStore
     private(set) var settingsClipboard: MobileSettingsClip?
     private(set) var copyItems = MobileClipboardItem.defaults
     private(set) var isSelectingPhotos = false
@@ -1274,38 +1296,58 @@ final class MobileOriginalExport: Identifiable, Sendable {
         postNotification(T("Parameters copied", "已复制参数", "已複製參數"), detail: settingsClipboard?.summary ?? "", style: .success)
     }
     @discardableResult func pasteSettings(to ids: Set<UUID>? = nil) -> Int {
-        guard !isInteractionLocked, let clip = settingsClipboard else { return 0 }
-        endParameterInteraction()
+        guard let clip = settingsClipboard else { return 0 }
         let targets = ids ?? (isSelectingPhotos ? selectedPhotoIDs : Set(selection.map { [$0] } ?? []))
+        let result = applyEditClip(clip, to: targets)
+        if result.changed > 0 || result.skipped > 0 {
+            postNotification(result.title, detail: result.detail, style: result.skipped > 0 ? .warning : .success)
+        }
+        return targets.intersection(photos.map(\.id)).count
+    }
+
+    func applyPreset(_ preset: EditPreset, to targets: Set<UUID>) -> EditPresetResult {
+        guard let clip = MobileSettingsClip(preset: preset) else { return EditPresetResult() }
+        return applyEditClip(clip, to: targets)
+    }
+
+    private func applyEditClip(_ clip: MobileSettingsClip, to targets: Set<UUID>) -> EditPresetResult {
+        guard !isInteractionLocked, libraryWritable else { return EditPresetResult() }
+        endParameterInteraction()
+        let initial = photos
         var transaction: MobileEditTransaction = [:]
-        var count = 0
+        var result = EditPresetResult()
 #if SILVERPHASE_FILM_DAMAGE_LAB
         var damageSeeds = clip.damagePasteSeeds(for: photos.filter { targets.contains($0.id) })
 #endif
         for index in photos.indices where targets.contains(photos[index].id) {
             let before = photos[index]
+            if clip.applicableItems(to: before) != clip.items { result.skipped += 1 }
 #if SILVERPHASE_FILM_DAMAGE_LAB
             let after = clip.applied(to: before, damageSeeds: &damageSeeds)
 #else
             let after = clip.applied(to: before)
 #endif
-            count += 1
             guard !MobileEditSnapshot(before).matches(after) else { continue }
             transaction[before.id] = MobileEditSnapshot(before)
             photos[index] = after
             if before.id == selection { invalidateNativeGeometry(from: before, to: after) }
         }
         if !transaction.isEmpty {
+            guard save() else {
+                photos = initial
+                result.failed = transaction.count
+                return result
+            }
+            result.changed = transaction.count
             undoStack.append(transaction)
             if undoStack.count > 100 { undoStack.removeFirst() }
-            redoStack = []; save()
+            redoStack = []
             if let selection, transaction[selection] != nil {
                 pendingDefaultValues = [:]; resolved = [:]; pickingNeutral = false; neutralPreview = nil
                 schedule()
             }
         }
-        if count > 0, error == nil { postNotification(T("Pasted to \(count) photos", "已粘贴到 \(count) 张照片", "已貼到 \(count) 張照片"), detail: clip.summary, style: .success) }
-        return count
+        return result
     }
     func mark(_ id: UUID, rating: Int? = nil, flag: String? = nil) { markPhotos([id], rating: rating, flag: flag) }
     func markPhotos(_ ids: Set<UUID>, rating: Int? = nil, flag: String? = nil) {

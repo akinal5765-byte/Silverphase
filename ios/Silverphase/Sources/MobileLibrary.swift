@@ -52,6 +52,7 @@ struct MobileLibrary: View {
     @State private var about: MobilePagePresentation?
     @State private var editor: LibraryEditorRequest?
     @State private var exportRequest: LibraryExportRequest?
+    @State private var presetRequest: EditPresetRequest<UUID>?
     @State private var copyRequest: MobileSettingsCopyRequest?
     @State private var deleting: Set<UUID> = []
     @State private var gridCache = LibraryGridCache()
@@ -214,6 +215,7 @@ struct MobileLibrary: View {
                 }
         }
         .modifier(OriginalFileSharing(document: document, ids: $originalIDs))
+        .popover(item: $presetRequest) { MobileEditPresets(document: document, request: $0).frame(idealWidth: 460, idealHeight: 520) }
         .sheet(item: $copyRequest) { MobileCopySettingsSheet(document: document, request: $0) }
         .sheet(item: $exportRequest) { request in
             exportPage(request) { exportRequest = nil }
@@ -609,6 +611,9 @@ struct MobileLibrary: View {
             action(T("Copy edits", "复制编辑项", "複製編輯項"), "doc.on.doc") { requestCopy(photo) },
             action(T("Paste edits", "粘贴编辑项", "貼上編輯項"), "doc.on.clipboard",
                    attributes: document.settingsClipboard == nil ? [.disabled] : []) { document.pasteSettings(to: [photo.id]) },
+            action(EditPresetCopy.menu, "slider.horizontal.3") {
+                presetRequest = document.presetRequest(for: [photo.id], source: photo)
+            },
             action(T("Export", "导出", "匯出"), "square.and.arrow.up") { exportRequest = LibraryExportRequest(ids: [photo.id]) },
             action(T("Export Originals", "导出原始文件", "匯出原始檔案"), "square.and.arrow.up.on.square") { originalIDs = [photo.id] },
             rating,
@@ -791,6 +796,9 @@ struct MobileLibrary: View {
             }.disabled(selected.count != 1)
             Button(T("Paste to \(selected.count) selected", "粘贴到所选 \(selected.count) 张", "貼到所選 \(selected.count) 張"), systemImage: "doc.on.doc") { document.pasteSettings() }
                 .disabled(document.settingsClipboard == nil)
+            Button(EditPresetCopy.menu, systemImage: "slider.horizontal.3") {
+                presetRequest = document.presetRequest(for: document.selectedPhotoIDs, source: selected.count == 1 ? selected.first : nil)
+            }.accessibilityIdentifier("presets.library-selected")
             Button(T("Export Originals", "导出原始文件", "匯出原始檔案"), systemImage: "square.and.arrow.up.on.square") {
                 originalIDs = selected.map(\.id)
             }.accessibilityIdentifier("library.export-originals")

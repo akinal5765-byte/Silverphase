@@ -859,36 +859,7 @@ private struct MaterialBrowserCard: View {
     private var sourceName: String { choice.stock?.isFotufilm == true ? ", Fotufilm" : "" }
 
     private var coverPlaceholder: some View {
-        RoundedRectangle(cornerRadius: Theme.Metric.browserCoverRadius, style: .continuous)
-            .fill(Theme.materialPlaceholder)
-            .overlay {
-                if let url = choice.artworkURL,
-                   let image = MaterialArtworkCache.image(at: url) {
-                    Image(nsImage: image).resizable().scaledToFill()
-                } else {
-                    Image(systemName: "photo")
-                        .font(Theme.Font.label)
-                        .foregroundStyle(Theme.materialPlaceholderInk)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: Theme.Metric.browserCoverRadius, style: .continuous))
-            .overlay(alignment: .bottomLeading) {
-                if !compact, choice.stock?.isFotufilm == true {
-                    sourceBadge.padding(Theme.Metric.space4)
-                }
-            }
-            .accessibilityHidden(true)
-    }
-
-    private var sourceBadge: some View {
-        Text("Fotufilm")
-            .font(Theme.Font.caption.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, Theme.Metric.space4)
-            .padding(.vertical, Theme.Metric.space2)
-            .background(.black.opacity(0.78), in: Capsule())
-            .fixedSize()
-            .accessibilityHidden(true)
+        MaterialBrowserCover(url: choice.artworkURL, showsSource: !compact && choice.stock?.isFotufilm == true)
     }
 
     private var labels: some View {
@@ -899,11 +870,58 @@ private struct MaterialBrowserCard: View {
             HStack(spacing: Theme.Metric.space4) {
                 Text(choice.subtitle).font(Theme.Font.caption).foregroundStyle(Theme.Ink.secondary)
                     .lineLimit(1).minimumScaleFactor(0.85).truncationMode(.middle)
-                if compact, choice.stock?.isFotufilm == true { sourceBadge }
+                if compact, choice.stock?.isFotufilm == true { MaterialSourceBadge() }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, compact ? 0 : Theme.Metric.browserTextInset - Theme.Metric.browserCardInset)
+    }
+}
+
+private struct MaterialBrowserCover: View {
+    let url: URL?
+    let showsSource: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: Theme.Metric.browserCoverRadius, style: .continuous)
+            .fill(Theme.materialPlaceholder)
+            .overlay {
+                if let url, let image = MaterialArtworkCache.image(at: url) {
+                    Image(nsImage: image).resizable().scaledToFill()
+                } else {
+                    Image(systemName: "photo")
+                        .font(Theme.Font.label)
+                        .foregroundStyle(Theme.materialPlaceholderInk)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Metric.browserCoverRadius, style: .continuous))
+            .overlay(alignment: .bottomLeading) {
+                if showsSource { MaterialSourceBadge().padding(Theme.Metric.space4) }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+private struct MaterialSourceBadge: View {
+    var body: some View {
+        Text("Fotufilm")
+            .font(Theme.Font.caption.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, Theme.Metric.space4)
+            .padding(.vertical, Theme.Metric.space2)
+            .background(.black.opacity(0.78), in: Capsule())
+            .fixedSize()
+            .accessibilityHidden(true)
+    }
+}
+
+struct EditPresetFilmCover: View {
+    let stock: Stock
+
+    var body: some View {
+        let width = EditPresetDesktopLayout.coverWidth
+        MaterialBrowserCover(url: stock.packagingArtworkURL, showsSource: stock.isFotufilm)
+            .frame(width: width, height: width / Theme.Metric.browserCoverAspectRatio)
     }
 }
 
@@ -924,6 +942,11 @@ private struct SettingsClipboardMenu: View {
             session.pasteSettings()
         }
         .disabled(!session.canPasteSettings)
+        Button(EditPresetCopy.menu) {
+            prepareSingleFrame()
+            session.requestEditPresets()
+        }
+        .disabled(!session.canOpenEditPresets)
     }
 
     private func prepareSingleFrame() {

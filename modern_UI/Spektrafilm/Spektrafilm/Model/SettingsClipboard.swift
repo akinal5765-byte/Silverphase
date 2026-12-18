@@ -161,7 +161,8 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
     static func fromStored(_ names: [String]) -> Set<Self> {
         let items = names.flatMap { name -> [Self] in
             if name == "item.prepTone" { return prepToneItems }
-            if name == "item.paper" { return [.paperProfile, .paperGrade] }
+            if name == "item.paper" { return [.paper, .method, .paperGrade] }
+            if name == "item.paperProfile" { return [.paper, .method] + scanTuning }
             if name == "item.printFiltration" { return [.printYellow, .printMagenta] }
             guard name.hasPrefix("item."), let item = Self(rawValue: String(name.dropFirst(5))) else { return [] }
             return [item]
@@ -204,7 +205,9 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
     case scatter
     case developmentContrast
     case colourSeparation
-    case paperProfile
+    case paper = "paperStock"
+    case method, scanExposure, scanContrast, scanTransition, scanWarmth, scanTint
+    static let scanTuning: [Self] = [.scanExposure, .scanContrast, .scanTransition, .scanWarmth, .scanTint]
     case paperGrade
     case printExposure
     case printYellow
@@ -231,7 +234,7 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .filmStock, .filmColour, .filmFormat, .grain, .halation, .scatter: .film
         case .developmentContrast: .development
         case .colourSeparation: .film
-        case .paperProfile, .paperGrade, .printExposure, .printYellow, .printMagenta, .preflash, .printContrast, .enlargerDiffusion: .print
+        case .paper, .method, .scanExposure, .scanContrast, .scanTransition, .scanWarmth, .scanTint, .paperGrade, .printExposure, .printYellow, .printMagenta, .preflash, .printContrast, .enlargerDiffusion: .print
         case .hdr, .glare, .scannerSharpening: .output
 #if SILVERPHASE_FILM_DAMAGE_LAB
         case .damageDust, .damageCleanliness, .damageScratches, .damageAdvance: .filmDamage
@@ -282,7 +285,13 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .scatter: ["params.effects.scatter"]
         case .developmentContrast: ["params.developmentContrast"]
         case .colourSeparation: ["params.colorSeparation", "params.effects.couplersActive"]
-        case .paperProfile: ["params.printStock", "params.scanFilm", "params.digitalIntermediate", "params.digitalScan"]
+        case .paper: ["params.printStock"]
+        case .method: ["params.scanFilm", "params.digitalIntermediate", "params.digitalScan.enabled"]
+        case .scanExposure: ["params.digitalScan.exposure"]
+        case .scanContrast: ["params.digitalScan.contrast"]
+        case .scanTransition: ["params.digitalScan.softness"]
+        case .scanWarmth: ["params.digitalScan.warmth"]
+        case .scanTint: ["params.digitalScan.tint"]
         case .paperGrade: ["params.paperGrade"]
         case .printExposure: ["params.printBrightnessStops"]
         case .printYellow: ["params.yFilterShift"]
@@ -340,7 +349,13 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .scatter: L(.filmScatterStrength)
         case .developmentContrast: L(.developmentContrast)
         case .colourSeparation: L(.developmentColorSeparation)
-        case .paperProfile: T("Process & Profile", "工艺与冲扫配置", "工藝與沖掃配置")
+        case .paper: T("Paper", "相纸", "相紙")
+        case .method: T("Imaging Method", "方式", "方式")
+        case .scanExposure: T("Scan Exposure", "扫描曝光", "掃描曝光")
+        case .scanContrast: T("Scan Contrast", "扫描反差", "掃描反差")
+        case .scanTransition: T("Scan Softness", "扫描过渡", "掃描過渡")
+        case .scanWarmth: T("Scan Warmth", "扫描冷暖", "掃描冷暖")
+        case .scanTint: T("Scan Tint", "扫描色偏", "掃描色偏")
         case .paperGrade: PrintProfileSection.Copy.paperGrade
         case .printExposure: L(.printExposure)
         case .printYellow: L(.printYellow)
@@ -372,6 +387,13 @@ struct SettingsClip: Equatable, Sendable {
 
     let cropRatio: Double?
 
+    init(items: Set<ClipboardItem>, settings: Sidecar, sourceName: String, cropRatio: Double?) {
+        self.items = items
+        self.settings = settings
+        self.sourceName = sourceName
+        self.cropRatio = cropRatio
+    }
+
     init(items: Set<ClipboardItem>, settings: Sidecar, sourceName: String, sourceSize: CGSize? = nil) {
         self.items = items
         self.settings = settings
@@ -393,6 +415,7 @@ struct SettingsClip: Equatable, Sendable {
     func applied(to target: Sidecar, targetSize: CGSize? = nil, supportsCameraMatch: Bool = true) -> Sidecar {
         var out = target
         let s = settings
+        let items = applicableItems(to: target, supportsCameraMatch: supportsCameraMatch)
         if items.contains(.lensFilter) {
             out.params.cameraFilter = s.params.cameraFilter
         }
@@ -458,6 +481,8 @@ struct SettingsClip: Equatable, Sendable {
         }
         if items.contains(.filmStock) {
             out.params.filmStock = s.params.filmStock
+            out.params.applyStockPolarity(wasPositive: StockCatalog.shared.stock(target.params.filmStock)?.isPositive == true,
+                                          isPositive: StockCatalog.shared.stock(s.params.filmStock)?.isPositive == true)
         }
         if items.contains(.filmColour) {
             out.params.filmStrength = s.params.filmStrength
@@ -515,12 +540,13 @@ struct SettingsClip: Equatable, Sendable {
             out.params.colorSeparation = s.params.colorSeparation
             out.params.effects.couplersActive = s.params.effects.couplersActive
         }
-        if items.contains(.paperProfile) {
-            out.params.printStock = s.params.printStock
-            out.params.scanFilm = s.params.scanFilm
-            out.params.digitalIntermediate = s.params.digitalIntermediate
-            out.params.digitalScan = s.params.digitalScan
-        }
+        if items.contains(.method) { out.params.darkroomRoute = s.params.darkroomRoute }
+        if items.contains(.paper) { out.params.printStock = s.params.printStock }
+        if items.contains(.scanExposure) { out.params.digitalScan.exposure = s.params.digitalScan.exposure }
+        if items.contains(.scanContrast) { out.params.digitalScan.contrast = s.params.digitalScan.contrast }
+        if items.contains(.scanTransition) { out.params.digitalScan.softness = s.params.digitalScan.softness }
+        if items.contains(.scanWarmth) { out.params.digitalScan.warmth = s.params.digitalScan.warmth }
+        if items.contains(.scanTint) { out.params.digitalScan.tint = s.params.digitalScan.tint }
         if items.contains(.paperGrade) {
             out.params.paperGrade = s.params.paperGrade
         }
@@ -631,13 +657,14 @@ struct SettingsCopyRequest: Identifiable {
         self.settings = settings
         self.sourceName = sourceName
         self.sourceSize = sourceSize
-        var offered = ClipboardItem.offered
+        var offered = ClipboardItem.supported(in: settings.params)
         if sourceSize == nil { offered.remove(.cropRatio) }
         offered.remove(.matchCameraPreview) // Film Metering owns the matching mode, not its fitted EV.
         if (settings.params.cameraTone.prepExposure ?? 0) == 0 { offered.remove(.prepExposure) }
         if settings.params.exposureCompensationEV == 0 { offered.remove(.filmExposure) }
         if !settings.params.cameraTone.hasPrepAdjustments { offered.subtract(ClipboardItem.modernPrepItems) }
-        if isPair { offered.subtract(ClipboardItem.modernPrepItems + [.whiteBalance]) }
+        if isPair { offered.subtract(ClipboardItem.modernPrepItems) }
+        if isPair || !supportsCameraMatch { offered.remove(.whiteBalance) }
         if !isPair && !settings.params.cameraTone.hasLegacyAdjustments { offered.remove(.legacyTone) }
         let placement = settings.params.sceneLatitude
         if !placement.active && !settings.placementNeedsFit &&

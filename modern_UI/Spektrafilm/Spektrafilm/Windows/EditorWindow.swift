@@ -42,6 +42,13 @@ struct EditorWindow: View {
         )
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
+        .sheet(item: $session.editPresetRequest) { request in
+            EditPresetPanel(store: session.editPresets, canCapture: request.source != nil,
+                            capture: { session.captureEditPreset(for: request.source) }, targetCount: request.targets.count,
+                            materials: { SettingsClip.presetMaterials($0) }, undo: { session.undo() }) { preset in
+                session.applyPreset(preset, to: request.targets)
+            }
+        }
         .sheet(item: $session.copySettingsRequest) { request in
             CopySettingsDialog(session: session, request: request)
         }
