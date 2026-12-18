@@ -181,6 +181,12 @@ Historical, model-bound research (not required by this tool):
 ([report](https://github.com/akinal5765-byte/Silverphase/blob/58aa3b12cf57e22ce357446f6e1e18b84d9055bf/engine/tests/warm_highlight/RAW-HOLDOUT.md)).
 These experiments do not define the current renderer or pass/fail thresholds.
 
+For the fixture-free numerical checks from the later scanner studies, start with
+`python3 engine/tests/scanner_lab/validate.py demo`. See the
+[tool and input guide](../../engine/tests/scanner_lab/README.md) and the
+[Labs 17–22 decision record](../../performance/DIGITAL-SCAN-RESEARCH-ARCHIVE.md).
+These tests neither render a photo nor validate a named scanner.
+
 ### Real photos
 
 From the repository root, build the engine bundle and run the Python standard-library validation entry point:
