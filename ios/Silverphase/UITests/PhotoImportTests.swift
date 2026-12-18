@@ -1699,6 +1699,53 @@ final class PhotoImportTests: XCTestCase {
         app.terminate()
     }
 
+    @MainActor func testDarkroomMethodOnEligibleNegative() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture"]
+        let language = ProcessInfo.processInfo.environment["DARKROOM_LANGUAGE"] ?? "english"
+        app.launchArguments += ["-mobile.language", language]
+        app.launch()
+        let photo = app.buttons["library.photo.来源"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 20)); photo.tap()
+        let edit = app.buttons["photo-detail.edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 12)); edit.tap()
+        let tab = app.processStage("print")
+        XCTAssertTrue(tab.waitForExistence(timeout: 20)); tab.tap()
+        if ProcessInfo.processInfo.environment["DARKROOM_LANDSCAPE"] == "1" {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width > app.frame.height }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 8), .completed, "Do not mistake a rotated device for an actual wide app window")
+        }
+        let method = app.buttons["editor.darkroom.method"]
+#if SILVERPHASE_DIGITAL_SCAN_LAB
+        XCTAssertTrue(method.waitForExistence(timeout: 10))
+        if !method.isHittable {
+            let panel = app.descendants(matching: .any)["editor.parameters"].firstMatch
+            for _ in 0..<3 where !method.isHittable { panel.swipeUp() }
+        }
+        XCTAssertTrue(method.isHittable); method.tap()
+        let options = ["english": ["Digital Scan (Beta)", "Direct Film Scan"], "simplifiedChinese": ["数字冲扫（实验）", "胶片直扫"],
+                       "german": ["Digitalscan (Beta)", "Film direkt scannen"]]
+        if let titles = options[language] {
+            for (index, title) in titles.enumerated() {
+                if index > 0 { method.tap() }
+                let option = app.buttons[title].firstMatch
+                XCTAssertTrue(option.waitForExistence(timeout: 3), app.debugDescription)
+                if index == 0 {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.7)) // Capture the menu after its glass animation.
+                    let screen = XCTAttachment(screenshot: app.screenshot()); screen.name = "Darkroom method menu"; screen.lifetime = .keepAlways; add(screen)
+                }
+                option.tap()
+                XCTAssertEqual(method.value as? String, title)
+            }
+        }
+#else
+        XCTAssertFalse(method.exists)
+        XCTAssertTrue(app.descendants(matching: .any)["editor.darkroom.fixed"].firstMatch.waitForExistence(timeout: 10))
+#endif
+    }
+
     @MainActor func testCameraPrepAndHiddenSimulationSizeInEditor() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()

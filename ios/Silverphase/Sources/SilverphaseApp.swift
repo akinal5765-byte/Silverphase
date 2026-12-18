@@ -617,7 +617,8 @@ struct MobileEditor: View {
                 CompactProcessTabs(stage: stage, enabled: document.current != nil && !document.isInteractionLocked && !document.delivering) { item in
                     document.endParameterInteraction()
                     stage = item; inspector = true; exporting = false
-                    materials = !ordinaryPhone && (item == .film || item == .print)
+                    // This layout can show materials OR controls. Open Darkroom on its method, not paper stocks.
+                    materials = !ordinaryPhone && item == .film
                 }
                 .frame(width: plan.tabs.width, height: plan.tabs.height)
                 .position(x: plan.tabs.midX, y: plan.tabs.midY)
