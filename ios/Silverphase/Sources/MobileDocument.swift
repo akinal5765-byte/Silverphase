@@ -1305,8 +1305,8 @@ final class MobileOriginalExport: Identifiable, Sendable {
         return targets.intersection(photos.map(\.id)).count
     }
 
-    func applyPreset(_ preset: EditPreset, fields: Set<String>, to targets: Set<UUID>) -> EditPresetResult {
-        guard let clip = MobileSettingsClip(preset: preset, fields: fields) else { return EditPresetResult() }
+    func applyPreset(_ preset: EditPreset, to targets: Set<UUID>) -> EditPresetResult {
+        guard let clip = MobileSettingsClip(preset: preset) else { return EditPresetResult() }
         return applyEditClip(clip, to: targets)
     }
 

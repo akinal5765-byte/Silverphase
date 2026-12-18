@@ -72,18 +72,49 @@ final class SettingsClipboardTests: XCTestCase {
         var target = Sidecar()
         target.params.darkroomRoute = .digital
         target.params.digitalScan.tint = 3
-        let film = try XCTUnwrap(SettingsClip(preset: restored, fields: ["filmStock"]))
-        let paper = try XCTUnwrap(SettingsClip(preset: restored, fields: ["paperStock"]))
-        XCTAssertNotNil(SettingsClip(preset: restored, fields: Set(fields.keys)))
+        func snapshot(_ ids: Set<String>) throws -> SettingsClip {
+            try XCTUnwrap(SettingsClip(preset: EditPreset(name: restored.name, fields: fields.filter { ids.contains($0.key) })))
+        }
+        let film = try snapshot(["filmStock"])
+        let paper = try snapshot(["paperStock"])
+        let all = try XCTUnwrap(SettingsClip(preset: restored))
+        XCTAssertEqual(Set(all.items.map(\.rawValue)), Set(fields.keys))
+        let materials = SettingsClip.presetMaterials(restored)
+        XCTAssertEqual(materials.film?.id, source.params.filmStock)
+        XCTAssertEqual(materials.paper?.id, source.params.printStock)
+        XCTAssertEqual(materials.film?.isFotufilm, false)
         XCTAssertEqual(film.applied(to: target), SettingsClip(items: [.filmStock], settings: source, sourceName: "source").applied(to: target))
         XCTAssertEqual(paper.applied(to: target), target, "Paper alone must not put a Digital Scan onto paper")
         XCTAssertEqual(paper.applied(to: target), SettingsClip(items: [.paper], settings: source, sourceName: "source").applied(to: target))
-        let optical = try XCTUnwrap(SettingsClip(preset: restored, fields: ["paperStock", "method"]))
+        let optical = try snapshot(["paperStock", "method"])
         XCTAssertEqual(optical.applied(to: target).params.darkroomRoute, .paper)
         XCTAssertEqual(optical.applied(to: target).params.printStock, source.params.printStock)
         XCTAssertEqual(optical.applied(to: target).params.digitalScan.tint, target.params.digitalScan.tint)
         target.params.filmStock = "fujifilm_velvia_100"
         XCTAssertEqual(optical.applied(to: target), target)
+    }
+
+    func testPresetArtworkUsesStoredFilmAndPaperWithoutFallback() throws {
+        let encoder = JSONEncoder()
+        let preset = EditPreset(name: "Saved stock", fields: [
+            "filmStock": try encoder.encode(["params.filmStock": "cinestill_400d_fotufilm"]),
+            "paperStock": try encoder.encode(["params.printStock": "silverphase_neutral_bw_print_experimental"]),
+        ])
+        let materials = SettingsClip.presetMaterials(preset)
+        XCTAssertEqual(materials.film?.id, "cinestill_400d_fotufilm")
+        XCTAssertEqual(materials.film?.isFotufilm, true)
+        XCTAssertNotNil(materials.film?.packagingArtworkURL)
+        XCTAssertEqual(materials.paper?.id, "ilford_multigrade_iv_rc", "Look up legacy IDs through the actual catalogue")
+        XCTAssertFalse(materials.subtitle.contains("_fotufilm"))
+
+        let missing = EditPreset(name: "Unavailable", fields: [
+            "filmStock": try encoder.encode(["params.filmStock": "missing_fotufilm"]),
+            "paperStock": try encoder.encode(["params.printStock": "cinestill_400d_fotufilm"]),
+        ])
+        let unresolved = SettingsClip.presetMaterials(missing)
+        XCTAssertNil(unresolved.film)
+        XCTAssertNil(unresolved.paper, "Reject a film ID in the paper field")
+        XCTAssertTrue(unresolved.subtitle.isEmpty)
     }
 
     func testRememberedLegacyGroupsMigrateToProcessStages() {

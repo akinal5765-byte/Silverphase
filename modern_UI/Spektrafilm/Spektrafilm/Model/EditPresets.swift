@@ -54,19 +54,19 @@ final class EditPresetStore {
     }
 }
 
-struct EditPresetField: Identifiable {
-    let id: String
-    let section: String
-}
+struct EditPresetMaterials {
+    let film: Stock?
+    let paper: Stock?
 
-extension Binding where Value == Set<String> {
-    func clipboardItems<Item: RawRepresentable>(_ type: Item.Type) -> Binding<Set<Item>>
-        where Item: Hashable, Item.RawValue == String {
-        Binding<Set<Item>>(get: {
-            Set(wrappedValue.compactMap(Item.init(rawValue:)))
-        }, set: { items in
-            wrappedValue = Set(items.map(\.rawValue))
-        })
+    init(filmID: String?, paperID: String?, catalog: StockCatalog = .shared) {
+        let film = filmID.flatMap(catalog.stock)
+        let paper = paperID.flatMap(catalog.stock)
+        self.film = film?.isFilm == true ? film : nil
+        self.paper = paper?.isPaper == true ? paper : nil
+    }
+
+    var subtitle: String {
+        [film?.displayName, paper?.displayName].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -103,23 +103,20 @@ enum EditPresetCopy {
     static var title: String { T("Edit Presets", "编辑预设", "編輯預設") }
 }
 
-struct EditPresetPanel<SelectionContent: View>: View {
+struct EditPresetPanel: View {
     let store: EditPresetStore
     let canCapture: Bool
     let capture: () -> [String: Data]?
     let targetCount: Int
-    let fields: [EditPresetField]
+    let materials: (EditPreset) -> EditPresetMaterials
     let undo: () -> Void
-    let selectionContent: (Set<String>, Binding<Set<String>>) -> SelectionContent
-    let apply: (EditPreset, Set<String>) -> EditPresetResult
+    let apply: (EditPreset) -> EditPresetResult
 
     @Environment(\.dismiss) private var dismiss
     @State private var selected: UUID?
     @State private var query = ""
     @FocusState private var searchFocused: Bool
-    @State private var scopes: [UUID: Set<String>] = [:]
     @State private var managing = false
-    @State private var scopeRow: UUID?
     @State private var name = ""
     @State private var naming = false
     @State private var capturedSource: [String: Data]?
@@ -133,84 +130,63 @@ struct EditPresetPanel<SelectionContent: View>: View {
     }
     private var preset: EditPreset? { visiblePresets.first { $0.id == selected } }
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private func fields(in row: EditPreset) -> [EditPresetField] {
-        fields.filter { row.fields[$0.id] != nil }
-    }
-
-    private func includes(in row: EditPreset) -> Set<String> {
-        scopes[row.id] ?? Set(fields(in: row).map(\.id))
-    }
-
-    private func scopeTitle(for row: EditPreset) -> String {
-        guard let chosen = scopes[row.id], chosen.count != fields(in: row).count else {
-            return T("All Edits", "全部项目", "全部項目")
-        }
-        return T("\(chosen.count) edits selected", "已选 \(chosen.count) 项", "已選 \(chosen.count) 項")
-    }
-
     private var applyTitle: String {
         targetCount == 1 ? T("Apply to Photo", "应用到照片", "套用到照片")
             : T("Apply to \(targetCount) Photos", "应用到所选 \(targetCount) 张", "套用到已選的 \(targetCount) 張")
     }
 
+    // A single guide for the title/actions, row artwork, dividers and default button.
+    private let inset: CGFloat = 18
+
     var body: some View {
 #if os(macOS)
-        VStack(spacing: 0) {
-            HStack {
-                Text(EditPresetCopy.title).font(.headline)
-                Spacer()
-                Button(T("Done", "完成", "完成")) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            contents
-        }
-        .frame(width: 490, height: min(535, max(scopeRow == nil ? 340 : 470, 260 + CGFloat(store.presets.count) * 50))
-            + (report == nil ? 0 : 24))
+        contents
+            .frame(width: 490, height: min(510, max(240, 162 + CGFloat(min(store.presets.count, 5)) * 72))
+                + (report == nil ? 0 : 44))
 #else
-        NavigationStack {
-            contents
-                .navigationTitle(EditPresetCopy.title)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(T("Done", "完成", "完成")) { dismiss() }
-                    }
-                }
-        }
-        .presentationCompactAdaptation(.sheet)
+        contents
+            .presentationCompactAdaptation(.sheet)
+            .presentationDetents([.medium, .large])
 #endif
     }
 
     private var contents: some View {
         VStack(spacing: 0) {
-            controls
-            Divider()
+            VStack(spacing: 10) {
+                HStack(spacing: 12) {
+                    Text(EditPresetCopy.title).font(.headline).accessibilityAddTraits(.isHeader)
+                    Spacer()
+#if os(macOS)
+                    doneButton.keyboardShortcut(.cancelAction)
+#else
+                    doneButton
+#endif
+                }
+                controls
+            }
+            .padding(.horizontal, inset)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
+            Divider().padding(.horizontal, inset)
             if !store.readable || visiblePresets.isEmpty {
                 Text(emptyMessage)
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(18)
+                    .padding(inset)
             } else {
-                List {
-                    ForEach(visiblePresets) { row in
-                        presetRow(row)
-                        if scopeRow == row.id, !managing {
-                            selectionContent(Set(fields(in: row).map(\.id)), Binding(get: {
-                                includes(in: row)
-                            }, set: { choices in
-                                scopes[row.id] = choices
-                                report = nil
-                            }))
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(visiblePresets) { row in
+                            if row.id != visiblePresets.first?.id { Divider() }
+                            presetRow(row)
                         }
                     }
+                    .padding(.horizontal, inset)
+                    .padding(.vertical, 4)
                 }
-                .listStyle(.inset)
-                .scrollContentBackground(.hidden)
             }
 
-            Divider()
+            Divider().padding(.horizontal, inset)
             footer
         }
         .alert(renaming == nil ? T("Name Preset", "为预设命名", "為預設命名") : T("Rename Preset", "重命名预设", "重新命名預設"),
@@ -236,8 +212,6 @@ struct EditPresetPanel<SelectionContent: View>: View {
                             presenting: deleting) { row in
             Button(T("Delete", "删除", "刪除"), role: .destructive) {
                 if store.remove(row.id) {
-                    scopes.removeValue(forKey: row.id)
-                    if scopeRow == row.id { scopeRow = nil }
                     if selected == row.id { selected = nil; report = nil }
                     if store.presets.isEmpty { managing = false }
                 }
@@ -249,6 +223,25 @@ struct EditPresetPanel<SelectionContent: View>: View {
         if !store.readable { return T("Stored presets could not be read.", "未能读取已保存的预设。", "無法讀取已儲存的預設。") }
         if !store.presets.isEmpty { return T("No matching presets", "没有匹配的预设", "沒有符合的預設") }
         return T("Save the reusable edits from a photo to apply them again later.", "保存一张照片上的可复用编辑，之后就能应用到其他照片。", "儲存照片上可重複使用的編輯，之後就能套用到其他照片。")
+    }
+
+    private var doneButton: some View {
+        secondaryAction(identifier: "presets.done", title: T("Done", "完成", "完成")) { dismiss() }
+    }
+
+    private func secondaryAction(identifier: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).lineLimit(1).minimumScaleFactor(0.75)
+        }
+#if os(macOS)
+        .buttonStyle(.surface)
+#else
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .tint(.primary)
+        .controlSize(.regular)
+#endif
+        .accessibilityIdentifier(identifier)
     }
 
     private var controls: some View {
@@ -265,6 +258,7 @@ struct EditPresetPanel<SelectionContent: View>: View {
                     .frame(width: 30, height: 32)
                     .contentShape(Rectangle())
             }
+            .buttonStyle(.borderless)
             .disabled(!canCapture || !store.readable)
             .help(T("New from Current Photo…", "从当前照片新建…", "從目前照片新增⋯"))
             .accessibilityLabel(T("New from Current Photo…", "从当前照片新建…", "從目前照片新增⋯"))
@@ -279,6 +273,7 @@ struct EditPresetPanel<SelectionContent: View>: View {
                     .accessibilityIdentifier("presets.search")
                 if !query.isEmpty {
                     Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain)
                         .accessibilityLabel(T("Clear Search", "清除搜索", "清除搜尋"))
                         .accessibilityIdentifier("presets.clear-search")
                 }
@@ -287,32 +282,46 @@ struct EditPresetPanel<SelectionContent: View>: View {
             .frame(minHeight: 32)
             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8))
 
-            Button(managing ? T("Finish Managing", "完成管理", "完成管理") : T("Manage", "管理", "管理")) {
+            secondaryAction(identifier: "presets.manage", title: managing
+                ? T("Finish Managing", "完成管理", "完成管理") : T("Manage", "管理", "管理")) {
                 managing.toggle()
             }
             .disabled(store.presets.isEmpty)
-            .accessibilityIdentifier("presets.manage")
         }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 9)
+    }
+
+    private var selectedRowInk: Color {
+#if os(macOS)
+        Theme.accent
+#else
+        MobileStyle.accent
+#endif
     }
 
     private func presetRow(_ row: EditPreset) -> some View {
-        HStack(spacing: 12) {
+        let pair = materials(row)
+        return HStack(spacing: 12) {
             Button { select(row) } label: {
                 HStack(spacing: 10) {
                     Image(systemName: row.id == selected ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(row.id == selected ? Color.accentColor : .secondary)
+                        .foregroundStyle(row.id == selected ? selectedRowInk : .secondary)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(row.name).font(.body.weight(.medium)).lineLimit(2)
-                        Text(summary(row)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        if !pair.subtitle.isEmpty {
+                            Text(pair.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
                     }
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 6)
+                    if let film = pair.film, !managing {
+                        EditPresetFilmCover(stock: film)
+                    }
                 }
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityValue(pair.film?.isFotufilm == true ? "Fotufilm" : "")
             .accessibilityAddTraits(row.id == selected ? .isSelected : [])
             .accessibilityIdentifier("presets.row")
 
@@ -323,8 +332,6 @@ struct EditPresetPanel<SelectionContent: View>: View {
                     naming = true
                 }
                 Button(T("Delete", "删除", "刪除"), role: .destructive) { deleting = row }
-            } else {
-                rowScope(row)
             }
         }
         .buttonStyle(.borderless)
@@ -359,16 +366,14 @@ struct EditPresetPanel<SelectionContent: View>: View {
 #endif
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
+        .padding(.horizontal, inset)
+        .padding(.vertical, 12)
     }
 
     private var applyButton: some View {
         Button {
-            guard let preset else { return }
-            let chosen = includes(in: preset)
-            guard !chosen.isEmpty else { return }
-            report = apply(preset, chosen)
+            guard let preset, !preset.fields.isEmpty else { return }
+            report = apply(preset)
         } label: {
 #if os(macOS)
             Text(applyTitle)
@@ -376,41 +381,13 @@ struct EditPresetPanel<SelectionContent: View>: View {
             Text(applyTitle).foregroundStyle(.black)
 #endif
         }
-        .disabled((preset.map { includes(in: $0).isEmpty } ?? true) || targetCount == 0 || managing)
+        .disabled(preset?.fields.isEmpty != false || targetCount == 0 || managing)
         .accessibilityIdentifier("presets.apply")
-    }
-
-    private func rowScope(_ row: EditPreset) -> some View {
-        Button {
-            select(row)
-            scopeRow = scopeRow == row.id ? nil : row.id
-        } label: {
-            Image(systemName: scopeRow == row.id ? "chevron.down" : "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-#if os(macOS)
-                .frame(width: 30, height: 30)
-#else
-                .frame(width: 44, height: 44)
-#endif
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(T("Choose Edits to Apply", "选择要应用的编辑项", "選擇要套用的編輯項"))
-        .accessibilityLabel(T("Choose Edits to Apply", "选择要应用的编辑项", "選擇要套用的編輯項"))
-        .accessibilityValue(scopeTitle(for: row))
-        .accessibilityIdentifier("presets.scope")
-        .disabled(fields(in: row).isEmpty)
     }
 
     private func select(_ row: EditPreset) {
         selected = row.id
         report = nil
         searchFocused = false
-    }
-
-    private func summary(_ row: EditPreset) -> String {
-        var seen = Set<String>()
-        return fields(in: row).map(\.section).filter { seen.insert($0).inserted }.joined(separator: " · ")
     }
 }

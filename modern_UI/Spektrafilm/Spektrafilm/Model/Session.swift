@@ -4492,8 +4492,8 @@ final class Session: CanvasHost {
         _ = applyEditClip(clip, to: Set(pasteTargets))
     }
 
-    func applyPreset(_ preset: EditPreset, fields: Set<String>, to targets: Set<URL>) -> EditPresetResult {
-        guard let clip = SettingsClip(preset: preset, fields: fields) else { return EditPresetResult() }
+    func applyPreset(_ preset: EditPreset, to targets: Set<URL>) -> EditPresetResult {
+        guard let clip = SettingsClip(preset: preset) else { return EditPresetResult() }
         return applyEditClip(clip, to: targets)
     }
 

@@ -955,7 +955,6 @@
   "EditPresets|Save the reusable edits from a photo to apply them again later.": "写真の編集内容を保存して、あとで別の写真にも適用できます。",
   "EditPresets|Rename…": "名前を変更…",
   "EditPresets|Delete": "削除",
-  "EditPresets|Choose Edits to Apply": "適用する編集項目を選択",
   "EditPresets|Undo Application": "適用を取り消す",
   "EditPresets|Apply to Photo": "写真に適用",
   "EditPresets|Apply to {1} Photos": "写真 {1} 枚に適用",
@@ -971,8 +970,6 @@
   "EditPresets|Presets…": "プリセット…",
   "EditPresets|Manage": "管理",
   "EditPresets|Finish Managing": "管理を終了",
-  "EditPresets|{1} edits selected": "編集項目 {1} 個を選択",
-  "EditPresets|All Edits": "すべての編集項目",
   "EditPresets|Search Presets": "プリセットを検索",
   "EditPresets|Clear Search": "検索を消去",
   "EditPresets|No matching presets": "一致するプリセットはありません"

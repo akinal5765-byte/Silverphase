@@ -497,7 +497,7 @@ import UniformTypeIdentifiers
                 photo.recipe["print_stock"] = .string("kodak_portra_endura")
             }
             if ProcessInfo.processInfo.arguments.contains("--edit-preset-material-fixture"), index < 2 {
-                photo.recipe["film_stock"] = .string(index == 0 ? "fujifilm_pro_400h" : "kodak_portra_400")
+                photo.recipe["film_stock"] = .string(index == 0 ? "cinestill_400d_fotufilm" : "kodak_portra_400")
                 photo.recipe["print_stock"] = .string(index == 0 ? "kodak_ultra_endura" : "kodak_portra_endura")
             }
             if ProcessInfo.processInfo.arguments.contains("--paper-method-paste-fixture"), index < 2 {

@@ -182,14 +182,16 @@ final class SettingsClipboardSessionTests: XCTestCase {
         try old.save(for: b)
         var source = Sidecar()
         source.params.filmStock = "kodak_gold_200"
-        let request = SettingsCopyRequest(settings: source, sourceName: "Source", items: [.filmStock],
+        source.params.printStock = "kodak_portra_endura"
+        let request = SettingsCopyRequest(settings: source, sourceName: "Source", items: [.filmStock, .paper, .method],
                                           sourceSize: nil, supportsCameraMatch: false, isPair: false)
         let preset = EditPreset(name: "Gold", fields: SettingsClip.capturePreset(request))
-        let result = session.applyPreset(preset, fields: ["filmStock"], to: [a, b, c])
+        let result = session.applyPreset(preset, to: [a, b, c])
         XCTAssertEqual(result.changed, 3)
         XCTAssertEqual(Sidecar.load(for: b)?.params.filmStock, "kodak_gold_200")
-        XCTAssertEqual(Sidecar.load(for: b)?.params.printStock, "kodak_ultra_endura")
+        XCTAssertEqual(Sidecar.load(for: b)?.params.printStock, "kodak_portra_endura")
         XCTAssertEqual(Sidecar.load(for: c)?.params.filmStock, "kodak_gold_200")
+        XCTAssertEqual(Sidecar.load(for: c)?.params.printStock, "kodak_portra_endura")
         session.undo()
         XCTAssertEqual(session.params.filmStock, "kodak_portra_400")
         XCTAssertEqual(Sidecar.load(for: b)?.params, old.params)

@@ -327,19 +327,20 @@ enum MobileSmokeChecks {
             var digital = second
             digital.recipe["digital_scan"] = .bool(true)
             digital.recipe["scan_tint"] = .double(4)
-            let paperClip = MobileSettingsClip(preset: preset, fields: ["paper"])
+            let paperClip = MobileSettingsClip(preset: EditPreset(name: "Paper test", fields: fields.filter { $0.key == "paper" }))
             let copyPaper = MobileSettingsClip(source: materialSource, items: [.paper])
             try require(paperClip?.applied(to: digital).recipe == digital.recipe && copyPaper.applied(to: digital).recipe == digital.recipe,
                         "paper-only preset and clipboard both leave Digital Scan alone")
-            let optical = MobileSettingsClip(preset: preset, fields: ["paper", "method"])?.applied(to: digital)
+            let optical = MobileSettingsClip(preset: preset)?.applied(to: digital)
             try require(optical?.recipe["print_stock"] == .string("kodak_ultra_endura")
                         && optical?.recipe["digital_scan"] == nil && optical?.recipe["scan_tint"] == .double(4),
                         "explicit method plus paper applies both while preserving unselected tuning")
             let before = document.photos
-            try require(document.applyPreset(preset, fields: ["filmStock"], to: [first.id, second.id]).changed == 2,
-                        "selective preset applies to two photos")
-            try require(document.photos[1].recipe["print_stock"] == first.recipe["print_stock"],
-                        "film-only preset does not choose paper")
+            try require(document.applyPreset(preset, to: [first.id, second.id]).changed == 2,
+                        "named preset applies the compatible fields to two photos")
+            try require(document.photos[1].recipe["film_stock"] == .string(nextFilm.id)
+                        && document.photos[1].recipe["print_stock"] == .string("kodak_ultra_endura"),
+                        "full preset applies both stored materials")
             document.undo()
             try require(document.photos.map(\.recipe) == before.map(\.recipe), "one undo restores the whole preset batch")
             document.copySettings(source, groups: [.camera])

@@ -15,19 +15,8 @@ struct MobileEditPresets: View {
         EditPresetPanel(store: document.editPresets, canCapture: request.source != nil, capture: {
             document.photos.first { $0.id == request.source }.map(MobileSettingsClip.capturePreset)
         }, targetCount: request.targets.count,
-                        fields: Self.fields, undo: { document.undo() }, selectionContent: { available, selected in
-            let offered = Set(available.compactMap(MobileClipboardItem.init(rawValue:)))
-            let items = selected.clipboardItems(MobileClipboardItem.self)
-            return Group {
-                HStack {
-                    Spacer()
-                    MobileClipboardSelectionActions(offered: offered, items: items)
-                }
-                MobileClipboardSelectionRows(offered: offered, items: items)
-            }
-            .tint(.primary)
-        }) { preset, fields in
-            document.applyPreset(preset, fields: fields, to: request.targets)
+                        materials: { MobileSettingsClip.presetMaterials($0) }, undo: { document.undo() }) { preset in
+            document.applyPreset(preset, to: request.targets)
         }
         // Photo Detail deliberately tints its monochrome chrome with .primary.
         // The preset panel owns a separate action tint so that cannot turn the
@@ -35,11 +24,24 @@ struct MobileEditPresets: View {
         .tint(MobileStyle.accent)
     }
 
-    private static var fields: [EditPresetField] {
-        MobileClipboardGroup.pickerRoots.flatMap { root in
-            root.pickerItems.filter(\.retainedByPreset).map { item in
-                EditPresetField(id: item.rawValue, section: root.title)
+}
+
+struct EditPresetFilmCover: View {
+    let stock: Stock
+
+    var body: some View {
+        let width: CGFloat = 92
+        Group {
+            if let url = stock.packagingArtworkURL {
+                MobileMaterialArtwork(url: url)
+            } else {
+                Image(systemName: "film").foregroundStyle(.secondary)
             }
         }
+        .frame(width: width, height: width / EditorDesign.materialArtworkAspect)
+        .background(MobileStyle.well)
+        .clipShape(RoundedRectangle(cornerRadius: EditorDesign.artworkRadius, style: .continuous))
+        .fotufilmBadge(for: stock)
+        .accessibilityHidden(true)
     }
 }

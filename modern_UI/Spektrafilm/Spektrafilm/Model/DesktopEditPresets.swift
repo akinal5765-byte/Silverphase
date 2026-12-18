@@ -91,11 +91,20 @@ extension SettingsClip {
         return fields
     }
 
-    init?(preset: EditPreset, fields: Set<String>) {
+    static func presetMaterials(_ preset: EditPreset) -> EditPresetMaterials {
+        func savedID(_ item: ClipboardItem) -> String? {
+            guard let data = preset.fields[item.rawValue], let key = item.presetPaths.first,
+                  let values = try? JSONDecoder().decode([String: String].self, from: data) else { return nil }
+            return values[key]
+        }
+        return EditPresetMaterials(filmID: savedID(.filmStock), paperID: savedID(.paper))
+    }
+
+    init?(preset: EditPreset) {
         guard var baseline = Self.json(Sidecar()) else { return nil }
         var items: Set<ClipboardItem> = []
         var ratio: Double?
-        for (id, payload) in preset.fields where fields.contains(id) {
+        for (id, payload) in preset.fields {
             guard let item = ClipboardItem(rawValue: id), item.retainedByPreset, ClipboardItem.offered.contains(item) else { continue }
             if item == .cropRatio {
                 guard let restored = try? JSONDecoder().decode(Double.self, from: payload),

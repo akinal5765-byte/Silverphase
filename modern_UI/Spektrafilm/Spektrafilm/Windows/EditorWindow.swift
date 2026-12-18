@@ -45,15 +45,8 @@ struct EditorWindow: View {
         .sheet(item: $session.editPresetRequest) { request in
             EditPresetPanel(store: session.editPresets, canCapture: request.source != nil,
                             capture: { session.captureEditPreset(for: request.source) }, targetCount: request.targets.count,
-                            fields: ClipboardGroup.topLevel.flatMap { root in
-                                root.selectionItems.filter(\.retainedByPreset).map {
-                                    EditPresetField(id: $0.rawValue, section: root.title)
-                                }
-                            }, undo: { session.undo() }, selectionContent: { available, selected in
-                ClipboardSelectionGrid(offered: Set(available.compactMap(ClipboardItem.init(rawValue:))),
-                                       items: selected.clipboardItems(ClipboardItem.self))
-            }) { preset, fields in
-                session.applyPreset(preset, fields: fields, to: request.targets)
+                            materials: { SettingsClip.presetMaterials($0) }, undo: { session.undo() }) { preset in
+                session.applyPreset(preset, to: request.targets)
             }
         }
         .sheet(item: $session.copySettingsRequest) { request in

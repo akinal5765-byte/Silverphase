@@ -969,7 +969,6 @@
   "EditPresets|Save the reusable edits from a photo to apply them again later.": "Guarda los ajustes de una foto para aplicarlos más adelante.",
   "EditPresets|Rename…": "Renombrar…",
   "EditPresets|Delete": "Eliminar",
-  "EditPresets|Choose Edits to Apply": "Elegir los ajustes que se aplicarán",
   "EditPresets|Undo Application": "Deshacer aplicación",
   "EditPresets|Apply to Photo": "Aplicar a la foto",
   "EditPresets|Apply to {1} Photos": "Aplicar a {1} fotos",
@@ -985,8 +984,6 @@
   "EditPresets|Presets…": "Preajustes…",
   "EditPresets|Manage": "Gestionar",
   "EditPresets|Finish Managing": "Terminar la gestión",
-  "EditPresets|{1} edits selected": "{1} ajustes seleccionados",
-  "EditPresets|All Edits": "Todos los ajustes",
   "EditPresets|Search Presets": "Buscar preajustes",
   "EditPresets|Clear Search": "Borrar búsqueda",
   "EditPresets|No matching presets": "No hay preajustes que coincidan"

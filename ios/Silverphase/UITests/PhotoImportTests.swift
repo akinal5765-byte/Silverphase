@@ -2725,10 +2725,14 @@ final class PhotoImportTests: XCTestCase {
         let saved = app.staticTexts[name]
         XCTAssertTrue(saved.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["presets.apply"].isEnabled)
-        let photo = XCTAttachment(screenshot: app.screenshot())
-        photo.name = "Named Edit Presets"
-        photo.lifetime = .keepAlways
-        add(photo)
+        let row = app.buttons["presets.row"].firstMatch
+        XCTAssertTrue(row.label.contains("CineStill 400D"))
+        XCTAssertTrue(row.label.contains("Kodak Professional Ultra Endura"))
+        XCTAssertEqual(row.value as? String, "Fotufilm")
+        XCTAssertLessThan(abs(app.buttons["presets.done"].frame.maxX - app.buttons["presets.manage"].frame.maxX), 2,
+                          "Completion and management use the same trailing edge")
+        XCTAssertFalse(app.buttons["presets.scope"].exists)
+        XCTAssertFalse(app.buttons["clipboard.expand.film"].exists)
 
         app.terminate()
         app.launchArguments = fixture // Do not reset the isolated store on restart.
@@ -2749,28 +2753,8 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["presets.apply"].isEnabled, "Clearing search restores the same selected preset")
         saved.tap()
-        let scope = app.buttons["presets.scope"].firstMatch
-        XCTAssertTrue(scope.waitForExistence(timeout: 5))
-        XCTAssertEqual(scope.value as? String, "全部项目")
-        scope.tap()
-        let clear = app.buttons["清除"]
-        XCTAssertTrue(clear.waitForExistence(timeout: 5))
-        clear.tap()
-        let filmGroup = app.buttons["clipboard.expand.film"]
-        XCTAssertTrue(filmGroup.waitForExistence(timeout: 5))
-        filmGroup.tap()
-        let film = app.buttons["clipboard.item.filmStock"]
-        XCTAssertTrue(film.waitForExistence(timeout: 5))
-        film.tap()
-        XCTAssertEqual(app.buttons["clipboard.group.film"].value as? String, "部分选中")
-        let scopePhoto = XCTAttachment(screenshot: app.screenshot())
-        scopePhoto.name = "Preset Scope — Partially Selected Film"
-        scopePhoto.lifetime = .keepAlways
-        add(scopePhoto)
-        XCTAssertEqual(scope.value as? String, "已选 1 项")
-        scope.tap()
-        XCTAssertTrue(clear.waitForNonExistence(timeout: 5), "The inline rows collapse without a second dialog")
-        XCTAssertEqual(scope.value as? String, "已选 1 项")
+        XCTAssertTrue(row.label.contains("CineStill 400D") && row.label.contains("Kodak Professional Ultra Endura"),
+                      "The card shows the saved film and paper, not the target photo's stocks")
         let apply = app.buttons["presets.apply"]
         XCTAssertTrue(apply.isEnabled)
         apply.tap()
@@ -2778,6 +2762,22 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(undo.waitForExistence(timeout: 5))
         undo.tap()
         XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
+
+        create.tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        let ordinaryName = "QA Standard"
+        alert.textFields.firstMatch.tap()
+        alert.textFields.firstMatch.typeText(ordinaryName)
+        alert.buttons["保存"].tap()
+        let ordinary = app.buttons.matching(identifier: "presets.row").matching(NSPredicate(format: "label CONTAINS %@", ordinaryName)).firstMatch
+        XCTAssertTrue(ordinary.waitForExistence(timeout: 5))
+        XCTAssertTrue(ordinary.label.contains("Kodak Portra 400") || ordinary.label.contains("Kodak Professional Portra 400"))
+        XCTAssertTrue(ordinary.label.contains("Kodak Professional Portra Endura"))
+        XCTAssertNotEqual(ordinary.value as? String, "Fotufilm", "Ordinary film is not given a source badge")
+        let photo = XCTAttachment(screenshot: app.screenshot())
+        photo.name = "Named Edit Presets — Film Covers"
+        photo.lifetime = .keepAlways
+        add(photo)
     }
 
     @MainActor func testIPadNativeProcessPickerAndActions() throws {

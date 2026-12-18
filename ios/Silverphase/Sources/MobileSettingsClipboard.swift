@@ -396,11 +396,20 @@ struct MobileSettingsClip {
         let ratio = max(0.001, crop.width * source.sourceAspect / max(0.001, crop.height))
         cropRatio = max(ratio, 1 / ratio)
     }
-    init?(preset: EditPreset, fields: Set<String>) {
+    static func presetMaterials(_ preset: EditPreset) -> EditPresetMaterials {
+        func savedID(_ item: MobileClipboardItem) -> String? {
+            guard let data = preset.fields[item.rawValue], let key = item.keys.first,
+                  let values = try? JSONDecoder().decode([String: WireValue].self, from: data) else { return nil }
+            return values[key]?.stringValue
+        }
+        return EditPresetMaterials(filmID: savedID(.filmStock), paperID: savedID(.paper))
+    }
+
+    init?(preset: EditPreset) {
         var selected: Set<MobileClipboardItem> = []
         var values: [String: WireValue] = [:]
         var ratio = 1.0
-        for (id, data) in preset.fields where fields.contains(id) {
+        for (id, data) in preset.fields {
             guard let item = MobileClipboardItem(rawValue: id), item.retainedByPreset else { continue }
             if item == .cropRatio {
                 guard let saved = try? JSONDecoder().decode(Double.self, from: data),
