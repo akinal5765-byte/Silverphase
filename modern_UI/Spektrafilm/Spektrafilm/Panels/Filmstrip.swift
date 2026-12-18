@@ -894,10 +894,11 @@ private struct MaterialBrowserCard: View {
     private var labels: some View {
         VStack(alignment: .leading, spacing: Theme.Metric.space2) {
             Text(choice.cardTitle).font(Theme.Font.chooserCard).foregroundStyle(Theme.text)
-                .lineLimit(1)
+                .lineLimit(1).minimumScaleFactor(0.78).truncationMode(.middle)
                 .padding(.trailing, compact ? Theme.Metric.browserToolbarHeight : 0)
             HStack(spacing: Theme.Metric.space4) {
-                Text(choice.subtitle).font(Theme.Font.caption).foregroundStyle(Theme.Ink.secondary).lineLimit(1)
+                Text(choice.subtitle).font(Theme.Font.caption).foregroundStyle(Theme.Ink.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.85).truncationMode(.middle)
                 if compact, choice.stock?.isFotufilm == true { sourceBadge }
             }
         }
