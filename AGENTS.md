@@ -121,13 +121,6 @@ uses an external manifest, hash checks and temporary copies; follow
 `modern_UI/Spektrafilm/VALIDATION.md`. Do not restore `tests/baseline/` or invent
 stand-ins for historical camera fixtures. Private input/output never belongs in Git.
 
-For matched RAW A/B or exact RGBA16 parity on real Metal, run
-`python3 engine/tests/matched_raw_ab.py --help` and follow
-[Matched RAW A/B and exact pixel parity](modern_UI/Spektrafilm/VALIDATION.en.md#matched-raw-ab-and-exact-pixel-parity).
-Use one authorized, hash-pinned camera RAW; do not substitute JPEG/TIFF or
-compare PNG/PDF bytes as engine parity. That guide also indexes the archived
-digital-scan studies; they are not prerequisites.
-
 For engine changes run GPU smoke, math guard and relevant native checks:
 `product_blackwhite.py`, `camera_filters.py`, `paper_grades.py`,
 `overscan_checks.py`, `overscan_striped.py`, `strip_executor.py`, `band_purity.py`
@@ -135,6 +128,36 @@ and the accumulator driver as appropriate. Whole/strip equality is an internal
 consistency check, not an independent physical oracle. Device diagnostics in
 `ios/README.md` have separate scopes; an iOS compile does not prove touch,
 Photos permissions, memory entitlement, or full-resolution export on a phone.
+
+### Darkroom comparisons
+
+Optical Print forms the image on the selected paper. Digital Scan (Beta)
+uses developed negative densities to form a positive independently of paper
+and enlarger settings. Direct Film Scan preserves film polarity. Use optical
+prints as comparisons. Neither matching a paper's colours nor making the
+routes look different is a quality criterion. See the
+[Lab 16 study](performance/DIGITAL-SCAN-LAB-16-2026-12-17.md) for the model's limits.
+
+- After rebuilding the dylib and matching resources, use
+  `engine/tests/digital_scan.py` for paper independence, colour ramps and
+  cached reprints. These checks cannot establish visual preference or
+  calibrate a physical scanner.
+- For matched RAW A/B or exact RGBA16 parity on real Metal, run
+  `python3 engine/tests/matched_raw_ab.py --help` with a NumPy-enabled Python. Follow
+  [Matched RAW A/B and exact pixel parity](modern_UI/Spektrafilm/VALIDATION.en.md#matched-raw-ab-and-exact-pixel-parity).
+  Use one authorized, hash-pinned camera RAW. Do not substitute JPEG/TIFF or
+  compare PNG/PDF bytes as engine parity. The indexed studies are optional.
+- The harness compares two builds on one route per run. For cross-route
+  studies keep the decoded input, film, exposure and development fixed. Record
+  the paper and highlight expansion state. The harness disables expansion.
+  Compare separately with expansion enabled when judging a highlight advantage
+  over optical printing. Include ordinary scenes and review whole photographs.
+- For numerical checks without private inputs, run
+  `python3 engine/tests/scanner_lab/validate.py demo`. The
+  [scanner validation guide](engine/tests/scanner_lab/README.md) explains
+  spectral readout, roll grouping, held-out sources and matched sRGB16
+  differences. The [Labs 17–22 archive](performance/DIGITAL-SCAN-RESEARCH-ARCHIVE.md)
+  records why the candidate styles are not product presets.
 
 ## Working rules
 

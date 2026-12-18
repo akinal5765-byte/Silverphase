@@ -206,6 +206,12 @@ python3 engine/tests/matched_raw_ab.py \
 （[报告](https://github.com/akinal5765-byte/Silverphase/blob/58aa3b12cf57e22ce357446f6e1e18b84d9055bf/engine/tests/warm_highlight/RAW-HOLDOUT.md)）。
 旧实验不定义当前渲染和验收门槛。
 
+后续扫描研究的数值复验不依赖私有素材：运行
+`python3 engine/tests/scanner_lab/validate.py demo`。见
+[工具与输入格式](../../engine/tests/scanner_lab/README.md)和
+[Lab 17–22 结论归档](../../performance/DIGITAL-SCAN-RESEARCH-ARCHIVE.md)。
+合成自检不渲染真实照片，也不验证任何品牌机型。
+
 ### 真实照片
 
 在仓库根目录，先完成引擎资源构建，再执行标准库 Python 验证入口：
