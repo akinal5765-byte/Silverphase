@@ -940,5 +940,9 @@
   "SilverphaseApp|Clear Film Exposure Offset": "필름 노출 보정 지우기",
   "SilverphaseApp|Darkroom": "암실",
   "SilverphaseApp|Film Appearance": "필름 외관",
-  "SilverphaseApp|Reset Exposure": "노출 재설정"
+  "SilverphaseApp|Reset Exposure": "노출 재설정",
+  "MaterialChooser|B&W positive": "흑백 포지티브",
+  "MaterialChooser|B&W negative": "흑백 네거티브",
+  "MaterialChooser|B&W paper": "흑백 인화지",
+  "MaterialChooser|Motion picture": "영화용"
 }

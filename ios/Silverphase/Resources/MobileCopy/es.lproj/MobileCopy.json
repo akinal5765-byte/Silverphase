@@ -955,5 +955,9 @@
   "SilverphaseApp|Clear Film Exposure Offset": "Borrar la compensación de exposición de la película",
   "SilverphaseApp|Darkroom": "Cuarto oscuro",
   "SilverphaseApp|Film Appearance": "Aspecto de la película",
-  "SilverphaseApp|Reset Exposure": "Restablecer la exposición"
+  "SilverphaseApp|Reset Exposure": "Restablecer la exposición",
+  "MaterialChooser|B&W positive": "Positivo en B/N",
+  "MaterialChooser|B&W negative": "Negativo en B/N",
+  "MaterialChooser|B&W paper": "Papel fotográfico en B/N",
+  "MaterialChooser|Motion picture": "Cine"
 }

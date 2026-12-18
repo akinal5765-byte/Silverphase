@@ -176,10 +176,14 @@ struct BrowserCard<Artwork: View>: View {
                 .padding(.bottom, 4)
             if let title {
                 Text(title).font(EditorDesign.cardTitle).foregroundStyle(.primary)
-                    .lineLimit(1).frame(maxWidth: .infinity, minHeight: 14, maxHeight: 14, alignment: .leading)
+                    .lineLimit(1).minimumScaleFactor(kind == .material ? 0.78 : 1)
+                    .truncationMode(kind == .material ? .middle : .tail)
+                    .frame(maxWidth: .infinity, minHeight: 14, maxHeight: 14, alignment: .leading)
             }
             Text(subtitle).font(EditorDesign.instrument).foregroundStyle(.secondary)
-                .lineLimit(1).frame(maxWidth: .infinity, minHeight: 12, maxHeight: 12, alignment: .leading)
+                .lineLimit(1).minimumScaleFactor(kind == .material ? 0.85 : 1)
+                .truncationMode(kind == .material ? .middle : .tail)
+                .frame(maxWidth: .infinity, minHeight: 12, maxHeight: 12, alignment: .leading)
             Spacer(minLength: 0)
         }
         .padding(EditorDesign.cardInset)

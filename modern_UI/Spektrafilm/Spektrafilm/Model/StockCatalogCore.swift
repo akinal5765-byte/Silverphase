@@ -112,6 +112,48 @@ struct Stock: Codable, Identifiable, Hashable, Sendable {
         return isFotufilm && name.hasSuffix(suffix) ? String(name.dropLast(suffix.count)) : name
     }
     var brand: String { name.split(separator: " ").first.map(String.init) ?? "" }
+
+    /// Artwork already carries the producer. Use one compact title on cards
+    /// and keep the full catalog display name in selected fields and VoiceOver.
+    var materialCardTitle: String {
+        let prefixes = [("kodak_", "Kodak Professional "), ("kodak_", "Kodak "),
+                        ("fujifilm_", "Fujifilm "), ("fujifilm_", "Fuji "),
+                        ("ilford_", "Ilford "), ("cinestill_", "CineStill "),
+                        ("agfa_", "Agfa "), ("harman_", "Harman "),
+                        ("lomography_", "Lomography ")]
+        let display = displayName
+        for (family, prefix) in prefixes where id.hasPrefix(family) && display.hasPrefix(prefix) {
+            return String(display.dropFirst(prefix.count))
+        }
+        // e.g. LomoChrome and Infrared are part of these models' display names,
+        // not generic leading words safe to discard.
+        return display
+    }
+
+    enum MaterialKind: String, Sendable {
+        case positive, negative, blackWhitePositive, blackWhiteNegative, paper, blackWhitePaper
+    }
+
+    var materialKind: MaterialKind {
+        if isPaper { return isMonochrome ? .blackWhitePaper : .paper }
+        if isPositive { return isMonochrome ? .blackWhitePositive : .positive }
+        return isMonochrome ? .blackWhiteNegative : .negative
+    }
+
+    /// Type first, followed by ISO/EI when the catalog verifies a speed.
+    /// Movie materials without a speed (including print stocks) keep a usage
+    /// cue. Never infer ISO from model names, push processing or source badges.
+    func materialSubtitle(kind: String, motionPicture: String) -> String {
+        [kind, speedLabel ?? (isCine ? motionPicture : nil)].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    func matchesMaterialSearch(_ query: String, subtitle: String) -> Bool {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return term.isEmpty || [name, displayName, materialCardTitle, subtitle, id].contains {
+            $0.localizedStandardContains(term)
+        }
+    }
+
     /// Bundled artwork is keyed by catalog ID, independent of material parameters.
     var packagingArtworkURL: URL? {
         // Development-only overlays are never allowed to supply public artwork.
@@ -218,15 +260,17 @@ struct StockCatalog: Sendable {
     ///
     /// Grouped on `type`, which the catalogue has carried since it was
     /// generated — not on the name and not on the artwork's order, which is
-    /// handoff §8.6's requirement. Within each group `filmsForPicker`'s order
-    /// is kept, so a cine stock still follows the stills of its group rather
-    /// than being hoisted.
+    /// handoff §8.6's requirement. Within a group, sort still before cine,
+    /// then by stable catalog ID instead of a device's language or a cover.
     ///
     /// The whole catalogue comes back: v3's illustration shows 3 positive and
     /// 4 negative rows, and those are the counts of a *viewport*, not a
     /// filter.
     var filmGroups: [(title: String, films: [Stock])] {
-        let ordered = filmsForPicker
+        let ordered = films.sorted {
+            if $0.isCine != $1.isCine { return !$0.isCine }
+            return $0.id < $1.id
+        }
         var groups = [("Positive", ordered.filter { $0.isPositive && !$0.isExperimental }),
                       ("Negative", ordered.filter { !$0.isPositive && !$0.isExperimental })]
         let experimental = ordered.filter(\.isExperimental)
@@ -236,7 +280,28 @@ struct StockCatalog: Sendable {
 
     /// Papers grouped for the picker: Still, then Cine.
     var paperGroups: [(title: String, papers: [Stock])] {
-        [("Still", papers.filter { !$0.isCine }), ("Cine", papers.filter(\.isCine))]
+        let ordered = papers.sorted { $0.id < $1.id }
+        return [("Still", ordered.filter { !$0.isCine }), ("Cine", ordered.filter(\.isCine))]
+    }
+
+    /// Shared presentation order for all the native card shelves and grids:
+    /// positive, negative, experimental (still before cine inside each);
+    /// photographic papers before motion-picture print stocks.
+    /// Filter without reordering except in the explicit Recently Used view.
+    var filmsInMaterialOrder: [Stock] { filmGroups.flatMap(\.films) }
+    var papersInMaterialOrder: [Stock] { paperGroups.flatMap(\.papers) }
+
+    /// Choose a default only for an explicit new film choice or initial capture.
+    /// Missing/invalid targets leave a colour negative's existing paper alone;
+    /// monochrome keeps the existing product's neutral printing default.
+    /// Never use this as a recipe normalization rule or during paste.
+    func defaultPaper(for film: Stock) -> Stock? {
+        guard film.isFilm, !film.isPositive else { return nil }
+        if let target = film.targetPrint.flatMap(stock), target.isPaper,
+           !film.isMonochrome || target.isMonochrome { return target }
+        if film.isMonochrome, let neutral = stock("ilford_multigrade_iv_rc"),
+           neutral.isPaper, neutral.isMonochrome { return neutral }
+        return nil
     }
 
     /// Whether `paper` is the declared target of `film` — an honest pairing

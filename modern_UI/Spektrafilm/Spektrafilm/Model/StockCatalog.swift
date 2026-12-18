@@ -54,9 +54,9 @@ enum MaterialBrowserFilter: CaseIterable {
                         filter: MaterialBrowserFilter, query: String,
                         favorites: Set<String>, recent: [String]) -> [Self] {
         var choices = tab == .film
-            ? catalog.filmGroups.flatMap(\.films).map { Self(id: $0.id, stock: $0) }
+            ? catalog.filmsInMaterialOrder.map { Self(id: $0.id, stock: $0) }
             : (DarkroomRoute.offersDigitalScanInMaterialBrowser ? [Self(id: digitalScanID, stock: nil)] : [])
-                + catalog.papers.map { Self(id: $0.id, stock: $0) }
+                + catalog.papersInMaterialOrder.map { Self(id: $0.id, stock: $0) }
         switch filter {
         case .all: break
         case .negative: choices = choices.filter { $0.stock?.isFilm == true && $0.stock?.isPositive == false && $0.stock?.isExperimental == false }
@@ -72,7 +72,8 @@ enum MaterialBrowserFilter: CaseIterable {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty {
             choices = choices.filter {
-                ($0.title + " " + $0.subtitle + " " + $0.id).localizedStandardContains(query)
+                $0.stock?.matchesMaterialSearch(query, subtitle: $0.subtitle)
+                    ?? [$0.title, $0.subtitle, $0.id].contains { $0.localizedStandardContains(query) }
             }
         }
         return choices
@@ -80,7 +81,7 @@ enum MaterialBrowserFilter: CaseIterable {
 
     var title: String {
         if let stock {
-            return stock.displayName.replacingOccurrences(of: "Professional ", with: "")
+            return stock.displayName
         }
         if id == Self.digitalScanID { return T("Digital Scan (Beta)", "数字冲扫（实验）", "數位沖掃（實驗）") }
         return id == Self.scanID ? L(.printNone) : "Cineon Log"
@@ -99,9 +100,7 @@ enum MaterialBrowserFilter: CaseIterable {
 
     /// Compact display name; the canonical catalog name remains unchanged.
     var cardTitle: String {
-        guard let stock else { return title }
-        let prefix = stock.brand + " "
-        return title.hasPrefix(prefix) ? String(title.dropFirst(prefix.count)) : title
+        stock?.materialCardTitle ?? title
     }
 
     var subtitle: String {
@@ -109,8 +108,21 @@ enum MaterialBrowserFilter: CaseIterable {
             if id == Self.digitalScanID { return T("Negative to Positive", "负片转正", "負片轉正") }
             return id == Self.scanID ? T("Film scan", "原片扫描", "原片掃描") : "Cineon Log"
         }
-        let type = stock.isMonochrome ? (stock.isFilm ? T("B&W negative", "黑白负片", "黑白負片") : T("B&W print", "黑白印相", "黑白印相")) :
-            (stock.isFilm ? L(filmGroup: stock.isPositive ? "Positive" : "Negative") : L(.sectionPaper))
-        return type + " · " + (stock.speedLabel ?? (stock.isCine ? T("Motion picture", "电影", "電影") : T("Still photography", "静态摄影", "靜態攝影")))
+        return stock.localizedMaterialSubtitle
+    }
+}
+
+extension Stock {
+    @MainActor var localizedMaterialSubtitle: String {
+        let kind: String
+        switch materialKind {
+        case .positive: kind = T("Positive", "正片", "正片")
+        case .negative: kind = T("Negative", "负片", "負片")
+        case .blackWhitePositive: kind = T("B&W positive", "黑白正片", "黑白正片")
+        case .blackWhiteNegative: kind = T("B&W negative", "黑白负片", "黑白負片")
+        case .paper: kind = T("Paper", "相纸", "相紙")
+        case .blackWhitePaper: kind = T("B&W paper", "黑白相纸", "黑白相紙")
+        }
+        return materialSubtitle(kind: kind, motionPicture: T("Motion picture", "电影", "電影"))
     }
 }

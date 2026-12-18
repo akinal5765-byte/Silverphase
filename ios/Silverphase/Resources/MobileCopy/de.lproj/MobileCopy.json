@@ -957,5 +957,9 @@
   "SilverphaseApp|Clear Film Exposure Offset": "Filmbelichtungskorrektur löschen",
   "SilverphaseApp|Darkroom": "Dunkelkammer",
   "SilverphaseApp|Film Appearance": "Filmoptik",
-  "SilverphaseApp|Reset Exposure": "Belichtung zurücksetzen"
+  "SilverphaseApp|Reset Exposure": "Belichtung zurücksetzen",
+  "MaterialChooser|B&W positive": "Schwarzweiß-Positiv",
+  "MaterialChooser|B&W negative": "Schwarzweiß-Negativ",
+  "MaterialChooser|B&W paper": "Schwarzweiß-Fotopapier",
+  "MaterialChooser|Motion picture": "Kino"
 }

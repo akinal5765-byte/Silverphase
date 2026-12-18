@@ -1047,9 +1047,10 @@ final class MobileOriginalExport: Identifiable, Sendable {
         }
         let oldID = recipe["film_stock"]?.stringValue
             ?? MobileProcessContract.defaults["film_stock"]?.stringValue
-        if oldID != film.id {
+        guard film.isFilm else { return }
+        if oldID.map(StockCatalog.canonicalID) != film.id {
             let wasPositive = oldID.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true
-            applyFilm(film, to: &recipe, wasPositive: wasPositive)
+            applyFilm(film, to: &recipe, wasPositive: wasPositive, initializesCapture: false)
         }
         if recipe["film_colour_active"]?.boolValue == false {
             recipe["film_colour_active"] = .bool(true)
@@ -1074,7 +1075,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
         recipe.merge(captured.values) { _, new in new }
     }
 
-    nonisolated private static func applyFilm(_ film: Stock, to recipe: inout [String: WireValue], wasPositive: Bool = false) {
+    nonisolated private static func applyFilm(
+        _ film: Stock, to recipe: inout [String: WireValue], wasPositive: Bool = false, initializesCapture: Bool = true
+    ) {
         recipe["film_stock"] = .string(film.id)
         if let updated = DarkroomRoute.stockPolarityChange(
             wasPositive: wasPositive, isPositive: film.isPositive,
@@ -1084,8 +1087,8 @@ final class MobileOriginalExport: Identifiable, Sendable {
             recipe["scan_film"] = .bool(updated.direct)
             recipe["_directScanBeforeReversal"] = updated.directBeforeReversal ? .bool(true) : nil
         }
-        recipe["digital_intermediate"] = .bool(false)
-        if let paper = film.targetPrint { recipe["print_stock"] = .string(paper) }
+        if initializesCapture { recipe["digital_intermediate"] = .bool(false) }
+        if let paper = StockCatalog.shared.defaultPaper(for: film) { recipe["print_stock"] = .string(paper.id) }
     }
     func setPaper(_ paper: Stock?) {
         endParameterInteraction()

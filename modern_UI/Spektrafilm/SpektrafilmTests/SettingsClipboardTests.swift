@@ -25,6 +25,23 @@ final class SettingsClipboardTests: XCTestCase {
         XCTAssertEqual(groups.map(\.title), stages.map(\.title))
     }
 
+    func testClipboardDoesNotRunDefaultPaperOnFilmSelection() {
+        var src = Sidecar()
+        src.params.filmStock = "fujifilm_pro_400h"
+        src.params.printStock = "kodak_ultra_endura" // intentionally not Fuji's default
+        var target = Sidecar()
+        target.params.filmStock = "kodak_portra_400"
+        target.params.printStock = "kodak_supra_endura"
+
+        let filmOnly = SettingsClip(items: [.filmStock], settings: src, sourceName: "source").applied(to: target)
+        XCTAssertEqual(filmOnly.params.filmStock, src.params.filmStock)
+        XCTAssertEqual(filmOnly.params.printStock, target.params.printStock)
+
+        let filmAndPaper = SettingsClip(items: [.filmStock, .paperProfile], settings: src, sourceName: "source").applied(to: target)
+        XCTAssertEqual(filmAndPaper.params.filmStock, src.params.filmStock)
+        XCTAssertEqual(filmAndPaper.params.printStock, src.params.printStock)
+    }
+
     func testRememberedLegacyGroupsMigrateToProcessStages() {
         XCTAssertEqual(ClipboardGroup.fromStored(["filmAndPaper"]), [.film, .filmEdge, .print, .output])
         XCTAssertEqual(ClipboardGroup.fromStored(["filmEffects"]), [.camera, .film, .filmEdge, .development])

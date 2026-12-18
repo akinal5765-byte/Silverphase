@@ -566,7 +566,7 @@ struct FilmChoiceStrip: View {
             : session.digitalIntermediateActive ? MaterialBrowserChoice.diID : session.params.printStock
     }
     private var filters: [MaterialBrowserFilter] {
-        tab == .film ? MaterialBrowserFilter.filmTabs : [.all, .favorites, .recent]
+        tab == .film ? MaterialBrowserFilter.filmTabs : [.all, .blackwhite, .favorites, .recent]
     }
 
     var body: some View {
@@ -787,21 +787,7 @@ private struct MaterialBrowserCard: View {
 
     var body: some View {
         Button(action: action) {
-            Group {
-                if compact {
-                    HStack(spacing: Theme.Metric.space8) {
-                        coverPlaceholder
-                            .frame(width: Theme.Metric.browserListCoverWidth, height: Theme.Metric.browserListCoverHeight)
-                        labels
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: Theme.Metric.space4) {
-                        coverPlaceholder
-                            .frame(height: Theme.Metric.browserCoverHeight)
-                        labels
-                    }
-                }
-            }
+            cardContent
             .padding(compact ? Theme.Metric.space8 : Theme.Metric.browserCardInset)
             .frame(width: compact ? Theme.Metric.browserListWidth : Theme.Metric.browserCardWidth,
                    height: compact ? Theme.Metric.browserListRowHeight : Theme.Metric.browserContentHeight,
@@ -821,8 +807,8 @@ private struct MaterialBrowserCard: View {
         .buttonStyle(.plain).disabled(disabled)
         .opacity(disabled ? Theme.disabledOpacity : 1)
         .onHover { hovered = $0 }
-        .help(disabled ? T("Paper printing is unavailable for reversal film", "正片不使用相纸印放", "正片不使用相紙印放") : (choice.stock?.name ?? choice.title))
-        .accessibilityLabel((choice.stock?.name ?? choice.title) + ", " + choice.subtitle)
+        .help(cardHelp)
+        .accessibilityLabel(cardAccessibilityLabel)
         .accessibilityIdentifier("editor.material." + choice.id)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .overlay(alignment: .topTrailing) {
@@ -848,6 +834,29 @@ private struct MaterialBrowserCard: View {
             .padding(Theme.Metric.browserFavoriteInset)
         }
     }
+
+    @ViewBuilder private var cardContent: some View {
+        if compact {
+            HStack(spacing: Theme.Metric.space8) {
+                coverPlaceholder
+                    .frame(width: Theme.Metric.browserListCoverWidth, height: Theme.Metric.browserListCoverHeight)
+                labels
+            }
+        } else {
+            VStack(alignment: .leading, spacing: Theme.Metric.space4) {
+                coverPlaceholder
+                    .frame(height: Theme.Metric.browserCoverHeight)
+                labels
+            }
+        }
+    }
+
+    private var cardHelp: String {
+        disabled ? T("Paper printing is unavailable for reversal film", "正片不使用相纸印放", "正片不使用相紙印放")
+            : choice.title + sourceName
+    }
+    private var cardAccessibilityLabel: String { choice.title + ", " + choice.subtitle + sourceName }
+    private var sourceName: String { choice.stock?.isFotufilm == true ? ", Fotufilm" : "" }
 
     private var coverPlaceholder: some View {
         RoundedRectangle(cornerRadius: Theme.Metric.browserCoverRadius, style: .continuous)
@@ -885,10 +894,11 @@ private struct MaterialBrowserCard: View {
     private var labels: some View {
         VStack(alignment: .leading, spacing: Theme.Metric.space2) {
             Text(choice.cardTitle).font(Theme.Font.chooserCard).foregroundStyle(Theme.text)
-                .lineLimit(1)
+                .lineLimit(1).minimumScaleFactor(0.78).truncationMode(.middle)
                 .padding(.trailing, compact ? Theme.Metric.browserToolbarHeight : 0)
             HStack(spacing: Theme.Metric.space4) {
-                Text(choice.subtitle).font(Theme.Font.caption).foregroundStyle(Theme.Ink.secondary).lineLimit(1)
+                Text(choice.subtitle).font(Theme.Font.caption).foregroundStyle(Theme.Ink.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.85).truncationMode(.middle)
                 if compact, choice.stock?.isFotufilm == true { sourceBadge }
             }
         }

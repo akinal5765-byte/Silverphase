@@ -224,7 +224,8 @@ struct MobileCameraView: View {
     @State private var failure: String?
     @State private var retry = 0
 
-    private var films: [Stock] { StockCatalog.shared.filmsForPicker }
+    private static let pickerFilms = StockCatalog.shared.filmsInMaterialOrder
+    private var films: [Stock] { Self.pickerFilms }
     private var film: Stock? {
 #if SILVERPHASE_APP
         let defaultID = MobileProcessContract.defaults["film_stock"]?.stringValue ?? MobileCameraRecipe.defaultFilmID
@@ -232,7 +233,9 @@ struct MobileCameraView: View {
         let defaultID = MobileCameraRecipe.defaultFilmID
 #endif
         let id = filmID.isEmpty ? defaultID : filmID
-        return films.first { $0.id == id } ?? films.first
+        // The picker order is presentation-only. An unknown saved stock
+        // still falls back to the same catalog entry as older builds.
+        return films.first { $0.id == id } ?? StockCatalog.shared.filmsForPicker.first
     }
     private var captureRecipe: MobileCameraRecipe {
         MobileCameraRecipe(filmID: film?.id, metering: metering, diffusion: diffusion,
@@ -2657,7 +2660,7 @@ private struct MobileWaistFilmWheel: View {
                             .fotufilmBadge(for: stock)
                             .overlay(alignment: .topLeading) {
                                 Label {
-                                    Text(stock.displayName)
+                                    Text(stock.materialCardTitle)
                                 } icon: {
                                     if chosen { Image(systemName: "checkmark").foregroundStyle(MobileStyle.accent) }
                                 }

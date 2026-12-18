@@ -311,16 +311,14 @@ struct PrintProfileSection: View {
     // re-solve; nothing in the interface calls it.
 
     private var menu: some View {
-        Group {
+        let defaultPaper = session.catalog.stock(session.params.filmStock).flatMap(session.catalog.defaultPaper(for:))
+        return Group {
             Button(L(.helpUseFilmPaper)) {
-                if let t = session.catalog.stock(session.params.filmStock)?.targetPrint {
-                    var p = session.params; p.printStock = t; p.darkroomRoute = .paper; session.params = p
+                if let defaultPaper {
+                    var p = session.params; p.printStock = defaultPaper.id; p.darkroomRoute = .paper; session.params = p
                 }
             }
-            // A positive declares none, so this would do nothing; saying so is
-            // better than a live-looking item that silently does not fire.
-            .disabled(filmIsPositive
-                      || session.catalog.stock(session.params.filmStock)?.targetPrint == nil)
+            .disabled(defaultPaper == nil)
             // **No second entry for the solve.** It was here under its longer
             // name while the row's capsule said only "配光"; now the row says
             // 自动测光与配光 and this is the same action twice.
