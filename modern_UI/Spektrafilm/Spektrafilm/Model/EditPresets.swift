@@ -103,6 +103,23 @@ enum EditPresetCopy {
     static var title: String { T("Edit Presets", "编辑预设", "編輯預設") }
 }
 
+#if os(macOS)
+enum EditPresetDesktopLayout {
+    static let width: CGFloat = 490
+    static let coverWidth: CGFloat = 96
+    static let rowInset: CGFloat = 4
+    static let visibleRowCount: CGFloat = 4
+    // Allow for title/actions, the footer and dividers, independent of catalogue size.
+    static let frameChrome: CGFloat = 168
+    static var rowPitch: CGFloat { coverWidth / Theme.Metric.browserCoverAspectRatio + 2 * rowInset + 1 }
+
+    static func height(visibleScreen: CGFloat, reporting: Bool) -> CGFloat {
+        let standard = frameChrome + visibleRowCount * rowPitch + (reporting ? 44 : 0)
+        return min(standard, visibleScreen * 0.85)
+    }
+}
+#endif
+
 struct EditPresetPanel: View {
     let store: EditPresetStore
     let canCapture: Bool
@@ -140,9 +157,11 @@ struct EditPresetPanel: View {
 
     var body: some View {
 #if os(macOS)
+        let screen = NSApp.keyWindow?.sheetParent?.screen ?? NSApp.keyWindow?.screen ?? NSScreen.main
         contents
-            .frame(width: 490, height: min(510, max(240, 162 + CGFloat(min(store.presets.count, 5)) * 72))
-                + (report == nil ? 0 : 44))
+            .frame(width: EditPresetDesktopLayout.width,
+                   height: EditPresetDesktopLayout.height(visibleScreen: screen?.visibleFrame.height ?? 720,
+                                                          reporting: report != nil))
 #else
         contents
             .presentationCompactAdaptation(.sheet)
@@ -290,22 +309,24 @@ struct EditPresetPanel: View {
         }
     }
 
-    private var selectedRowInk: Color {
-#if os(macOS)
-        Theme.accent
-#else
-        MobileStyle.accent
-#endif
-    }
-
     private func presetRow(_ row: EditPreset) -> some View {
         let pair = materials(row)
-        return HStack(spacing: 12) {
+        let isSelected = row.id == selected
+        return HStack(spacing: 10) {
+#if os(macOS)
+            // Match the clipboard sheet's actual control, including its pointer target.
+            // A click selects this preset; it never toggles several presets on.
+            CheckBox(isOn: Binding(get: { isSelected }, set: { _ in select(row) }))
+                .accessibilityLabel([row.name, pair.subtitle, pair.film?.isFotufilm == true ? "Fotufilm" : ""]
+                    .filter { !$0.isEmpty }.joined(separator: ", "))
+                .accessibilityIdentifier("presets.row")
+#endif
             Button { select(row) } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: row.id == selected ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(row.id == selected ? selectedRowInk : .secondary)
-                        .accessibilityHidden(true)
+#if !os(macOS)
+                    MobileClipboardCheckmark(state: isSelected ? .checked : .empty)
+                        .frame(width: 28, height: 44)
+#endif
                     VStack(alignment: .leading, spacing: 3) {
                         Text(row.name).font(.body.weight(.medium)).lineLimit(2)
                         if !pair.subtitle.isEmpty {
@@ -321,9 +342,13 @@ struct EditPresetPanel: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+#if os(macOS)
+            .accessibilityHidden(true) // Expose the adjacent native-size checkbox only.
+#else
             .accessibilityValue(pair.film?.isFotufilm == true ? "Fotufilm" : "")
-            .accessibilityAddTraits(row.id == selected ? .isSelected : [])
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityIdentifier("presets.row")
+#endif
 
             if managing {
                 Button(T("Rename…", "重命名…", "重新命名⋯")) {
@@ -335,7 +360,11 @@ struct EditPresetPanel: View {
             }
         }
         .buttonStyle(.borderless)
+#if os(macOS)
+        .padding(.vertical, EditPresetDesktopLayout.rowInset)
+#else
         .padding(.vertical, 4)
+#endif
     }
 
     private var footer: some View {

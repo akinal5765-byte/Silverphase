@@ -919,7 +919,7 @@ struct EditPresetFilmCover: View {
     let stock: Stock
 
     var body: some View {
-        let width: CGFloat = 96
+        let width = EditPresetDesktopLayout.coverWidth
         MaterialBrowserCover(url: stock.packagingArtworkURL, showsSource: stock.isFotufilm)
             .frame(width: width, height: width / Theme.Metric.browserCoverAspectRatio)
     }

@@ -94,6 +94,14 @@ final class SettingsClipboardTests: XCTestCase {
         XCTAssertEqual(optical.applied(to: target), target)
     }
 
+    @MainActor func testDesktopPresetSheetBudgetsFourCoverRows() {
+        let regular = EditPresetDesktopLayout.height(visibleScreen: 900, reporting: false)
+        let reporting = EditPresetDesktopLayout.height(visibleScreen: 900, reporting: true)
+        XCTAssertEqual(regular - EditPresetDesktopLayout.frameChrome, 4 * EditPresetDesktopLayout.rowPitch)
+        XCTAssertEqual(reporting - regular, 44)
+        XCTAssertLessThanOrEqual(EditPresetDesktopLayout.height(visibleScreen: 430, reporting: true), 430 * 0.85)
+    }
+
     func testPresetArtworkUsesStoredFilmAndPaperWithoutFallback() throws {
         let encoder = JSONEncoder()
         let preset = EditPreset(name: "Saved stock", fields: [

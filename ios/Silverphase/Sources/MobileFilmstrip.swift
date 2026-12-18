@@ -400,16 +400,14 @@ struct MobileCopySettingsSheet: View {
 
     private func itemRow(_ item: MobileClipboardItem, depth: Int) -> some View {
         let checked = items.contains(item)
-        let state: CheckState = checked ? .checked : .empty
+        let state: MobileClipboardCheckmark.State = checked ? .checked : .empty
         return Button {
             if checked { items.remove(item) } else { items.insert(item) }
         } label: {
             HStack(spacing: 8) {
                 choiceTitle(item.title, isGroup: false)
                 Spacer(minLength: 0)
-                Image(systemName: state.symbol)
-                    .font(.system(size: 22))
-                    .foregroundStyle(checked ? MobileStyle.accent : Color.secondary)
+                MobileClipboardCheckmark(state: state)
                     .padding(.trailing, 3)
             }
             .padding(.leading, childTitleInset(depth))
@@ -431,7 +429,27 @@ struct MobileCopySettingsSheet: View {
             .layoutPriority(1)
     }
 
-    private enum CheckState {
+    private func checkButton(title: String, hint: String? = nil, state: MobileClipboardCheckmark.State,
+                             identifier: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            MobileClipboardCheckmark(state: state)
+                .frame(width: 48, height: 44, alignment: .trailing)
+                .padding(.trailing, 3)
+                .contentShape(Rectangle())
+                .accessibilityHidden(true)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(title)
+        .accessibilityValue(state.accessibilityValue)
+        .accessibilityHint(hint ?? "")
+        .accessibilityAddTraits(state == .checked ? [.isSelected] : [])
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+/// The same square, mark and ink for clipboard rows and preset selection.
+struct MobileClipboardCheckmark: View {
+    enum State {
         case empty, mixed, checked
 
         var symbol: String {
@@ -451,22 +469,12 @@ struct MobileCopySettingsSheet: View {
         }
     }
 
-    private func checkButton(title: String, hint: String? = nil, state: CheckState,
-                             identifier: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: state.symbol)
-                .font(.system(size: 22))
-                .foregroundStyle(state == .empty ? Color.secondary : MobileStyle.accent)
-                .frame(width: 48, height: 44, alignment: .trailing)
-                .padding(.trailing, 3)
-                .contentShape(Rectangle())
-                .accessibilityHidden(true)
-        }
-        .buttonStyle(.borderless)
-        .accessibilityLabel(title)
-        .accessibilityValue(state.accessibilityValue)
-        .accessibilityHint(hint ?? "")
-        .accessibilityAddTraits(state == .checked ? [.isSelected] : [])
-        .accessibilityIdentifier(identifier)
+    let state: State
+
+    var body: some View {
+        Image(systemName: state.symbol)
+            .font(.system(size: 22))
+            .foregroundStyle(state == .empty ? Color.secondary : MobileStyle.accent)
+            .accessibilityHidden(true)
     }
 }
