@@ -538,7 +538,10 @@ private struct SelectedFrameTile: View {
 /// A toolbar above material content, sharing its footprint with photo browsing.
 struct FilmChoiceStrip: View {
     @Bindable var session: Session
-    @AppStorage("ui2.materialBrowser.tab") private var tab: MaterialBrowserTab = .film
+    @AppStorage("ui2.materialBrowser.tab") private var preferredTab: MaterialBrowserTab = .film
+    var paperUnavailable: Bool { !session.effectiveDarkroomRoute.usesPaper }
+    func visibleTab(preferring tab: MaterialBrowserTab) -> MaterialBrowserTab { paperUnavailable ? .film : tab }
+    private var tab: MaterialBrowserTab { visibleTab(preferring: preferredTab) }
     @State private var filter: MaterialBrowserFilter = .all
     @AppStorage("ui2.materialBrowser.listMode") private var listMode = false
 
@@ -591,6 +594,7 @@ struct FilmChoiceStrip: View {
                     }
                     .background(HorizontalStripWheelBridge())
                 }
+                .id(tab)
                 .frame(height: Theme.Metric.browserContentHeight)
                 .overlay {
                     if choices.isEmpty {
@@ -609,6 +613,7 @@ struct FilmChoiceStrip: View {
         .frame(height: Theme.Metric.modernBottomStripHeight)
         .modifier(EditorChromeSurface())
         .disabled(session.batchExporting)
+        .onChange(of: tab) { _, _ in filter = .all }
     }
 
     private var toolbar: some View {
@@ -626,7 +631,7 @@ struct FilmChoiceStrip: View {
         BottomStripToolbar {
             BottomStripToolbarGroup {
                 tabButton(L(.sectionFilm), target: .film)
-                tabButton(L(.sectionPaper), target: .paper)
+                if !paperUnavailable { tabButton(L(.sectionPaper), target: .paper) }
             }
             BottomStripToolbarMenu(selected: filter != .all) {
                 ForEach(filters, id: \.self) { value in
@@ -648,7 +653,7 @@ struct FilmChoiceStrip: View {
         BottomStripToolbar {
             BottomStripToolbarGroup {
                 tabButton(L(.sectionFilm), target: .film)
-                tabButton(L(.sectionPaper), target: .paper)
+                if !paperUnavailable { tabButton(L(.sectionPaper), target: .paper) }
             }
             ViewThatFits(in: .horizontal) {
                 BottomStripToolbarGroup {
@@ -676,7 +681,7 @@ struct FilmChoiceStrip: View {
 
     private func tabButton(_ title: String, target: MaterialBrowserTab) -> some View {
         Button {
-            tab = target; filter = .all
+            preferredTab = target; filter = .all
         } label: {
             Text(title).bottomStripToolbarControl()
         }

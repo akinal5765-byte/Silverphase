@@ -349,6 +349,14 @@ struct MobileEditor: View {
 
     private var usesIPadToolbar: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
+    private var darkroomPaperUnavailable: Bool {
+        stage == .print && !document.darkroomRoute.usesPaper
+    }
+
+    // Wide layouts may restore their existing strip when Optical Print
+    // returns. The compact picker is an explicit modal panel, never reopened.
+    private var showsMaterialBrowser: Bool { materials && !darkroomPaperUnavailable }
+
     private var systemProcessToolbar: Bool {
         if #available(iOS 27.1, *) { UIDevice.current.userInterfaceIdiom == .phone && phoneHingeClosed != nil }
         else { false }
@@ -367,11 +375,11 @@ struct MobileEditor: View {
                 let panelBottom = alignsToSideTabs ? sideFrame.map { min($0.maxY, geometry.size.height + geometry.safeAreaInsets.bottom) } : nil
                 let plan = WorkspaceLayout(size: geometry.size, safe: EdgeInsets(),
                                            exclusions: workspaceExclusions(geometry),
-                                           showsMedia: materials || (showsPhotoStrip && !document.photos.isEmpty),
+                                           showsMedia: showsMaterialBrowser || (showsPhotoStrip && !document.photos.isEmpty),
                                            systemBars: systemProcessToolbar || usesIPadToolbar,
                                            systemBarFrame: sideFrame, panelBottom: panelBottom,
                                            showInspector: inspector && document.current != nil,
-                                           materialBrowser: materials, dockFraction: dockFraction)
+                                           materialBrowser: showsMaterialBrowser, dockFraction: dockFraction)
                 let showsPanel = inspector && document.current != nil
                 let fit = plan.imageInsets(showInspector: showsPanel)
                 let bleed = geometry.safeAreaInsets
@@ -426,7 +434,11 @@ struct MobileEditor: View {
                     }
                     if plan.media.height > 0 {
                         Group {
-                            if materials { MaterialChooser(document: document, startsWithPaper: stage == .print) }
+                            if showsMaterialBrowser {
+                                MaterialChooser(document: document, startsWithPaper: stage == .print)
+                                    .accessibilityElement(children: .contain)
+                                    .accessibilityIdentifier("editor.material-browser")
+                            }
                             else { filmstrip }
                         }
                         .frame(width: plan.media.width, height: plan.media.height)
@@ -446,7 +458,7 @@ struct MobileEditor: View {
                     }
                 }
                 .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: inspector)
-                .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: materials)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: showsMaterialBrowser)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: stage)
                 .modifier(WorkspaceGlassGroup())
             }
@@ -744,7 +756,7 @@ struct MobileEditor: View {
     }
     private var processPanelTitle: String {
         if exporting { return T("Export Photos", "导出成片", "匯出成片") }
-        if compactPhoneEditor && materials {
+        if compactPhoneEditor && showsMaterialBrowser {
             return ordinaryPhone ? (stage == .print ? T("Choose Paper", "选择相纸", "選擇相紙") : T("Choose Film", "选择胶片", "選擇膠片")) : T("Film & Paper", "胶片与相纸", "膠片與相紙")
         }
         return stage.title
@@ -788,7 +800,7 @@ struct MobileEditor: View {
                 .frame(maxWidth: .infinity, minHeight: EditorDesign.panelHeader)
                 .contentShape(Rectangle())
                 .gesture(panelResizeGesture(heightBasis: heightBasis), including: side ? .none : .all)
-                if let batchIDs, batchIDs.count > 1, !exporting, !(ordinaryPhone && materials) {
+                if let batchIDs, batchIDs.count > 1, !exporting, !(ordinaryPhone && showsMaterialBrowser) {
                     Button {
                         document.endParameterInteraction()
                         if let photo = document.current { batchCopyRequest = MobileSettingsCopyRequest(source: photo, items: document.copyItems) }
@@ -796,19 +808,19 @@ struct MobileEditor: View {
                     .frame(width: 44, height: 44).accessibilityLabel(T("Apply edits to \(batchIDs.count) photos in this batch", "应用编辑项到本批 \(batchIDs.count) 张", "應用編輯項到本批 \(batchIDs.count) 張"))
                     .accessibilityIdentifier("editor.apply-batch")
                 }
-                if compactPhoneEditor && !ordinaryPhone && !exporting && (stage == .film || stage == .print) {
+                if compactPhoneEditor && !ordinaryPhone && !exporting && !darkroomPaperUnavailable && (stage == .film || stage == .print) {
                     ChromeButton(title: materials ? T("View process parameters", "查看工艺参数", "查看工藝參數") : T("Choose film and paper", "选择胶片与相纸", "選擇膠片與相紙"),
                                  symbol: materials ? "slider.horizontal.3" : "rectangle.stack") {
                         materials.toggle()
                     }.accessibilityIdentifier("editor.material-toggle")
                 }
-                if ordinaryPhone && materials && !exporting {
+                if ordinaryPhone && showsMaterialBrowser && !exporting {
                     Button(T("Done", "完成", "完成")) { materials = false }
                         .font(EditorDesign.parameter).tint(MobileStyle.accent)
                         .frame(minWidth: 44, minHeight: 44)
                         .accessibilityIdentifier("editor.material-done")
                 }
-                if !exporting && !(ordinaryPhone && materials) {
+                if !exporting && !(ordinaryPhone && showsMaterialBrowser) {
                     Menu {
                         if stage == .camera {
                             let legacyEV = document.current?.recipe["exposure_compensation_ev"]?.doubleValue ?? 0
@@ -845,7 +857,7 @@ struct MobileEditor: View {
                     .accessibilityIdentifier("editor.panel-collapse")
             }.padding(.leading, EditorDesign.contentInset).padding(.trailing, EditorDesign.unit).frame(height: EditorDesign.panelHeader)
             Rectangle().fill(MobileStyle.rule).frame(height: 1)
-            if compactPhoneEditor && materials && !exporting {
+            if compactPhoneEditor && showsMaterialBrowser && !exporting {
                 if ordinaryPhone && stage == .film {
                     let noColour = document.value("film_colour_active")?.boolValue == false
                     let selected = document.value("film_stock")?.stringValue.map(StockCatalog.canonicalID)
@@ -861,6 +873,8 @@ struct MobileEditor: View {
                 } else {
                     MaterialChooser(document: document, startsWithPaper: stage == .print, vertical: ordinaryPhone,
                                     locksMaterialKind: ordinaryPhone, grid: ordinaryPhone && stage == .print)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("editor.material-browser")
                         .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
                 }
             }
@@ -881,6 +895,9 @@ struct MobileEditor: View {
                     .id(stage).transition(.opacity)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .onChange(of: darkroomPaperUnavailable) { _, unavailable in
+                if unavailable && compactPhoneEditor { materials = false }
+            }
             .onChange(of: panelDragging) { _, dragging in if !dragging { panelDragStart = nil } }
     }
     private var exportPanel: some View {
