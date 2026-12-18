@@ -200,6 +200,9 @@ struct MobileLibrary: View {
                 detailID = id
                 cameraDetail = LibraryPhotoDetailRequest(id: id, ids: ids)
             })
+#if DEBUG && targetEnvironment(simulator)
+            .modifier(CameraPreferenceFixture())
+#endif
             .fullScreenCover(item: $cameraDetail) { request in
                 detailPage(request, fromCamera: true).interactiveDismissDisabled()
             }
@@ -2062,3 +2065,20 @@ private struct LibraryBottomEdgeTreatment: ViewModifier {
         else { content }
     }
 }
+
+
+#if DEBUG && targetEnvironment(simulator)
+/// A UI test keeps this private store for both launches. A distinct run
+/// gets an empty suite, while the installed app's camera choices stay intact.
+private struct CameraPreferenceFixture: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if let raw = ProcessInfo.processInfo.environment["SILVERPHASE_TEST_CAMERA_PREFERENCES"],
+           let token = UUID(uuidString: raw),
+           let defaults = UserDefaults(suiteName: "Silverphase.CameraPreferences.QA.\(token.uuidString)") {
+            content.defaultAppStorage(defaults)
+        } else {
+            content
+        }
+    }
+}
+#endif
