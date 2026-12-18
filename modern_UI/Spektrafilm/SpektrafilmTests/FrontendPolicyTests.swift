@@ -469,6 +469,38 @@ final class FrontendPolicyTests: XCTestCase {
         XCTAssertEqual(session.params.extendedDynamicRange, previousEDR)
     }
 
+    func testExplicitFilmChoicePicksDefaultPaperWithoutChangingDarkroomMethod() {
+        let key = Session.uiKey + "materialBrowser.recent"
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let previous { UserDefaults.standard.set(previous, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        let session = Session()
+        for method in [DarkroomRoute.paper, .digital, .direct, .cineon] {
+            var saved = session.params
+            saved.filmStock = "kodak_portra_400"
+            saved.printStock = "kodak_supra_endura"
+            saved.darkroomRoute = method
+            session.params = saved
+            XCTAssertEqual(session.params.printStock, saved.printStock, "Reading a saved pairing never normalizes it")
+            session.selectFilmStock(saved.filmStock)
+            XCTAssertEqual(session.params.printStock, saved.printStock, "Reselecting the same film isn't a new pairing")
+
+            session.selectFilmStock("fujifilm_pro_400h")
+            XCTAssertEqual(session.params.printStock, "fujifilm_crystal_archive_typeii")
+            XCTAssertEqual(session.effectiveDarkroomRoute, method, "Choosing film never chooses a process")
+
+            session.selectFilmStock("fujifilm_velvia_100")
+            XCTAssertEqual(session.effectiveDarkroomRoute, .direct)
+            XCTAssertEqual(session.params.printStock, "fujifilm_crystal_archive_typeii", "Reversal never takes a paper")
+
+            session.selectFilmStock("ilford_hp5_plus_400")
+            XCTAssertEqual(session.params.printStock, "ilford_multigrade_iv_rc")
+            XCTAssertEqual(session.effectiveDarkroomRoute, method, "Leaving reversal restores the negative's process")
+        }
+    }
+
     func testModernFilmChooserAndStockSelectionShareTheRailRules() {
         let session = Session()
         XCTAssertFalse(session.modernFilmChooserActive)

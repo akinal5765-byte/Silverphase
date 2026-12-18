@@ -1089,18 +1089,14 @@ struct MobileFilmPickerGrid: View {
         selectNoFilmColour != nil && filter == .all && MobileFilmColourChoice.matches(query)
     }
     private var matches: [Stock] {
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let results = stocks.filter { stock in
+        let results = StockCatalog(stocks: stocks).filmsInMaterialOrder.filter { stock in
             filter.includes(stock, favorites: favorites, recent: recent)
-                && (query.isEmpty || stock.name.localizedStandardContains(query)
-                    || stock.displayName.localizedStandardContains(query)
-                    || (stock.speedLabel?.localizedStandardContains(query) ?? false))
+                && stock.matchesMaterialSearch(query, subtitle: stock.localizedMaterialSubtitle)
         }
         if filter == .recent {
             return results.sorted { (recent.firstIndex(of: $0.id) ?? 999) < (recent.firstIndex(of: $1.id) ?? 999) }
         }
-        guard query.isEmpty, let selected = results.first(where: { $0.id == selectedID }) else { return results }
-        return [selected] + results.filter { $0.id != selectedID }
+        return results
     }
 
     var body: some View {
@@ -1218,7 +1214,7 @@ struct MobileFilmPickerGrid: View {
 
     @ViewBuilder private func card(_ stock: Stock, width: CGFloat) -> some View {
         let selected = stock.id == selectedID
-        let subtitle = stock.speedLabel ?? ""
+        let subtitle = stock.localizedMaterialSubtitle
         let button = Button {
             if embeddedInEditor {
                 recent.removeAll { $0 == stock.id }
@@ -1226,7 +1222,7 @@ struct MobileFilmPickerGrid: View {
             }
             select(stock)
         } label: {
-            BrowserCard(title: stock.displayName, subtitle: subtitle, width: width,
+            BrowserCard(title: stock.materialCardTitle, subtitle: subtitle, width: width,
                         selected: selected, kind: .material, stock: stock, compact: true) {
                 if let artwork = stock.packagingArtworkURL {
                     Group {
@@ -1249,9 +1245,8 @@ struct MobileFilmPickerGrid: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(stock.displayName)
+        .accessibilityLabel(stock.displayName + (stock.isFotufilm ? ", Fotufilm" : ""))
         .accessibilityValue(subtitle)
-        .accessibilityHint(stock.isFotufilm ? "Fotufilm" : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(identifier + "-stock." + stock.id)
         if embeddedInEditor {

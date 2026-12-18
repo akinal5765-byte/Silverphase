@@ -62,8 +62,10 @@ struct MaterialChooser: View {
     }
 
     private var stocks: [Stock] {
-        let choices = (paper ? catalog.papers : catalog.filmsForPicker).filter {
-            (query.isEmpty || $0.name.localizedStandardContains(query)) && filter.includes($0, favorites: favorites, recent: recent)
+        let ordered = paper ? catalog.papersInMaterialOrder : catalog.filmsInMaterialOrder
+        let choices = ordered.filter {
+            filter.includes($0, favorites: favorites, recent: recent)
+                && $0.matchesMaterialSearch(query, subtitle: $0.localizedMaterialSubtitle)
         }
         return filter == .recent ? choices.sorted { (recent.firstIndex(of: $0.id) ?? 999) < (recent.firstIndex(of: $1.id) ?? 999) } : choices
     }
@@ -196,15 +198,15 @@ struct MaterialChooser: View {
                 recent.removeAll { $0 == stock.id }; recent.insert(stock.id, at: 0)
             } label: {
                 if let cardWidth {
-                    BrowserCard(title: stock.displayName, subtitle: subtitle(stock), width: cardWidth,
+                    BrowserCard(title: stock.materialCardTitle, subtitle: stock.localizedMaterialSubtitle, width: cardWidth,
                                 selected: isSelected(stock), kind: .material, stock: stock, compact: true) { artwork(stock) }
                 } else if vertical {
-                    materialRow(stock.displayName, subtitle: subtitle(stock), selected: isSelected(stock), stock: stock) { artwork(stock) }
+                    materialRow(stock.materialCardTitle, subtitle: stock.localizedMaterialSubtitle, selected: isSelected(stock), stock: stock) { artwork(stock) }
                 } else {
-                    BrowserCard(title: shortName(stock.displayName), subtitle: subtitle(stock), width: EditorDesign.materialCardWidth, selected: isSelected(stock), kind: .material, stock: stock) { artwork(stock) }
+                    BrowserCard(title: stock.materialCardTitle, subtitle: stock.localizedMaterialSubtitle, width: EditorDesign.materialCardWidth, selected: isSelected(stock), kind: .material, stock: stock) { artwork(stock) }
                 }
             }.buttonStyle(.plain).id(stock.id)
-            .accessibilityLabel(stock.name + ", " + subtitle(stock))
+            .accessibilityLabel(stock.displayName + ", " + stock.localizedMaterialSubtitle + (stock.isFotufilm ? ", Fotufilm" : ""))
             .accessibilityIdentifier("materials.stock." + stock.id)
             .accessibilityValue(isSelected(stock) ? T("Selected", "已选中", "已選取") : T("Not selected", "未选中", "未選取"))
             .contextMenu {
@@ -250,14 +252,6 @@ struct MaterialChooser: View {
     private func isSelected(_ stock: Stock) -> Bool {
         guard paper || document.value("film_colour_active")?.boolValue != false else { return false }
         return document.value(paper ? "print_stock" : "film_stock")?.stringValue == stock.id && (!paper || document.value("_darkroom")?.stringValue == "paper")
-    }
-    private func shortName(_ name: String) -> String {
-        for prefix in ["Kodak Professional ", "Kodak ", "Fujifilm ", "Fuji ", "Ilford ", "CineStill "] where name.hasPrefix(prefix) { return String(name.dropFirst(prefix.count)) }
-        return name
-    }
-    private func subtitle(_ stock: Stock) -> String {
-        let kind = stock.isMonochrome ? T("B&W", "黑白", "黑白") : stock.isPaper ? T("Paper", "相纸", "相紙") : stock.isPositive ? T("Positive", "正片", "正片") : T("Negative", "负片", "負片")
-        return [kind, stock.speedLabel].compactMap { $0 }.joined(separator: " · ")
     }
     private func reveal(_ proxy: ScrollViewProxy) {
         if !paper, showsNoFilmColour, document.value("film_colour_active")?.boolValue == false {
@@ -333,8 +327,7 @@ struct PhoneMaterialModule: View {
         if paper && document.value("_darkroom")?.stringValue == "digital" { return T("Negative to positive", "负片转正", "負片轉正") }
         if bypassesPaper { return T("Scan film directly", "直接扫描胶片", "直接掃描膠片") }
         guard let stock else { return paper ? T("Print material", "印相材料", "印相材料") : T("Light-sensitive material", "感光材料", "感光材料") }
-        let kind = stock.isMonochrome ? T("B&W", "黑白", "黑白") : stock.isPaper ? T("Paper", "相纸", "相紙") : stock.isPositive ? T("Positive", "正片", "正片") : T("Negative", "负片", "負片")
-        return [kind, stock.speedLabel].compactMap { $0 }.joined(separator: " · ")
+        return stock.localizedMaterialSubtitle
     }
     @ViewBuilder var body: some View {
         if bypassesPaper {
@@ -353,9 +346,9 @@ struct PhoneMaterialModule: View {
     private var choices: [PhoneMaterialChoice] {
         if paper {
             let extras: [PhoneMaterialChoice] = DarkroomRoute.offersDigitalScanInMaterialBrowser ? [.digitalScan] : []
-            return extras + StockCatalog.shared.papers.map(PhoneMaterialChoice.stock)
+            return extras + StockCatalog.shared.papersInMaterialOrder.map(PhoneMaterialChoice.stock)
         }
-        return [.noColour] + StockCatalog.shared.filmsForPicker.map(PhoneMaterialChoice.stock)
+        return [.noColour] + StockCatalog.shared.filmsInMaterialOrder.map(PhoneMaterialChoice.stock)
     }
     private var selectedIndex: Int {
         if noColour { return 0 }
@@ -499,7 +492,7 @@ private enum PhoneMaterialChoice {
         switch self {
         case .noColour: MobileFilmColourChoice.shortTitle
         case .digitalScan: T("Digital Scan (Beta)", "数字冲扫（实验）", "數位沖掃（實驗）")
-        case .stock(let stock): stock.displayName
+        case .stock(let stock): stock.materialCardTitle
         }
     }
 }
@@ -636,5 +629,20 @@ private struct PhoneMaterialSwipeGesture: UIGestureRecognizerRepresentable {
                                shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
             other is UIPanGestureRecognizer && other.view is UIScrollView
         }
+    }
+}
+
+extension Stock {
+    @MainActor var localizedMaterialSubtitle: String {
+        let kind: String
+        switch materialKind {
+        case .positive: kind = T("Positive", "正片", "正片")
+        case .negative: kind = T("Negative", "负片", "負片")
+        case .blackWhitePositive: kind = T("B&W positive", "黑白正片", "黑白正片")
+        case .blackWhiteNegative: kind = T("B&W negative", "黑白负片", "黑白負片")
+        case .paper: kind = T("Paper", "相纸", "相紙")
+        case .blackWhitePaper: kind = T("B&W paper", "黑白相纸", "黑白相紙")
+        }
+        return materialSubtitle(kind: kind, motionPicture: T("Motion picture", "电影", "電影"))
     }
 }

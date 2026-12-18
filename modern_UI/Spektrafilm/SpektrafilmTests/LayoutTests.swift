@@ -201,17 +201,20 @@ final class LayoutTests: XCTestCase {
         try grab("mac-paper-optical-automatically-open")
         XCTAssertTrue(session.darkroomPaperBrowserActive, "An existing optical edit opens the Paper shelf on entering Darkroom")
         XCTAssertTrue(session.filmstripCollapsed, "The automatic shelf does not change the user's pin preference")
-        // In this fixed editor size, Portra Endura starts selected with
-        // Supra Endura immediately to its right. Click the card face.
+        // Click a paper card to the right of the selected Portra Endura.
+        // This integration gate tests real selection/retention, not the ID
+        // baked into a screen coordinate. StockListTests pins catalog order.
         try click(x: 773, y: 77)
-        XCTAssertEqual(session.params.printStock, "kodak_supra_endura")
-        try grab("mac-paper-selected-supra")
+        let chosenPaper = session.params.printStock
+        XCTAssertNotEqual(chosenPaper, "kodak_portra_endura")
+        XCTAssertTrue(session.catalog.stock(chosenPaper)?.isPaper == true)
+        try grab("mac-paper-selected-card")
 
         for route in [DarkroomRoute.digital, .direct] {
             if route == .digital { session.selectDigitalScan() } else { session.selectScanFilm() }
             try grab("mac-paper-" + route.rawValue)
             XCTAssertFalse(session.darkroomPaperBrowserActive)
-            XCTAssertEqual(session.params.printStock, "kodak_supra_endura")
+            XCTAssertEqual(session.params.printStock, chosenPaper)
             session.selectPrintStock(session.params.printStock)
             try grab("mac-paper-return-" + route.rawValue)
             XCTAssertTrue(session.darkroomPaperBrowserActive, "Returning to optical reopens the same shelf")

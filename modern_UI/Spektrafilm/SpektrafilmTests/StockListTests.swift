@@ -303,6 +303,58 @@ final class StockListTests: XCTestCase {
         XCTAssertEqual(scan.cardTitle, scan.title)
     }
 
+    func testMaterialPresentationUsesCatalogNamesClassesAndUnits() throws {
+        let catalog = StockCatalog.shared
+        let paper = try XCTUnwrap(catalog.stock("kodak_portra_endura"))
+        let still = try XCTUnwrap(catalog.stock("kodak_portra_800_push2"))
+        let cinema = try XCTUnwrap(catalog.stock("kodak_vision3_500t"))
+        let monochrome = try XCTUnwrap(catalog.stock("ilford_hp5_plus_400"))
+        let creative = try XCTUnwrap(catalog.stock("fotufilm_infrared_color_fotufilm"))
+        XCTAssertEqual(paper.displayName, "Kodak Professional Portra Endura")
+        XCTAssertEqual(paper.materialCardTitle, "Portra Endura")
+        XCTAssertEqual(paper.materialKind, .paper)
+        XCTAssertEqual(paper.materialSubtitle(kind: "paper", motionPicture: "cine"), "paper")
+        XCTAssertEqual(still.materialCardTitle, "Portra 800 (Push 2)")
+        XCTAssertEqual(still.materialSubtitle(kind: "negative", motionPicture: "cine"), "negative · ISO 800")
+        XCTAssertEqual(cinema.materialSubtitle(kind: "negative", motionPicture: "cine"), "negative · EI 500")
+        XCTAssertEqual(monochrome.materialKind, .blackWhiteNegative)
+        XCTAssertEqual(creative.materialCardTitle, "Infrared Color (creative)")
+        XCTAssertTrue(creative.isFotufilm)
+        XCTAssertTrue(creative.matchesMaterialSearch("Fotufilm", subtitle: "positive"))
+        XCTAssertTrue(cinema.matchesMaterialSearch("  EI 500  ", subtitle: "negative · EI 500"))
+        XCTAssertTrue(cinema.matchesMaterialSearch(" 负片 ", subtitle: "负片 · EI 500"))
+        XCTAssertFalse(paper.matchesMaterialSearch("ISO", subtitle: "paper"))
+    }
+
+    func testMaterialCardOrderIsStableWithShuffledSourceCatalog() {
+        let catalog = StockCatalog.shared
+        let reordered = StockCatalog(stocks: Array(catalog.stocks.reversed()))
+        XCTAssertEqual(catalog.filmsInMaterialOrder.map(\.id), reordered.filmsInMaterialOrder.map(\.id))
+        XCTAssertEqual(catalog.papersInMaterialOrder.map(\.id), reordered.papersInMaterialOrder.map(\.id))
+        XCTAssertEqual(catalog.filmsInMaterialOrder.first?.id, "fujifilm_provia_100f")
+        XCTAssertTrue(catalog.filmsInMaterialOrder.last?.isExperimental == true)
+        XCTAssertEqual(catalog.papersInMaterialOrder.suffix(2).map(\.id), ["kodak_2383", "kodak_2393"])
+        for group in catalog.filmGroups {
+            XCTAssertTrue(group.films.first?.isCine != true)
+        }
+    }
+
+    func testDeclaredPaperLookupValidatesCatalogAndRespectsReversal() throws {
+        let catalog = StockCatalog.shared
+        let colour = try XCTUnwrap(catalog.stock("fujifilm_pro_400h"))
+        let mono = try XCTUnwrap(catalog.stock("ilford_hp5_plus_400"))
+        let positive = try XCTUnwrap(catalog.stock("fujifilm_velvia_100"))
+        let neutral = try XCTUnwrap(catalog.stock("ilford_multigrade_iv_rc"))
+        XCTAssertEqual(catalog.defaultPaper(for: colour)?.id, "fujifilm_crystal_archive_typeii")
+        XCTAssertEqual(catalog.defaultPaper(for: mono)?.id, neutral.id)
+        XCTAssertNil(catalog.defaultPaper(for: positive))
+        XCTAssertNil(catalog.defaultPaper(for: neutral))
+        let missing = StockCatalog(stocks: [colour, mono])
+        XCTAssertNil(missing.defaultPaper(for: colour))
+        XCTAssertNil(missing.defaultPaper(for: mono))
+        XCTAssertEqual(StockCatalog(stocks: [mono, neutral]).defaultPaper(for: mono)?.id, neutral.id)
+    }
+
     func testAllMaterialPackagingArtworkDecodesFromBundle() throws {
         let catalog = StockCatalog.shared
         let publicStocks = catalog.stocks.filter { !$0.isLocalExperimental }

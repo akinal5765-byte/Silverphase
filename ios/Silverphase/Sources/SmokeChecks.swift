@@ -278,6 +278,46 @@ enum MobileSmokeChecks {
                         && filmPaste.recipe["exposure_compensation_ev"] == first.recipe["exposure_compensation_ev"]
                         && filmPaste.recipe["_temperature"] == first.recipe["_temperature"],
                         "the Film group copies stock, not Capture exposure or white balance")
+            let stockCatalog = StockCatalog.shared
+            guard let sameFilm = stockCatalog.stock("kodak_portra_400"),
+                  let nextFilm = stockCatalog.stock("fujifilm_pro_400h"),
+                  let monochrome = stockCatalog.stock("ilford_hp5_plus_400"),
+                  let reversal = stockCatalog.stock("fujifilm_velvia_100") else {
+                throw MobileFailure.message("Material pairing fixtures are missing")
+            }
+            func route(_ recipe: [String: WireValue]) -> DarkroomRoute {
+                DarkroomRoute.resolve(direct: recipe["scan_film"]?.boolValue == true,
+                                      cineon: recipe["digital_intermediate"]?.boolValue == true,
+                                      digital: recipe["digital_scan"]?.boolValue == true)
+            }
+            for method in DarkroomRoute.allCases {
+                var recipe: [String: WireValue] = [
+                    "film_stock": .string(sameFilm.id), "print_stock": .string("kodak_supra_endura"),
+                    "scan_film": .bool(method == .direct), "digital_scan": .bool(method == .digital),
+                    "digital_intermediate": .bool(method == .cineon),
+                ]
+                let before = recipe
+                MobileDocument.applyFilmSelection(sameFilm, to: &recipe)
+                try require(recipe == before, "\(method.rawValue): reselect keeps explicit paper unchanged")
+                MobileDocument.applyFilmSelection(nextFilm, to: &recipe)
+                try require(recipe["print_stock"] == .string("fujifilm_crystal_archive_typeii") && route(recipe) == method,
+                            "\(method.rawValue): new negative updates only the default paper pairing, not the method")
+                MobileDocument.applyFilmSelection(reversal, to: &recipe)
+                try require(recipe["print_stock"] == .string("fujifilm_crystal_archive_typeii") && route(recipe) == .direct,
+                            "\(method.rawValue): reversal is forced direct and doesn't choose a paper")
+                MobileDocument.applyFilmSelection(monochrome, to: &recipe)
+                try require(recipe["print_stock"] == .string("ilford_multigrade_iv_rc") && route(recipe) == method,
+                            "\(method.rawValue): monochrome chooses a neutral paper and restores the negative method")
+            }
+            var materialSource = source, materialTarget = first
+            materialSource.recipe["film_stock"] = .string(nextFilm.id)
+            materialSource.recipe["print_stock"] = .string("kodak_ultra_endura")
+            materialTarget.recipe["print_stock"] = .string("kodak_supra_endura")
+            let pastedFilm = MobileSettingsClip(source: materialSource, items: [.filmStock]).applied(to: materialTarget)
+            let pastedPair = MobileSettingsClip(source: materialSource, items: [.filmStock, .paper]).applied(to: materialTarget)
+            try require(pastedFilm.recipe["print_stock"] == materialTarget.recipe["print_stock"]
+                        && pastedPair.recipe["print_stock"] == materialSource.recipe["print_stock"],
+                        "Clipboard keeps the target paper or the explicitly copied paper, never substitutes a default")
             document.copySettings(source, groups: [.camera])
             document.photos[0].recipe["camera_tone_highlights"] = .double(-10)
             document.photos[0].recipe["exposure_compensation_ev"] = .double(3)

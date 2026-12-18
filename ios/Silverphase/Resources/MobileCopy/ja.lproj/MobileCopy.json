@@ -940,5 +940,9 @@
   "SilverphaseApp|Clear Film Exposure Offset": "フィルムの露出補正を解除",
   "SilverphaseApp|Darkroom": "暗室",
   "SilverphaseApp|Film Appearance": "フィルムの外観",
-  "SilverphaseApp|Reset Exposure": "露出をリセット"
+  "SilverphaseApp|Reset Exposure": "露出をリセット",
+  "MaterialChooser|B&W positive": "白黒ポジ",
+  "MaterialChooser|B&W negative": "白黒ネガ",
+  "MaterialChooser|B&W paper": "白黒印画紙",
+  "MaterialChooser|Motion picture": "映画用"
 }

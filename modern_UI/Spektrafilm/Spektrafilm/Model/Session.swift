@@ -3415,18 +3415,16 @@ final class Session: CanvasHost {
     /// Shared by the rail and the compact film chooser so both apply the
     /// declared paper pairing and slide-film rule in exactly the same way.
     func selectFilmStock(_ stock: String) {
-        guard catalog.stock(stock)?.isFilm == true else { return }
-        materialLibrary.recordUse(stock)
+        guard let film = catalog.stock(stock), film.isFilm else { return }
+        materialLibrary.recordUse(film.id)
+        // Selecting the already-active film isn't an edit. Keep its manually
+        // chosen paper and any saved legacy route or polarity state.
+        guard StockCatalog.canonicalID(params.filmStock) != film.id else { return }
         let wasPositive = filmIsPositive
-        let isPositive = catalog.stock(stock)?.isPositive == true
         var p = params
-        p.filmStock = StockCatalog.canonicalID(stock)
-        p.applyStockPolarity(wasPositive: wasPositive, isPositive: isPositive)
-        if let target = catalog.stock(stock)?.targetPrint,
-           catalog.stock(target) != nil,
-           !catalog.isDeclaredPairing(film: stock, paper: p.printStock) {
-            p.printStock = target
-        }
+        p.filmStock = film.id
+        p.applyStockPolarity(wasPositive: wasPositive, isPositive: film.isPositive)
+        if let paper = catalog.defaultPaper(for: film) { p.printStock = paper.id }
         params = p
         applyFilmStageRule()
     }
@@ -3502,16 +3500,9 @@ final class Session: CanvasHost {
         params = p
     }
 
-    /// Choosing a film also follows its **declared** paper, unless the user
-    /// has already made a pairing of their own. The film list's rule, here so
-    /// the agent layer (RFC-026) chooses a film exactly as a click does.
-    /// Choosing a film decides whether there is a print stage at all.
-    ///
-    /// Called by the film list. A positive is scanned, and `printStock` is
-    /// deliberately **left alone** while that is true: `scanFilm` is a
-    /// separate field from the paper for exactly this reason, so going back
-    /// to a negative restores the paper that was chosen before rather than
-    /// landing on a default.
+    /// A reversal is always scanned. This guard is also used for process
+    /// edits that don't select a stock, so it must never assign a paper.
+    /// Only an explicit new negative selection follows its declared paper.
     func applyFilmStageRule() {
         guard filmIsPositive, !params.scanFilm else { return }
         var p = params; p.scanFilm = true; params = p

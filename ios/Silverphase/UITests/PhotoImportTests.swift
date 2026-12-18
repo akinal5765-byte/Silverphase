@@ -450,7 +450,7 @@ final class PhotoImportTests: XCTestCase {
 
     @MainActor func testPhotoDetailFilmPickerSearchAndSelection() {
         let app = XCUIApplication()
-        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture"]
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "-mobile.language", "english"]
         app.launch()
         defer { app.terminate() }
         let source = app.buttons["library.photo.来源"]
@@ -483,6 +483,17 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(firstCard.waitForExistence(timeout: 5))
         XCTAssertEqual(title.frame.minX, firstCard.frame.minX, accuracy: 3,
                        "Title and card grid share the same horizontal inset")
+        // There is no "selected first" sort: after the no-colour action,
+        // the still reversal stocks precede colour/B&W negatives and studies.
+        let firstFilm = app.buttons["photo-detail.film-stock.fujifilm_provia_100f"]
+        let secondFilm = app.buttons["photo-detail.film-stock.fujifilm_velvia_100"]
+        XCTAssertTrue(firstFilm.waitForExistence(timeout: 6))
+        XCTAssertTrue(secondFilm.waitForExistence(timeout: 6))
+        XCTAssertEqual(firstFilm.label, "Fujifilm Provia 100F")
+        XCTAssertEqual(firstFilm.value as? String, "Positive · ISO 100")
+        let lead = firstFilm.frame, next = secondFilm.frame
+        XCTAssertTrue(abs(lead.midY - next.midY) < 4 ? lead.midX < next.midX : lead.midY < next.midY)
+
         let presentation = XCTAttachment(screenshot: app.screenshot())
         presentation.name = "Film picker anchored to toolbar"
         presentation.lifetime = .keepAlways
@@ -515,6 +526,12 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue((film.value as? String)?.contains("HP5") == true)
         XCTAssertEqual(film.frame.width, initialWidth, accuracy: 3, "Film name changes must not resize the chip")
         film.tap()
+        // The current film no longer jumps ahead of the stable catalog.
+        // Find it in that order by search rather than assuming it is first.
+        XCTAssertTrue(search.waitForExistence(timeout: 6))
+        if (search.value as? String) != "HP5" {
+            search.tap(); search.typeText("HP5")
+        }
         XCTAssertTrue(stock.waitForExistence(timeout: 6))
         XCTAssertTrue(stock.isSelected)
         app.buttons["photo-detail.film-close"].tap()
@@ -1407,7 +1424,7 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(entry.label.contains("Gold 200"))
         // The special first card is part of the same geometry as the stock cards.
         entry.tap()
-        let firstStock = app.buttons["editor.film-picker-stock.agfa_agfachrome_100_fotufilm"]
+        let firstStock = app.buttons["editor.film-picker-stock.fujifilm_provia_100f"]
         XCTAssertTrue(firstStock.waitForExistence(timeout: 5)); firstStock.tap()
         app.buttons["editor.material-done"].tap()
         to.press(forDuration: 0.05, thenDragTo: from)
@@ -1416,7 +1433,7 @@ final class PhotoImportTests: XCTestCase {
         let colourOff = XCTAttachment(screenshot: app.screenshot())
         colourOff.name = "Film deck on No Film Colour"; colourOff.lifetime = .keepAlways; add(colourOff)
         from.press(forDuration: 0.05, thenDragTo: to)
-        XCTAssertTrue(entry.label.contains("Agfachrome 100"), entry.label)
+        XCTAssertTrue(entry.label.contains("Provia 100F"), entry.label)
 
         entry.tap()
         app.textFields["editor.film-picker-search"].tap()
@@ -1429,6 +1446,7 @@ final class PhotoImportTests: XCTestCase {
         let paperGrid = app.scrollViews["materials.paper-grid"]
         XCTAssertTrue(paperEntry.waitForExistence(timeout: 5))
         let originalPaper = paperEntry.label
+        XCTAssertTrue(originalPaper.contains("Portra Endura"), "Switching to Gold restores its declared paper")
         let paperFrom = paperEntry.coordinate(withNormalizedOffset: CGVector(dx: 0.70, dy: 0.33))
         let paperTo = paperEntry.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.33))
         paperTo.press(forDuration: 0.05, thenDragTo: paperFrom)
@@ -1439,12 +1457,14 @@ final class PhotoImportTests: XCTestCase {
         let papers = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "materials.stock."))
         let visiblePapers = papers.allElementsBoundByIndex.filter(\.isHittable)
         XCTAssertGreaterThan(Set(visiblePapers.map { Int($0.frame.midX.rounded()) }).count, 1)
-        let intermediate = app.buttons["materials.stock.digital-intermediate"]
-        XCTAssertTrue(intermediate.waitForExistence(timeout: 5)); intermediate.tap()
-        XCTAssertTrue(paperGrid.exists)
+        XCTAssertFalse(app.buttons["materials.stock.digital-intermediate"].exists,
+                       "Process routes are not material cards")
         app.buttons["editor.material-done"].tap()
-        XCTAssertTrue(paperEntry.label.contains("数字中间片"), paperEntry.label)
-        paperTo.press(forDuration: 0.05, thenDragTo: paperFrom)
+        let method = app.buttons["editor.darkroom.method"]
+        XCTAssertTrue(method.waitForExistence(timeout: 5))
+        method.tap()
+        app.buttons["数字冲扫（实验）"].firstMatch.tap()
+        XCTAssertFalse(paperEntry.isEnabled)
         XCTAssertTrue(paperEntry.label.contains("不使用相纸"), paperEntry.label)
         let paperOff = XCTAttachment(screenshot: app.screenshot())
         paperOff.name = "Paper deck on No Print Profile"; paperOff.lifetime = .keepAlways; add(paperOff)
@@ -1888,7 +1908,11 @@ final class PhotoImportTests: XCTestCase {
             if ordinaryPhone { entry.tap() } else if compactDuo { toggle.tap() }
             XCTAssertTrue(paper.waitForExistence(timeout: 10))
             XCTAssertEqual(paper.value as? String, "Selected")
+            XCTAssertEqual(paper.label, "Kodak Professional Portra Endura, Paper")
             XCTAssertTrue(paper.isHittable)
+            let screen = XCTAttachment(screenshot: app.screenshot())
+            screen.name = "Material parity · Optical paper card"
+            screen.lifetime = .keepAlways; add(screen)
             paper.tap()
             return
         }
