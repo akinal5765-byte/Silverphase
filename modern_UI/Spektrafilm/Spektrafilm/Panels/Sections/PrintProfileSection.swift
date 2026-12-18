@@ -81,7 +81,7 @@ struct PrintProfileSection: View {
                               disabledReason: filmIsPositive ? Self.positiveOnlyReason : "")
             }
         }
-        if DarkroomRoute.offersDigitalScan || session.params.scansDigitally {
+        if DarkroomRoute.offersDigitalScanInMaterialBrowser || session.params.scansDigitally {
             out.append(StockList.Row(id: "__digital_scan__", name: routeTitle(.digital),
                                     help: routeTitle(.digital), enabled: !filmIsPositive,
                                     disabledReason: filmIsPositive ? Self.positiveOnlyReason : ""))
@@ -128,7 +128,7 @@ struct PrintProfileSection: View {
     }
 
     /// The print's own parameters, on the right rail.
-    private var route: DarkroomRoute { filmIsPositive ? .direct : session.params.darkroomRoute }
+    private var route: DarkroomRoute { session.effectiveDarkroomRoute }
 
     private func routeTitle(_ value: DarkroomRoute) -> String {
         switch value {

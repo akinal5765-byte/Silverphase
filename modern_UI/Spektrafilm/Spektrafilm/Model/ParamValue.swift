@@ -34,7 +34,13 @@ enum ParamValue: Codable, Equatable, Sendable, CustomStringConvertible {
 enum DarkroomRoute: String, CaseIterable, Sendable {
     case paper, digital, direct, cineon
 
-    static var offersDigitalScan: Bool {
+    /// Only the enlarger makes a print on paper. Direct (including forced
+    /// reversal), digital positive and legacy Cineon never consume a paper.
+    var usesPaper: Bool { self == .paper }
+
+    // Lab-only shortcut beside paper materials; the Method menu is available
+    // in standard builds and deliberately does not use this switch.
+    static var offersDigitalScanInMaterialBrowser: Bool {
 #if SILVERPHASE_DIGITAL_SCAN_LAB
         true
 #else
@@ -44,14 +50,9 @@ enum DarkroomRoute: String, CaseIterable, Sendable {
 
     func choices(positive: Bool) -> [Self] {
         if positive { return [.direct] }
-        var options: [Self] = [.paper]
-        if Self.offersDigitalScan {
-            options += [.digital, .direct]
-        }
-        // Non-Lab builds still show a previously saved route. Cineon
-        // remains an export/intermediate and does not become a new look.
-        if !options.contains(self) { options.append(self) }
-        return options
+        let methods: [Self] = [.paper, .digital, .direct]
+        // Keep Cineon usable for an existing edit, not a fourth new method.
+        return self == .cineon ? methods + [.cineon] : methods
     }
 
     // Reversal always looks at the developed positive. Remember a negative's

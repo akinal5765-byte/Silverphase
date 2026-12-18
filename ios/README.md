@@ -442,3 +442,16 @@ export date and sequence number, with a live preview from the first export
 target. Choices follow the displayed order with underscores and retain at least
 one component. Stored recipe compatibility is preserved; a custom legacy naming
 rule stays active until the user changes a choice. Template syntax is internal.
+
+## Darkroom imaging methods
+
+In standard builds, open Darkroom → Imaging Process → Method for Optical Print
+(the default), Digital Scan (Beta), or Direct Film Scan. Digital Scan is the
+only experimental method. Direct Film Scan preserves the film's polarity.
+Reversal films are always scanned directly without a method picker; the film
+stock, not the input file format, determines polarity. Existing Cineon edits
+remain readable and editable.
+
+The optional `-xcconfig ios/Silverphase/Config/DigitalScanPreview.xcconfig`
+adds a lab shortcut in the paper picker; it is not needed for the three
+methods. It does not change the bundle ID. Keep it out of App Store archives.

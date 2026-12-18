@@ -22,6 +22,9 @@
 //  file's predecessor: it graded the drawing's edges exact while the type, the
 //  rows and the wells were all wrong, because none of those is an edge.
 
+import CoreFoundation
+import ImageIO
+import UniformTypeIdentifiers
 import SwiftUI
 import XCTest
 
@@ -32,6 +35,202 @@ final class LayoutTests: XCTestCase {
         ("16x9", CGSize(width: 1920, height: 1080)),
         ("21x9", CGSize(width: 3360, height: 1418)),
     ]
+
+    func testPaperStripFollowsImagingMethodWithoutChangingSelectedPaper() {
+        // The real material actions record recent use through Session, not
+        // through the view's defaultAppStorage. Restore the app-domain value
+        // (including absence), not a fallback from registered/argument defaults.
+        let recentKey = Session.uiKey + "materialBrowser.recent"
+        let savedRecent = CFPreferencesCopyValue(recentKey as CFString, kCFPreferencesCurrentApplication,
+                                                 kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        defer {
+            if let savedRecent { UserDefaults.standard.set(savedRecent, forKey: recentKey) }
+            else { UserDefaults.standard.removeObject(forKey: recentKey) }
+        }
+
+        let session = Session()
+        var initial = session.params
+        initial.filmStock = "kodak_portra_400"
+        initial.printStock = "kodak_portra_endura"
+        initial.darkroomRoute = .paper
+        session.params = initial
+        session.inspectorStage = .film
+        session.rightCollapsed = false
+        let strip = FilmChoiceStrip(session: session)
+        let domain = "Silverphase.PaperStrip.QA." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: domain)!
+        defaults.set(MaterialBrowserTab.paper.rawValue, forKey: "ui2.materialBrowser.tab")
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let size = CGSize(width: 900, height: Theme.Metric.modernBottomStripHeight)
+        let host = NSHostingView(rootView: strip.defaultAppStorage(defaults).frame(width: size.width, height: size.height))
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        func capture(_ name: String) {
+            host.layoutSubtreeIfNeeded()
+            host.displayIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            guard let png = rep.representation(using: .png, properties: [:]) else { return }
+            let screenshot = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+            screenshot.name = name
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+        }
+        XCTAssertTrue(session.modernFilmChooserActive)
+        for (cycle, route) in [DarkroomRoute.digital, .direct, .digital, .direct].enumerated() {
+            XCTAssertFalse(strip.paperUnavailable)
+            XCTAssertEqual(strip.visibleTab(preferring: .paper), .paper)
+            if cycle == 0 { capture("macOS optical paper strip") }
+            // Exercise the route action while keeping the Film inspector open.
+            // Navigating the inspector would also change saved section states.
+            if route == .digital { session.selectDigitalScan() } else { session.selectScanFilm() }
+            XCTAssertEqual(session.effectiveDarkroomRoute, route)
+            XCTAssertTrue(strip.paperUnavailable)
+            XCTAssertEqual(strip.visibleTab(preferring: .paper), .film)
+            XCTAssertTrue(session.modernFilmChooserActive, "Film browsing must remain available")
+            XCTAssertEqual(session.params.printStock, initial.printStock)
+            if cycle < 2 { capture("macOS " + route.rawValue + " film strip") }
+            session.selectPrintStock(session.params.printStock)
+            XCTAssertFalse(strip.paperUnavailable)
+            XCTAssertEqual(session.params.printStock, initial.printStock)
+            XCTAssertEqual(session.params.darkroomRoute, .paper)
+        }
+        var legacy = initial
+        legacy.digitalIntermediate = true
+        legacy.scanFilm = true
+        session.params = legacy
+        XCTAssertEqual(session.effectiveDarkroomRoute, .direct, "A stale Cineon bit cannot reintroduce paper or hide the direct method")
+        XCTAssertTrue(strip.paperUnavailable)
+        legacy = initial; legacy.darkroomRoute = .cineon
+        session.params = legacy
+        XCTAssertTrue(strip.paperUnavailable)
+        legacy = initial
+        legacy.filmStock = "kodak_ektachrome_100"
+        legacy.darkroomRoute = .digital
+        session.params = legacy
+        XCTAssertEqual(session.effectiveDarkroomRoute, .direct, "Reversal is direct even with stored negative flags")
+        XCTAssertTrue(strip.paperUnavailable)
+    }
+
+    func testEditorOpticalDarkroomUsesClickablePaperShelfAutomatically() throws {
+        let keys = ["materialBrowser.recent", "filmstripCollapsed"].map { Session.uiKey + $0 }
+        let values = keys.map {
+            CFPreferencesCopyValue($0 as CFString, kCFPreferencesCurrentApplication,
+                                   kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        }
+        defer {
+            for (key, value) in zip(keys, values) {
+                if let value { UserDefaults.standard.set(value, forKey: key) }
+                else { UserDefaults.standard.removeObject(forKey: key) }
+            }
+        }
+        let dir = FileManager.default.temporaryDirectory.appending(path: "darkroom-layout-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "Synthetic.tiff")
+        let cg = try XCTUnwrap(CGContext(data: nil, width: 96, height: 64, bitsPerComponent: 8,
+                                         bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        cg.setFillColor(gray: 0.5, alpha: 1)
+        cg.fill(CGRect(x: 0, y: 0, width: 96, height: 64))
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(file as CFURL, UTType.tiff.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, try XCTUnwrap(cg.makeImage()), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+
+        let domain = "Silverphase.Darkroom.Editor.QA." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        defaults.set(MaterialBrowserTab.film.rawValue, forKey: "ui2.materialBrowser.tab")
+        defaults.set(true, forKey: Session.uiKey + "section.darkroomRoute")
+        defaults.set(true, forKey: Session.uiKey + "section.development")
+        defaults.set(false, forKey: Session.uiKey + "materialBrowser.listMode")
+        let session = Session()
+        session.open(urls: [file])
+        var params = session.params
+        params.filmStock = "kodak_portra_400"
+        params.printStock = "kodak_portra_endura"
+        params.darkroomRoute = .paper
+        session.params = params
+        session.inspectorStage = .camera
+        session.rightCollapsed = false
+        session.filmstripCollapsed = true
+        let size = CGSize(width: 1350, height: 920)
+        let host = NSHostingView(rootView: EditorWindow(session: session)
+            .defaultAppStorage(defaults)
+            .environment(\.snapshotMode, true)
+            .frame(width: size.width, height: size.height))
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+
+        func layout() {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.32))
+            host.layoutSubtreeIfNeeded()
+            host.displayIfNeeded()
+        }
+        func grab(_ name: String) throws {
+            layout()
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+            let screenshot = XCTAttachment(data: png, uniformTypeIdentifier: UTType.png.identifier)
+            screenshot.name = name
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+        }
+        // Hosted SwiftUI doesn't publish an AX tree in this standalone test
+        // target. Send native events to the fixed-size synthetic window only.
+        func click(x: CGFloat, y: CGFloat) throws {
+            let point = CGPoint(x: x, y: y)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point,
+                                                             modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                             clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+                window.sendEvent(event)
+            }
+            layout()
+        }
+        XCTAssertFalse(session.darkroomPaperBrowserActive)
+        session.inspectorStage = .print
+        try grab("mac-paper-optical-automatically-open")
+        XCTAssertTrue(session.darkroomPaperBrowserActive, "An existing optical edit opens the Paper shelf on entering Darkroom")
+        XCTAssertTrue(session.filmstripCollapsed, "The automatic shelf does not change the user's pin preference")
+        // In this fixed editor size, Portra Endura starts selected with
+        // Supra Endura immediately to its right. Click the card face.
+        try click(x: 773, y: 77)
+        XCTAssertEqual(session.params.printStock, "kodak_supra_endura")
+        try grab("mac-paper-selected-supra")
+
+        for route in [DarkroomRoute.digital, .direct] {
+            if route == .digital { session.selectDigitalScan() } else { session.selectScanFilm() }
+            try grab("mac-paper-" + route.rawValue)
+            XCTAssertFalse(session.darkroomPaperBrowserActive)
+            XCTAssertEqual(session.params.printStock, "kodak_supra_endura")
+            session.selectPrintStock(session.params.printStock)
+            try grab("mac-paper-return-" + route.rawValue)
+            XCTAssertTrue(session.darkroomPaperBrowserActive, "Returning to optical reopens the same shelf")
+        }
+
+        session.inspectorStage = .film
+        XCTAssertFalse(session.darkroomPaperBrowserActive)
+        XCTAssertTrue(session.modernFilmChooserActive)
+        XCTAssertEqual(defaults.string(forKey: "ui2.materialBrowser.tab"), MaterialBrowserTab.film.rawValue)
+        session.inspectorStage = .print
+        XCTAssertTrue(session.darkroomPaperBrowserActive)
+        session.rightCollapsed = true
+        XCTAssertFalse(session.darkroomPaperBrowserActive)
+        session.rightCollapsed = false
+        XCTAssertTrue(session.darkroomPaperBrowserActive)
+        session.showExport = true
+        XCTAssertFalse(session.darkroomPaperBrowserActive)
+        XCTAssertTrue(session.filmstripCollapsed)
+    }
 
     func testSelectingAnInspectorStageReplacesModernExportInsteadOfFoldingTheRail() {
         let session = Session()

@@ -1,0 +1,3 @@
+// Optional shortcut in the paper picker for lab work; not needed for the
+// Method menu. Keep this out of App Store builds. No change to bundle IDs.
+OTHER_SWIFT_FLAGS = $(inherited) -DSILVERPHASE_DIGITAL_SCAN_LAB

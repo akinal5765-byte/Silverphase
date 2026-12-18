@@ -661,6 +661,18 @@ enum MobileLockedCameraChecks {
             try require(legacyValues["exposure_compensation_ev"] == nil, "Legacy import invented an EV override")
             checks.append("old lock-screen sidecars remain readable and preserve their original film policy")
 
+            try require(MobileCameraRecipe().metering == .sourceBrightness && legacy.metering == .center_weighted,
+                        "Only fresh capture recipes default to original brightness")
+            for raw in [false, true] {
+                for mode in MobileMeteringMode.allCases {
+                    let shot = MobileCameraRecipe(metering: mode)
+                    var state = shot.values
+                    MobileDocument.applyOriginalBrightnessIfNeeded(raw: raw, capture: shot, legacyFilmOnly: false, to: &state)
+                    try require(MobileCameraPrep.enabled(state) == (raw && mode == .sourceBrightness), "Wrong per-shot RAW reference")
+                    try require(state["auto_exposure"]?.boolValue == mode.usesFilmMeter, "Changed explicit capture meter")
+                    try require(state[MobileCameraPrep.baseline] == nil, "Copied a fitted EV into a new photo")
+                }
+            }
             let films = ["kodak_portra_400", "ilford_hp5_plus_400", "kodak_ektachrome_100"]
             var combinations = 0
             for id in films {
@@ -675,7 +687,7 @@ enum MobileLockedCameraChecks {
                     var values: [String: WireValue] = [:]
                     try MobileDocument.applyCapturedRecipe(restored, to: &values)
                     try require(values["film_stock"]?.stringValue == id, "Selected film was not imported")
-                    try require(values["auto_exposure"]?.boolValue == (mode != .custom), "Imported meter differs")
+                    try require(values["auto_exposure"]?.boolValue == mode.usesFilmMeter, "Imported meter differs")
                     try require(values["camera_diffusion_active"]?.boolValue == (diffusion != .off), "Imported filter differs")
                     try require(values["exposure_compensation_ev"]?.doubleValue == ev, "Imported EV differs")
                     let wire = try MobileProcessContract.wire(values, aspect: 4.0 / 3)
@@ -686,8 +698,8 @@ enum MobileLockedCameraChecks {
                     combinations += 1
                 } }
             }
-            try require(combinations == 90, "Incomplete capture recipe coverage")
-            checks.append("90 negative/B&W/slide x metering x diffusion round trips with signed EV; target paper, direct scan and app-context size")
+            try require(combinations == films.count * MobileMeteringMode.allCases.count * MobileDiffusionFilter.allCases.count, "Incomplete capture recipe coverage")
+            checks.append("105 negative/B&W/slide x metering x diffusion round trips with signed EV; target paper, direct scan and app-context size")
             var original: [String: WireValue] = ["film_stock": .string("kodak_portra_400")]
             let unchanged = original
             for id in ["missing-film", "ilford_multigrade_iv_rc"] {

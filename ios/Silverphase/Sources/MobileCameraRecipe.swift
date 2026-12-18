@@ -8,10 +8,16 @@ import Foundation
 // The wire values (`rawValue`) are untouched by translation — they are what the
 // sidecar and the engine read.
 enum MobileMeteringMode: String, CaseIterable, Codable, Sendable {
+    case sourceBrightness = "match_original"
     case custom, balanced, center, protect_highlights, protect_shadows, center_weighted
+
+    /// The preview and processed captures already have an input exposure.
+    /// Only a RAW still has a reference render to fit after capture.
+    var usesFilmMeter: Bool { self != .sourceBrightness && self != .custom }
 
     @MainActor var title: String {
         switch self {
+        case .sourceBrightness: T("Use Original Brightness", "以原片亮度为基准", "以原片亮度為基準")
         case .custom:
             T("Auto exposure off (RAW baseline)", "关闭胶片自动测光", "關閉膠片自動測光")
         case .balanced: T("Balanced", "均衡", "均衡")
@@ -50,7 +56,7 @@ struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
     static let defaultFilmID = "kodak_portra_400"
     // Optional so captures from earlier extension versions remain readable.
     var filmID: String? = nil
-    var metering: MobileMeteringMode = .center_weighted
+    var metering: MobileMeteringMode = .sourceBrightness
     var diffusion: MobileDiffusionFilter = .off
     var exposureCompensationEV: Double? = nil
     var cropZoom: Double? = nil
@@ -85,7 +91,7 @@ struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
 
     var values: [String: WireValue] {
         var result: [String: WireValue] = [
-            "auto_exposure": .bool(metering != .custom),
+            "auto_exposure": .bool(metering.usesFilmMeter),
             "camera_diffusion_active": .bool(diffusion != .off),
             "camera_diffusion_strength": .double(0.5),
             "camera_diffusion_range": .double(1),
@@ -93,7 +99,7 @@ struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
         if let ev = resolvedExposureCompensationEV {
             result["exposure_compensation_ev"] = .double(ev)
         }
-        if metering != .custom { result["auto_exposure_method"] = .string(metering.rawValue) }
+        if metering.usesFilmMeter { result["auto_exposure_method"] = .string(metering.rawValue) }
         if diffusion != .off { result["camera_diffusion_family"] = .string(diffusion.rawValue) }
         return result
     }

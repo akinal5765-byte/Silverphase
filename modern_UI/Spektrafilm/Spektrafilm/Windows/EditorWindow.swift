@@ -117,6 +117,10 @@ struct EditorWindow: View {
         .onChange(of: session.showExport) { _, _ in updateCanvasOcclusion() }
         .onChange(of: session.inspectorStage) { _, _ in updateCanvasOcclusion() }
         .onChange(of: session.showsBottomStrip) { _, _ in updateCanvasOcclusion() }
+        .onChange(of: session.darkroomPaperBrowserActive) { _, _ in
+            bottomStripHovered = false
+            updateCanvasOcclusion()
+        }
         .onChange(of: session.filmstripCollapsed) { _, _ in
             bottomStripHovered = false
             updateCanvasOcclusion()
@@ -200,7 +204,7 @@ struct EditorWindow: View {
                    outputProofRequested: modernProofRecipe != nil,
                    onHideOutputProof: { modernProofRecipe = nil })
             .overlay(alignment: .bottom) {
-                if !session.frames.isEmpty && (!session.isLightroomEditing || session.modernFilmChooserActive) {
+                if !session.frames.isEmpty && (!session.isLightroomEditing || session.modernFilmChooserActive || session.darkroomPaperBrowserActive) {
                     bottomStrip
                         .opacity(session.panelsHidden ? 0 : 1)
                         .allowsHitTesting(!session.panelsHidden)
@@ -212,7 +216,7 @@ struct EditorWindow: View {
 
     private var bottomStrip: some View {
         let floating = session.filmstripCollapsed
-        let expanded = !floating || bottomStripHovered
+        let expanded = session.darkroomPaperBrowserActive || !floating || bottomStripHovered
         let gutter = Theme.Metric.modernSurfaceGutter
         let stripHeight = Theme.Metric.modernBottomStripHeight + gutter
 
@@ -220,10 +224,14 @@ struct EditorWindow: View {
             .frame(height: expanded ? stripHeight : Theme.Metric.rowHeight + Theme.Metric.space2)
             .overlay(alignment: .bottom) {
                 Group {
-                    if session.modernFilmChooserActive {
+                    if session.darkroomPaperBrowserActive {
+                        FilmChoiceStrip(session: session, paperOnly: true)
+                            .accessibilityIdentifier("editor.darkroom.paper-browser")
+                    } else if session.modernFilmChooserActive {
                         FilmChoiceStrip(session: session)
                     } else {
                         Filmstrip(session: session, compact: true)
+                            .accessibilityIdentifier("editor.photo-strip")
                     }
                 }
                 .frame(height: Theme.Metric.modernBottomStripHeight)

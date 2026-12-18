@@ -3,6 +3,44 @@ import XCTest
 final class PhotoImportTests: XCTestCase {
     private typealias LocalizedCase = (String, String, String, String, String, String)
 
+    @MainActor func testCaptureExposureReferenceMenu() throws {
+#if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launchEnvironment["SILVERPHASE_TEST_CAMERA_PREFERENCES"] = UUID().uuidString
+        let language = ProcessInfo.processInfo.environment["DARKROOM_LANGUAGE"] ?? "english"
+        let labels = ["english": ["Use Original Brightness", "Center weighted"], "simplifiedChinese": ["以原片亮度为基准", "中央加权"],
+                      "german": ["Originalhelligkeit als Referenz", "Mittenbetont"]]
+        guard let options = labels[language] else { return XCTFail("Missing menu fixture for " + language) }
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--camera-layout-check", "-mobile.language", language]
+        app.launch(); defer { app.terminate() }
+        let camera = app.buttons["library.camera"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20)); camera.tap()
+        let meter = app.buttons["camera.metering"]
+        XCTAssertTrue(meter.waitForExistence(timeout: 12))
+        XCTAssertEqual(meter.value as? String, options[0], "An unset preference starts on original brightness")
+        meter.tap()
+        let other = app.buttons[options[1]].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 3))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.7)) // Wait for the native glass menu animation in the evidence.
+        let evidence = XCTAttachment(screenshot: app.screenshot()); evidence.name = "Camera film exposure"; evidence.lifetime = .keepAlways; add(evidence)
+        let help = app.buttons["camera.exposure-reference-help"].firstMatch
+        XCTAssertTrue(help.exists); help.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 4))
+        XCTAssertTrue(alert.staticTexts.allElementsBoundByIndex.contains { $0.label.contains("RAW") })
+        alert.buttons.firstMatch.tap(); meter.tap(); other.tap()
+        XCTAssertEqual(meter.value as? String, options[1])
+        // The second launch uses the same test-only suite and must honor the
+        // manual choice, without setting or "resetting" any normal app preference.
+        app.terminate(); app.launch()
+        XCTAssertTrue(camera.waitForExistence(timeout: 20)); camera.tap()
+        XCTAssertTrue(meter.waitForExistence(timeout: 12))
+        XCTAssertEqual(meter.value as? String, options[1])
+#else
+        throw XCTSkip("This test uses simulator-only camera preference isolation.")
+#endif
+    }
+
     @MainActor func testJapaneseKoreanGermanLibraryCameraAndExport() {
         checkLocalizedLibraryCameraAndExport([
             ("ja", "ja_JP", "system", "写真情報", "キャンセル", "フィルムを選ぶ"),
@@ -1699,6 +1737,200 @@ final class PhotoImportTests: XCTestCase {
         app.terminate()
     }
 
+    @MainActor func testDarkroomMethodOnEligibleNegative() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture"]
+        let language = ProcessInfo.processInfo.environment["DARKROOM_LANGUAGE"] ?? "english"
+        app.launchArguments += ["-mobile.language", language]
+        app.launch()
+        let photo = app.buttons["library.photo.来源"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 20)); photo.tap()
+        let edit = app.buttons["photo-detail.edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 12)); edit.tap()
+        let tab = app.processStage("print")
+        XCTAssertTrue(tab.waitForExistence(timeout: 20)); tab.tap()
+        if ProcessInfo.processInfo.environment["DARKROOM_LANDSCAPE"] == "1" {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width > app.frame.height }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 8), .completed, "Do not mistake a rotated device for an actual wide app window")
+        }
+        let method = app.buttons["editor.darkroom.method"]
+        XCTAssertTrue(method.waitForExistence(timeout: 10))
+        if !method.isHittable {
+            let panel = app.descendants(matching: .any)["editor.parameters"].firstMatch
+            for _ in 0..<3 where !method.isHittable { panel.swipeUp() }
+        }
+        XCTAssertTrue(method.isHittable)
+        let options = [
+            "english": ["Optical Print", "Digital Scan (Beta)", "Direct Film Scan"],
+            "simplifiedChinese": ["光学印放", "数字冲扫（实验）", "胶片直扫"],
+            "traditionalChinese": ["光學印放", "數位沖掃（實驗）", "膠片直掃"],
+            "german": ["Optischer Abzug", "Digitalscan (Beta)", "Film direkt scannen"],
+        ]
+        let titles = try XCTUnwrap(options[language], "Add localized expectations for this test language")
+        XCTAssertEqual(method.value as? String, titles[0], "Optical Print remains the initial method")
+        // Select all three, including a return to optical. No Lab configuration.
+        for title in [titles[1], titles[2], titles[0]] {
+            method.tap()
+            let option = app.buttons[title].firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 5), app.debugDescription)
+            option.tap()
+            XCTAssertEqual(method.value as? String, title)
+        }
+    }
+
+    @MainActor func testDarkroomPaperFollowsSelectedMethod() throws {
+        try checkDarkroomPaper(pasteMethod: false)
+    }
+
+    @MainActor func testMethodOnlyGalleryPasteRestoresTargetPaperAfterFilmScroll() throws {
+        try checkDarkroomPaper(pasteMethod: true)
+    }
+
+    @MainActor private func checkDarkroomPaper(pasteMethod: Bool) throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture",
+                               pasteMethod ? "--paper-method-paste-fixture" : "--paper-route-fixture",
+                               "-mobile.language", "english"]
+        app.launch(); defer { app.terminate() }
+        let source = app.buttons["library.photo.来源"]
+        XCTAssertTrue(source.waitForExistence(timeout: 18))
+        let photo = pasteMethod ? app.buttons["library.photo.目标 A"] : source
+        if pasteMethod {
+            source.press(forDuration: 1)
+            let copy = app.buttons["Copy edits"].firstMatch
+            XCTAssertTrue(copy.waitForExistence(timeout: 8)); copy.tap()
+            let clear = app.buttons["Clear"]
+            XCTAssertTrue(clear.waitForExistence(timeout: 8)); clear.tap()
+            let confirm = app.buttons["clipboard.confirm-copy"]
+            XCTAssertFalse(confirm.isEnabled)
+            app.buttons["clipboard.expand.print"].tap()
+            let methodLeaf = app.buttons["clipboard.item.method"]
+            let sheet = app.collectionViews.firstMatch
+            for _ in 0..<7 where !methodLeaf.isHittable { sheet.swipeUp() }
+            XCTAssertTrue(methodLeaf.isHittable); methodLeaf.tap()
+            XCTAssertTrue(confirm.isEnabled); confirm.tap()
+            XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(photo.waitForExistence(timeout: 8)); photo.press(forDuration: 1)
+            let paste = app.buttons["Paste edits"].firstMatch
+            XCTAssertTrue(paste.waitForExistence(timeout: 8)); XCTAssertTrue(paste.isEnabled); paste.tap()
+            XCTAssertTrue(paste.waitForNonExistence(timeout: 5))
+        }
+        photo.tap()
+        let edit = app.buttons["photo-detail.edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 12)); edit.tap()
+        let darkroom = app.processStage("print")
+        XCTAssertTrue(darkroom.waitForExistence(timeout: 18)); darkroom.tap()
+
+        let entry = app.buttons["editor.change-paper"]
+        let browser = app.descendants(matching: .any)["editor.material-browser"].firstMatch
+        let toggle = app.buttons["editor.material-toggle"]
+        let paper = app.buttons["materials.stock.kodak_portra_endura"]
+        let method = app.buttons["editor.darkroom.method"]
+        XCTAssertTrue(method.waitForExistence(timeout: 10))
+        if ProcessInfo.processInfo.environment["PAPER_WIDE"] == "1" {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width > app.frame.height }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 8), .completed, "Landscape proof needs a genuinely wide viewport")
+        }
+        let ordinaryPhone = entry.exists
+        let compactDuo = !ordinaryPhone && toggle.exists
+        let initialLabel = ordinaryPhone ? entry.label : ""
+        func checkOpticalPaper() {
+            if ordinaryPhone {
+                XCTAssertTrue(entry.exists && entry.isEnabled)
+                if !pasteMethod { XCTAssertEqual(entry.label, initialLabel) }
+                XCTAssertTrue(entry.label.contains("Portra"))
+                XCTAssertFalse(browser.exists, "Returning must not forcibly open the compact grid")
+            } else if compactDuo {
+                XCTAssertTrue(toggle.exists && toggle.isEnabled)
+                XCTAssertFalse(browser.exists, "Returning must not forcibly open the compact Duo picker")
+            } else {
+                XCTAssertTrue(browser.waitForExistence(timeout: 4))
+                let shelf = browser.scrollViews["materials.stock-scroll"].firstMatch
+                XCTAssertTrue(shelf.exists)
+                // A full-app accessibility snapshot can take several seconds
+                // on Duo. Do not spend one shared deadline on four IPC queries.
+                let card = shelf.buttons["materials.stock.kodak_portra_endura"].firstMatch
+                XCTAssertTrue(card.waitForExistence(timeout: 10), "The row must contain the target paper, not just a header")
+                XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 8))
+                XCTAssertGreaterThan(shelf.frame.intersection(card.frame).width, 24)
+                XCTAssertEqual(card.value as? String, "Selected")
+            }
+        }
+        func select(_ name: String) {
+            if !method.isHittable {
+                let panel = app.descendants(matching: .any)["editor.parameters"].firstMatch
+                for _ in 0..<3 where !method.isHittable { panel.swipeUp() }
+            }
+            XCTAssertTrue(method.isHittable); method.tap()
+            let item = app.buttons[name].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 4))
+            item.tap()
+            XCTAssertEqual(method.value as? String, name)
+        }
+        let film = app.processStage("film")
+        func returnFromFilm(deepScroll: Bool = false) {
+            film.tap()
+            if deepScroll && !ordinaryPhone && !compactDuo {
+                let shelf = browser.scrollViews["materials.stock-scroll"].firstMatch
+                if shelf.waitForExistence(timeout: 4) {
+                    for _ in 0..<5 { shelf.swipeLeft(velocity: .fast) }
+                }
+            }
+            darkroom.tap()
+            XCTAssertTrue(method.waitForExistence(timeout: 6))
+        }
+        if pasteMethod {
+            XCTAssertEqual(method.value as? String, "Digital Scan (Beta)")
+            XCTAssertFalse(browser.exists); XCTAssertFalse(toggle.exists)
+            if ordinaryPhone { XCTAssertTrue(entry.exists && !entry.isEnabled) }
+            returnFromFilm(deepScroll: true)
+            XCTAssertEqual(method.value as? String, "Digital Scan (Beta)")
+            XCTAssertFalse(browser.exists)
+            select("Optical Print")
+            checkOpticalPaper()
+            if ordinaryPhone { entry.tap() } else if compactDuo { toggle.tap() }
+            XCTAssertTrue(paper.waitForExistence(timeout: 10))
+            XCTAssertEqual(paper.value as? String, "Selected")
+            XCTAssertTrue(paper.isHittable)
+            paper.tap()
+            return
+        }
+        let modes = ["Digital Scan (Beta)", "Direct Film Scan", "Digital Scan (Beta)", "Direct Film Scan"]
+        for (index, mode) in modes.enumerated() {
+            returnFromFilm(deepScroll: index.isMultiple(of: 2))
+            checkOpticalPaper()
+            if index == 0 {
+                let screen = XCTAttachment(screenshot: app.screenshot()); screen.name = "Visible Optical papers after Film"
+                screen.lifetime = .keepAlways; add(screen)
+            }
+            select(mode)
+            returnFromFilm()
+            XCTAssertEqual(method.value as? String, mode)
+            XCTAssertTrue(browser.waitForNonExistence(timeout: 4))
+            XCTAssertFalse(toggle.exists)
+            if ordinaryPhone {
+                XCTAssertTrue(entry.exists)
+                XCTAssertFalse(entry.isEnabled, "The compact entry must not react to taps or gestures")
+            }
+            if index < 2 {
+                let screen = XCTAttachment(screenshot: app.screenshot()); screen.name = mode + " without paper picker"
+                screen.lifetime = .keepAlways; add(screen)
+            }
+            select("Optical Print")
+            checkOpticalPaper()
+        }
+        if ordinaryPhone || compactDuo {
+            if ordinaryPhone { entry.tap() } else { toggle.tap() }
+            XCTAssertTrue(browser.waitForExistence(timeout: 4), "Optical must restore the existing paper entry")
+            XCTAssertTrue(paper.waitForExistence(timeout: 5))
+            XCTAssertEqual(paper.value as? String, "Selected")
+        }
+    }
+
     @MainActor func testCameraPrepAndHiddenSimulationSizeInEditor() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
@@ -2439,6 +2671,28 @@ final class PhotoImportTests: XCTestCase {
             XCTAssertFalse(app.processStage(id).isEnabled, "Empty sessions keep process selection disabled")
         }
         app.terminate()
+    }
+
+    @MainActor func testDarkroomCopySheetOffersActualLeaves() {
+        let app = XCUIApplication()
+        let language = ProcessInfo.processInfo.environment["DARKROOM_LANGUAGE"] ?? "english"
+        app.launchArguments = ["--clipboard-ui-regression", "-mobile.language", language]
+        app.launch(); defer { app.terminate() }
+        let copy = app.buttons["clipboard.copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 15)); copy.tap()
+        let expand = app.buttons["clipboard.expand.print"]
+        XCTAssertTrue(expand.waitForExistence(timeout: 8)); expand.tap()
+        let leaf = app.buttons["clipboard.item.developmentContrast"]
+        let sheet = app.collectionViews.firstMatch
+        for _ in 0..<7 where !leaf.isHittable { sheet.swipeUp() }
+        XCTAssertTrue(leaf.isHittable)
+        XCTAssertFalse(app.buttons["clipboard.group.development"].exists)
+        XCTAssertFalse(app.buttons["clipboard.item.paperGrade"].exists, "Ordinary colour paper has filters instead of grades")
+        let before = leaf.value as? String ?? ""
+        leaf.tap()
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", before), object: leaf)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 3), .completed)
+        let evidence = XCTAttachment(screenshot: app.screenshot()); evidence.name = "Copy Darkroom hierarchy"; evidence.lifetime = .keepAlways; add(evidence)
     }
 
     @MainActor func testCopyOverviewKeepsLongFilenameAndActionsOnOneLine() {

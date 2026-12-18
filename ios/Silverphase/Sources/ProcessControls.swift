@@ -2,6 +2,12 @@ import SwiftUI
 
 struct ProcessControls: View {
     @MainActor enum Copy {
+        static var method: String { T("Method", "方式", "方式") }
+        static var scanExposure: String { T("Scan Exposure · EV", "扫描曝光 · EV", "掃描曝光 · EV") }
+        static var scanContrast: String { T("Contrast", "反差", "反差") }
+        static var scanTransition: String { T("Highlight Transition", "高光过渡", "高光過渡") }
+        static var scanWarmth: String { T("Warmth", "冷暖", "冷暖") }
+        static var scanTint: String { T("Tint", "色偏", "色偏") }
         static var edgeFormat: String { T("Format", "画幅", "畫幅") }
         static var edgeRendering: String { T("Edge Rendering", "片边呈现", "片邊呈現") }
         static var edgeGate: String { T("Gate", "片门", "片門") }
@@ -150,13 +156,13 @@ struct ProcessControls: View {
                 }.disabled(document.value("halation_active")?.boolValue == false)
             case .print:
                 if usesColour {
-                    developmentControls
                     if routeOptions.count > 1 {
                         section(T("Imaging Process", "成像工艺", "成像工藝"))
-                        choice(T("Method", "方式", "方式"), "_darkroom", routeOptions)
+                        choice(T("Method", "方式", "方式"), "_darkroom", routeOptions, identifier: "editor.darkroom.method")
                     } else if let only = routeOptions.first {
-                        section(only.1)
+                        section(only.1).accessibilityIdentifier("editor.darkroom.fixed")
                     }
+                    developmentControls
                     if document.value("_darkroom")?.stringValue == DarkroomRoute.direct.rawValue {
                         Text(positive
                              ? T("Scans the positive directly without paper.", "直接扫描正像，不经相纸。", "直接掃描正像，不經相紙。")
@@ -444,10 +450,10 @@ struct ProcessControls: View {
 
     private var usesColour: Bool { MobileProcessContract.rendersFilmColour(document.current?.recipe ?? [:]) }
     private var positive: Bool { document.value("film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isPositive == true }
-    private var diActive: Bool { usesColour && document.value("digital_intermediate")?.boolValue == true && document.value("scan_film")?.boolValue != true }
-    private var digitalActive: Bool { !positive && document.value("_darkroom")?.stringValue == "digital" }
+    private var diActive: Bool { usesColour && document.darkroomRoute == .cineon }
+    private var digitalActive: Bool { document.darkroomRoute == .digital }
     private var routeOptions: [(String, String)] {
-        let route = DarkroomRoute(rawValue: document.value("_darkroom")?.stringValue ?? "") ?? .paper
+        let route = document.darkroomRoute
         return route.choices(positive: positive).map { mode in
             switch mode {
             case .paper: (mode.rawValue, T("Optical Print", "光学印放", "光學印放"))
@@ -460,19 +466,19 @@ struct ProcessControls: View {
         }
     }
     @ViewBuilder private var digitalControls: some View {
-        number(T("Scan Exposure · EV", "扫描曝光 · EV", "掃描曝光 · EV"), "scan_exposure_ev", -3...3)
-        number(T("Contrast", "反差", "反差"), "scan_contrast", -50...50, fractionDigits: 0)
-        number(T("Highlight Transition", "高光过渡", "高光過渡"), "scan_softness", -100...100, fractionDigits: 0)
+        number(Copy.scanExposure, "scan_exposure_ev", -3...3)
+        number(Copy.scanContrast, "scan_contrast", -50...50, fractionDigits: 0)
+        number(Copy.scanTransition, "scan_softness", -100...100, fractionDigits: 0)
         if !filmIsMonochrome {
-            number(T("Warmth", "冷暖", "冷暖"), "scan_warmth", -100...100, fractionDigits: 0)
-            number(T("Tint", "色偏", "色偏"), "scan_tint", -100...100, fractionDigits: 0)
+            number(Copy.scanWarmth, "scan_warmth", -100...100, fractionDigits: 0)
+            number(Copy.scanTint, "scan_tint", -100...100, fractionDigits: 0)
             Text(T("Negative shifts toward green; positive shifts toward magenta.",
                    "负值偏绿，正值偏品红。", "負值偏綠，正值偏洋紅。"))
                 .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
                 .fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
         }
     }
-    private var printBypassed: Bool { positive || digitalActive || diActive || document.value("scan_film")?.boolValue == true }
+    private var printBypassed: Bool { !document.darkroomRoute.usesPaper }
     private var paperIsMonochrome: Bool { document.value("print_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isMonochrome == true }
     private var sideLength: some View {
         let unit = document.value("_sideUnit")?.stringValue ?? "mm"
@@ -538,12 +544,15 @@ struct ProcessControls: View {
                     }
                 } label: {
                     HStack(spacing: 6) {
-                        Text(options.first { $0.0 == value }?.1 ?? value).font(EditorDesign.selectedValue).lineLimit(1)
+                        Text(options.first { $0.0 == value }?.1 ?? value)
+                            .font(EditorDesign.selectedValue).fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.leading)
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .medium))
                     }.font(EditorDesign.parameter).frame(maxWidth: .infinity, minHeight: EditorDesign.hitSize)
-                }.accessibilityLabel(title).modifier(ProcessChoiceIdentifier(identifier: identifier)).tint(.primary)
-            }.frame(height: EditorDesign.hitSize)
+                }.accessibilityLabel(title).accessibilityValue(options.first { $0.0 == value }?.1 ?? value)
+                    .modifier(ProcessChoiceIdentifier(identifier: identifier)).tint(.primary)
+            }.frame(minHeight: EditorDesign.hitSize)
         }
     }
 }

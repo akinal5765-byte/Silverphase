@@ -60,7 +60,7 @@ struct MobileCameraView: View {
     @Binding var prefersRAW: Bool
     @Binding var prefers12MP: Bool
     let importPhoto: (URL, Stock?, MobileCameraRecipe) async throws -> MobilePhoto
-    let developPhoto: (MobilePhoto, Bool) async throws -> MobileCameraDevelopment
+    let developPhoto: (MobilePhoto, Bool) async throws -> (photo: MobilePhoto, presentation: MobileCameraDevelopment)
     let savePhoto: (MobilePhoto) async throws -> Void
     let reviewPhoto: (UUID) -> Void
 #else
@@ -88,7 +88,7 @@ struct MobileCameraView: View {
     @State private var lookUnavailable = false
     @State private var quickFilmWheelMounted = false
     @State private var filmPreviewSelection = MobileCameraFilmPreviewSelection()
-    @AppStorage("mobile.camera.metering") private var metering = MobileMeteringMode.center_weighted
+    @AppStorage("mobile.camera.metering") private var metering = MobileMeteringMode.sourceBrightness
     @AppStorage("mobile.camera.diffusion") private var diffusion = MobileDiffusionFilter.off
     @AppStorage("mobile.camera.goldenGrid") private var showsGoldenGrid = true
     @AppStorage("mobile.camera.useGoldenRatio") private var usesGoldenRatio = false
@@ -97,7 +97,7 @@ struct MobileCameraView: View {
     // The secure capture extension cannot persist UserDefaults. Keep controls
     // in session state, seeded from CameraCaptureIntent.appContext below.
     @State private var filmID = ""
-    @State private var metering = MobileMeteringMode.center_weighted
+    @State private var metering = MobileMeteringMode.sourceBrightness
     @State private var diffusion = MobileDiffusionFilter.off
     @State private var showsGoldenGrid = true
     @State private var usesGoldenRatio = false
@@ -220,6 +220,7 @@ struct MobileCameraView: View {
     @State private var frozenSwitchGeneration: UInt64 = 0
 #endif
     @State private var issue: String?
+    @State private var showsFilmExposureHelp = false
     @State private var failure: String?
     @State private var retry = 0
 
@@ -334,6 +335,7 @@ struct MobileCameraView: View {
     @State private var hasShownPreview = false
     @State private var hasMountedViewfinder = false
     @State private var lockedDevelopment: MobileDevelopmentAssets?
+    @State private var lockedCaptureConfirmation = 0
     private var waitingForCamera: Bool { (sessionInterrupted || !previewing || configuration == nil) && issue == nil }
 #endif
 
@@ -668,6 +670,7 @@ struct MobileCameraView: View {
                 .notice("Camera layout: \(String(describing: frame), privacy: .public)")
         }
         .onChange(of: deviceQuarterTurn) { _, _ in lockedDevelopment = nil }
+        .sensoryFeedback(.success, trigger: lockedCaptureConfirmation)
         .onChange(of: previewing) { _, visible in
             if visible, !sessionInterrupted {
                 if !hasShownPreview {
@@ -1044,20 +1047,45 @@ struct MobileCameraView: View {
     }
 
     private var meteringMenu: some View {
-        let title = T("Metering Mode", "测光模式", "測光模式")
+        let title = T("Film Exposure", "胶片曝光", "膠片曝光")
         return topMenu(title, id: "camera.metering", value: metering.title) {
-            Picker(title, selection: $metering) {
-                ForEach(MobileMeteringMode.allCases, id: \.self) { mode in
-                    Text(mode.title).tag(mode)
+            Section(T("Exposure Reference", "曝光基准", "曝光基準")) {
+                meteringChoice(.sourceBrightness)
+                meteringChoice(.custom)
+            }
+            Section(T("Automatic Film Metering", "胶片自动测光", "膠片自動測光")) {
+                ForEach(MobileMeteringMode.allCases.filter(\.usesFilmMeter), id: \.self) { mode in
+                    meteringChoice(mode)
                 }
             }
-            if metering == .custom {
-                Text(T("Keeps the input exposure; the system video viewfinder and the RAW-finished photo may differ in brightness.", "保留输入曝光；系统视频取景与 RAW 成片的亮度可能不同。", "保留輸入曝光；系統影片取景與 RAW 成片的亮度可能不同。"))
+            if !metering.usesFilmMeter {
+                Button { showsFilmExposureHelp = true } label: {
+                    Label(T("About the Exposure Reference", "关于曝光基准", "關於曝光基準"), systemImage: "info.circle")
+                }
+                .accessibilityIdentifier("camera.exposure-reference-help")
             }
         } label: {
             Image(systemName: "camera.metering.center.weighted")
-                .foregroundStyle(metering == .custom ? .white : MobileStyle.accent)
+                .foregroundStyle(metering.usesFilmMeter ? MobileStyle.accent : .white)
         }
+        .alert(title, isPresented: $showsFilmExposureHelp) {
+            Button(T("OK", "好", "好"), role: .cancel) {}
+        } message: {
+            if metering == .sourceBrightness {
+                Text(T("After capture, RAW uses the brightness of its standard rendering as a reference. Other formats keep their input exposure.",
+                       "拍摄后，RAW 以标准解码的原片亮度为基准；其他格式沿用原片曝光。",
+                       "拍攝後，RAW 以標準解碼的原片亮度為基準；其他格式沿用原片曝光。"))
+            } else {
+                Text(T("Keeps the input exposure; the system video viewfinder and the RAW-finished photo may differ in brightness.", "保留输入曝光；系统视频取景与 RAW 成片的亮度可能不同。", "保留輸入曝光；系統影片取景與 RAW 成片的亮度可能不同。"))
+            }
+        }
+    }
+
+    private func meteringChoice(_ mode: MobileMeteringMode) -> some View {
+        Button { metering = mode } label: {
+            if metering == mode { Label(mode.title, systemImage: "checkmark") }
+            else { Text(mode.title) }
+        }.accessibilityAddTraits(metering == mode ? .isSelected : [])
     }
 
     private var compositionMenu: some View {
@@ -2277,7 +2305,10 @@ struct MobileCameraView: View {
         Task {
 #if !SILVERPHASE_APP
             var writingCapture = false
-            let finderFrame = reduceMotion ? nil : await camera.snapshotPreview()
+            // The secure extension stages the original and sidecar. Its
+            // video snapshot cannot be a still RAW brightness reference or
+            // the developed photo. Leave the real rendering to the app.
+            let finderFrame = reduceMotion || selectedRecipe.metering == .sourceBrightness ? nil : await camera.snapshotPreview()
 #else
             // Freeze the frame the user composed before capture stops delivering
             // preview frames; it stays on screen until the shot is developed and
@@ -2327,11 +2358,15 @@ struct MobileCameraView: View {
                 try await Task.detached(priority: .userInitiated) { try imageData.write(to: url, options: .atomic) }.value
                 developing = true
                 capturing = false
-                let photo = try await importPhoto(url, selectedFilm, selectedRecipe)
+                var photo = try await importPhoto(url, selectedFilm, selectedRecipe)
                 latestPhotoID = photo.id
                 latestPreview = nil
                 do {
-                    let result = try await developPhoto(photo, !reduceMotion)
+                    let developed = try await developPhoto(photo, !reduceMotion)
+                    // Retain the solved capture snapshot for the encoder and
+                    // any post-background retry, even if library state changes.
+                    photo = developed.photo
+                    let result = developed.presentation
                     latestPreview = result.image
                     if !reduceMotion, scenePhase == .active {
                         revealOpacity = 0
@@ -2359,6 +2394,7 @@ struct MobileCameraView: View {
 #else
                 writingCapture = true
                 try await storeCapture(imageData, format, selectedRecipe)
+                lockedCaptureConfirmation &+= 1
                 Logger(subsystem: "com.silverphase.editor", category: "LockedCamera")
                     .notice("Original persisted: \(imageData.count) bytes")
                 if let finderFrame, !reduceMotion {

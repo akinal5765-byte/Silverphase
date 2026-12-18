@@ -265,6 +265,7 @@ enum MobileSmokeChecks {
                             "_temperature": .double(3200), "_tint": .double(25), "_whiteBalancePreset": .string("custom"),
                             "_lens": .bool(false), "_raw": .bool(true), "camera_filter": .string("w25")]
             var second = MobilePhoto(name: "Target B", filename: "b.tif")
+            second.sourceAspect = 1.5 // Different from the source square crop.
             second.recipe = ["exposure_compensation_ev": .double(-2), "film_stock": .string("kodak_portra_400")]
             let untouched = MobilePhoto(name: "Unselected", filename: "c.tif")
             document.photos = [source, first, second, untouched]; document.selection = first.id
@@ -273,9 +274,10 @@ enum MobileSmokeChecks {
             document.undo()
             try require(document.current?.recipe == first.recipe, "single paste undo restores sparse overrides")
             let filmPaste = MobileSettingsClip(source: source, groups: [.film]).applied(to: first)
-            try require(filmPaste.recipe["exposure_compensation_ev"] == .double(1)
+            try require(filmPaste.recipe["film_stock"] == source.recipe["film_stock"]
+                        && filmPaste.recipe["exposure_compensation_ev"] == first.recipe["exposure_compensation_ev"]
                         && filmPaste.recipe["_temperature"] == first.recipe["_temperature"],
-                        "film clipboard transfers exposure independently of white balance")
+                        "the Film group copies stock, not Capture exposure or white balance")
             document.copySettings(source, groups: [.camera])
             document.photos[0].recipe["camera_tone_highlights"] = .double(-10)
             document.photos[0].recipe["exposure_compensation_ev"] = .double(3)
@@ -285,7 +287,7 @@ enum MobileSmokeChecks {
             try require(document.selectedPhotoIDs == [first.id, second.id] && document.selection == preview, "multi-selection does not change preview")
             let count = document.pasteSettings()
             try require(count == 2 && document.selectedPhotoIDs.count == 2 && document.isSelectingPhotos, "paste targets selected photos and retains selection")
-            try require(document.photos[1].recipe["exposure_compensation_ev"] == first.recipe["exposure_compensation_ev"] && document.photos[2].recipe["exposure_compensation_ev"] == second.recipe["exposure_compensation_ev"], "prep clipboard preserves target film exposure")
+            try require(document.photos[1].recipe["exposure_compensation_ev"] == source.recipe["exposure_compensation_ev"] && document.photos[2].recipe["exposure_compensation_ev"] == source.recipe["exposure_compensation_ev"], "the Capture group pastes the captured exposure offset, not a later source edit")
             try require(document.settingsClipboard?.sourceName == "Source" && document.settingsClipboard?.groups == [.camera], "clipboard retains source label and confirmed groups")
             try require(document.photos[1].recipe["density_curve_gamma"]?.doubleValue == 1.2 && document.photos[2].recipe["film_stock"] == second.recipe["film_stock"], "unselected parameter groups remain intact")
             try require(document.photos[1].recipe["camera_filter"] == nil && document.photos[1].recipe["_temperature"] == nil && document.photos[1].recipe["_tint"] == nil, "source defaults remove old overrides and As Shot uses target camera")
@@ -315,9 +317,11 @@ enum MobileSmokeChecks {
             let clip = document.settingsClipboard
             document.copySettings(source, groups: [])
             try require(document.settingsClipboard?.summary == clip?.summary, "empty copy leaves confirmed clipboard untouched")
+            let beforeCrop = document.photos[2]
             document.copySettings(source, groups: [.geometry])
             document.pasteSettings(to: [second.id])
-            try require(document.photos[2].geometry != second.geometry && document.photos[2].recipe["exposure_compensation_ev"] == second.recipe["exposure_compensation_ev"], "geometry is opt-in and does not replace recipe")
+            try require(document.photos[2].geometry != beforeCrop.geometry && document.photos[2].recipe == beforeCrop.recipe,
+                        "geometry is opt-in and does not replace any current recipe field")
             document.undo()
             try require(document.photos[2].geometry == second.geometry, "geometry paste is undoable")
             var manual = source
@@ -367,6 +371,35 @@ enum MobileSmokeChecks {
             try require(MobileClipboardItem.edgeFormat.group == .filmEdge &&
                         MobileClipboardItem.wideLeak.group == .filmEdge && MobileClipboardItem.dateBack.group == .filmEdge,
                         "appearance owns format and full-frame leaks")
+            var routeSource = source
+            routeSource.recipe = ["digital_scan": .bool(true), "scan_warmth": .double(13), "scan_contrast": .double(8)]
+            var routeTarget = first
+            routeTarget.recipe = ["scan_warmth": .double(-6), "scan_contrast": .double(-3), "print_stock": .string("private-test-paper")]
+            let offered = MobileClipboardItem.offered(for: routeSource)
+            try require(offered.isSuperset(of: [.method, .scanWarmth, .scanContrast]) && offered.isDisjoint(with: [.paper, .paperGrade, .preflash]), "A digital negative offers only active scan controls")
+            let pasteRoute = MobileSettingsClip(source: routeSource, items: [.method, .scanContrast]).applied(to: routeTarget)
+            try require(pasteRoute.recipe["digital_scan"] == .bool(true) && pasteRoute.recipe["scan_contrast"] == .double(8) && pasteRoute.recipe["scan_warmth"] == .double(-6) && pasteRoute.recipe["print_stock"] == .string("private-test-paper"), "Pasting method/contrast must not copy warmth or paper")
+            // Method alone must not import dormant paper or any of the five
+            // scan sliders. Start with distinct non-defaults on both photos.
+            routeSource.recipe["print_stock"] = .string("kodak_supra_endura")
+            routeTarget.recipe["print_stock"] = .string("kodak_portra_endura")
+            for (i, key) in DigitalScan.keys.enumerated() {
+                routeSource.recipe[key] = .double(Double(i + 1) / 10)
+                routeTarget.recipe[key] = .double(-Double(i + 1) / 10)
+            }
+            let methodOnly = MobileSettingsClip(source: routeSource, items: [.method]).applied(to: routeTarget)
+            var expected = routeTarget.recipe
+            expected["digital_scan"] = .bool(true)
+            try require(methodOnly.recipe == expected, "Method alone changes only the target route, not its paper or scan settings")
+            routeSource.recipe["film_stock"] = .string("ilford_hp5_plus_400")
+            try require(MobileClipboardItem.offered(for: routeSource).isDisjoint(with: [.scanWarmth, .scanTint]), "No chromatic scan controls for B&W")
+            routeSource.recipe = ["print_stock": .string("ilford_multigrade_iv_rc")]
+            let gradeOptions = MobileClipboardItem.offered(for: routeSource)
+            try require(gradeOptions.contains(.paperGrade) && gradeOptions.isDisjoint(with: [.yellow, .magenta]), "Paper grade and manual filtration must not be offered together")
+            routeSource.recipe = ["film_stock": .string("kodak_ektachrome_100")]
+            try require(MobileClipboardItem.offered(for: routeSource).isDisjoint(with: [.method, .paper, .scanWarmth]), "A forced reversal route is not an elective method")
+            routeSource.recipe = ["digital_intermediate": .bool(true)]
+            try require(MobileClipboardItem.offered(for: routeSource).isDisjoint(with: [.paper, .scannerStrength, .scanContrast]), "Cineon must not offer print/scan controls")
             var edgeSource = source
             edgeSource.recipe = ["overscan_active": .bool(true), "overscan_gate": .string("rounded"),
                                  "overscan_holes": .string("white"), "scanner_sharpening_amount": .double(0.7)]

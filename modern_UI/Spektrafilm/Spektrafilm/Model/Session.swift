@@ -499,15 +499,26 @@ final class Session: CanvasHost {
     /// slot becomes the film and paper chooser instead of the navigator.
     var panelsHidden = false
     func togglePanels() { panelsHidden.toggle() }
-    var showsBottomStrip: Bool { !panelsHidden && !frames.isEmpty && (!isLightroomEditing || modernFilmChooserActive) }
+    var showsBottomStrip: Bool {
+        !panelsHidden && !frames.isEmpty && (!isLightroomEditing || modernFilmChooserActive || darkroomPaperBrowserActive)
+    }
     var bottomChromeOcclusion: CGFloat {
-        showsBottomStrip && !filmstripCollapsed ? Theme.Metric.modernBottomStripHeight + Theme.Metric.modernSurfaceGutter : 0
+        showsBottomStrip && (!filmstripCollapsed || darkroomPaperBrowserActive)
+            ? Theme.Metric.modernBottomStripHeight + Theme.Metric.modernSurfaceGutter : 0
     }
 
     var modernFilmChooserActive: Bool {
         !modernBatchGridActive && !showExport
             && !rightCollapsed && inspectorStage == .film
     }
+    // Darkroom optical print uses the bottom shelf for paper, just as the
+    // Film stage uses it for film. This is derived from the visible stage
+    // and current recipe, never from a separate toggle or saved tab.
+    var darkroomPaperBrowserActive: Bool {
+        !frames.isEmpty && selection != nil && !modernBatchGridActive && !showExport
+            && !rightCollapsed && !panelsHidden && inspectorStage == .print && effectiveDarkroomRoute.usesPaper
+    }
+
     func setCanvasOcclusion(left: CGFloat, right: CGFloat,
                             top: CGFloat = 0, bottom: CGFloat = 0) {
         let old = renderer.viewport
@@ -3396,6 +3407,8 @@ final class Session: CanvasHost {
     /// than printed. The catalogue has carried `type` since it was generated
     /// and nothing read it until now.
     var filmIsPositive: Bool { catalog.stock(params.filmStock)?.isPositive ?? false }
+    var effectiveDarkroomRoute: DarkroomRoute { filmIsPositive ? .direct : params.darkroomRoute }
+
     var filmIsMonochrome: Bool { catalog.stock(params.filmStock)?.isMonochrome ?? false }
     var paperIsMonochrome: Bool { catalog.stock(params.printStock)?.isMonochrome ?? false }
 

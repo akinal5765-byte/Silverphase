@@ -248,6 +248,12 @@ struct MobileCopySettingsSheet: View {
         func append(_ group: MobileClipboardGroup, depth: Int) {
             let members = Set(group.pickerItems).intersection(offered)
             guard !members.isEmpty else { return }
+            // In a nested one-control group, expose the actual editable leaf.
+            // “Development Contrast” belongs next to paper contrast, not at
+            // the typography level of the top-level Darkroom group.
+            if depth > 0, group.pickerChildren.isEmpty, members.count == 1, let item = members.first {
+                rows.append(.item(item, depth)); return
+            }
             rows.append(.group(group, members, depth))
             guard expanded.contains(group) else { return }
             for item in group.items where offered.contains(item) {
@@ -340,7 +346,7 @@ struct MobileCopySettingsSheet: View {
                             .rotationEffect(.degrees(expanded.contains(group) ? 90 : 0))
                             .frame(width: copyDisclosureWidth, height: 44)
                             .accessibilityHidden(true)
-                        choiceTitle(group.title, isGroup: true)
+                        choiceTitle(group.title, isGroup: depth == 0)
                         Spacer(minLength: 8)
                         Text(verbatim: "\(members.intersection(items).count)/\(members.count)")
                             .font(.caption.monospacedDigit())
@@ -359,7 +365,7 @@ struct MobileCopySettingsSheet: View {
             } else {
                 HStack(spacing: copyDisclosureSpacing) {
                     Color.clear.frame(width: copyDisclosureWidth, height: 1)
-                    choiceTitle(group.title, isGroup: true)
+                    choiceTitle(group.title, isGroup: depth == 0)
                     Spacer(minLength: 0)
                 }
                 .padding(.leading, leading)
@@ -375,16 +381,27 @@ struct MobileCopySettingsSheet: View {
 
     private func itemRow(_ item: MobileClipboardItem, depth: Int) -> some View {
         let checked = items.contains(item)
-        return HStack(spacing: 0) {
-            choiceTitle(item.title, isGroup: false)
-                .accessibilityHidden(true)
-            Spacer(minLength: 8)
-            checkButton(title: item.title, state: checked ? .checked : .empty,
-                        identifier: "clipboard.item." + item.id) {
-                if checked { items.remove(item) } else { items.insert(item) }
+        let state: CheckState = checked ? .checked : .empty
+        return Button {
+            if checked { items.remove(item) } else { items.insert(item) }
+        } label: {
+            HStack(spacing: 8) {
+                choiceTitle(item.title, isGroup: false)
+                Spacer(minLength: 0)
+                Image(systemName: state.symbol)
+                    .font(.system(size: 22))
+                    .foregroundStyle(checked ? MobileStyle.accent : Color.secondary)
+                    .padding(.trailing, 3)
             }
+            .padding(.leading, childTitleInset(depth))
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .padding(.leading, childTitleInset(depth))
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.title)
+        .accessibilityValue(state.accessibilityValue)
+        .accessibilityAddTraits(checked ? [.isSelected] : [])
+        .accessibilityIdentifier("clipboard.item." + item.id)
     }
 
     private func choiceTitle(_ title: String, isGroup: Bool) -> some View {
