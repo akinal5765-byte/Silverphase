@@ -22,6 +22,7 @@
 //  file's predecessor: it graded the drawing's edges exact while the type, the
 //  rows and the wells were all wrong, because none of those is an edge.
 
+import CoreFoundation
 import SwiftUI
 import XCTest
 
@@ -34,6 +35,17 @@ final class LayoutTests: XCTestCase {
     ]
 
     func testPaperStripFollowsImagingMethodWithoutChangingSelectedPaper() {
+        // The real material actions record recent use through Session, not
+        // through the view's defaultAppStorage. Restore the app-domain value
+        // (including absence), not a fallback from registered/argument defaults.
+        let recentKey = Session.uiKey + "materialBrowser.recent"
+        let savedRecent = CFPreferencesCopyValue(recentKey as CFString, kCFPreferencesCurrentApplication,
+                                                 kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        defer {
+            if let savedRecent { UserDefaults.standard.set(savedRecent, forKey: recentKey) }
+            else { UserDefaults.standard.removeObject(forKey: recentKey) }
+        }
+
         let session = Session()
         var initial = session.params
         initial.filmStock = "kodak_portra_400"
@@ -69,9 +81,9 @@ final class LayoutTests: XCTestCase {
             XCTAssertFalse(strip.paperUnavailable)
             XCTAssertEqual(strip.visibleTab(preferring: .paper), .paper)
             if cycle == 0 { capture("macOS optical paper strip") }
-            session.selectInspectorStage(.print)
+            // Exercise the route action while keeping the Film inspector open.
+            // Navigating the inspector would also change saved section states.
             if route == .digital { session.selectDigitalScan() } else { session.selectScanFilm() }
-            session.selectInspectorStage(.film)
             XCTAssertEqual(session.effectiveDarkroomRoute, route)
             XCTAssertTrue(strip.paperUnavailable)
             XCTAssertEqual(strip.visibleTab(preferring: .paper), .film)
