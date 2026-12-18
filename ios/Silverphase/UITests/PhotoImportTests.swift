@@ -455,6 +455,56 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(film.isHittable)
     }
 
+    @MainActor func testMaterialCardsShareNamesMetadataAndVisualOrder() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--paper-route-fixture",
+                               "-mobile.language", "english"]
+        app.launch(); defer { app.terminate() }
+        let photo = app.buttons["library.photo.来源"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 18)); photo.tap()
+        let film = app.buttons["photo-detail.film"]
+        XCTAssertTrue(film.waitForExistence(timeout: 8)); film.tap()
+
+        let first = app.buttons["photo-detail.film-stock.fujifilm_provia_100f"]
+        let second = app.buttons["photo-detail.film-stock.fujifilm_velvia_100"]
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        XCTAssertTrue(second.waitForExistence(timeout: 8))
+        XCTAssertEqual(first.label, "Fujifilm Provia 100F")
+        XCTAssertEqual(first.value as? String, "Positive · ISO 100")
+        let a = first.frame, b = second.frame
+        XCTAssertTrue(abs(a.midY - b.midY) < 4 ? a.midX < b.midX : a.midY < b.midY)
+        func evidence(_ title: String) {
+            let screen = XCTAttachment(screenshot: app.screenshot())
+            screen.name = title
+            screen.lifetime = .keepAlways; add(screen)
+        }
+        evidence("Material cards — film")
+        app.buttons["photo-detail.film-close"].tap()
+        let editor = app.buttons["photo-detail.edit"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 8)); editor.tap()
+        let darkroom = app.processStage("print")
+        XCTAssertTrue(darkroom.waitForExistence(timeout: 14)); darkroom.tap()
+        let method = app.buttons["editor.darkroom.method"]
+        XCTAssertTrue(method.waitForExistence(timeout: 8))
+        if ProcessInfo.processInfo.environment["PAPER_WIDE"] == "1" {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width > app.frame.height }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [wide], timeout: 8), .completed)
+        }
+        let entry = app.buttons["editor.change-paper"]
+        let toggle = app.buttons["editor.material-toggle"]
+        if entry.exists { entry.tap() }
+        else if toggle.exists { toggle.tap() }
+        let paper = app.buttons["materials.stock.kodak_portra_endura"].firstMatch
+        XCTAssertTrue(paper.waitForExistence(timeout: 10))
+        XCTAssertTrue(paper.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertEqual(paper.label, "Kodak Professional Portra Endura, Paper")
+        XCTAssertEqual(paper.value as? String, "Selected")
+        evidence("Material cards — paper")
+        paper.tap()
+    }
+
     @MainActor func testPhotoDetailFilmPickerSearchAndSelection() {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "-mobile.language", "english"]
