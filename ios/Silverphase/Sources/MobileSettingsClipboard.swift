@@ -89,6 +89,30 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
             (source.recipe["_placementShadow"]?.doubleValue ?? 0) <= 0 {
             result.remove(.legacyPlacement)
         }
+        // Match what Darkroom can actually edit for this source. Do not
+        // transport dormant paper/scan settings when using Select All.
+        let recipe = source.recipe
+        let stock = StockCatalog.shared.stock(recipe["film_stock"]?.stringValue ?? "kodak_portra_400")
+        let paper = recipe["print_stock"]?.stringValue ?? "kodak_supra_endura"
+        let route = DarkroomRoute.resolve(direct: stock?.isPositive == true || recipe["scan_film"]?.boolValue == true,
+                                          cineon: recipe["digital_intermediate"]?.boolValue == true,
+                                          digital: recipe["digital_scan"]?.boolValue == true)
+        let optical: Set<Self> = [.paper, .enlargerExposure, .paperContrast, .paperGrade, .yellow, .magenta,
+                                  .printEffects, .preflash, .enlargerDiffusion, .paperGlare, .paperGlareStrength, .highlightExpansion]
+        let digital: Set<Self> = [.scanExposure, .scanContrast, .scanTransition, .scanWarmth, .scanTint]
+        if !MobileProcessContract.rendersFilmColour(recipe) {
+            result.subtract(optical.union(digital).union([.method, .developmentContrast, .dirEffect, .scannerSharpening, .scannerStrength]))
+        } else {
+            if route != .paper { result.subtract(optical) }
+            else if paper == "ilford_multigrade_iv_rc" { result.subtract([.yellow, .magenta, .highlightExpansion]) }
+            else { result.remove(.paperGrade) }
+            if route != .digital { result.subtract(digital) }
+            if stock?.isMonochrome == true { result.subtract([.scanWarmth, .scanTint, .dirEffect]) }
+            if route == .cineon { result.subtract([.scannerSharpening, .scannerStrength]) }
+            // A reversal stock implies direct output; it is not an explicit
+            // request to change another negative's method.
+            if stock?.isPositive == true { result.remove(.method) }
+        }
         return result
     }
 
@@ -119,6 +143,7 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
     case scatter
     case developmentContrast
     case dirEffect
+    case method, scanExposure, scanContrast, scanTransition, scanWarmth, scanTint
     case paper
     case enlargerExposure
     case paperContrast
@@ -164,7 +189,8 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
              .grain, .halation, .scatter: .film
         case .developmentContrast: .development
         case .dirEffect: .film
-        case .paper, .enlargerExposure, .paperContrast, .paperGrade, .yellow,
+        case .method, .scanExposure, .scanContrast, .scanTransition, .scanWarmth, .scanTint,
+             .paper, .enlargerExposure, .paperContrast, .paperGrade, .yellow,
              .magenta, .printEffects, .preflash, .enlargerDiffusion: .print
         case .scannerSharpening, .scannerStrength, .paperGlare, .paperGlareStrength, .highlightExpansion: .output
 #if SILVERPHASE_FILM_DAMAGE_LAB
@@ -209,7 +235,13 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .scatter: ["halation_scatter_amount"]
         case .developmentContrast: ["density_curve_gamma"]
         case .dirEffect: ["dir_couplers_active", "dir_couplers_amount"]
-        case .paper: Set(["print_stock", "scan_film", "digital_intermediate", "digital_scan"] + DigitalScan.keys)
+        case .method: ["scan_film", "digital_intermediate", "digital_scan"]
+        case .paper: ["print_stock"]
+        case .scanExposure: ["scan_exposure_ev"]
+        case .scanContrast: ["scan_contrast"]
+        case .scanTransition: ["scan_softness"]
+        case .scanWarmth: ["scan_warmth"]
+        case .scanTint: ["scan_tint"]
         case .enlargerExposure: ["_printBrightnessStops", "print_exposure"]
         case .paperContrast: ["print_contrast"]
         case .paperGrade: ["_paperGrade", "c_filter_neutral", "m_filter_neutral", "y_filter_neutral"]
@@ -280,7 +312,13 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .scatter: ProcessControls.Copy.scatter
         case .developmentContrast: ProcessControls.Copy.developmentContrast
         case .dirEffect: ProcessControls.Copy.dirEffect
-        case .paper: T("Process & Profile", "工艺与冲扫配置", "工藝與沖掃配置")
+        case .method: ProcessControls.Copy.method
+        case .scanExposure: ProcessControls.Copy.scanExposure
+        case .scanContrast: ProcessControls.Copy.scanContrast
+        case .scanTransition: ProcessControls.Copy.scanTransition
+        case .scanWarmth: ProcessControls.Copy.scanWarmth
+        case .scanTint: ProcessControls.Copy.scanTint
+        case .paper: ProcessControls.Copy.paper
         case .enlargerExposure: ProcessControls.Copy.enlargerExposure
         case .paperContrast: ProcessControls.Copy.paperContrast
         case .paperGrade: ProcessControls.Copy.paperGrade
@@ -397,9 +435,19 @@ struct MobileSettingsClip {
         if MobileCameraPrep.enabled(recipe) && (!target.isRAWSource || target.recipe["digital_intermediate"]?.boolValue == true) {
             applicable.remove(.metering)
         }
+        let resultingStock = (applicable.contains(.filmStock) ? recipe : target.recipe)["film_stock"]?.stringValue ?? "kodak_portra_400"
+        let wasPositive = StockCatalog.shared.stock(target.recipe["film_stock"]?.stringValue ?? "kodak_portra_400")?.isPositive == true
+        let willBePositive = StockCatalog.shared.stock(resultingStock)?.isPositive == true
+        if willBePositive { applicable.remove(.method) }
         for key in applicable.reduce(into: Set<String>()) { $0.formUnion($1.keys) }
             where ![MobileCameraPrep.match, "_scannerActive", "_scannerStrength"].contains(key) {
             result.recipe[key] = recipe[key]
+        }
+        if applicable.contains(.filmStock), let restored = DarkroomRoute.stockPolarityChange(
+            wasPositive: wasPositive, isPositive: willBePositive, direct: target.recipe["scan_film"]?.boolValue == true,
+            directBeforeReversal: target.recipe["_directScanBeforeReversal"]?.boolValue == true) {
+            if !applicable.contains(.method) { result.recipe["scan_film"] = .bool(restored.direct) }
+            result.recipe["_directScanBeforeReversal"] = restored.directBeforeReversal ? .bool(true) : nil
         }
         if applicable.contains(.wideLeak), recipe["overscan_wide_light"] != nil {
             result.recipe["_wideEnabled"] = .bool(MobileProcessContract.wideEnabled(recipe))

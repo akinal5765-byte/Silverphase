@@ -2,6 +2,12 @@ import SwiftUI
 
 struct ProcessControls: View {
     @MainActor enum Copy {
+        static var method: String { T("Method", "方式", "方式") }
+        static var scanExposure: String { T("Scan Exposure · EV", "扫描曝光 · EV", "掃描曝光 · EV") }
+        static var scanContrast: String { T("Contrast", "反差", "反差") }
+        static var scanTransition: String { T("Highlight Transition", "高光过渡", "高光過渡") }
+        static var scanWarmth: String { T("Warmth", "冷暖", "冷暖") }
+        static var scanTint: String { T("Tint", "色偏", "色偏") }
         static var edgeFormat: String { T("Format", "画幅", "畫幅") }
         static var edgeRendering: String { T("Edge Rendering", "片边呈现", "片邊呈現") }
         static var edgeGate: String { T("Gate", "片门", "片門") }
@@ -460,12 +466,12 @@ struct ProcessControls: View {
         }
     }
     @ViewBuilder private var digitalControls: some View {
-        number(T("Scan Exposure · EV", "扫描曝光 · EV", "掃描曝光 · EV"), "scan_exposure_ev", -3...3)
-        number(T("Contrast", "反差", "反差"), "scan_contrast", -50...50, fractionDigits: 0)
-        number(T("Highlight Transition", "高光过渡", "高光過渡"), "scan_softness", -100...100, fractionDigits: 0)
+        number(Copy.scanExposure, "scan_exposure_ev", -3...3)
+        number(Copy.scanContrast, "scan_contrast", -50...50, fractionDigits: 0)
+        number(Copy.scanTransition, "scan_softness", -100...100, fractionDigits: 0)
         if !filmIsMonochrome {
-            number(T("Warmth", "冷暖", "冷暖"), "scan_warmth", -100...100, fractionDigits: 0)
-            number(T("Tint", "色偏", "色偏"), "scan_tint", -100...100, fractionDigits: 0)
+            number(Copy.scanWarmth, "scan_warmth", -100...100, fractionDigits: 0)
+            number(Copy.scanTint, "scan_tint", -100...100, fractionDigits: 0)
             Text(T("Negative shifts toward green; positive shifts toward magenta.",
                    "负值偏绿，正值偏品红。", "負值偏綠，正值偏洋紅。"))
                 .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)

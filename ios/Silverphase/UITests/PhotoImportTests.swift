@@ -2519,6 +2519,28 @@ final class PhotoImportTests: XCTestCase {
         app.terminate()
     }
 
+    @MainActor func testDarkroomCopySheetOffersActualLeaves() {
+        let app = XCUIApplication()
+        let language = ProcessInfo.processInfo.environment["DARKROOM_LANGUAGE"] ?? "english"
+        app.launchArguments = ["--clipboard-ui-regression", "-mobile.language", language]
+        app.launch(); defer { app.terminate() }
+        let copy = app.buttons["clipboard.copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 15)); copy.tap()
+        let expand = app.buttons["clipboard.expand.print"]
+        XCTAssertTrue(expand.waitForExistence(timeout: 8)); expand.tap()
+        let leaf = app.buttons["clipboard.item.developmentContrast"]
+        let sheet = app.collectionViews.firstMatch
+        for _ in 0..<7 where !leaf.isHittable { sheet.swipeUp() }
+        XCTAssertTrue(leaf.isHittable)
+        XCTAssertFalse(app.buttons["clipboard.group.development"].exists)
+        XCTAssertFalse(app.buttons["clipboard.item.paperGrade"].exists, "Ordinary colour paper has filters instead of grades")
+        let before = leaf.value as? String ?? ""
+        leaf.tap()
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", before), object: leaf)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 3), .completed)
+        let evidence = XCTAttachment(screenshot: app.screenshot()); evidence.name = "Copy Darkroom hierarchy"; evidence.lifetime = .keepAlways; add(evidence)
+    }
+
     @MainActor func testCopyOverviewKeepsLongFilenameAndActionsOnOneLine() {
         let app = XCUIApplication()
         let name = "DSC09285_very_long_camera_original_filename_2026-11-30.DNG"
