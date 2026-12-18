@@ -135,6 +135,7 @@ struct MobilePhotoDetail: View {
                            wantsNative: demand.nativeZoom)
     }
 
+    @State private var presetRequest: EditPresetRequest<UUID>?
     private var photo: MobilePhoto? { document.libraryPhoto(withID: photoID) }
     var body: some View {
         NavigationStack {
@@ -156,6 +157,7 @@ struct MobilePhotoDetail: View {
             }
         }
         .tint(.primary)
+        .popover(item: $presetRequest) { MobileEditPresets(document: document, request: $0).frame(idealWidth: 460, idealHeight: 520) }
         .overlay {
             if entryCurtain, !reduceMotion, entryTarget != nil, let gridBackdrop {
                 GeometryReader { geometry in
@@ -668,6 +670,9 @@ struct MobilePhotoDetail: View {
             Button(T("Paste edits", "粘贴编辑项", "貼上編輯項"), systemImage: "doc.on.clipboard") {
                 document.pasteSettings(to: [photo.id])
             }.disabled(document.settingsClipboard == nil)
+            Button(EditPresetCopy.menu, systemImage: "slider.horizontal.3") {
+                presetRequest = document.presetRequest(for: [photo.id], source: photo)
+            }.accessibilityIdentifier("presets.detail-open")
             Button {
                 document.setPhotoProtection(!photo.isProtectedFromDeletion, for: [photo.id])
             } label: {

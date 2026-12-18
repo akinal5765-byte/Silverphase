@@ -7,6 +7,7 @@ struct MobileFilmstrip: View {
     @Binding var minimumRating: Int
     @Binding var flagFilter: String
     @State private var deleting: UUID?
+    @State private var presetRequest: EditPresetRequest<UUID>?
     @State private var copyRequest: MobileSettingsCopyRequest?
 
     private var isSelectingPhotos: Bool { allowsSelection && document.isSelectingPhotos }
@@ -48,6 +49,8 @@ struct MobileFilmstrip: View {
                             if isSelectingPhotos {
                                 Button(T("Paste to \(document.selectedPhotoIDs.count) selected", "粘贴到所选 \(document.selectedPhotoIDs.count) 张", "貼到所選 \(document.selectedPhotoIDs.count) 張"), systemImage: "doc.on.clipboard") { document.pasteSettings() }
                                     .disabled(document.settingsClipboard == nil || document.selectedPhotoIDs.isEmpty)
+                                Button(EditPresetCopy.menu, systemImage: "slider.horizontal.3") { openPresetsForSelection() }
+                                    .disabled(document.selectedPhotoIDs.isEmpty)
                                 Button(T("Deselect", "取消选择", "取消選擇"), systemImage: "xmark") { document.endPhotoSelection() }
                             } else {
                                 if allowsSelection {
@@ -63,6 +66,9 @@ struct MobileFilmstrip: View {
                                 Button(T("Copy Parameters", "复制参数", "複製參數"), systemImage: "doc.on.doc") { requestCopy(photo) }
                                 Button(T("Paste Parameters", "粘贴参数", "貼上參數"), systemImage: "doc.on.clipboard") { document.pasteSettings(to: [photo.id]) }
                                     .disabled(document.settingsClipboard == nil)
+                                Button(EditPresetCopy.menu, systemImage: "slider.horizontal.3") {
+                                    presetRequest = document.presetRequest(for: [photo.id], source: photo)
+                                }
                                 Button {
                                     document.setPhotoProtection(!photo.isProtectedFromDeletion, for: [photo.id])
                                 } label: {
@@ -91,7 +97,14 @@ struct MobileFilmstrip: View {
         } message: { _ in
             Text(T("This deletes the in-app originals and edit records. It cannot be undone; Photos and the sources you imported from are not affected.", "将删除应用内原文件和编辑记录。此操作无法撤销，系统相册和导入来源不受影响。", "將刪除應用內原檔案和編輯記錄。此操作無法還原，系統相簿和導入來源不受影響。"))
         }
+        .popover(item: $presetRequest) { MobileEditPresets(document: document, request: $0).frame(idealWidth: 460, idealHeight: 520) }
         .sheet(item: $copyRequest) { request in MobileCopySettingsSheet(document: document, request: request) }
+    }
+
+    private func openPresetsForSelection() {
+        let ids = document.selectedPhotoIDs
+        let source = ids.count == 1 ? photos.first(where: { ids.contains($0.id) }) : nil
+        presetRequest = document.presetRequest(for: ids, source: source)
     }
 
     private func requestCopy(_ photo: MobilePhoto) {
@@ -149,6 +162,9 @@ struct MobileFilmstrip: View {
             ChromeButton(title: T("Paste Parameters", "粘贴参数", "貼上參數"), symbol: "doc.on.clipboard", enabled: document.settingsClipboard != nil && document.current != nil, glyphSize: EditorDesign.filmstripGlyphSize) {
                 if let id = document.selection { document.pasteSettings(to: [id]) }
             }.accessibilityIdentifier("clipboard.paste")
+            ChromeButton(title: EditPresetCopy.menu, symbol: "slider.horizontal.3", enabled: document.current != nil, glyphSize: EditorDesign.filmstripGlyphSize) {
+                if let photo = document.current { presetRequest = document.presetRequest(for: [photo.id], source: photo) }
+            }.accessibilityIdentifier("presets.open")
             if allowsSelection {
                 ChromeButton(title: T("Select photos", "选择多张照片", "選擇多張照片"), symbol: "checkmark.circle", enabled: !photos.isEmpty, glyphSize: EditorDesign.filmstripGlyphSize) {
                     document.beginPhotoSelection()
@@ -175,6 +191,9 @@ struct MobileFilmstrip: View {
                 .font(EditorDesign.label).frame(minHeight: 44)
                 .disabled(document.settingsClipboard == nil || document.selectedPhotoIDs.isEmpty)
                 .accessibilityIdentifier("clipboard.paste-selected")
+            ChromeButton(title: EditPresetCopy.menu, symbol: "slider.horizontal.3", enabled: !document.selectedPhotoIDs.isEmpty, glyphSize: EditorDesign.filmstripGlyphSize) {
+                openPresetsForSelection()
+            }.accessibilityIdentifier("presets.open-selected")
             Button(T("Done", "完成", "完成")) { document.endPhotoSelection() }
                 .font(EditorDesign.label).frame(minWidth: 44, minHeight: 44)
                 .accessibilityIdentifier("filmstrip.done")

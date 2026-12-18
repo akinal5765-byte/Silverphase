@@ -68,7 +68,9 @@ final class Collector: SyntaxVisitor {
 }
 
 let directory = URL(fileURLWithPath: CommandLine.arguments[1])
-let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+let additionalSources = CommandLine.arguments.dropFirst(2).filter { !$0.hasPrefix("--") }.map { URL(fileURLWithPath: $0) }
+let sources = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+let files = (sources.filter { $0.pathExtension == "swift" } + additionalSources).sorted { $0.lastPathComponent < $1.lastPathComponent }
 var entries = [Entry]()
 var unexpectedDirectCopy = false
 // Product names, file types and physical units are not authored locale strings.

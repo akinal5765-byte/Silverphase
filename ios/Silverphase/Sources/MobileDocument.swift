@@ -1226,6 +1226,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
             return true
         } catch { self.error = T("Could not save the library: \(error.localizedDescription)", "保存图库失败：\(error.localizedDescription)", "儲存圖庫失敗：\(error.localizedDescription)"); return false }
     }
+    let editPresets = EditPresetStore()
     private(set) var settingsClipboard: MobileSettingsClip?
     private(set) var copyItems = MobileClipboardItem.defaults
     private(set) var isSelectingPhotos = false
@@ -1274,38 +1275,58 @@ final class MobileOriginalExport: Identifiable, Sendable {
         postNotification(T("Parameters copied", "已复制参数", "已複製參數"), detail: settingsClipboard?.summary ?? "", style: .success)
     }
     @discardableResult func pasteSettings(to ids: Set<UUID>? = nil) -> Int {
-        guard !isInteractionLocked, let clip = settingsClipboard else { return 0 }
-        endParameterInteraction()
+        guard let clip = settingsClipboard else { return 0 }
         let targets = ids ?? (isSelectingPhotos ? selectedPhotoIDs : Set(selection.map { [$0] } ?? []))
+        let result = applyEditClip(clip, to: targets)
+        if result.changed > 0 || result.skipped > 0 {
+            postNotification(result.title, detail: result.detail, style: result.skipped > 0 ? .warning : .success)
+        }
+        return targets.intersection(photos.map(\.id)).count
+    }
+
+    func applyPreset(_ preset: EditPreset, fields: Set<String>, to targets: Set<UUID>) -> EditPresetResult {
+        guard let clip = MobileSettingsClip(preset: preset, fields: fields) else { return EditPresetResult() }
+        return applyEditClip(clip, to: targets)
+    }
+
+    private func applyEditClip(_ clip: MobileSettingsClip, to targets: Set<UUID>) -> EditPresetResult {
+        guard !isInteractionLocked, libraryWritable else { return EditPresetResult() }
+        endParameterInteraction()
+        let initial = photos
         var transaction: MobileEditTransaction = [:]
-        var count = 0
+        var result = EditPresetResult()
 #if SILVERPHASE_FILM_DAMAGE_LAB
         var damageSeeds = clip.damagePasteSeeds(for: photos.filter { targets.contains($0.id) })
 #endif
         for index in photos.indices where targets.contains(photos[index].id) {
             let before = photos[index]
+            if clip.applicableItems(to: before) != clip.items { result.skipped += 1 }
 #if SILVERPHASE_FILM_DAMAGE_LAB
             let after = clip.applied(to: before, damageSeeds: &damageSeeds)
 #else
             let after = clip.applied(to: before)
 #endif
-            count += 1
             guard !MobileEditSnapshot(before).matches(after) else { continue }
             transaction[before.id] = MobileEditSnapshot(before)
             photos[index] = after
             if before.id == selection { invalidateNativeGeometry(from: before, to: after) }
         }
         if !transaction.isEmpty {
+            guard save() else {
+                photos = initial
+                result.failed = transaction.count
+                return result
+            }
+            result.changed = transaction.count
             undoStack.append(transaction)
             if undoStack.count > 100 { undoStack.removeFirst() }
-            redoStack = []; save()
+            redoStack = []
             if let selection, transaction[selection] != nil {
                 pendingDefaultValues = [:]; resolved = [:]; pickingNeutral = false; neutralPreview = nil
                 schedule()
             }
         }
-        if count > 0, error == nil { postNotification(T("Pasted to \(count) photos", "已粘贴到 \(count) 张照片", "已貼到 \(count) 張照片"), detail: clip.summary, style: .success) }
-        return count
+        return result
     }
     func mark(_ id: UUID, rating: Int? = nil, flag: String? = nil) { markPhotos([id], rating: rating, flag: flag) }
     func markPhotos(_ ids: Set<UUID>, rating: Int? = nil, flag: String? = nil) {

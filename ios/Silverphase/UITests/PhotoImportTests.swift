@@ -2679,6 +2679,48 @@ final class PhotoImportTests: XCTestCase {
         app.terminate()
     }
 
+    @MainActor func testNamedEditPresetFromPhotoDetail() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "-mobile.language", "zh-Hans"]
+        XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        app.launch()
+        let source = app.buttons["library.photo.来源"]
+        XCTAssertTrue(source.waitForExistence(timeout: 15))
+        source.tap()
+        let more = app.buttons["photo-detail.menu"]
+        XCTAssertTrue(more.waitForExistence(timeout: 10))
+        more.tap()
+        let entry = app.buttons["presets.detail-open"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
+        let create = app.buttons["presets.new"]
+        XCTAssertTrue(create.waitForExistence(timeout: 8))
+        create.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        let name = "QA " + String(UUID().uuidString.prefix(8))
+        alert.textFields.firstMatch.tap()
+        alert.textFields.firstMatch.typeText(name)
+        alert.buttons["保存"].tap()
+        let saved = app.staticTexts[name]
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["presets.apply"].isEnabled)
+        let photo = XCTAttachment(screenshot: app.screenshot())
+        photo.name = "Named Edit Presets"
+        photo.lifetime = .keepAlways
+        add(photo)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(source.waitForExistence(timeout: 15))
+        source.tap()
+        XCTAssertTrue(more.waitForExistence(timeout: 10))
+        more.tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
+        XCTAssertTrue(saved.waitForExistence(timeout: 8), "Named presets survive a process restart")
+    }
+
     @MainActor func testIPadNativeProcessPickerAndActions() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture"]

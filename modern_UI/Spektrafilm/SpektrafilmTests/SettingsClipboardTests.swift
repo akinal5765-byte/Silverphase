@@ -37,9 +37,53 @@ final class SettingsClipboardTests: XCTestCase {
         XCTAssertEqual(filmOnly.params.filmStock, src.params.filmStock)
         XCTAssertEqual(filmOnly.params.printStock, target.params.printStock)
 
-        let filmAndPaper = SettingsClip(items: [.filmStock, .paperProfile], settings: src, sourceName: "source").applied(to: target)
+        let filmAndPaper = SettingsClip(items: [.filmStock, .paper], settings: src, sourceName: "source").applied(to: target)
         XCTAssertEqual(filmAndPaper.params.filmStock, src.params.filmStock)
         XCTAssertEqual(filmAndPaper.params.printStock, src.params.printStock)
+    }
+
+    @MainActor func testEditPresetPersistenceAndClipboardParity() throws {
+        let domain = "clipboard-test-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        var source = Sidecar()
+        source.params.filmStock = "fujifilm_pro_400h"
+        source.params.printStock = "kodak_ultra_endura"
+        source.decode.temperature = 4321 // Camera's As Shot value must not be archived.
+        source.solvedEV = 5.12345
+        let request = SettingsCopyRequest(settings: source, sourceName: "private original.arw",
+                                          items: ClipboardItem.offered, sourceSize: CGSize(width: 1200, height: 800),
+                                          supportsCameraMatch: true, isPair: false)
+        let fields = SettingsClip.capturePreset(request)
+        for item in [ClipboardItem.filmStock, .paper, .method, .whiteBalance, .cropRatio] {
+            XCTAssertNotNil(fields[item.rawValue])
+        }
+        XCTAssertNil(fields["masks"])
+        XCTAssertNil(fields["dateBack"])
+        let payload = fields.values.compactMap { String(data: $0, encoding: .utf8) }.joined()
+        XCTAssertFalse(payload.contains("private original"))
+        XCTAssertFalse(payload.contains("4321"))
+        XCTAssertFalse(payload.contains("5.12345"))
+        XCTAssertFalse(payload.contains("directScanBeforeReversal"))
+        let preset = EditPreset(name: "Test look", fields: fields)
+        XCTAssertTrue(EditPresetStore(defaults: defaults).save(preset))
+        let restored = try XCTUnwrap(EditPresetStore(defaults: defaults).presets.first)
+        XCTAssertEqual(restored, preset)
+        var target = Sidecar()
+        target.params.darkroomRoute = .digital
+        target.params.digitalScan.tint = 3
+        let film = try XCTUnwrap(SettingsClip(preset: restored, fields: ["filmStock"]))
+        let paper = try XCTUnwrap(SettingsClip(preset: restored, fields: ["paperStock"]))
+        XCTAssertNotNil(SettingsClip(preset: restored, fields: Set(fields.keys)))
+        XCTAssertEqual(film.applied(to: target), SettingsClip(items: [.filmStock], settings: source, sourceName: "source").applied(to: target))
+        XCTAssertEqual(paper.applied(to: target), target, "Paper alone must not put a Digital Scan onto paper")
+        XCTAssertEqual(paper.applied(to: target), SettingsClip(items: [.paper], settings: source, sourceName: "source").applied(to: target))
+        let optical = try XCTUnwrap(SettingsClip(preset: restored, fields: ["paperStock", "method"]))
+        XCTAssertEqual(optical.applied(to: target).params.darkroomRoute, .paper)
+        XCTAssertEqual(optical.applied(to: target).params.printStock, source.params.printStock)
+        XCTAssertEqual(optical.applied(to: target).params.digitalScan.tint, target.params.digitalScan.tint)
+        target.params.filmStock = "fujifilm_velvia_100"
+        XCTAssertEqual(optical.applied(to: target), target)
     }
 
     func testRememberedLegacyGroupsMigrateToProcessStages() {
@@ -66,7 +110,10 @@ final class SettingsClipboardTests: XCTestCase {
         let t = target()
         let before = leaves(t)
         for group in ClipboardGroup.allCases {
-            let s = source()
+            var s = source()
+            // Compare field ownership within one route. Method changes can make
+            // other selected fields inactive, a separate compatibility contract.
+            if group == .print { s.params.darkroomRoute = t.params.darkroomRoute }
             let afterAll = leaves(SettingsClip(groups: [group], settings: s, sourceName: "src").applied(to: t))
             for item in group.items {
                 let after = leaves(SettingsClip(items: [item], settings: s, sourceName: "src").applied(to: t))
@@ -87,6 +134,8 @@ final class SettingsClipboardTests: XCTestCase {
 
     func testRememberedSelectionsMigrateWithoutExpandingIndividualChoices() {
         XCTAssertEqual(ClipboardItem.fromStored(["item.grain", "item.noSuchItem"]), [.grain])
+        XCTAssertEqual(ClipboardItem.fromStored(["item.paperStock"]), [.paper], "New independent paper selections must stay independent after restart")
+        XCTAssertEqual(ClipboardItem.fromStored(["item.paper"]), [.paper, .method, .paperGrade])
         XCTAssertEqual(ClipboardItem.fromStored(["camera", "item.grain"]),
                        Set(ClipboardGroup.camera.items + [.grain]))
         XCTAssertEqual(ClipboardItem.fromStored(["filmAndPaper"]),

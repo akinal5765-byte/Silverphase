@@ -318,6 +318,30 @@ enum MobileSmokeChecks {
             try require(pastedFilm.recipe["print_stock"] == materialTarget.recipe["print_stock"]
                         && pastedPair.recipe["print_stock"] == materialSource.recipe["print_stock"],
                         "Clipboard keeps the target paper or the explicitly copied paper, never substitutes a default")
+            let fields = MobileSettingsClip.capturePreset(materialSource)
+            let preset = EditPreset(name: "Material test", fields: fields)
+            try require(fields["paper"] != nil && fields["method"] != nil && fields["filmStock"] != nil,
+                        "preset saves film, paper and method independently")
+            try require(fields["dateBack"] == nil && fields["legacyPlacement"] == nil,
+                        "preset excludes photo-specific properties")
+            var digital = second
+            digital.recipe["digital_scan"] = .bool(true)
+            digital.recipe["scan_tint"] = .double(4)
+            let paperClip = MobileSettingsClip(preset: preset, fields: ["paper"])
+            let copyPaper = MobileSettingsClip(source: materialSource, items: [.paper])
+            try require(paperClip?.applied(to: digital).recipe == digital.recipe && copyPaper.applied(to: digital).recipe == digital.recipe,
+                        "paper-only preset and clipboard both leave Digital Scan alone")
+            let optical = MobileSettingsClip(preset: preset, fields: ["paper", "method"])?.applied(to: digital)
+            try require(optical?.recipe["print_stock"] == .string("kodak_ultra_endura")
+                        && optical?.recipe["digital_scan"] == nil && optical?.recipe["scan_tint"] == .double(4),
+                        "explicit method plus paper applies both while preserving unselected tuning")
+            let before = document.photos
+            try require(document.applyPreset(preset, fields: ["filmStock"], to: [first.id, second.id]).changed == 2,
+                        "selective preset applies to two photos")
+            try require(document.photos[1].recipe["print_stock"] == first.recipe["print_stock"],
+                        "film-only preset does not choose paper")
+            document.undo()
+            try require(document.photos.map(\.recipe) == before.map(\.recipe), "one undo restores the whole preset batch")
             document.copySettings(source, groups: [.camera])
             document.photos[0].recipe["camera_tone_highlights"] = .double(-10)
             document.photos[0].recipe["exposure_compensation_ev"] = .double(3)

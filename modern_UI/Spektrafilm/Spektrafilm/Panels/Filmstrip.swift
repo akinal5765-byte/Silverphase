@@ -924,6 +924,11 @@ private struct SettingsClipboardMenu: View {
             session.pasteSettings()
         }
         .disabled(!session.canPasteSettings)
+        Button(EditPresetCopy.menu) {
+            prepareSingleFrame()
+            session.requestEditPresets()
+        }
+        .disabled(!session.canOpenEditPresets)
     }
 
     private func prepareSingleFrame() {

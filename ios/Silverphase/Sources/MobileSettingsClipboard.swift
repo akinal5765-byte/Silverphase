@@ -68,6 +68,17 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
     static let defaults = Set(MobileClipboardGroup.defaults.flatMap(\.items))
 
+    static let optical: Set<Self> = [.paper, .enlargerExposure, .paperContrast, .paperGrade, .yellow, .magenta,
+                                     .printEffects, .preflash, .enlargerDiffusion, .paperGlare, .paperGlareStrength, .highlightExpansion]
+    static let digital: Set<Self> = [.scanExposure, .scanContrast, .scanTransition, .scanWarmth, .scanTint]
+
+    /// Both copy and presets describe the visible settings, not dormant film/paper values.
+    static func route(in recipe: [String: WireValue], stock: Stock?) -> DarkroomRoute {
+        .resolve(direct: stock?.isPositive == true || recipe["scan_film"]?.boolValue == true,
+                 cineon: recipe["digital_intermediate"]?.boolValue == true,
+                 digital: recipe["digital_scan"]?.boolValue == true)
+    }
+
     static func offered(for source: MobilePhoto) -> Set<Self> {
         var result = Set(allCases)
         result.remove(.matchCameraPreview) // Metering owns the matching mode, not its fitted EV.
@@ -94,12 +105,7 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         let recipe = source.recipe
         let stock = StockCatalog.shared.stock(recipe["film_stock"]?.stringValue ?? "kodak_portra_400")
         let paper = recipe["print_stock"]?.stringValue ?? "kodak_supra_endura"
-        let route = DarkroomRoute.resolve(direct: stock?.isPositive == true || recipe["scan_film"]?.boolValue == true,
-                                          cineon: recipe["digital_intermediate"]?.boolValue == true,
-                                          digital: recipe["digital_scan"]?.boolValue == true)
-        let optical: Set<Self> = [.paper, .enlargerExposure, .paperContrast, .paperGrade, .yellow, .magenta,
-                                  .printEffects, .preflash, .enlargerDiffusion, .paperGlare, .paperGlareStrength, .highlightExpansion]
-        let digital: Set<Self> = [.scanExposure, .scanContrast, .scanTransition, .scanWarmth, .scanTint]
+        let route = route(in: recipe, stock: stock)
         if !MobileProcessContract.rendersFilmColour(recipe) {
             result.subtract(optical.union(digital).union([.method, .developmentContrast, .dirEffect, .scannerSharpening, .scannerStrength]))
         } else {
@@ -278,6 +284,13 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    // Photo-specific date text and captured placement aren't durable looks.
+    var retainedByPreset: Bool { self != .dateBack && self != .legacyPlacement && self != .matchCameraPreview }
+    var presetKeys: Set<String> {
+        keys.union(self == .metering ? [MobileCameraPrep.match] :
+            self == .scannerSharpening || self == .scannerStrength ? ["scanner_sharpening_amount"] : [])
+    }
+
     @MainActor var title: String {
         switch self {
         case .matchCameraPreview: ProcessControls.Copy.matchCameraPreview
@@ -301,7 +314,7 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .colourFilter: ProcessControls.Copy.colourFilter
         case .cameraDiffusion: ProcessControls.Copy.cameraDiffusion
         case .legacyPlacement: T("Legacy Scene Placement", "旧场景置位", "舊場景置位")
-        case .filmStock: MobileStage.film.title
+        case .filmStock: T("Film Stock", "胶片型号", "膠片型號")
         case .filmColour: ProcessControls.Copy.filmColour
         case .metering: ProcessControls.Copy.metering
         case .wideLeak: T("Full-frame Leak", "全片漏光", "全片漏光")
@@ -383,6 +396,94 @@ struct MobileSettingsClip {
         let ratio = max(0.001, crop.width * source.sourceAspect / max(0.001, crop.height))
         cropRatio = max(ratio, 1 / ratio)
     }
+    init?(preset: EditPreset, fields: Set<String>) {
+        var selected: Set<MobileClipboardItem> = []
+        var values: [String: WireValue] = [:]
+        var ratio = 1.0
+        for (id, data) in preset.fields where fields.contains(id) {
+            guard let item = MobileClipboardItem(rawValue: id), item.retainedByPreset else { continue }
+            if item == .cropRatio {
+                guard let saved = try? JSONDecoder().decode(Double.self, from: data),
+                      saved.isFinite, saved >= 1 else { continue }
+                ratio = saved
+            } else {
+                guard let entry = try? JSONDecoder().decode([String: WireValue].self, from: data) else { continue }
+                values.merge(entry.filter { item.presetKeys.contains($0.key) }) { old, _ in old }
+            }
+            selected.insert(item)
+        }
+        guard !selected.isEmpty else { return nil }
+        items = selected
+        recipe = values
+        cropRatio = ratio
+        sourceName = preset.name
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        sourceDamageSeed = 0
+#endif
+    }
+
+    static func capturePreset(_ photo: MobilePhoto) -> [String: Data] {
+        let offered = MobileClipboardItem.offered(for: photo).filter(\.retainedByPreset)
+        let clip = Self(source: photo, items: Set(offered))
+        var fields: [String: Data] = [:]
+        let encoder = JSONEncoder()
+        for item in offered {
+            if item == .method, photo.recipe["digital_intermediate"]?.boolValue == true { continue }
+            if item == .cropRatio { fields[item.rawValue] = try? encoder.encode(clip.cropRatio); continue }
+            var values = clip.recipe.filter { item.presetKeys.contains($0.key) }
+            // Absence of a saved override still means that this item was selected.
+            // Material IDs are explicit so absent legacy IDs cannot silently choose another stock.
+            if item == .filmStock, values["film_stock"] == nil { values["film_stock"] = .string("kodak_portra_400") }
+            if item == .whiteBalance, (values["_whiteBalancePreset"]?.stringValue ?? "asShot") == "asShot" {
+                values["_temperature"] = nil
+                values["_tint"] = nil
+            }
+            if item == .paper, values["print_stock"] == nil { values["print_stock"] = .string("kodak_supra_endura") }
+            fields[item.rawValue] = try? encoder.encode(values)
+        }
+        return fields
+    }
+
+    func applicableItems(to target: MobilePhoto) -> Set<MobileClipboardItem> {
+        var applicable = target.isRAWSource || target.recipe["_raw"]?.boolValue == true
+            ? items : items.subtracting([.matchCameraPreview, .whiteBalance])
+        if MobileCameraPrep.enabled(recipe) && (!target.isRAWSource || target.recipe["digital_intermediate"]?.boolValue == true) {
+            applicable.remove(.metering)
+        }
+        if let id = recipe["film_stock"]?.stringValue, StockCatalog.shared.stock(id)?.isFilm != true {
+            applicable.remove(.filmStock)
+        }
+        var candidate = target.recipe
+        for item in [MobileClipboardItem.filmStock, .filmColour, .paper, .method] where applicable.contains(item) {
+            for key in item.keys { candidate[key] = recipe[key] }
+        }
+        let stock = StockCatalog.shared.stock(candidate["film_stock"]?.stringValue ?? "kodak_portra_400")
+        let paper = StockCatalog.shared.stock(candidate["print_stock"]?.stringValue ?? "kodak_supra_endura")
+        if stock?.isPositive == true { applicable.remove(.method) }
+
+        // A change from reversal to negative restores the target's previous Direct state;
+        // compatibility has to be checked against that same final route.
+        let priorPositive = StockCatalog.shared.stock(target.recipe["film_stock"]?.stringValue ?? "kodak_portra_400")?.isPositive == true
+        if !applicable.contains(.method), applicable.contains(.filmStock),
+           let restored = DarkroomRoute.stockPolarityChange(wasPositive: priorPositive, isPositive: stock?.isPositive == true,
+             direct: target.recipe["scan_film"]?.boolValue == true, directBeforeReversal: target.recipe["_directScanBeforeReversal"]?.boolValue == true) {
+            candidate["scan_film"] = .bool(restored.direct)
+        }
+        let route = MobileClipboardItem.route(in: candidate, stock: stock)
+        if !MobileProcessContract.rendersFilmColour(candidate) {
+            applicable.subtract(MobileClipboardItem.optical.union(MobileClipboardItem.digital).union([.method, .developmentContrast, .dirEffect, .scannerSharpening, .scannerStrength]))
+        } else {
+            if route != .paper { applicable.subtract(MobileClipboardItem.optical) }
+            else if paper?.isPaper != true { applicable.subtract(MobileClipboardItem.optical) }
+            else if paper?.id == "ilford_multigrade_iv_rc" { applicable.subtract([.yellow, .magenta, .highlightExpansion]) }
+            else { applicable.remove(.paperGrade) }
+            if route != .digital { applicable.subtract(MobileClipboardItem.digital) }
+            if stock?.isMonochrome == true { applicable.subtract([.scanWarmth, .scanTint, .dirEffect]) }
+            if route == .cineon { applicable.subtract([.scannerSharpening, .scannerStrength]) }
+        }
+        return applicable
+    }
+
     @MainActor var summary: String {
         // The enumeration comma is a word, not punctuation: English joins with
         // ", " and both Chinese columns with "、".
@@ -430,15 +531,10 @@ struct MobileSettingsClip {
 
     private func applyingSelectedSettings(to target: MobilePhoto) -> MobilePhoto {
         var result = target
-        var applicable = target.isRAWSource || target.recipe["_raw"]?.boolValue == true
-            ? items : items.subtracting([.matchCameraPreview, .whiteBalance])
-        if MobileCameraPrep.enabled(recipe) && (!target.isRAWSource || target.recipe["digital_intermediate"]?.boolValue == true) {
-            applicable.remove(.metering)
-        }
+        let applicable = applicableItems(to: target)
         let resultingStock = (applicable.contains(.filmStock) ? recipe : target.recipe)["film_stock"]?.stringValue ?? "kodak_portra_400"
         let wasPositive = StockCatalog.shared.stock(target.recipe["film_stock"]?.stringValue ?? "kodak_portra_400")?.isPositive == true
         let willBePositive = StockCatalog.shared.stock(resultingStock)?.isPositive == true
-        if willBePositive { applicable.remove(.method) }
         for key in applicable.reduce(into: Set<String>()) { $0.formUnion($1.keys) }
             where ![MobileCameraPrep.match, "_scannerActive", "_scannerStrength"].contains(key) {
             result.recipe[key] = recipe[key]
@@ -449,6 +545,7 @@ struct MobileSettingsClip {
             if !applicable.contains(.method) { result.recipe["scan_film"] = .bool(restored.direct) }
             result.recipe["_directScanBeforeReversal"] = restored.directBeforeReversal ? .bool(true) : nil
         }
+        if applicable.contains(.method) { result.recipe["_directScanBeforeReversal"] = nil }
         if applicable.contains(.wideLeak), recipe["overscan_wide_light"] != nil {
             result.recipe["_wideEnabled"] = .bool(MobileProcessContract.wideEnabled(recipe))
         } else if !applicable.contains(.wideLeak), applicable.contains(.filmEdge), target.recipe["overscan_wide_light"] != nil {

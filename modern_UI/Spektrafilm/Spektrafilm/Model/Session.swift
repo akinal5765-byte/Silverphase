@@ -1042,6 +1042,8 @@ final class Session: CanvasHost {
     /// taken with. In memory; a relaunch starts empty.
     private(set) var clipboard: SettingsClip?
     var copySettingsRequest: SettingsCopyRequest?
+    var editPresetRequest: EditPresetRequest<URL>?
+    let editPresets = EditPresetStore()
 
     /// Last confirmed individual choices, migrated from stage IDs if needed.
     private(set) var clipboardItems = Session.storedClipboardItems() {
@@ -1068,6 +1070,7 @@ final class Session: CanvasHost {
 
     private var undoStack: [Sidecar] = []
     private var undoPairs: [HalfFramePair?] = []
+    private var undoBatchSidecars: [[URL: Sidecar?]] = []
     private var lastUndoAt = Date.distantPast
     private(set) var workSeconds: Double = 0
     private var workStarted: Date?
@@ -1738,7 +1741,7 @@ final class Session: CanvasHost {
             enqueuePrintWriteback(for: leaving)
         }
         loadTask?.cancel()
-        if selection != url { undoStack.removeAll(); undoPairs.removeAll(); lastUndoAt = .distantPast }
+        if selection != url { undoStack.removeAll(); undoPairs.removeAll(); undoBatchSidecars.removeAll(); lastUndoAt = .distantPast }
         selection = url
         halfFramePair = HalfFramePair.load(url)
         latitude.clear()
@@ -3973,6 +3976,8 @@ final class Session: CanvasHost {
         copy.target = self; copy.isEnabled = canRequestCopySettings
         let paste = m.addItem(withTitle: L(.menuPasteSettings), action: #selector(pasteMenu), keyEquivalent: "")
         paste.target = self; paste.isEnabled = canPasteSettings
+        let presets = m.addItem(withTitle: EditPresetCopy.menu, action: #selector(editPresetsMenu), keyEquivalent: "")
+        presets.target = self; presets.isEnabled = canOpenEditPresets
         m.addItem(.separator())
         m.addItem(withTitle: L(.menuResetCrop), action: #selector(resetCrop), keyEquivalent: "").target = self
         m.addItem(withTitle: L(.menuExport), action: #selector(exportMenu), keyEquivalent: "").target = self
@@ -3982,6 +3987,7 @@ final class Session: CanvasHost {
     @objc private func zoomHundred() { zoomTo(fraction: 1) }
     @objc private func copyMenu() { requestCopySettings() }
     @objc private func pasteMenu() { pasteSettings() }
+    @objc private func editPresetsMenu() { requestEditPresets() }
     @objc private func resetCrop() { geometry = .default }
     @objc private func exportMenu() { if !isLightroomEditing { showExport = true } }
 
@@ -4343,7 +4349,8 @@ final class Session: CanvasHost {
         lastUndoAt = now
         undoPairs.append(halfFramePair)
         undoStack.append(editSnapshot)
-        if undoStack.count > 60 { undoStack.removeFirst(); undoPairs.removeFirst() }
+        undoBatchSidecars.append([:])
+        if undoStack.count > 60 { undoStack.removeFirst(); undoPairs.removeFirst(); undoBatchSidecars.removeFirst() }
     }
 
     var canUndo: Bool { !undoStack.isEmpty }
@@ -4354,6 +4361,22 @@ final class Session: CanvasHost {
     func undo() {
         guard !batchExporting, selection != nil, let previous = undoStack.popLast() else { return }
         let priorPair = undoPairs.popLast() ?? nil
+        var failures = 0
+        for (url, original) in undoBatchSidecars.popLast() ?? [:] {
+            do {
+                if var original {
+                    original.state = .stale
+                    try original.save(for: url)
+                } else {
+                    try Sidecar.removeForPresetUndo(for: url)
+                }
+                renderer.store.setPrint(nil, for: url)
+                frameStates[url] = .stale
+            } catch {
+                failures += 1
+                noteFailure(error, operation: "undoPaste", frame: url.lastPathComponent)
+            }
+        }
         let changedPair = halfFramePair != priorPair
         if changedPair, let pair = priorPair, let url = selection { try? pair.save(to: url); halfFramePair = pair }
         let current = editSnapshot
@@ -4382,7 +4405,8 @@ final class Session: CanvasHost {
         markStale()
         scheduleSave()
         lastUndoAt = .distantPast
-        status = T("Undo — \(undoStack.count) steps left.", "已撤销 · 还可撤销 \(undoStack.count) 步。", "已復原 · 還可復原 \(undoStack.count) 步。")
+        status = failures == 0 ? T("Undo — \(undoStack.count) steps left.", "已撤销 · 还可撤销 \(undoStack.count) 步。", "已復原 · 還可復原 \(undoStack.count) 步。") :
+            T("Could not undo changes to \(failures) photos", "\(failures) 张照片未能撤销", "無法復原 \(failures) 張照片的變更")
     }
 
     var canRequestCopySettings: Bool { selection != nil && selectedFrames.count <= 1 && !batchExporting && copySettingsRequest == nil }
@@ -4446,23 +4470,71 @@ final class Session: CanvasHost {
         status = T("Copied \(count) of \(total) groups from \(url.lastPathComponent).", "已从 \(url.lastPathComponent) 复制 \(count)/\(total) 组设置。", "已從 \(url.lastPathComponent) 拷貝 \(count)/\(total) 組設定。")
     }
 
-    /// Write what the clipboard holds onto every paste target (RFC-027 §4).
-    /// The frame on the canvas takes it live and undoably; the others take it
-    /// on disk and develop with it when they are opened.
+    var canOpenEditPresets: Bool { !pasteTargets.isEmpty && !batchExporting && copySettingsRequest == nil }
+
+    func requestEditPresets() {
+        guard canOpenEditPresets else { return }
+        parameterInteraction(false)
+        let targets = Set(pasteTargets)
+        let source = selection.flatMap { url in
+            targets.count == 1 && targets.contains(url) && halfFramePair == nil ? url : nil
+        }
+        editPresetRequest = EditPresetRequest(targets: targets, source: source)
+    }
+
+    func captureEditPreset(for url: URL?) -> [String: Data]? {
+        guard let url, selection == url, halfFramePair == nil else { return nil }
+        return SettingsClip.capturePreset(makeSettingsCopyRequest(for: url))
+    }
+
     func pasteSettings() {
         guard canPasteSettings, let clip = clipboard else { return }
+        _ = applyEditClip(clip, to: Set(pasteTargets))
+    }
+
+    func applyPreset(_ preset: EditPreset, fields: Set<String>, to targets: Set<URL>) -> EditPresetResult {
+        guard let clip = SettingsClip(preset: preset, fields: fields) else { return EditPresetResult() }
+        return applyEditClip(clip, to: targets)
+    }
+
+    private func applyEditClip(_ clip: SettingsClip, to targets: Set<URL>) -> EditPresetResult {
+        guard !batchExporting, !targets.isEmpty else { return EditPresetResult() }
+        parameterInteraction(false)
         let open = selection
-        let targets = pasteTargets
-        var written = 0
+        var result = EditPresetResult()
+        var originals: [URL: Sidecar?] = [:]
         var placements = SettingsClip.PastePlacements(clip: clip)
-        for url in targets where url != open {
-            if pasteOffline(clip, to: url, placements: &placements) { written += 1 }
+        for url in targets.sorted(by: { $0.path < $1.path }) where url != open {
+            let original = Sidecar.load(for: url)
+            var current = original ?? Sidecar()
+            if original == nil { current.params = .initial(for: url) }
+            if clip.applicableItems(to: current, supportsCameraMatch: ImageDecoder.rawExtensions.contains(url.pathExtension.lowercased())) != clip.items {
+                result.skipped += 1
+            }
+            do {
+                if try pasteOffline(clip, to: url, original: original, placements: &placements) {
+                    result.changed += 1
+                    originals[url] = .some(original)
+                }
+            } catch {
+                result.failed += 1
+                noteFailure(error, operation: "paste", frame: url.lastPathComponent)
+            }
         }
-        if let open, targets.contains(open), pasteLive(clip, placements: &placements) { written += 1 }
-        let count = clip.displayedGroups.count
-        status = written == 0
-            ? T("Nothing to paste — the frames already have these settings.", "无需粘贴：照片已使用这些设置。", "無需貼上：照片已使用這些設定。")
-            : T("Pasted groups: \(count) · frames: \(written).", "已粘贴设置：\(count) 组 · \(written) 张照片。", "已貼上設定：\(count) 組 · \(written) 張照片。")
+        var liveChanged = false
+        if let open, targets.contains(open) {
+            if clip.applicableItems(to: sidecar, supportsCameraMatch: ImageDecoder.rawExtensions.contains(open.pathExtension.lowercased())) != clip.items {
+                result.skipped += 1
+            }
+            liveChanged = pasteLive(clip, placements: &placements)
+            if liveChanged { result.changed += 1 }
+        }
+        if !originals.isEmpty {
+            if !liveChanged { pushUndo(force: true) }
+            if !undoBatchSidecars.isEmpty { undoBatchSidecars[undoBatchSidecars.count - 1] = originals }
+        }
+        status = [result.title, result.detail].filter { !$0.isEmpty }.joined(separator: " · ")
+        return result
     }
 
     /// The paste on the frame on the canvas: one undo step, then each side
@@ -4544,22 +4616,17 @@ final class Session: CanvasHost {
     /// The paste on a frame that is not on the canvas: written to its sidecar
     /// now, rendered when it is next opened. Its resident print is the old
     /// look and `select` would show it first, so it goes (PRD R2).
-    private func pasteOffline(_ clip: SettingsClip, to url: URL, placements: inout SettingsClip.PastePlacements) -> Bool {
+    private func pasteOffline(_ clip: SettingsClip, to url: URL, original: Sidecar?, placements: inout SettingsClip.PastePlacements) throws -> Bool {
         let size = clip.cropRatio != nil ? clipboardSize(for: url) : nil
         var current = Sidecar()
         current.params = .initial(for: url)
-        if let saved = Sidecar.load(for: url) { current = saved }
+        if let original { current = original }
         else if size != nil, let seed = ImageDecoder.initialHasselbladGeometry(url) { current.geometry = seed }
         var next = pastedSidecar(clip, to: current, sourceSize: size, url: url)
         placements.update(&next, previous: current, items: clip.items)
         guard next != current else { return false }
         next.state = .stale
-        do {
-            try next.save(for: url)
-        } catch {
-            noteFailure(error, operation: "paste", frame: url.lastPathComponent)
-            return false
-        }
+        try next.save(for: url)
         renderer.store.setPrint(nil, for: url)
         frameStates[url] = .stale
         return true

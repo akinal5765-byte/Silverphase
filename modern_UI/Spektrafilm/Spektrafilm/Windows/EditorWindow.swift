@@ -42,6 +42,15 @@ struct EditorWindow: View {
         )
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
+        .sheet(item: $session.editPresetRequest) { request in
+            EditPresetPanel(store: session.editPresets, canCapture: request.source != nil,
+                            capture: { session.captureEditPreset(for: request.source) }, targetCount: request.targets.count,
+                            fields: ClipboardGroup.topLevel.flatMap { $0.selectionItems }.filter(\.retainedByPreset).map {
+                                EditPresetField(id: $0.rawValue, section: $0.group.title, title: $0.title)
+                            }, undo: { session.undo() }) { preset, fields in
+                session.applyPreset(preset, fields: fields, to: request.targets)
+            }
+        }
         .sheet(item: $session.copySettingsRequest) { request in
             CopySettingsDialog(session: session, request: request)
         }
