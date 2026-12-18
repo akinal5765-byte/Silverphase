@@ -496,6 +496,10 @@ import UniformTypeIdentifiers
             if index == 0, ProcessInfo.processInfo.arguments.contains("--paper-route-fixture") {
                 photo.recipe["print_stock"] = .string("kodak_portra_endura")
             }
+            if ProcessInfo.processInfo.arguments.contains("--edit-preset-material-fixture"), index < 2 {
+                photo.recipe["film_stock"] = .string(index == 0 ? "fujifilm_pro_400h" : "kodak_portra_400")
+                photo.recipe["print_stock"] = .string(index == 0 ? "kodak_ultra_endura" : "kodak_portra_endura")
+            }
             if ProcessInfo.processInfo.arguments.contains("--paper-method-paste-fixture"), index < 2 {
                 // The UI test copies from a digital source onto an optical target.
                 // Make accidental paper or scan-slider writes distinguishable.

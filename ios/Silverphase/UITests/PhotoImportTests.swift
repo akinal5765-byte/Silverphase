@@ -2681,21 +2681,27 @@ final class PhotoImportTests: XCTestCase {
 
     @MainActor func testNamedEditPresetFromPhotoDetail() {
         let app = XCUIApplication()
-        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "-mobile.language", "zh-Hans"]
+        let fixture = ["--library-ui-regression", "--edit-preset-material-fixture", "-mobile.language", "zh-Hans"]
+        app.launchArguments = fixture + ["--reset-library-fixture"]
         XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
-        defer { XCUIDevice.shared.orientation = .portrait }
+        defer { app.terminate(); XCUIDevice.shared.orientation = .portrait }
         app.launch()
         let source = app.buttons["library.photo.来源"]
         XCTAssertTrue(source.waitForExistence(timeout: 15))
         source.tap()
         let more = app.buttons["photo-detail.menu"]
-        XCTAssertTrue(more.waitForExistence(timeout: 10))
-        more.tap()
         let entry = app.buttons["presets.detail-open"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 5))
-        entry.tap()
         let create = app.buttons["presets.new"]
-        XCTAssertTrue(create.waitForExistence(timeout: 8))
+        func openPresets() {
+            XCTAssertTrue(more.waitForExistence(timeout: 10))
+            more.tap()
+            XCTAssertTrue(entry.waitForExistence(timeout: 5))
+            entry.tap()
+            XCTAssertTrue(create.waitForExistence(timeout: 8))
+        }
+        openPresets()
+        XCTAssertTrue(app.staticTexts["保存一张照片上的可复用编辑，之后就能应用到其他照片。"].waitForExistence(timeout: 5),
+                      "The fixture preset domain starts empty")
         create.tap()
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
@@ -2710,15 +2716,39 @@ final class PhotoImportTests: XCTestCase {
         photo.name = "Named Edit Presets"
         photo.lifetime = .keepAlways
         add(photo)
+
         app.terminate()
+        app.launchArguments = fixture // Do not reset the isolated store on restart.
         app.launch()
-        XCTAssertTrue(source.waitForExistence(timeout: 15))
-        source.tap()
-        XCTAssertTrue(more.waitForExistence(timeout: 10))
-        more.tap()
-        XCTAssertTrue(entry.waitForExistence(timeout: 5))
-        entry.tap()
+        let target = app.buttons["library.photo.目标 A"]
+        XCTAssertTrue(target.waitForExistence(timeout: 15))
+        target.tap()
+        openPresets()
         XCTAssertTrue(saved.waitForExistence(timeout: 8), "Named presets survive a process restart")
+        saved.tap()
+        let subset = app.descendants(matching: .any).matching(identifier: "presets.subset").firstMatch
+        XCTAssertTrue(subset.waitForExistence(timeout: 5))
+        subset.tap()
+        let clear = app.buttons["清除选择"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        clear.tap()
+        let filmGroup = app.buttons["胶片"].firstMatch
+        XCTAssertTrue(filmGroup.waitForExistence(timeout: 5))
+        filmGroup.tap()
+        let film = app.switches["胶片型号"].firstMatch
+        XCTAssertTrue(film.waitForExistence(timeout: 5))
+        // SwiftUI forwards the outer disclosure's identifier to its rows.
+        // Use the field's localized accessibility name and its native switch.
+        let control = film.switches.firstMatch
+        if control.exists { control.tap() }
+        else { film.tap() }
+        let apply = app.buttons["presets.apply"]
+        XCTAssertTrue(apply.isEnabled)
+        apply.tap()
+        let undo = app.buttons["presets.undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        undo.tap()
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
     }
 
     @MainActor func testIPadNativeProcessPickerAndActions() throws {

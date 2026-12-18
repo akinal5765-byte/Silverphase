@@ -296,12 +296,33 @@ final class MobileOriginalExport: Identifiable, Sendable {
 
     init(directory: URL? = nil) {
         // Every diagnostic launch is isolated from the user's durable library.
-        let diagnostic = ProcessInfo.processInfo.arguments.contains { $0.hasSuffix("regression") || $0 == "--smoke-test" || $0 == "--device-audit" }
+        let arguments = ProcessInfo.processInfo.arguments
+        let diagnostic = arguments.contains { $0.hasSuffix("regression") || $0 == "--smoke-test" || $0 == "--device-audit" }
         var diagnosticDirectory = URL.temporaryDirectory.appendingPathComponent("Silverphase-Diagnostics-" + UUID().uuidString, isDirectory: true)
+        let presetDefaults: UserDefaults
+#if DEBUG && targetEnvironment(simulator)
+        if arguments.contains("--library-ui-regression") {
+            // Unlike the standard app domain this belongs only to simulator
+            // fixtures. A subsequent launch without reset sees the same presets.
+            let suite = "com.silverphase.editor.tests.library-fixture"
+            guard let defaults = UserDefaults(suiteName: suite) else {
+                preconditionFailure("Cannot open isolated preset fixture defaults")
+            }
+            if arguments.contains("--reset-library-fixture") {
+                defaults.removeObject(forKey: EditPresetStore.key)
+            }
+            presetDefaults = defaults
+        } else {
+            presetDefaults = .standard
+        }
+#else
+        presetDefaults = .standard
+#endif
+        editPresets = EditPresetStore(defaults: presetDefaults)
 #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--library-ui-regression") {
+        if arguments.contains("--library-ui-regression") {
             diagnosticDirectory = URL.temporaryDirectory.appendingPathComponent("Silverphase-Library-UI-Fixture", isDirectory: true)
-            if ProcessInfo.processInfo.arguments.contains("--reset-library-fixture") { try? FileManager.default.removeItem(at: diagnosticDirectory) }
+            if arguments.contains("--reset-library-fixture") { try? FileManager.default.removeItem(at: diagnosticDirectory) }
         }
 #endif
         self.directory = directory ?? (diagnostic
@@ -1226,7 +1247,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
             return true
         } catch { self.error = T("Could not save the library: \(error.localizedDescription)", "保存图库失败：\(error.localizedDescription)", "儲存圖庫失敗：\(error.localizedDescription)"); return false }
     }
-    let editPresets = EditPresetStore()
+    let editPresets: EditPresetStore
     private(set) var settingsClipboard: MobileSettingsClip?
     private(set) var copyItems = MobileClipboardItem.defaults
     private(set) var isSelectingPhotos = false
