@@ -538,17 +538,21 @@ private struct SelectedFrameTile: View {
 /// A toolbar above material content, sharing its footprint with photo browsing.
 struct FilmChoiceStrip: View {
     @Bindable var session: Session
+    var paperOnly = false
     @AppStorage("ui2.materialBrowser.tab") private var preferredTab: MaterialBrowserTab = .film
     var paperUnavailable: Bool { !session.effectiveDarkroomRoute.usesPaper }
-    func visibleTab(preferring tab: MaterialBrowserTab) -> MaterialBrowserTab { paperUnavailable ? .film : tab }
+    func visibleTab(preferring tab: MaterialBrowserTab) -> MaterialBrowserTab {
+        paperUnavailable ? .film : paperOnly ? .paper : tab
+    }
     private var tab: MaterialBrowserTab { visibleTab(preferring: preferredTab) }
     @State private var filter: MaterialBrowserFilter = .all
     @AppStorage("ui2.materialBrowser.listMode") private var listMode = false
 
     private var choices: [MaterialBrowserChoice] {
-        MaterialBrowserChoice.choices(catalog: session.catalog, tab: tab, filter: filter,
-                                      query: "", favorites: session.materialLibrary.favorites,
-                                      recent: session.materialLibrary.recent)
+        let materials = MaterialBrowserChoice.choices(catalog: session.catalog, tab: tab, filter: filter,
+                                                       query: "", favorites: session.materialLibrary.favorites,
+                                                       recent: session.materialLibrary.recent)
+        return paperOnly ? materials.filter { $0.stock != nil } : materials
     }
     private var emptyMessage: String {
         if filter == .favorites { return T("No favorites yet. Use a card’s star to add one.", "还没有收藏的材质，点卡片上的星标添加。", "還沒有收藏的材質，點卡片上的星標加入。") }
@@ -629,10 +633,7 @@ struct FilmChoiceStrip: View {
 
     private var compactToolbar: some View {
         BottomStripToolbar {
-            BottomStripToolbarGroup {
-                tabButton(L(.sectionFilm), target: .film)
-                if !paperUnavailable { tabButton(L(.sectionPaper), target: .paper) }
-            }
+            BottomStripToolbarGroup { materialTabs }
             BottomStripToolbarMenu(selected: filter != .all) {
                 ForEach(filters, id: \.self) { value in
                     BottomStripFilterOption(title: filterTitle(value), selected: filter == value) { filter = value }
@@ -644,17 +645,14 @@ struct FilmChoiceStrip: View {
             BottomStripToolbarGroup {
                 modeButton("rectangle.grid.1x2", list: false, help: T("Cards", "卡片视图", "卡片視圖"))
                 modeButton("list.bullet", list: true, help: T("List", "列表视图", "列表視圖"))
-                BottomStripModeButton(session: session)
+                if !paperOnly { BottomStripModeButton(session: session) }
             }
         }
     }
 
     private var fullToolbar: some View {
         BottomStripToolbar {
-            BottomStripToolbarGroup {
-                tabButton(L(.sectionFilm), target: .film)
-                if !paperUnavailable { tabButton(L(.sectionPaper), target: .paper) }
-            }
+            BottomStripToolbarGroup { materialTabs }
             ViewThatFits(in: .horizontal) {
                 BottomStripToolbarGroup {
                     ForEach(filters, id: \.self) { value in filterButton(value) }
@@ -673,9 +671,18 @@ struct FilmChoiceStrip: View {
             BottomStripToolbarGroup {
                 modeButton("rectangle.grid.1x2", list: false, help: T("Cards", "卡片视图", "卡片視圖"))
                 modeButton("list.bullet", list: true, help: T("List", "列表视图", "列表視圖"))
-                BottomStripModeButton(session: session)
+                if !paperOnly { BottomStripModeButton(session: session) }
             }
 
+        }
+    }
+
+    @ViewBuilder private var materialTabs: some View {
+        if paperOnly {
+            Text(L(.sectionPaper)).bottomStripToolbarControl()
+        } else {
+            tabButton(L(.sectionFilm), target: .film)
+            if !paperUnavailable { tabButton(L(.sectionPaper), target: .paper) }
         }
     }
 
@@ -816,6 +823,7 @@ private struct MaterialBrowserCard: View {
         .onHover { hovered = $0 }
         .help(disabled ? T("Paper printing is unavailable for reversal film", "正片不使用相纸印放", "正片不使用相紙印放") : (choice.stock?.name ?? choice.title))
         .accessibilityLabel((choice.stock?.name ?? choice.title) + ", " + choice.subtitle)
+        .accessibilityIdentifier("editor.material." + choice.id)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .overlay(alignment: .topTrailing) {
             Button(action: toggleFavorite) {

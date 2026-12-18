@@ -31,6 +31,7 @@ struct ParameterMenuFace<Badge: View>: View {
     var font: Font = Theme.Font.label
     var plate: Color = Theme.pill
     var dimmed = false
+    var indicator = "chevron.up.chevron.down"
     @ViewBuilder var badge: () -> Badge
     @Environment(\.embeddedParameterRow) private var embedded
     @Environment(\.parameterRowLabel) private var rowLabel
@@ -47,7 +48,7 @@ struct ParameterMenuFace<Badge: View>: View {
             Text(title).font(font).foregroundStyle(dimmed ? Theme.dim : Theme.text)
                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             badge()
-            Image(systemName: "chevron.up.chevron.down")
+            Image(systemName: indicator)
                 .font(.system(size: Theme.Metric.parameterMenuChevron, weight: .semibold))
                 .foregroundStyle(dimmed ? Theme.dim : Theme.text)
         }

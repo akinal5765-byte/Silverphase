@@ -33,7 +33,9 @@ final class Session: CanvasHost {
     // MARK: library
     private(set) var frames: [Frame] = []
     private(set) var frameStates: [URL: FrameState] = [:]
-    var selection: URL?
+    var selection: URL? {
+        didSet { if selection != oldValue { darkroomPaperBrowserRequested = false } }
+    }
 
     /// The picked frames, as a set. `selectedFrames` is the read side.
     ///
@@ -83,7 +85,13 @@ final class Session: CanvasHost {
     var libraryTitle: String = ""
 
     // MARK: the current frame
-    var sidecar = Sidecar()
+    var sidecar = Sidecar() {
+        didSet {
+            if darkroomPaperBrowserRequested && !effectiveDarkroomRoute.usesPaper {
+                darkroomPaperBrowserRequested = false
+            }
+        }
+    }
     /// Old saved output grades remain visible, but new projects never create
     /// one. The right rail labels this compatibility state explicitly.
     var usesLegacyGrade: Bool { sidecar.adjustments.enabled && !sidecar.adjustments.isNeutral }
@@ -490,23 +498,50 @@ final class Session: CanvasHost {
     // They still fold, and the fold still lasts as long as the window does.
     // It just does not outlive it.
     var leftCollapsed = true
-    var rightCollapsed = true
+    var rightCollapsed = true {
+        didSet { if rightCollapsed { darkroomPaperBrowserRequested = false } }
+    }
     /// **Which physical stage the rail is showing.** The rail shows one at a
     /// time; the tool bar's stage buttons and this property are the only way
     /// it changes.
-    var inspectorStage: InspectorStage = .camera
+    var inspectorStage: InspectorStage = .camera {
+        didSet { if inspectorStage != oldValue { darkroomPaperBrowserRequested = false } }
+    }
     /// The right-hand Film stage is the material-selection mode: the bottom
     /// slot becomes the film and paper chooser instead of the navigator.
     var panelsHidden = false
     func togglePanels() { panelsHidden.toggle() }
-    var showsBottomStrip: Bool { !panelsHidden && !frames.isEmpty && (!isLightroomEditing || modernFilmChooserActive) }
+    var showsBottomStrip: Bool {
+        !panelsHidden && !frames.isEmpty && (!isLightroomEditing || modernFilmChooserActive || darkroomPaperBrowserActive)
+    }
     var bottomChromeOcclusion: CGFloat {
-        showsBottomStrip && !filmstripCollapsed ? Theme.Metric.modernBottomStripHeight + Theme.Metric.modernSurfaceGutter : 0
+        showsBottomStrip && (!filmstripCollapsed || darkroomPaperBrowserActive)
+            ? Theme.Metric.modernBottomStripHeight + Theme.Metric.modernSurfaceGutter : 0
     }
 
     var modernFilmChooserActive: Bool {
         !modernBatchGridActive && !showExport
             && !rightCollapsed && inspectorStage == .film
+    }
+
+    // Opening the Darkroom shelf is local to this frame and stage. It is
+    // separate from the Film browser's saved tab and the strip's pin setting.
+    private var darkroomPaperBrowserRequested = false
+    var canOpenDarkroomPaperBrowser: Bool {
+        !frames.isEmpty && selection != nil && !modernBatchGridActive && !showExport
+            && !rightCollapsed && !panelsHidden && inspectorStage == .print && effectiveDarkroomRoute.usesPaper
+    }
+    var darkroomPaperBrowserActive: Bool { darkroomPaperBrowserRequested && canOpenDarkroomPaperBrowser }
+    func toggleDarkroomPaperBrowser() {
+        guard canOpenDarkroomPaperBrowser else { return }
+        darkroomPaperBrowserRequested.toggle()
+    }
+    func selectOpticalPrintMethod() {
+        guard !effectiveDarkroomRoute.usesPaper else { return }
+        selectPrintStock(params.printStock)
+        // Only an explicit method change, not opening an optical edit, takes
+        // over the photo strip. The paper card action doesn't reopen it.
+        darkroomPaperBrowserRequested = canOpenDarkroomPaperBrowser
     }
     func setCanvasOcclusion(left: CGFloat, right: CGFloat,
                             top: CGFloat = 0, bottom: CGFloat = 0) {
@@ -838,7 +873,9 @@ final class Session: CanvasHost {
     var lastRenderMs: Double = 0
     private var statusBase: String?
     var stockWarning: String?
-    var showExport = false
+    var showExport = false {
+        didSet { if showExport { darkroomPaperBrowserRequested = false } }
+    }
 
     // MARK: - colour
 

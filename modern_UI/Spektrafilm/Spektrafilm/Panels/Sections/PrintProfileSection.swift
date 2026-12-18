@@ -144,7 +144,7 @@ struct PrintProfileSection: View {
     private func selectRoute(_ value: DarkroomRoute) {
         guard !filmIsPositive, route != value else { return }
         switch value {
-        case .paper: session.selectPrintStock(session.params.printStock)
+        case .paper: session.selectOpticalPrintMethod()
         case .cineon: session.selectDigitalIntermediate()
         case .direct: session.selectScanFilm()
         case .digital: session.selectDigitalScan()
@@ -174,6 +174,22 @@ struct PrintProfileSection: View {
         }
     }
 
+    private var paperBrowserEntry: some View {
+        let paper = session.catalog.stock(session.params.printStock)
+        let title = paper?.displayName ?? session.params.printStock
+        let label = L(.sectionPaper)
+        return Button(action: session.toggleDarkroomPaperBrowser) {
+            ParameterMenuFace(label: label, title: title,
+                              indicator: session.darkroomPaperBrowserActive ? "chevron.up" : "chevron.down") { EmptyView() }
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .disabled(!session.canOpenDarkroomPaperBrowser)
+        .accessibilityLabel(label)
+        .accessibilityValue(title)
+        .accessibilityIdentifier("editor.darkroom.paper-entry")
+    }
+
     private var paramSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             DevelopmentSection(session: session)
@@ -193,6 +209,7 @@ struct PrintProfileSection: View {
                     } else {
                         Text(routeTitle(route))
                     }
+                    if route.usesPaper { paperBrowserEntry }
                 }
                 if route == .direct {
                     Text(filmIsPositive
