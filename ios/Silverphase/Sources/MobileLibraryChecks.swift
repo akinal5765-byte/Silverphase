@@ -496,6 +496,15 @@ import UniformTypeIdentifiers
             if index == 0, ProcessInfo.processInfo.arguments.contains("--paper-route-fixture") {
                 photo.recipe["print_stock"] = .string("kodak_portra_endura")
             }
+            if ProcessInfo.processInfo.arguments.contains("--paper-method-paste-fixture"), index < 2 {
+                // The UI test copies from a digital source onto an optical target.
+                // Make accidental paper or scan-slider writes distinguishable.
+                photo.recipe["digital_scan"] = .bool(index == 0)
+                photo.recipe["print_stock"] = .string(index == 0 ? "kodak_supra_endura" : "kodak_portra_endura")
+                for (i, key) in DigitalScan.keys.enumerated() {
+                    photo.recipe[key] = .double((index == 0 ? 1 : -1) * Double(i + 1) / 10)
+                }
+            }
             if index == 1, ProcessInfo.processInfo.arguments.contains("--legacy-simulation-fixture") {
                 photo.recipe[MobileSimulationSize.key] = .double(600)
             }

@@ -379,6 +379,18 @@ enum MobileSmokeChecks {
             try require(offered.isSuperset(of: [.method, .scanWarmth, .scanContrast]) && offered.isDisjoint(with: [.paper, .paperGrade, .preflash]), "A digital negative offers only active scan controls")
             let pasteRoute = MobileSettingsClip(source: routeSource, items: [.method, .scanContrast]).applied(to: routeTarget)
             try require(pasteRoute.recipe["digital_scan"] == .bool(true) && pasteRoute.recipe["scan_contrast"] == .double(8) && pasteRoute.recipe["scan_warmth"] == .double(-6) && pasteRoute.recipe["print_stock"] == .string("private-test-paper"), "Pasting method/contrast must not copy warmth or paper")
+            // Method alone must not import dormant paper or any of the five
+            // scan sliders. Start with distinct non-defaults on both photos.
+            routeSource.recipe["print_stock"] = .string("kodak_supra_endura")
+            routeTarget.recipe["print_stock"] = .string("kodak_portra_endura")
+            for (i, key) in DigitalScan.keys.enumerated() {
+                routeSource.recipe[key] = .double(Double(i + 1) / 10)
+                routeTarget.recipe[key] = .double(-Double(i + 1) / 10)
+            }
+            let methodOnly = MobileSettingsClip(source: routeSource, items: [.method]).applied(to: routeTarget)
+            var expected = routeTarget.recipe
+            expected["digital_scan"] = .bool(true)
+            try require(methodOnly.recipe == expected, "Method alone changes only the target route, not its paper or scan settings")
             routeSource.recipe["film_stock"] = .string("ilford_hp5_plus_400")
             try require(MobileClipboardItem.offered(for: routeSource).isDisjoint(with: [.scanWarmth, .scanTint]), "No chromatic scan controls for B&W")
             routeSource.recipe = ["print_stock": .string("ilford_multigrade_iv_rc")]
