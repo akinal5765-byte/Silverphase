@@ -114,7 +114,7 @@ final class LayoutTests: XCTestCase {
         XCTAssertTrue(strip.paperUnavailable)
     }
 
-    func testEditorDarkroomPaperEntryReusesClickableBottomShelf() throws {
+    func testEditorOpticalDarkroomUsesClickablePaperShelfAutomatically() throws {
         let keys = ["materialBrowser.recent", "filmstripCollapsed"].map { Session.uiKey + $0 }
         let values = keys.map {
             CFPreferencesCopyValue($0 as CFString, kCFPreferencesCurrentApplication,
@@ -153,9 +153,9 @@ final class LayoutTests: XCTestCase {
         params.printStock = "kodak_portra_endura"
         params.darkroomRoute = .paper
         session.params = params
-        session.inspectorStage = .print
+        session.inspectorStage = .camera
         session.rightCollapsed = false
-        session.filmstripCollapsed = false
+        session.filmstripCollapsed = true
         let size = CGSize(width: 1350, height: 920)
         let host = NSHostingView(rootView: EditorWindow(session: session)
             .defaultAppStorage(defaults)
@@ -196,39 +196,40 @@ final class LayoutTests: XCTestCase {
             }
             layout()
         }
-        try grab("mac-paper-optical-initial")
-        XCTAssertFalse(session.darkroomPaperBrowserActive, "Simply opening Darkroom keeps the photo strip")
-        session.filmstripCollapsed = true
-        layout()
-        try click(x: 1166, y: 598)
-        XCTAssertEqual(session.inspectorStage, .print)
-        XCTAssertTrue(session.darkroomPaperBrowserActive)
-        XCTAssertTrue(session.filmstripCollapsed, "A paper request does not change the user's pin preference")
-        try grab("mac-paper-optical-open")
-        // In this fixed editor size, the mounted shelf centers Portra Endura;
-        // the next card over is Supra Endura. Click its face, not its star.
+        XCTAssertFalse(session.darkroomPaperBrowserActive)
+        session.inspectorStage = .print
+        try grab("mac-paper-optical-automatically-open")
+        XCTAssertTrue(session.darkroomPaperBrowserActive, "An existing optical edit opens the Paper shelf on entering Darkroom")
+        XCTAssertTrue(session.filmstripCollapsed, "The automatic shelf does not change the user's pin preference")
+        // In this fixed editor size, Portra Endura starts selected with
+        // Supra Endura immediately to its right. Click the card face.
         try click(x: 773, y: 77)
         XCTAssertEqual(session.params.printStock, "kodak_supra_endura")
         try grab("mac-paper-selected-supra")
 
-        // Exercise both scanning routes and their return using the actions
-        // wired to the Method menu.
         for route in [DarkroomRoute.digital, .direct] {
             if route == .digital { session.selectDigitalScan() } else { session.selectScanFilm() }
             try grab("mac-paper-" + route.rawValue)
             XCTAssertFalse(session.darkroomPaperBrowserActive)
             XCTAssertEqual(session.params.printStock, "kodak_supra_endura")
-            session.selectOpticalPrintMethod()
+            session.selectPrintStock(session.params.printStock)
             try grab("mac-paper-return-" + route.rawValue)
-            XCTAssertTrue(session.darkroomPaperBrowserActive, "An explicit return to optical reopens the shelf")
+            XCTAssertTrue(session.darkroomPaperBrowserActive, "Returning to optical reopens the same shelf")
         }
-        try click(x: 1166, y: 598)
-        XCTAssertFalse(session.darkroomPaperBrowserActive, "The same entry can close the shelf")
+
         session.inspectorStage = .film
+        XCTAssertFalse(session.darkroomPaperBrowserActive)
         XCTAssertTrue(session.modernFilmChooserActive)
         XCTAssertEqual(defaults.string(forKey: "ui2.materialBrowser.tab"), MaterialBrowserTab.film.rawValue)
         session.inspectorStage = .print
-        XCTAssertFalse(session.darkroomPaperBrowserActive, "Changing stages keeps the photo strip until explicitly requested")
+        XCTAssertTrue(session.darkroomPaperBrowserActive)
+        session.rightCollapsed = true
+        XCTAssertFalse(session.darkroomPaperBrowserActive)
+        session.rightCollapsed = false
+        XCTAssertTrue(session.darkroomPaperBrowserActive)
+        session.showExport = true
+        XCTAssertFalse(session.darkroomPaperBrowserActive)
+        XCTAssertTrue(session.filmstripCollapsed)
     }
 
     func testSelectingAnInspectorStageReplacesModernExportInsteadOfFoldingTheRail() {
