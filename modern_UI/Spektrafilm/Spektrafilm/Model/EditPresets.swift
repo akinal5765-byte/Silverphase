@@ -255,6 +255,9 @@ struct EditPresetPanel: View {
                 } label: {
                     Text(targetCount == 1 ? T("Apply to Photo", "应用到照片", "套用到照片")
                          : T("Apply to \(targetCount) Photos", "应用到所选 \(targetCount) 张", "套用到已選的 \(targetCount) 張"))
+#if os(iOS)
+                    .foregroundStyle(.black)
+#endif
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)

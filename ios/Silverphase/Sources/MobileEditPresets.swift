@@ -18,6 +18,10 @@ struct MobileEditPresets: View {
                         fields: Self.fields, undo: { document.undo() }) { preset, fields in
             document.applyPreset(preset, fields: fields, to: request.targets)
         }
+        // Photo Detail deliberately tints its monochrome chrome with .primary.
+        // The preset panel owns a separate action tint so that cannot turn the
+        // prominent Apply action into white text on a white background.
+        .tint(MobileStyle.accent)
     }
 
     private static var fields: [EditPresetField] {
