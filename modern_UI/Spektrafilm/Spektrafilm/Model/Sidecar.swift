@@ -484,7 +484,7 @@ struct Sidecar: Codable, Equatable, Sendable {
         if FileManager.default.fileExists(atPath: saved.path) {
             try FileManager.default.removeItem(at: saved)
         }
-        noteRemoval(of: image)
+        noteRemoval(of: saved)
     }
 
     func save(for image: URL) throws {

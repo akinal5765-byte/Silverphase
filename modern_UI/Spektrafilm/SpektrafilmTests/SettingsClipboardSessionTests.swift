@@ -196,6 +196,25 @@ final class SettingsClipboardSessionTests: XCTestCase {
         XCTAssertEqual(session.params.filmStock, "kodak_portra_400")
         XCTAssertEqual(Sidecar.load(for: b)?.params, old.params)
         XCTAssertNil(Sidecar.load(for: c))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Sidecar.url(for: c).path))
+
+        // The offline preset created c's first sidecar. Undo must evict its
+        // old path from the in-memory identity index, not just delete the file.
+        let savedAgain = c.deletingLastPathComponent().appendingPathComponent("saved-again.tif")
+        let movedAgain = c.deletingLastPathComponent().appendingPathComponent("renamed-after-save.tif")
+        defer {
+            Sidecar.remove(for: savedAgain)
+            Sidecar.remove(for: movedAgain)
+        }
+        try FileManager.default.moveItem(at: c, to: savedAgain)
+        XCTAssertFalse(Sidecar.orphans().contains { $0.url == Sidecar.url(for: c) },
+                       "Undo must not leave an orphaned index entry pointing to a deleted sidecar")
+        var newer = Sidecar()
+        newer.params.filmStock = "fujifilm_pro_400h"
+        try newer.save(for: savedAgain)
+        try FileManager.default.moveItem(at: savedAgain, to: movedAgain)
+        XCTAssertEqual(Sidecar.load(for: movedAgain)?.params.filmStock, "fujifilm_pro_400h",
+                       "The latest edit must follow the renamed file in the same session")
     }
 
     /// PRD R2: a pasted frame never shows its old look. Its sidecar is written
