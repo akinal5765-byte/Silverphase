@@ -89,7 +89,7 @@ struct EditPresetResult {
 
 @MainActor
 enum EditPresetCopy {
-    static var menu: String { T("Edit Presets…", "编辑预设…", "編輯預設⋯") }
+    static var menu: String { T("Presets…", "预设…", "預設⋯") }
     static var title: String { T("Edit Presets", "编辑预设", "編輯預設") }
 }
 
@@ -101,10 +101,14 @@ struct EditPresetPanel: View {
     let fields: [EditPresetField]
     let undo: () -> Void
     let apply: (EditPreset, Set<String>) -> EditPresetResult
+
     @Environment(\.dismiss) private var dismiss
     @State private var selected: UUID?
-    @State private var subsets = false
-    @State private var includes: Set<String> = []
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
+    @State private var scopes: [UUID: Set<String>] = [:]
+    @State private var managing = false
+    @State private var scopeRow: UUID?
     @State private var name = ""
     @State private var naming = false
     @State private var capturedSource: [String: Data]?
@@ -112,30 +116,46 @@ struct EditPresetPanel: View {
     @State private var deleting: EditPreset?
     @State private var report: EditPresetResult?
 
-    private var preset: EditPreset? { store.presets.first { $0.id == selected } }
+    private var visiblePresets: [EditPreset] {
+        let filter = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return filter.isEmpty ? store.presets : store.presets.filter { $0.name.localizedStandardContains(filter) }
+    }
+    private var preset: EditPreset? { visiblePresets.first { $0.id == selected } }
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var selectedFields: [EditPresetField] {
-        guard let preset else { return [] }
-        return fields.filter { preset.fields[$0.id] != nil }
+    private func fields(in row: EditPreset) -> [EditPresetField] {
+        fields.filter { row.fields[$0.id] != nil }
     }
 
-    private var sections: [String] {
-        var seen = Set<String>()
-        return selectedFields.map(\.section).filter { seen.insert($0).inserted }
+    private func includes(in row: EditPreset) -> Set<String> {
+        scopes[row.id] ?? Set(fields(in: row).map(\.id))
+    }
+
+    private func scopeTitle(for row: EditPreset) -> String {
+        guard let chosen = scopes[row.id], chosen.count != fields(in: row).count else {
+            return T("All Edits", "全部项目", "全部項目")
+        }
+        return T("\(chosen.count) edits selected", "已选 \(chosen.count) 项", "已選 \(chosen.count) 項")
+    }
+
+    private var applyTitle: String {
+        targetCount == 1 ? T("Apply to Photo", "应用到照片", "套用到照片")
+            : T("Apply to \(targetCount) Photos", "应用到所选 \(targetCount) 张", "套用到已選的 \(targetCount) 張")
     }
 
     var body: some View {
 #if os(macOS)
-        VStack(spacing: 12) {
+        VStack(spacing: 0) {
             HStack {
                 Text(EditPresetCopy.title).font(.headline)
                 Spacer()
                 Button(T("Done", "完成", "完成")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-            }.padding([.top, .horizontal], 18)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
             contents
         }
-        .frame(width: 480, height: 520)
+        .frame(width: 490, height: min(440, max(250, 220 + CGFloat(store.presets.count) * 56)) + (report == nil ? 0 : 24))
 #else
         NavigationStack {
             contents
@@ -152,120 +172,21 @@ struct EditPresetPanel: View {
     }
 
     private var contents: some View {
-        List {
-            Section {
-                Button {
-                    guard let fields = capture(), !fields.isEmpty else { return }
-                    capturedSource = fields
-                    renaming = nil
-                    name = ""
-                    naming = true
-                } label: {
-                    Label(T("New from Current Photo…", "从当前照片新建…", "從目前照片新增⋯"), systemImage: "plus")
-                }
-                .disabled(!canCapture || !store.readable)
-                .accessibilityIdentifier("presets.new")
-                if !store.readable {
-                    Text(T("Stored presets could not be read.", "未能读取已保存的预设。", "無法讀取已儲存的預設。"))
-                } else if store.presets.isEmpty {
-                    Text(T("Save the reusable edits from a photo to apply them again later.", "保存一张照片上的可复用编辑，之后就能应用到其他照片。", "儲存照片上可重複使用的編輯，之後就能套用到其他照片。"))
-                        .foregroundStyle(.secondary)
-                }
+        VStack(spacing: 0) {
+            controls
+            Divider()
+            if !store.readable || visiblePresets.isEmpty {
+                Text(emptyMessage)
+                    .font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(18)
+            } else {
+                List(visiblePresets) { row in presetRow(row) }
+                    .listStyle(.inset)
             }
-            ForEach(store.presets) { row in
-                HStack(alignment: .center) {
-                    Button {
-                        selected = row.id
-                        subsets = false
-                        includes = Set(row.fields.keys)
-                        report = nil
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: row.id == selected ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(row.id == selected ? Color.accentColor : .secondary)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(row.name).lineLimit(2)
-                                Text(summary(row)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(row.id == selected ? .isSelected : [])
-                    .accessibilityIdentifier("presets.row")
-                    Menu {
-                        Button(T("Rename…", "重命名…", "重新命名⋯")) {
-                            renaming = row
-                            name = row.name
-                            naming = true
-                        }
-                        Button(T("Delete", "删除", "刪除"), role: .destructive) { deleting = row }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-                    .accessibilityLabel(T("Preset actions", "预设操作", "預設動作"))
-                }
-                .padding(.vertical, 3)
-            }
-            if preset != nil {
-                Section {
-                    DisclosureGroup(isExpanded: $subsets) {
-                        HStack {
-                            Button(T("Select All", "全选", "全選")) { includes = Set(selectedFields.map(\.id)) }
-                            Spacer()
-                            Button(T("Clear Selection", "清除选择", "清除選取")) { includes = [] }
-                        }.buttonStyle(.borderless)
-                        ForEach(sections, id: \.self) { group in
-                            let members = selectedFields.filter { $0.section == group }
-                            DisclosureGroup(group) {
-                                ForEach(members) { field in
-                                    Toggle(field.title, isOn: Binding(get: { includes.contains(field.id) }, set: { enabled in
-                                        if enabled { includes.insert(field.id) } else { includes.remove(field.id) }
-                                    }))
-                                    .accessibilityIdentifier("presets.field." + field.id)
-                                }
-                            }
-                        }
-                    } label: {
-                        Text(T("Choose Edits to Apply", "选择要应用的编辑项", "選擇要套用的編輯項"))
-                    }
-                    .accessibilityIdentifier("presets.subset")
-                }
-            }
-        }
-        .listStyle(.inset)
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 6) {
-                if let report {
-                    Text(report.title).font(.callout.weight(.semibold))
-                    if !report.detail.isEmpty {
-                        Text(report.detail).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if report.changed > 0 {
-                        Button(T("Undo Application", "撤销本次应用", "復原此套用")) {
-                            undo()
-                            self.report = nil
-                        }.accessibilityIdentifier("presets.undo")
-                    }
-                }
-                Button {
-                    guard let preset else { return }
-                    report = apply(preset, includes)
-                } label: {
-                    Text(targetCount == 1 ? T("Apply to Photo", "应用到照片", "套用到照片")
-                         : T("Apply to \(targetCount) Photos", "应用到所选 \(targetCount) 张", "套用到已選的 \(targetCount) 張"))
-#if os(iOS)
-                    .foregroundStyle(.black)
-#endif
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(preset == nil || includes.isEmpty || targetCount == 0)
-                .accessibilityIdentifier("presets.apply")
-            }
-            .padding(12)
-            .background(.regularMaterial)
+
+            Divider()
+            footer
         }
         .alert(renaming == nil ? T("Name Preset", "为预设命名", "為預設命名") : T("Rename Preset", "重命名预设", "重新命名預設"),
                isPresented: $naming) {
@@ -278,10 +199,8 @@ struct EditPresetPanel: View {
                 } else if let capturedSource, !capturedSource.isEmpty {
                     let row = EditPreset(name: trimmedName, fields: capturedSource)
                     if store.save(row) {
-                        selected = row.id
-                        includes = Set(row.fields.keys)
-                        subsets = false
-                        report = nil
+                        query = ""
+                        select(row)
                     }
                 }
             }
@@ -291,16 +210,276 @@ struct EditPresetPanel: View {
                             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             presenting: deleting) { row in
             Button(T("Delete", "删除", "刪除"), role: .destructive) {
-                if store.remove(row.id), selected == row.id { selected = nil; report = nil }
+                if store.remove(row.id) {
+                    scopes.removeValue(forKey: row.id)
+                    if selected == row.id { selected = nil; report = nil }
+                    if store.presets.isEmpty { managing = false }
+                }
             }
         } message: { row in Text(row.name) }
     }
 
+    private var emptyMessage: String {
+        if !store.readable { return T("Stored presets could not be read.", "未能读取已保存的预设。", "無法讀取已儲存的預設。") }
+        if !store.presets.isEmpty { return T("No matching presets", "没有匹配的预设", "沒有符合的預設") }
+        return T("Save the reusable edits from a photo to apply them again later.", "保存一张照片上的可复用编辑，之后就能应用到其他照片。", "儲存照片上可重複使用的編輯，之後就能套用到其他照片。")
+    }
+
+    private var controls: some View {
+        HStack(spacing: 10) {
+            Button {
+                guard let edits = capture(), !edits.isEmpty else { return }
+                capturedSource = edits
+                renaming = nil
+                name = ""
+                naming = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.body.weight(.medium))
+                    .frame(width: 30, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .disabled(!canCapture || !store.readable)
+            .help(T("New from Current Photo…", "从当前照片新建…", "從目前照片新增⋯"))
+            .accessibilityLabel(T("New from Current Photo…", "从当前照片新建…", "從目前照片新增⋯"))
+            .accessibilityIdentifier("presets.new")
+
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField(T("Search Presets", "搜索预设", "搜尋預設"), text: $query)
+                    .textFieldStyle(.plain)
+                    .focused($searchFocused)
+                    .onSubmit { searchFocused = false }
+                    .accessibilityIdentifier("presets.search")
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .accessibilityLabel(T("Clear Search", "清除搜索", "清除搜尋"))
+                        .accessibilityIdentifier("presets.clear-search")
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 32)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8))
+
+            Button(managing ? T("Finish Managing", "完成管理", "完成管理") : T("Manage", "管理", "管理")) {
+                managing.toggle()
+            }
+            .disabled(store.presets.isEmpty)
+            .accessibilityIdentifier("presets.manage")
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+    }
+
+    private func presetRow(_ row: EditPreset) -> some View {
+        HStack(spacing: 12) {
+            Button { select(row) } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: row.id == selected ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(row.id == selected ? Color.accentColor : .secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(row.name).font(.body.weight(.medium)).lineLimit(2)
+                        Text(summary(row)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(row.id == selected ? .isSelected : [])
+            .accessibilityIdentifier("presets.row")
+
+            if managing {
+                Button(T("Rename…", "重命名…", "重新命名⋯")) {
+                    renaming = row
+                    name = row.name
+                    naming = true
+                }
+                Button(T("Delete", "删除", "刪除"), role: .destructive) { deleting = row }
+            } else {
+                rowScope(row)
+            }
+        }
+        .buttonStyle(.borderless)
+        .padding(.vertical, 4)
+    }
+
+    private var footer: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            if let report {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(report.title).font(.callout.weight(.semibold))
+                        if !report.detail.isEmpty { Text(report.detail).font(.caption).foregroundStyle(.secondary) }
+                    }
+                    Spacer()
+                    if report.changed > 0 {
+                        Button(T("Undo Application", "撤销本次应用", "復原此套用")) {
+                            undo()
+                            self.report = nil
+                        }.accessibilityIdentifier("presets.undo")
+                    }
+                }
+            }
+#if os(macOS)
+            applyButton
+                .buttonStyle(.primarySurface)
+                .keyboardShortcut(.defaultAction)
+#else
+            applyButton.buttonStyle(.borderedProminent)
+#endif
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background(.regularMaterial)
+    }
+
+    private var applyButton: some View {
+        Button {
+            guard let preset else { return }
+            let chosen = includes(in: preset)
+            guard !chosen.isEmpty else { return }
+            report = apply(preset, chosen)
+        } label: {
+#if os(macOS)
+            Text(applyTitle)
+#else
+            Text(applyTitle).foregroundStyle(.black)
+#endif
+        }
+        .disabled((preset.map { includes(in: $0).isEmpty } ?? true) || targetCount == 0 || managing)
+        .accessibilityIdentifier("presets.apply")
+    }
+
+    private func rowScope(_ row: EditPreset) -> some View {
+        Button {
+            select(row)
+            scopeRow = row.id
+        } label: {
+            HStack(spacing: 6) {
+                Text(scopeTitle(for: row)).font(.caption.weight(.medium))
+                Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 30)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(T("Choose Edits to Apply", "选择要应用的编辑项", "選擇要套用的編輯項"))
+        .accessibilityLabel(T("Choose Edits to Apply", "选择要应用的编辑项", "選擇要套用的編輯項"))
+        .accessibilityValue(scopeTitle(for: row))
+        .accessibilityIdentifier("presets.scope")
+        .disabled(fields(in: row).isEmpty)
+        .popover(isPresented: Binding(get: { scopeRow == row.id }, set: { open in
+            if !open, scopeRow == row.id { scopeRow = nil }
+        }), arrowEdge: .top) {
+            EditPresetScopePicker(fields: fields(in: row), initial: includes(in: row)) { chosen in
+                scopes[row.id] = chosen
+                report = nil
+                scopeRow = nil
+            }
+        }
+    }
+
+    private func select(_ row: EditPreset) {
+        selected = row.id
+        report = nil
+        searchFocused = false
+    }
+
     private func summary(_ row: EditPreset) -> String {
         let matched = fields.filter { row.fields[$0.id] != nil }
-        let materials = matched.filter { ["filmStock", "paper", "paperStock", "method"].contains($0.id) }
-        let other = matched.filter { !["filmStock", "paper", "paperStock", "method"].contains($0.id) }.map(\.section)
+        let materials = matched.filter { EditPresetScopePicker.materialIDs.contains($0.id) }
+        let other = matched.filter { !EditPresetScopePicker.materialIDs.contains($0.id) }.map(\.section)
         var seen = Set<String>()
         return (materials.map(\.title) + other).filter { seen.insert($0).inserted }.joined(separator: " · ")
+    }
+}
+
+private struct EditPresetScopePicker: View {
+    static let materialIDs = ["filmStock", "paper", "paperStock", "method"]
+    let fields: [EditPresetField]
+    let confirm: (Set<String>) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected: Set<String>
+
+    init(fields: [EditPresetField], initial: Set<String>, confirm: @escaping (Set<String>) -> Void) {
+        self.fields = fields
+        self.confirm = confirm
+        _selected = State(initialValue: initial)
+    }
+
+    private var materials: [EditPresetField] {
+        Self.materialIDs.compactMap { id in fields.first { $0.id == id } }
+    }
+    private var otherFields: [EditPresetField] { fields.filter { !Self.materialIDs.contains($0.id) } }
+    private var sections: [String] {
+        var seen = Set<String>()
+        return otherFields.map(\.section).filter { seen.insert($0).inserted }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(T("Choose Edits to Apply", "选择要应用的编辑项", "選擇要套用的編輯項"))
+                    .font(.headline)
+                Spacer()
+            }.padding([.top, .horizontal], 16).padding(.bottom, 10)
+
+            HStack {
+                Button(T("Select All", "全选", "全選")) { selected = Set(fields.map(\.id)) }
+                Spacer()
+                Button(T("Clear Selection", "清除选择", "清除選取")) { selected = [] }
+            }
+            .buttonStyle(.borderless)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 9)
+
+            Divider()
+            List {
+                ForEach(materials) { fieldRow($0) }
+                ForEach(sections, id: \.self) { group in
+                    DisclosureGroup(group) {
+                        ForEach(otherFields.filter { $0.section == group }) { fieldRow($0) }
+                    }
+                }
+            }
+            .listStyle(.inset)
+            Divider()
+
+            HStack {
+                Button(T("Cancel", "取消", "取消"), role: .cancel) { dismiss() }
+                Spacer()
+#if os(macOS)
+                doneButton.buttonStyle(.primarySurface).keyboardShortcut(.defaultAction)
+#else
+                doneButton.buttonStyle(.borderedProminent)
+#endif
+            }
+            .padding(12)
+        }
+#if os(macOS)
+        .frame(width: 340, height: 390)
+#else
+        .frame(idealWidth: 360, idealHeight: 480)
+        .presentationCompactAdaptation(.sheet)
+        .presentationDetents([.medium, .large])
+#endif
+    }
+
+    private var doneButton: some View {
+        Button(T("Done", "完成", "完成")) { confirm(selected) }
+            .disabled(selected.isEmpty)
+            .accessibilityIdentifier("presets.scope-done")
+    }
+
+    private func fieldRow(_ field: EditPresetField) -> some View {
+        Toggle(field.title, isOn: Binding(get: { selected.contains(field.id) }, set: { enabled in
+            if enabled { selected.insert(field.id) } else { selected.remove(field.id) }
+        }))
+        .accessibilityIdentifier("presets.field." + field.id)
     }
 }

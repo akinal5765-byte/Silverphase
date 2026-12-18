@@ -2726,22 +2726,36 @@ final class PhotoImportTests: XCTestCase {
         openPresets()
         XCTAssertTrue(saved.waitForExistence(timeout: 8), "Named presets survive a process restart")
         saved.tap()
-        let subset = app.descendants(matching: .any).matching(identifier: "presets.subset").firstMatch
-        XCTAssertTrue(subset.waitForExistence(timeout: 5))
-        subset.tap()
+        let search = app.textFields["presets.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("no match")
+        XCTAssertTrue(app.staticTexts["没有匹配的预设"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["presets.apply"].isEnabled, "Hidden presets must not be applied")
+        app.buttons["presets.clear-search"].tap()
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["presets.apply"].isEnabled, "Clearing search restores the same selected preset")
+        saved.tap()
+        let scope = app.buttons["presets.scope"].firstMatch
+        XCTAssertTrue(scope.waitForExistence(timeout: 5))
+        XCTAssertEqual(scope.value as? String, "全部项目")
+        scope.tap()
         let clear = app.buttons["清除选择"]
         XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        let scopePhoto = XCTAttachment(screenshot: app.screenshot())
+        scopePhoto.name = "Preset Apply Scope"
+        scopePhoto.lifetime = .keepAlways
+        add(scopePhoto)
         clear.tap()
-        let filmGroup = app.buttons["胶片"].firstMatch
-        XCTAssertTrue(filmGroup.waitForExistence(timeout: 5))
-        filmGroup.tap()
-        let film = app.switches["胶片型号"].firstMatch
+        let film = app.switches.matching(NSPredicate(format: "identifier == %@ OR label == %@", "presets.field.filmStock", "胶片型号")).firstMatch
         XCTAssertTrue(film.waitForExistence(timeout: 5))
-        // SwiftUI forwards the outer disclosure's identifier to its rows.
-        // Use the field's localized accessibility name and its native switch.
         let control = film.switches.firstMatch
         if control.exists { control.tap() }
         else { film.tap() }
+        let confirmScope = app.buttons["presets.scope-done"]
+        XCTAssertTrue(confirmScope.isEnabled)
+        confirmScope.tap()
+        XCTAssertEqual(scope.value as? String, "已选 1 项")
         let apply = app.buttons["presets.apply"]
         XCTAssertTrue(apply.isEnabled)
         apply.tap()

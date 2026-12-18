@@ -962,7 +962,6 @@
   "EditPresets|Applied to {1} photos": "Appliqué à {1} photos",
   "EditPresets|Incompatible settings skipped on {1} photos": "Réglages incompatibles ignorés pour {1} photos",
   "EditPresets|Could not save {1} photos": "Impossible d’enregistrer {1} photos",
-  "EditPresets|Edit Presets…": "Préréglages de retouche…",
   "EditPresets|Edit Presets": "Préréglages de retouche",
   "EditPresets|Done": "Terminé",
   "EditPresets|New from Current Photo…": "Créer depuis la photo actuelle…",
@@ -970,7 +969,6 @@
   "EditPresets|Save the reusable edits from a photo to apply them again later.": "Enregistrez les retouches d’une photo pour les réutiliser plus tard.",
   "EditPresets|Rename…": "Renommer…",
   "EditPresets|Delete": "Supprimer",
-  "EditPresets|Preset actions": "Actions du préréglage",
   "EditPresets|Select All": "Tout sélectionner",
   "EditPresets|Clear Selection": "Effacer la sélection",
   "EditPresets|Choose Edits to Apply": "Choisir les retouches à appliquer",
@@ -985,5 +983,13 @@
   "EditPresets|Delete this preset?": "Supprimer ce préréglage ?",
   "MobileSettingsClipboard|Film Stock": "Type de pellicule",
   "ProcessToolbar|Copy Edits…": "Copier les retouches…",
-  "ProcessToolbar|Paste Edits": "Coller les retouches"
+  "ProcessToolbar|Paste Edits": "Coller les retouches",
+  "EditPresets|Presets…": "Préréglages…",
+  "EditPresets|Manage": "Gérer",
+  "EditPresets|Finish Managing": "Terminer la gestion",
+  "EditPresets|{1} edits selected": "{1} retouches sélectionnées",
+  "EditPresets|All Edits": "Toutes les retouches",
+  "EditPresets|Search Presets": "Rechercher un préréglage",
+  "EditPresets|Clear Search": "Effacer la recherche",
+  "EditPresets|No matching presets": "Aucun préréglage correspondant"
 }

@@ -948,7 +948,6 @@
   "EditPresets|Applied to {1} photos": "사진 {1}장에 적용함",
   "EditPresets|Incompatible settings skipped on {1} photos": "사진 {1}장에서 호환되지 않는 설정을 건너뜀",
   "EditPresets|Could not save {1} photos": "사진 {1}장을 저장할 수 없음",
-  "EditPresets|Edit Presets…": "편집 프리셋…",
   "EditPresets|Edit Presets": "편집 프리셋",
   "EditPresets|Done": "완료",
   "EditPresets|New from Current Photo…": "현재 사진에서 새로 만들기…",
@@ -956,7 +955,6 @@
   "EditPresets|Save the reusable edits from a photo to apply them again later.": "사진의 편집 내용을 저장하고 나중에 다른 사진에도 적용할 수 있습니다.",
   "EditPresets|Rename…": "이름 변경…",
   "EditPresets|Delete": "삭제",
-  "EditPresets|Preset actions": "프리셋 작업",
   "EditPresets|Select All": "모두 선택",
   "EditPresets|Clear Selection": "선택 해제",
   "EditPresets|Choose Edits to Apply": "적용할 편집 항목 선택",
@@ -971,5 +969,13 @@
   "EditPresets|Delete this preset?": "이 프리셋을 삭제할까요?",
   "MobileSettingsClipboard|Film Stock": "필름 종류",
   "ProcessToolbar|Copy Edits…": "편집 항목 복사…",
-  "ProcessToolbar|Paste Edits": "편집 항목 붙여넣기"
+  "ProcessToolbar|Paste Edits": "편집 항목 붙여넣기",
+  "EditPresets|Presets…": "프리셋…",
+  "EditPresets|Manage": "관리",
+  "EditPresets|Finish Managing": "관리 완료",
+  "EditPresets|{1} edits selected": "편집 항목 {1}개 선택",
+  "EditPresets|All Edits": "모든 편집 항목",
+  "EditPresets|Search Presets": "프리셋 검색",
+  "EditPresets|Clear Search": "검색 지우기",
+  "EditPresets|No matching presets": "일치하는 프리셋 없음"
 }

@@ -962,7 +962,6 @@
   "EditPresets|Applied to {1} photos": "Aplicado a {1} fotos",
   "EditPresets|Incompatible settings skipped on {1} photos": "Ajustes incompatibles omitidos en {1} fotos",
   "EditPresets|Could not save {1} photos": "No se han podido guardar {1} fotos",
-  "EditPresets|Edit Presets…": "Preajustes de edición…",
   "EditPresets|Edit Presets": "Preajustes de edición",
   "EditPresets|Done": "Hecho",
   "EditPresets|New from Current Photo…": "Crear a partir de la foto actual…",
@@ -970,7 +969,6 @@
   "EditPresets|Save the reusable edits from a photo to apply them again later.": "Guarda los ajustes de una foto para aplicarlos más adelante.",
   "EditPresets|Rename…": "Renombrar…",
   "EditPresets|Delete": "Eliminar",
-  "EditPresets|Preset actions": "Acciones del preajuste",
   "EditPresets|Select All": "Seleccionar todo",
   "EditPresets|Clear Selection": "Borrar selección",
   "EditPresets|Choose Edits to Apply": "Elegir los ajustes que se aplicarán",
@@ -985,5 +983,13 @@
   "EditPresets|Delete this preset?": "¿Eliminar este preajuste?",
   "MobileSettingsClipboard|Film Stock": "Tipo de película",
   "ProcessToolbar|Copy Edits…": "Copiar ajustes…",
-  "ProcessToolbar|Paste Edits": "Pegar ajustes"
+  "ProcessToolbar|Paste Edits": "Pegar ajustes",
+  "EditPresets|Presets…": "Preajustes…",
+  "EditPresets|Manage": "Gestionar",
+  "EditPresets|Finish Managing": "Terminar la gestión",
+  "EditPresets|{1} edits selected": "{1} ajustes seleccionados",
+  "EditPresets|All Edits": "Todos los ajustes",
+  "EditPresets|Search Presets": "Buscar preajustes",
+  "EditPresets|Clear Search": "Borrar búsqueda",
+  "EditPresets|No matching presets": "No hay preajustes que coincidan"
 }
