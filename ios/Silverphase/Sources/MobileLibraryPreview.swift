@@ -28,11 +28,15 @@ enum MobileLibraryPreview {
         return URL.cachesDirectory.appendingPathComponent("Silverphase-Previews", isDirectory: true)
             .appendingPathComponent(photo.id.uuidString + "-" + digest + ".jpg")
     }
-    static func remove(_ id: UUID) {
+    static func remove(_ id: UUID) { remove([id]) }
+
+    static func remove(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        let prefixes = Set(ids.map { $0.uuidString + "-" })
         lock.lock(); defer { lock.unlock() }
         let folder = URL.cachesDirectory.appendingPathComponent("Silverphase-Previews", isDirectory: true)
         for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-            where file.lastPathComponent.hasPrefix(id.uuidString + "-") {
+            where prefixes.contains(String(file.lastPathComponent.prefix(37))) {
             try? FileManager.default.removeItem(at: file)
         }
     }
