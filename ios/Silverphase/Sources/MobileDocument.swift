@@ -250,9 +250,14 @@ final class MobileOriginalExport: Identifiable, Sendable {
     private var detailReconciliationTask: Task<Void, Never>?
     private var detailGeneration = 0
     private var interactionStart: MobilePhoto?
+    // The active row draws its own value. Let the render loop sample the latest
+    // recipe without invalidating every observer of the library on each pan.
+    @ObservationIgnored private var interactionRecipe: [String: WireValue]?
+    // Unlike the processed preview, the crop canvas follows geometry directly.
+    private var interactionGeometry: MobileGeometry?
     private var interactionTask: Task<Void, Never>?
     private var interactionGeneration = 0
-    private var interactionVersion = 0
+    @ObservationIgnored private var displayedInteractionEdit: MobileEditSnapshot?
     private var interactionEdge = 1600
     private var activeInteractionEdge = 1600
     private var lastFinalSourceMP = 0.0
@@ -290,7 +295,14 @@ final class MobileOriginalExport: Identifiable, Sendable {
     private(set) var libraryReadError: String?
     var editorVisible = true
     private var editorPhotoIDs: Set<UUID>?
-    var current: MobilePhoto? { photos.first { $0.id == selection } }
+    var current: MobilePhoto? {
+        guard let selection, var photo = libraryPhoto(withID: selection) else { return nil }
+        if interactionStart?.id == selection {
+            if let interactionRecipe { photo.recipe = interactionRecipe }
+            if let interactionGeometry { photo.geometry = interactionGeometry }
+        }
+        return photo
+    }
     var canUndo: Bool { !isInteractionLocked && !undoStack.isEmpty }
     var canRedo: Bool { !isInteractionLocked && !redoStack.isEmpty }
 
@@ -349,16 +361,21 @@ final class MobileOriginalExport: Identifiable, Sendable {
     }
 
     func libraryPhoto(withID id: UUID) -> MobilePhoto? {
+        guard let index = libraryIndex(for: id) else { return nil }
+        return photos[index]
+    }
+
+    private func libraryIndex(for id: UUID) -> Int? {
         let records = photos
         if let index = libraryPositions[id], records.indices.contains(index), records[index].id == id {
-            return records[index]
+            return index
         }
         guard libraryPositionsRevision != libraryPhotosRevision else { return nil }
         // An edit to a recipe does not change positions. Rebuild only when a
         // lookup detects that the index no longer describes the collection.
         libraryPositions = records.enumerated().reduce(into: [:]) { $0[$1.element.id] = $1.offset }
         libraryPositionsRevision = libraryPhotosRevision
-        return libraryPositions[id].map { records[$0] }
+        return libraryPositions[id]
     }
 
     struct LibraryPreviewRendering: Equatable {
@@ -1178,15 +1195,26 @@ final class MobileOriginalExport: Identifiable, Sendable {
         }
     }
     private func edit(_ change: (inout MobilePhoto) -> Void) {
-        guard !isInteractionLocked else { return }
-        guard let index = photos.firstIndex(where: { $0.id == selection }) else { return }
-        pickingNeutral = false; neutralPreview = nil
-        let before = photos[index]; change(&photos[index])
-        MobileCameraPrep.invalidateMatch(from: before.recipe, in: &photos[index].recipe)
-        invalidateNativeGeometry(from: before, to: photos[index])
-        if interactionStart?.id == selection {
-            interactionVersion += 1; scheduleInteraction(); return
+        guard !isInteractionLocked, let before = current else { return }
+        var after = before
+        change(&after)
+        MobileCameraPrep.invalidateMatch(from: before.recipe, in: &after.recipe)
+        if pickingNeutral { pickingNeutral = false }
+        if neutralPreview != nil { neutralPreview = nil }
+        if interactionStart?.id == before.id {
+            let moved = before.geometry != after.geometry
+            guard moved || before.recipe != after.recipe else { return }
+            interactionRecipe = after.recipe
+            if moved { interactionGeometry = after.geometry }
+            // Straightening transforms the existing crop source. A processed
+            // frame would be hidden behind it until the interaction ends.
+            if moved && cropEditing && cropSourceImage != nil { return }
+            scheduleInteraction()
+            return
         }
+        guard let index = libraryIndex(for: before.id) else { return }
+        photos[index] = after
+        invalidateNativeGeometry(from: before, to: after)
         undoStack.append([before.id: MobileEditSnapshot(before)])
         if undoStack.count > 100 { undoStack.removeFirst() }
         redoStack = []; save(); schedule()
@@ -1400,7 +1428,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
     func beginParameterInteraction() {
         guard !isInteractionLocked, interactionStart == nil, let photo = current else { return }
         finishDevelopment()
-        interactionStart = photo; interactionGeneration += 1; interactionVersion = 0
+        interactionStart = photo; interactionGeneration += 1
         activeInteractionEdge = min(interactionEdge, max(fitPreviewEdge, min(3840, Int(viewport?.pixelLongEdge ?? 0))))
         activeInteractionSourceMP = lastFinalSourceMP
         if preferences.values.lowerPreviewInLowPower && ProcessInfo.processInfo.isLowPowerModeEnabled { activeInteractionEdge = min(1920, activeInteractionEdge) }
@@ -1415,9 +1443,18 @@ final class MobileOriginalExport: Identifiable, Sendable {
     }
     func endParameterInteraction() {
         guard let start = interactionStart else { return }
+        let latest = current
+        interactionRecipe = nil
+        interactionGeometry = nil
+        displayedInteractionEdit = nil
         interactionStart = nil; interactionGeneration += 1
         interactionTask?.cancel(); interactionTask = nil; engine.workGate.cancel()
-        if let photo = current, photo.id == start.id, photo.recipe != start.recipe || photo.geometry != start.geometry {
+        if let photo = latest, photo.id == start.id, photo.recipe != start.recipe || photo.geometry != start.geometry,
+           let index = libraryIndex(for: start.id) {
+            // current overlays only edits on the latest record, preserving marks
+            // and protection changes made while the ruler was down.
+            photos[index] = photo
+            invalidateNativeGeometry(from: start, to: photo)
             undoStack.append([start.id: MobileEditSnapshot(start)]); if undoStack.count > 100 { undoStack.removeFirst() }
             redoStack = []; save()
         }
@@ -1437,7 +1474,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 await previewCleanup?.value
                 try Task.checkCancellation()
                 while let photo = current, interactionStart?.id == photo.id, token == interactionGeneration {
-                    let version = interactionVersion
+                    // A → B → A may happen during the initial delay or while A
+                    // renders. Compare the actual edit, not a touch counter.
+                    if displayedInteractionEdit?.matches(photo) == true { break }
                     var settings = cameraRenderRecipe(photo)
                     settings["_interactivePreview"] = .bool(true)
                     settings["_interactiveEdge"] = .double(Double(max(800, activeInteractionEdge)))
@@ -1446,10 +1485,13 @@ final class MobileOriginalExport: Identifiable, Sendable {
                     let began = ContinuousClock.now
                     let result = try await engine.render(url: url(for: photo), recipe: settings,
                         megapixels: inputMP, geometry: photo.geometry)
+                    try Task.checkCancellation()
                     let working = try await engine.presentationImage(result, recipe: photo.recipe, geometry: photo.geometry)
+                    try Task.checkCancellation()
                     let display = try await engine.canvasImage(working)
                     try Task.checkCancellation()
                     guard active, token == interactionGeneration, selection == photo.id else { return }
+                    displayedInteractionEdit = MobileEditSnapshot(photo)
                     image = display; resolved = result.resolved
                     if let latitude = result.latitude { self.latitude = latitude }
                     let elapsed = began.duration(to: .now)
@@ -1459,8 +1501,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
                     if result.negativeWasCached { interactionCachedFrames += 1 }
 #endif
                     interactionEdge = MobilePreviewPolicy.nextInteractionEdge(activeInteractionEdge, seconds: seconds)
-                    if version == interactionVersion { break }
-                    // One in flight, one latest value. Never queue every touch.
+                    // Re-read only the latest edit before starting another frame.
                 }
             } catch is CancellationError { }
             catch { if token == interactionGeneration { previewStatus = T("Full preview updates when you let go", "松手后更新完整预览", "鬆手後更新完整預覽") } }
@@ -1642,7 +1683,8 @@ final class MobileOriginalExport: Identifiable, Sendable {
         schedule()
     }
     func schedule() {
-        guard editorVisible, !isImporting else { return }
+        // endParameterInteraction schedules the full preview with the final edit.
+        guard editorVisible, !isImporting, interactionStart == nil else { return }
         scheduleRender()
     }
     func compareCanvas(_ held: Bool) {

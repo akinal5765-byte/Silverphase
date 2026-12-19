@@ -481,9 +481,14 @@ enum MobileSmokeChecks {
             try require(document.current?.recipe["basic_exposure_ev"] == .double(0) &&
                         document.current?.recipe["exposure_compensation_ev"] == .double(0), "manual zero clears both offsets")
             let beforeDrag = document.current?.recipe
+            let revisionBeforeDrag = document.libraryPhotosRevision
             document.beginParameterInteraction()
             document.set("exposure_compensation_ev", .double(0.33))
             document.set("exposure_compensation_ev", .double(0.66))
+            try require(document.value("exposure_compensation_ev") == .double(0.66)
+                        && document.libraryPhoto(withID: first.id)?.recipe == beforeDrag
+                        && document.libraryPhotosRevision == revisionBeforeDrag,
+                        "the editor sees the latest ruler value without publishing library changes per touch")
             document.setDiscrete("camera_filter", .string("w8"))
             document.undo()
             try require(document.current?.recipe["camera_filter"] == beforeDrag?["camera_filter"] && document.current?.recipe["exposure_compensation_ev"] == .double(0.66), "discrete edit after a ruler drag has its own undo step")
@@ -491,6 +496,21 @@ enum MobileSmokeChecks {
             try require(document.current?.recipe == beforeDrag, "continuous ruler edits still undo as one transaction")
             document.redo()
             try require(document.current?.recipe["exposure_compensation_ev"] == .double(0.66), "continuous ruler edits still redo as one transaction")
+            let revisionBeforeReturn = document.libraryPhotosRevision
+            document.beginParameterInteraction()
+            document.set("exposure_compensation_ev", .double(0.33))
+            document.set("exposure_compensation_ev", .double(0.66))
+            document.endParameterInteraction()
+            try require(document.libraryPhotosRevision == revisionBeforeReturn && document.canRedo,
+                        "returning to the starting value leaves the library and redo stack untouched")
+            document.beginParameterInteraction()
+            document.set("exposure_compensation_ev", .double(0.5))
+            document.mark(first.id, rating: 3)
+            let revisionAfterMark = document.libraryPhotosRevision
+            document.endParameterInteraction()
+            try require(document.libraryPhotosRevision == revisionAfterMark + 1
+                        && document.libraryPhoto(withID: first.id)?.recipe["exposure_compensation_ev"] == .double(0.5)
+                        && document.current?.rating == 3, "release commits once and preserves a concurrent rating")
 #if SILVERPHASE_FILM_DAMAGE_LAB
             checks.append(contentsOf: try damageClipboardRegression())
 #endif
@@ -1343,6 +1363,17 @@ enum MobileSmokeChecks {
             try await Task.sleep(for: .milliseconds(20))
         }
         guard document.interactionFrames > 0, document.interactionFrames < 40 else { throw MobileFailure.message("交互预览未合并连续输入") }
+        let displayedFrames = document.interactionFrames
+        // Return to the displayed edit before the next coalesced render starts.
+        document.set("_grainAmount", .double(0.38))
+        document.set("_grainAmount", .double(0.39))
+        for _ in 0..<200 {
+            if !document.busy { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard !document.busy, document.interactionFrames == displayedFrames else {
+            throw MobileFailure.message("拖回已显示的参数时重复渲染了相同预览")
+        }
         document.endParameterInteraction()
         for _ in 0..<200 { if !document.busy { break }; try await Task.sleep(for: .milliseconds(50)) }
         guard document.current?.recipe["_grainAmount"]?.doubleValue == 0.39 else { throw MobileFailure.message("交互预览丢失最后一个值") }

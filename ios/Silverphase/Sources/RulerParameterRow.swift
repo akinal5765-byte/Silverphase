@@ -17,6 +17,7 @@ struct RulerParameterRow: View {
     private var shown: Double { preview ?? value }
     private var resolution: Double { pow(10, -Double(fractionDigits)) }
     var body: some View {
+        let label = String(format: "%.*f", fractionDigits, shown)
         VStack(spacing: 0) {
             HStack(alignment: .center) {
                 Text(title).font(EditorDesign.parameter).foregroundStyle(MobileStyle.secondaryText)
@@ -25,23 +26,30 @@ struct RulerParameterRow: View {
                     onInteraction?(false)
                     entry = String(format: "%.*f", fractionDigits, value); entering = true
                 } label: {
-                    Text(String(format: "%.*f", fractionDigits, shown))
+                    Text(label)
                         .font(EditorDesign.numericValue)
                         .modifier(AdjustmentNumberTransition(value: shown, fractionDigits: fractionDigits))
+                        .transaction { transaction in
+                            // Avoid restarting the rolling digit animation on every pan.
+                            if preview != nil {
+                                transaction.animation = nil
+                                transaction.disablesAnimations = true
+                            }
+                        }
                         .foregroundStyle(.primary)
                         .frame(minWidth: EditorDesign.hitSize, minHeight: EditorDesign.hitSize, alignment: .trailing)
                 }.buttonStyle(.plain).accessibilityLabel(T("Enter ", "输入", "輸入") + title)
             }.frame(minHeight: EditorDesign.hitSize)
             ToolTickRuler(value: $value, range: range, keyMarks: [], anchor: defaultValue,
                           height: EditorDesign.hitSize, step: step, resolution: resolution, referenceValue: referenceValue,
-                          onPreview: { preview = $0; if onInteraction != nil { value = $0 } },
+                          commitsWhileDragging: onInteraction != nil, onPreview: { preview = $0 },
                           onDragging: { onInteraction?($0) }, onEnd: { preview = nil },
                           onReset: onReset)
                 .frame(maxWidth: .infinity, minHeight: EditorDesign.hitSize, maxHeight: EditorDesign.hitSize)
                 .clipped()
                 .accessibilityElement().accessibilityLabel(title)
                 .accessibilityIdentifier("ruler." + title)
-                .accessibilityValue(String(format: "%.*f", fractionDigits, shown))
+                .accessibilityValue(label)
                 .accessibilityHint(T("Double-tap the ruler to restore the default", "双击刻度尺恢复默认值", "按兩下刻度尺恢復預設值"))
                 .accessibilityAction(named: T("Restore the default", "恢复默认值", "恢復預設值")) { preview = nil; onReset() }
                 .accessibilityAdjustableAction { direction in
