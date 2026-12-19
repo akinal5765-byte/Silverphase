@@ -318,6 +318,22 @@ final class SelectionModelTests: XCTestCase {
     ///
     /// `selectedFrames` maps over `frames`, so a url left behind is invisible
     /// — the batch would be short by one with nothing on screen to say which.
+    func testOrderedSelectionTracksRemovalAndReordering() throws {
+        let (session, urls) = try openedSession()
+        session.selectAllFrames(in: [urls[3], urls[1], urls[0]])
+        XCTAssertEqual(session.selectedFrameItems.map(\.id), [urls[0], urls[1], urls[3]])
+        XCTAssertEqual(session.selectedFrames, [urls[0], urls[1], urls[3]])
+        session.remove(urls[1])
+        XCTAssertEqual(session.frameIDs, [urls[0], urls[2], urls[3]])
+        XCTAssertEqual(session.selectedFrames, [urls[0], urls[3]])
+        session.selectRelative(1)
+        XCTAssertEqual(session.selectedFrameItems.map(\.id), [urls[2]])
+        session.open(urls: [urls[3], urls[2], urls[0]])
+        session.selectAllFrames()
+        XCTAssertEqual(session.selectedFrames, [urls[3], urls[2], urls[0]])
+        XCTAssertEqual(session.selectedFrameItems.map(\.id), session.selectedFrames)
+    }
+
     func testTheSetFollowsTheLibrary() throws {
         let (session, urls) = try openedSession()
         session.click(urls[0])
