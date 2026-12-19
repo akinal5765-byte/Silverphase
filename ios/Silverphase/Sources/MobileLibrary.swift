@@ -20,6 +20,7 @@ struct MobileLibrary: View {
     @State private var formatFilter: String?
     @State private var detail: LibraryPhotoDetailRequest?
     @State private var detailID = UUID()
+    @State private var detailIDs: [UUID] = []
     @State private var detailGridBackdrop: UIImage?
     @State private var thumbnails = LibraryThumbnailCache()
     @State private var gridIsMoving = false
@@ -198,7 +199,8 @@ struct MobileLibrary: View {
                 }.map(\.id)
                 guard ids.contains(id) else { return }
                 detailID = id
-                cameraDetail = LibraryPhotoDetailRequest(id: id, ids: ids)
+                detailIDs = ids
+                cameraDetail = LibraryPhotoDetailRequest(id: id)
             })
 #if DEBUG && targetEnvironment(simulator)
             .modifier(CameraPreferenceFixture())
@@ -299,7 +301,8 @@ struct MobileLibrary: View {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            detail = LibraryPhotoDetailRequest(id: photo.id, ids: ids.contains(photo.id) ? ids : [photo.id],
+            detailIDs = ids.contains(photo.id) ? ids : [photo.id]
+            detail = LibraryPhotoDetailRequest(id: photo.id,
                 entryImage: thumbnails.transitionImage(for: document.url(for: photo)),
                 entryRadius: squareThumbnails ? 0 : LibraryMasonryPlan.radius)
         }
@@ -337,7 +340,7 @@ struct MobileLibrary: View {
             if fromCamera { cameraDetail = nil }
             else { finishPhotoPull() }
         }
-        return MobilePhotoDetail(document: document, photoIDs: request.ids, initialHingeClosed: phoneHingeClosed,
+        return MobilePhotoDetail(document: document, photoIDs: $detailIDs, initialHingeClosed: phoneHingeClosed,
                           initialWindowSize: phoneWindowSize, photoID: $detailID,
                           gridBackdrop: fromCamera ? nil : detailGridBackdrop,
                           gridTarget: fromCamera ? nil : capturedGridTiles[detailID],
@@ -367,13 +370,33 @@ struct MobileLibrary: View {
             Button(T("Cancel", "取消", "取消"), role: .cancel) { detailDelete = nil }
             Button(T("Delete", "删除", "刪除"), role: .destructive) {
                 detailDelete = nil
-                if document.removePhotos([photo.id]) > 0 { dismissDetail() }
+                guard document.removePhotos([photo.id]) > 0 else { return }
+                // The old grid snapshot contains the deleted photo. Do not
+                // animate back onto it after the grid has reflowed.
+                detailGridBackdrop = nil
+                capturedGridTiles = [:]
+                if let next = Self.afterDeletion(photo.id, in: detailIDs, viewing: detailID) {
+                    detailIDs = next.ids
+                    detailID = next.selection
+                } else {
+                    dismissDetail()
+                }
             }
         } message: { _ in
             Text(T("This deletes the in-app original and edits, not the source you imported from.",
                    "只删除图库里的原片副本和编辑，不影响导入来源。", "只刪除圖庫裡的原檔副本和編輯，不影響匯入來源。"))
         }
         .overlay { notification(covered: detailEditor != nil || detailInfo != nil || detailExport != nil || detailCopy != nil || detailDelete != nil) }
+    }
+
+    // Preserve the order and filter captured at entry, including camera review.
+    static func afterDeletion(_ removed: UUID, in ids: [UUID], viewing current: UUID) -> (ids: [UUID], selection: UUID)? {
+        guard let index = ids.firstIndex(of: removed) else { return ids.isEmpty ? nil : (ids, current) }
+        var remaining = ids
+        remaining.remove(at: index)
+        guard !remaining.isEmpty else { return nil }
+        let next = current == removed ? remaining[min(index, remaining.count - 1)] : current
+        return (remaining, next)
     }
 
     private func exportPage(_ request: LibraryExportRequest, onDone: @escaping () -> Void) -> some View {
@@ -819,7 +842,6 @@ struct MobileLibrary: View {
 
 private struct LibraryPhotoDetailRequest: Identifiable {
     let id: UUID
-    let ids: [UUID]
     var entryImage: CGImage? = nil
     var entryRadius: CGFloat = 0
 }
