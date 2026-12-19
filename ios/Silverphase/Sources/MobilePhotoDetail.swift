@@ -5,7 +5,7 @@ import UIKit
 /// The viewer owns browsing state, not the editor's selected image or render session.
 struct MobilePhotoDetail: View {
     let document: MobileDocument
-    let photoIDs: [UUID]
+    @Binding var photoIDs: [UUID]
     let initialHingeClosed: Bool?
     let initialWindowSize: CGSize
     @Binding var photoID: UUID
@@ -169,7 +169,13 @@ struct MobilePhotoDetail: View {
         }
         .background(MobileStyle.canvas.ignoresSafeArea())
         .task(id: PreviewRequest(source: photo.map { document.libraryRenderRequestKey($0) }, scrubbing: stripScrubbing, edge: fitEdge, zoomed: zoomedDemand)) {
-            if previewID != photoID { preview = nil; previewID = nil }
+            if previewID != photoID {
+                // Deleting the current photo can select a neighbor without a pan.
+                preview = neighbors.values.first(where: { $0.id == photoID })?.image
+                previewID = preview == nil ? nil : photoID
+                displayedFilmKey = nil
+                stripProxyID = nil
+            }
             developedPreview = false
             previewLoading = true
             defer {
@@ -180,16 +186,19 @@ struct MobilePhotoDetail: View {
             }
             guard let photo else { return }
             let cached = document.libraryPreviewURL(photo)
+            let awaitingMatch = photo.needsCameraBrightnessMatch && photo.isRAWSource
             let started = ProcessInfo.processInfo.systemUptime
             let edge = fitEdge ?? 1600
-            if let ready = recentRenditions.first(where: { $0.key == cached && $0.edge >= edge }) {
+            if !awaitingMatch, let ready = recentRenditions.first(where: { $0.key == cached && $0.edge >= edge }) {
                 preview = ready.image; previewID = photo.id; developedPreview = true; displayedFilmKey = cached
 #if DEBUG
                 GalleryTileAudit.record("fit memory-hit \(max(ready.image.width, ready.image.height)) px")
 #endif
                 return
             }
-            let warm = await Self.loadPreview(cached, limit: 384)
+            let warm: CGImage?
+            if awaitingMatch { warm = nil }
+            else { warm = await Self.loadPreview(cached, limit: 384) }
             guard !Task.isCancelled else { return }
             if let warm {
                 if preview == nil || stripProxyID == photo.id || displayedFilmKey != cached {
@@ -207,12 +216,12 @@ struct MobilePhotoDetail: View {
                 }
             }
             guard !stripScrubbing, fitEdge != nil || preview == nil else { return }
-            // A cold RAW shows a small film render first, rather than waiting
-            // for the complete display tier before any film color appears.
+            // The 800 px draft has no exposure fit of its own. Keep the original
+            // visible while the fit pass computes the photo's baseline once.
             do {
                 if photo.id != entryPhotoID { try await Task.sleep(for: .milliseconds(110)) }
                 let renderEngine = renderer
-                if displayedFilmKey != cached {
+                if !awaitingMatch && displayedFilmKey != cached {
                     do {
                         let draft = try await withTaskCancellationHandler {
                             try await document.renderLibraryDraft(photo, using: renderEngine)
@@ -226,7 +235,7 @@ struct MobilePhotoDetail: View {
                 }
                 // A first zoom must not wait for a fitted tier that it no
                 // longer needs. A visible film draft can back the detail tile.
-                if zoomedDemand && displayedFilmKey == cached { return }
+                if zoomedDemand && !awaitingMatch && displayedFilmKey == cached { return }
                 let result = try await withTaskCancellationHandler {
                     try await document.renderLibraryDetail(photo, fitEdge: edge, using: renderEngine)
                 } onCancel: {
@@ -846,6 +855,7 @@ struct MobilePhotoDetail: View {
     private func picture(_ photo: MobilePhoto) -> some View {
         let seed = photo.id == entryPhotoID ? entryImage : nil
         let ready = (previewID == photo.id ? preview : nil) ?? seed
+            ?? neighbors.values.first(where: { $0.id == photo.id })?.image
         return ZStack {
             DetailZoomCanvas(photoID: photo.id, name: photo.name, image: ready,
                              reduceMotion: reduceMotion, developed: developedPreview,

@@ -50,6 +50,11 @@ struct MobilePhoto: Codable, Identifiable {
         (sourceTypeIdentifier.flatMap(UTType.init) ?? UTType(filenameExtension: URL(fileURLWithPath: filename).pathExtension))?
             .conforms(to: .rawImage) == true
     }
+    var needsCameraBrightnessMatch: Bool {
+        MobileProcessContract.rendersFilmColour(recipe) && MobileCameraPrep.enabled(recipe)
+            && recipe["digital_intermediate"]?.boolValue != true
+            && recipe[MobileCameraPrep.baseline] == nil && recipe[MobileCameraPrep.failure] == nil
+    }
 }
 
 /// Only this batch's private copies may be handed to share extensions.
@@ -902,8 +907,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
     // Await the result before preview or export. The caller's cancellation and
     // the original recipe guard keep late results from overwriting edits.
     private func resolveCameraBrightness(_ photo: MobilePhoto, using renderer: MobileEngine) async throws -> MobilePhoto {
-        guard MobileProcessContract.rendersFilmColour(photo.recipe), MobileCameraPrep.enabled(photo.recipe), photo.recipe["digital_intermediate"]?.boolValue != true,
-              photo.recipe[MobileCameraPrep.baseline] == nil, photo.recipe[MobileCameraPrep.failure] == nil else { return photo }
+        guard photo.needsCameraBrightnessMatch else { return photo }
         let source = url(for: photo)
         let type = photo.sourceTypeIdentifier.flatMap(UTType.init) ?? UTType(filenameExtension: source.pathExtension)
         guard type?.conforms(to: .rawImage) == true || (photo.id == selection && resolved["_raw"]?.boolValue == true)
@@ -1198,7 +1202,6 @@ final class MobileOriginalExport: Identifiable, Sendable {
         guard !isInteractionLocked, let before = current else { return }
         var after = before
         change(&after)
-        MobileCameraPrep.invalidateMatch(from: before.recipe, in: &after.recipe)
         if pickingNeutral { pickingNeutral = false }
         if neutralPreview != nil { neutralPreview = nil }
         if interactionStart?.id == before.id {
@@ -1213,6 +1216,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
             return
         }
         guard let index = libraryIndex(for: before.id) else { return }
+        MobileCameraPrep.invalidateMatch(from: before.recipe, in: &after.recipe)
         photos[index] = after
         invalidateNativeGeometry(from: before, to: after)
         undoStack.append([before.id: MobileEditSnapshot(before)])
@@ -1449,8 +1453,11 @@ final class MobileOriginalExport: Identifiable, Sendable {
         displayedInteractionEdit = nil
         interactionStart = nil; interactionGeneration += 1
         interactionTask?.cancel(); interactionTask = nil; engine.workGate.cancel()
-        if let photo = latest, photo.id == start.id, photo.recipe != start.recipe || photo.geometry != start.geometry,
+        if var photo = latest, photo.id == start.id, photo.recipe != start.recipe || photo.geometry != start.geometry,
            let index = libraryIndex(for: start.id) {
+            // Hold the matched exposure through a white balance drag. Refit only
+            // the committed change, never a transient move back to the start.
+            MobileCameraPrep.invalidateMatch(from: start.recipe, in: &photo.recipe)
             // current overlays only edits on the latest record, preserving marks
             // and protection changes made while the ruler was down.
             photos[index] = photo
@@ -1481,7 +1488,13 @@ final class MobileOriginalExport: Identifiable, Sendable {
                     settings["_interactivePreview"] = .bool(true)
                     settings["_interactiveEdge"] = .double(Double(max(800, activeInteractionEdge)))
                     let changesDecode = ["_temperature", "_tint", "_lens"].contains { photo.recipe[$0] != interactionStart?.recipe[$0] }
-                    let inputMP = changesDecode || activeInteractionSourceMP <= 0 ? MobilePreviewPolicy.megapixels(edge: activeInteractionEdge, aspect: photo.sourceAspect) : activeInteractionSourceMP
+                    if changesDecode || activeInteractionSourceMP <= 0 {
+                        let requested = MobilePreviewPolicy.megapixels(edge: activeInteractionEdge, aspect: photo.sourceAspect)
+                        // Stay within the engine's session-reopen budget for the
+                        // entire drag, even when moving back to the initial WB.
+                        activeInteractionSourceMP = changesDecode ? min(requested, MobileEngine.liveReopenLimitMP) : requested
+                    }
+                    let inputMP = activeInteractionSourceMP
                     let began = ContinuousClock.now
                     let result = try await engine.render(url: url(for: photo), recipe: settings,
                         megapixels: inputMP, geometry: photo.geometry)
