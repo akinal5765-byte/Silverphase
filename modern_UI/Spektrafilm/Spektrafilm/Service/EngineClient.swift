@@ -749,13 +749,11 @@ actor EngineClient {
         // A `params_delta` on a render is applied first, which is what the
         // wire's `reprint(params_delta:)` meant.
         if let delta = request.paramsDelta, !delta.isEmpty {
-            var out: UnsafeMutablePointer<CChar>?
             let json = try encode(delta)
             let started = Date()
-            guard json.withCString({ spk_set_params(session, $0, &out) }) == SPK_OK else {
+            guard json.withCString({ spk_set_params(session, $0, nil) }) == SPK_OK else {
                 throw ClientError.engine(lastError())
             }
-            if let out { spk_string_free(out) }
             noteSetParams(delta, elapsed: Date().timeIntervalSince(started) * 1000)
         }
 

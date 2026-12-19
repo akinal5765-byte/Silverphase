@@ -8,7 +8,7 @@ struct MobileExportPanel: View {
     @State private var selectingFolder = false
     private var recipe: Binding<MobileExportRecipe> { $document.exportRecipe }
     private var targets: [UUID] {
-        if let fixedIDs { return fixedIDs.filter { id in document.photos.contains { $0.id == id } } }
+        if let fixedIDs { return fixedIDs.filter { document.libraryPhoto(withID: $0) != nil } }
         return switch document.exportRecipe.scope {
         case "all": document.photos.map(\.id)
         case "picked": document.photos.filter { $0.flag == "pick" }.map(\.id)
@@ -100,7 +100,8 @@ struct MobileExportPanel: View {
                 Text(T("The saved custom name is in use; changing the ticks switches to the ticked fields.", "当前沿用已保存的自定义命名；修改勾选后使用所选项目组合。", "目前沿用已儲存的自訂命名；修改勾選後使用所選項目組合。"))
                     .font(EditorDesign.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            let photo = targets.first.flatMap { id in document.photos.first { $0.id == id } }
+            let targetIDs = targets
+            let photo = targetIDs.first.flatMap { document.libraryPhoto(withID: $0) }
             let film = photo?.recipe["film_stock"]?.stringValue ?? MobileProcessContract.defaults["film_stock"]?.stringValue ?? "film"
             let paper = photo?.recipe["print_stock"]?.stringValue ?? MobileProcessContract.defaults["print_stock"]?.stringValue ?? "paper"
             Text(T("Preview: ", "预览：", "預覽：") + document.exportRecipe.stem(original: photo?.name ?? T("photo.jpg", "照片.jpg", "照片.jpg"), film: film, paper: paper, counter: 1) + "." + document.exportRecipe.format.fileExtension)
@@ -115,12 +116,12 @@ struct MobileExportPanel: View {
                 row(T("Existing files", "同名文件", "同名檔案")) { Picker(T("Existing files", "同名文件", "同名檔案"), selection: recipe.existing) { Text(T("Add a number", "添加序号", "加入序號")).tag("suffix"); Text(T("Overwrite", "覆盖", "覆蓋")).tag("overwrite"); Text(T("Skip", "跳过", "跳過")).tag("skip") }.labelsHidden() }
                 Button(T("Use the system share sheet", "改用系统分享", "改用系統分享")) { document.exportFolder = nil }.font(EditorDesign.parameter)
             }
-            SmallAction(title: document.delivering ? T("Saving…", "正在保存…", "正在儲存…") : T("Save to Photos · \(targets.count)", "保存到照片 · \(targets.count) 张", "儲存到照片 · \(targets.count) 張"), symbol: "photo.badge.arrow.down", prominent: true) {
+            SmallAction(title: document.delivering ? T("Saving…", "正在保存…", "正在儲存…") : T("Save to Photos · \(targetIDs.count)", "保存到照片 · \(targetIDs.count) 张", "儲存到照片 · \(targetIDs.count) 張"), symbol: "photo.badge.arrow.down", prominent: true) {
                 document.export(document.exportRecipe.format, destination: .photos, ids: targets)
-            }.padding(.top, 12).accessibilityIdentifier("export.photos").disabled(document.busy || document.delivering || targets.isEmpty || document.exportRecipe.format == .di)
+            }.padding(.top, 12).accessibilityIdentifier("export.photos").disabled(document.busy || document.delivering || targetIDs.isEmpty || document.exportRecipe.format == .di)
             SmallAction(title: document.exportFolder == nil ? T("Export or Share Files…", "导出／分享文件…", "匯出／分享檔案…") : T("Export to Folder", "导出到文件夹", "匯出到檔案夾"), symbol: "square.and.arrow.up") {
                 document.export(document.exportRecipe.format, ids: targets)
-            }.padding(.top, 8).accessibilityIdentifier("export.files").disabled(document.busy || document.delivering || targets.isEmpty)
+            }.padding(.top, 8).accessibilityIdentifier("export.files").disabled(document.busy || document.delivering || targetIDs.isEmpty)
         }
         .font(EditorDesign.parameter).toggleStyle(.switch).pickerStyle(.menu)
         .padding(.horizontal, EditorDesign.contentInset).padding(.vertical, 8)

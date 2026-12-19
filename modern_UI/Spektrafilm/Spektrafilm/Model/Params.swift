@@ -925,10 +925,21 @@ struct FilmParams: Codable, Equatable, Sendable {
     func delta(from other: FilmParams) -> (delta: [String: ParamValue], layers: Set<ParamLayer>) {
         var delta: [String: ParamValue] = [:]
         var layers = Set<ParamLayer>()
-        let theirs = Dictionary(uniqueKeysWithValues: other.wire.map { ($0.name, $0.value) })
-        for f in wire where theirs[f.name] != f.value {
-            delta[f.name] = f.value
-            layers.insert(f.layer)
+        let previous = other.wire
+        let current = wire
+        // Most slider edits keep the same field layout. Optional meter, paper
+        // and paired-frame fields can change it, even with the same total count.
+        if current.count == previous.count && current.indices.allSatisfy({ current[$0].name == previous[$0].name }) {
+            for i in current.indices where current[i].value != previous[i].value {
+                delta[current[i].name] = current[i].value
+                layers.insert(current[i].layer)
+            }
+        } else {
+            let theirs = Dictionary(uniqueKeysWithValues: previous.lazy.map { ($0.name, $0.value) })
+            for f in current where theirs[f.name] != f.value {
+                delta[f.name] = f.value
+                layers.insert(f.layer)
+            }
         }
         // A film change also invalidates the print side (the service says so).
         if delta["film_stock"] != nil { layers.insert(.print) }

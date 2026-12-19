@@ -44,34 +44,49 @@ struct Filmstrip: View {
     private var stripInset: CGFloat { 0 }
 
     var body: some View {
+        let visible = visibleFrames
+        let scope = compact && markFilter.isActive ? visible.map(\.id) : session.frameIDs
         Group {
             if compact {
                 VStack(spacing: Theme.Metric.space8) {
                     navigatorToolbar
-                    thumbnails.frame(height: Theme.Metric.browserContentHeight)
+                    thumbnails(visible).frame(height: Theme.Metric.browserContentHeight)
                 }
                 .padding(Theme.Metric.browserInset)
                 .frame(height: stripHeight)
                 .modifier(EditorChromeSurface())
             } else {
-                thumbnails.frame(height: stripHeight)
+                thumbnails(visible).frame(height: stripHeight)
             }
         }
-        .background(PhotoSelectAllShortcut(scope: visibleFrames.map(\.id)) {
+        .background(PhotoSelectAllShortcut(scope: scope) {
             session.selectAllFrames(in: $0)
         })
-        .task(id: session.frames.map(\.id)) { await session.photoMarks.preload(session.frames.map(\.id)) }
+        .task(id: session.frameIDs) { await session.photoMarks.preload(session.frameIDs) }
         .task(id: session.selectedFrames) {
             let urls = session.selectedFrames
             guard urls.count > 1 else { batchEXIF = ""; return }
             batchEXIF = ""
-            let readouts = await Task.detached(priority: .utility) { urls.map { EXIFReadout.read($0) } }.value
+            let reader = Task.detached(priority: .utility) { () -> [EXIFReadout?] in
+                var result: [EXIFReadout?] = []
+                result.reserveCapacity(urls.count)
+                for url in urls {
+                    guard !Task.isCancelled else { return [] }
+                    result.append(EXIFReadout.read(url))
+                }
+                return result
+            }
+            let readouts = await withTaskCancellationHandler {
+                await reader.value
+            } onCancel: {
+                reader.cancel()
+            }
             guard !Task.isCancelled else { return }
             batchEXIF = EXIFReadout.summary(readouts)
         }
     }
 
-    private var thumbnails: some View {
+    private func thumbnails(_ visible: [Frame]) -> some View {
         HStack(spacing: 0) {
             Spacer().frame(width: leadingInset)
             if !compact {
@@ -80,7 +95,7 @@ struct Filmstrip: View {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: compact ? Theme.Metric.space4 : 14) {
-                        ForEach(visibleFrames) { frame in
+                        ForEach(visible) { frame in
                             FilmstripCell(frame: frame,
                                           framing: session.framing(of: frame.id),
                                           state: session.frameStates[frame.id] ?? .unprocessed,
@@ -96,10 +111,11 @@ struct Filmstrip: View {
                                 // so stacking one would fire both and a
                                 // ⌘-click would collapse the set as well.
                                 .onTapGesture {
-                                    session.click(frame.id,
-                                                  command: NSEvent.modifierFlags.contains(.command),
-                                                  shift: NSEvent.modifierFlags.contains(.shift),
-                                                  rangeScope: visibleFrames.map(\.id))
+                                    let flags = NSEvent.modifierFlags
+                                    let shift = flags.contains(.shift)
+                                    let filtered = shift && compact && markFilter.isActive
+                                    session.click(frame.id, command: flags.contains(.command), shift: shift,
+                                                  rangeScope: filtered ? visibleFrames.map(\.id) : nil)
                                 }
                                 .contextMenu {
                                     SettingsClipboardMenu(session: session, frame: frame.id)
@@ -134,7 +150,7 @@ struct Filmstrip: View {
             // cannot go stale.
             Text(compact ? T("No photos match these filters", "没有符合筛选条件的照片", "沒有符合篩選條件的照片") : L(.statusEmptyFilmstrip))
                 .font(Theme.Font.label).foregroundStyle(Theme.dim)
-                .opacity((compact ? visibleFrames.isEmpty && markFilter.isActive : session.frames.isEmpty) ? 1 : 0)
+                .opacity((compact ? visible.isEmpty && markFilter.isActive : session.frames.isEmpty) ? 1 : 0)
                 .allowsHitTesting(false)
         }
         // The outer navigator owns the shared glass surface.
@@ -459,7 +475,7 @@ struct SelectedFramesGrid: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVGrid(columns: columns, alignment: .center, spacing: Theme.Metric.space20) {
-                ForEach(session.frames.filter { session.isPicked($0.id) }) { frame in
+                ForEach(session.selectedFrameItems) { frame in
                     SelectedFrameTile(frame: frame, isOpen: frame.id == session.selection,
                                       cropGeometry: session.thumbnailGeometry(for: frame.id))
                         .contentShape(Rectangle())

@@ -1235,14 +1235,14 @@ final class MobileOriginalExport: Identifiable, Sendable {
         guard !isInteractionLocked else { return }
         endParameterInteraction()
         isSelectingPhotos = true
-        selectedPhotoIDs = id.flatMap { id in photos.contains(where: { $0.id == id }) ? Set([id]) : nil } ?? []
+        selectedPhotoIDs = id.flatMap { id in libraryPhoto(withID: id) != nil ? Set([id]) : nil } ?? []
     }
     func endPhotoSelection() {
         guard !isInteractionLocked else { return }
         isSelectingPhotos = false; selectedPhotoIDs = []
     }
     func togglePhotoSelection(_ id: UUID) {
-        guard !isInteractionLocked, isSelectingPhotos, photos.contains(where: { $0.id == id }) else { return }
+        guard !isInteractionLocked, isSelectingPhotos, libraryPhoto(withID: id) != nil else { return }
         if selectedPhotoIDs.contains(id) { selectedPhotoIDs.remove(id) } else { selectedPhotoIDs.insert(id) }
     }
     func selectAllPhotos(_ ids: [UUID]) {
@@ -1377,8 +1377,8 @@ final class MobileOriginalExport: Identifiable, Sendable {
         for photo in removed {
             do { if FileManager.default.fileExists(atPath: url(for: photo).path) { try FileManager.default.removeItem(at: url(for: photo)) } }
             catch { self.error = T("The photo left the library, but cleaning up the original failed: \(error.localizedDescription)", "照片已从图库移除，但清理原文件失败：\(error.localizedDescription)", "照片已從圖庫移除，但清理原檔案失敗：\(error.localizedDescription)") }
-            MobileLibraryPreview.remove(photo.id)
         }
+        MobileLibraryPreview.remove(ids)
         if plan.locked > 0 {
             postNotification(T("Deleted \(removed.count) · Kept \(plan.locked) locked",
                                "已删除 \(removed.count) 张，保留 \(plan.locked) 张锁定照片",
@@ -1858,7 +1858,10 @@ final class MobileOriginalExport: Identifiable, Sendable {
         cancelDetail()
         let detailCleanup = detailCleanupTask
         let previewCleanup = previewCleanupTask
-        let targets = ids.map { selected in photos.filter { selected.contains($0.id) } } ?? current.map { [$0] } ?? []
+        let targets = ids.map { requested in
+            let selected = Set(requested)
+            return photos.filter { selected.contains($0.id) }
+        } ?? current.map { [$0] } ?? []
         guard !targets.isEmpty else { return }
         var options = exportRecipe; options.format = format
         if destination == .photos && format == .di { error = T("Save Cineon Log TIFF to a file as it cannot be saved to Photos as a finished photo.", "Cineon Log TIFF 请导出到文件，不能作为成片存入照片图库。", "Cineon Log TIFF 請匯出到檔案，不能作為成片存入照片圖庫。"); return }

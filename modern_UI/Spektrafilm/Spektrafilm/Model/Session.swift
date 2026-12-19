@@ -31,7 +31,16 @@ import SwiftUI
 @Observable
 final class Session: CanvasHost {
     // MARK: library
-    private(set) var frames: [Frame] = []
+    private(set) var frames: [Frame] = [] {
+        didSet {
+            orderedPicks = nil
+            frameIDs = frames.map(\.id)
+            framePositions = Dictionary(uniqueKeysWithValues: frameIDs.enumerated().map { ($0.element, $0.offset) })
+        }
+    }
+    private(set) var frameIDs: [URL] = []
+    @ObservationIgnored private var framePositions: [URL: Int] = [:]
+    @ObservationIgnored private var orderedPicks: (items: [Frame], urls: [URL])?
     private(set) var frameStates: [URL: FrameState] = [:]
     var selection: URL?
 
@@ -44,7 +53,9 @@ final class Session: CanvasHost {
     /// putting a frame on the canvas is not picking it, which is the whole
     /// reason the export run can walk a batch without eating it. Writable from
     /// a view, this would be a fifth notion of "selected".
-    private(set) var picked: Set<URL> = []
+    private(set) var picked: Set<URL> = [] {
+        didSet { orderedPicks = nil }
+    }
     /// Last direct pick; range gestures keep this fixed until another direct pick.
     private var pickAnchor: URL?
 
@@ -60,7 +71,26 @@ final class Session: CanvasHost {
     /// Deliberately *not* `selection`. That one is what is on the canvas, and
     /// ⌘-click must be able to grow this set without moving it (`notes.md`:
     /// "the viewed image stays as the one the user is previously on").
-    var selectedFrames: [URL] { frames.map(\.id).filter(picked.contains) }
+    var selectedFrames: [URL] { orderedSelection.urls }
+    var selectedFrameItems: [Frame] { orderedSelection.items }
+
+    private var orderedSelection: (items: [Frame], urls: [URL]) {
+        // Read both observable inputs even on a cache hit, so every view tracks changes.
+        let library = frames
+        let members = picked
+        if let orderedPicks { return orderedPicks }
+        let items: [Frame]
+        if members.isEmpty {
+            items = []
+        } else if members.count == 1, let url = members.first, let index = framePositions[url] {
+            items = [library[index]]
+        } else {
+            items = library.filter { members.contains($0.id) }
+        }
+        let result = (items: items, urls: items.map(\.id))
+        orderedPicks = result
+        return result
+    }
 
     /// The canvas becomes a contact sheet only for an actual batch.
     var modernBatchGridActive: Bool { selectedFrames.count > 1 }
@@ -1512,9 +1542,15 @@ final class Session: CanvasHost {
         ThumbnailCache.shared.clear()
         frames = new
         // One read per frame, for both things the library shows of it.
-        let saved = new.map { ($0.id, Sidecar.load(for: $0.id)) }
-        frameStates = Dictionary(uniqueKeysWithValues: saved.map { ($0.0, $0.1?.state ?? .unprocessed) })
-        savedGeometry = Dictionary(uniqueKeysWithValues: saved.map { ($0.0, $0.1?.geometry ?? .default) })
+        var states = Dictionary<URL, FrameState>(minimumCapacity: new.count)
+        var geometries = Dictionary<URL, Geometry>(minimumCapacity: new.count)
+        for frame in new {
+            let saved = Sidecar.load(for: frame.id)
+            states[frame.id] = saved?.state ?? .unprocessed
+            geometries[frame.id] = saved?.geometry ?? .default
+        }
+        frameStates = states
+        savedGeometry = geometries
         libraryTitle = urls.count == 1 ? urls[0].lastPathComponent : "\(new.count) files"
         renderer.store.removeAll()
         // A new folder is a new set: whatever was picked belongs to the
@@ -1598,7 +1634,7 @@ final class Session: CanvasHost {
         let saved = Sidecar.load(for: url)
         frameStates[url] = saved?.state ?? .unprocessed
         savedGeometry[url] = saved?.geometry ?? .default
-        if url == selection { sidecar = Sidecar.load(for: url) ?? Sidecar() }
+        if url == selection { sidecar = saved ?? Sidecar() }
     }
 
     /// Drop a frame from the session. Never touches the file.
@@ -1626,7 +1662,7 @@ final class Session: CanvasHost {
     /// A chevron or an arrow key: the same act as a plain click on the
     /// neighbouring frame, and it collapses the set for the same reason.
     func selectRelative(_ delta: Int) {
-        guard let selection, let i = frames.firstIndex(where: { $0.id == selection }) else { return }
+        guard let selection, let i = framePositions[selection] else { return }
         let j = (i + delta).clamped(to: 0...(frames.count - 1))
         if j != i { click(frames[j].id) }
     }
@@ -1649,10 +1685,9 @@ final class Session: CanvasHost {
     /// Hidden frames must not be reintroduced by the range or its anchor.
     func click(_ url: URL, command: Bool = false, shift: Bool = false, rangeScope: [URL]? = nil) {
         guard !batchExporting else { return }
-        guard frames.contains(where: { $0.id == url }) else { return }
+        guard framePositions[url] != nil else { return }
         if shift {
-            let imported = Set(frames.map(\.id))
-            let order = (rangeScope ?? frames.map(\.id)).filter { imported.contains($0) }
+            let order = rangeScope?.filter { framePositions[$0] != nil } ?? frameIDs
             let visible = Set(order)
             guard visible.contains(url) else { return }
             let anchor = [pickAnchor, selection, url].compactMap { $0 }.first { visible.contains($0) } ?? url
@@ -1682,8 +1717,7 @@ final class Session: CanvasHost {
     /// Select exactly the navigator's visible photos, not the backing library.
     func selectAllFrames(in scope: [URL]? = nil) {
         guard !batchExporting else { return }
-        let imported = Set(frames.map(\.id))
-        let order = (scope ?? frames.map(\.id)).filter { imported.contains($0) }
+        let order = scope?.filter { framePositions[$0] != nil } ?? frameIDs
         guard let first = order.first else { return }
         picked = Set(order)
         pickAnchor = first

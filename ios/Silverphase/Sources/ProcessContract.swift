@@ -13,6 +13,13 @@ enum MobileProcessContract {
         }
         return try JSONDecoder().decode(Contract.self, from: Data(contentsOf: url))
     }
+    private static let paperGrades: Result<[String: [String: Double]], Error> = Result {
+        guard let url = Bundle.main.url(forResource: "paper_grades", withExtension: "json",
+                                        subdirectory: StockCatalog.resourceDirectory + "/engine"),
+              let table = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        else { return [:] }
+        return table["grades"] as? [String: [String: Double]] ?? [:]
+    }
     static var defaults: [String: WireValue] { (try? loaded.get().wire) ?? [:] }
     static var frames: [Frame] { (try? loaded.get().ui.frames) ?? [] }
     static let clientDefaults: [String: WireValue] = [
@@ -94,9 +101,15 @@ enum MobileProcessContract {
             !(recipe["digital_intermediate"]?.boolValue == true && recipe["scan_film"]?.boolValue != true)
     }
 
+    static func filmFormatMM(_ recipe: [String: WireValue], aspect: Double) -> WireValue {
+        let side = recipe["_filmSide"]?.stringValue ?? "short"
+        let length = recipe["_sideLengthMM"]?.doubleValue ?? 24
+        return .double(min(200, max(4, side == "long" ? length : length * max(aspect, 1 / max(0.001, aspect)))))
+    }
+
     static func wire(_ recipe: [String: WireValue], aspect: Double) throws -> [String: WireValue] {
         var values = try loaded.get().wire
-        values.merge(recipe.filter { !$0.key.hasPrefix("_") }) { _, new in new }
+        for (key, value) in recipe where !key.hasPrefix("_") { values[key] = value }
         values[MobileCameraPrep.exposure] = .double(rendersFilmColour(recipe) ? MobileCameraPrep.totalExposure(recipe) : (recipe[MobileCameraPrep.exposure]?.doubleValue ?? 0).clamped(to: MobileCameraPrep.range))
         func number(_ key: String, _ fallback: Double) -> Double { recipe[key]?.doubleValue ?? fallback }
         func bool(_ key: String, _ fallback: Bool) -> Bool { recipe[key]?.boolValue ?? fallback }
@@ -131,14 +144,10 @@ enum MobileProcessContract {
         if scan || di || digital { values["enlarger_diffusion_active"] = .bool(false) }
         if di || digital { values["scene_latitude_active"] = .bool(false) }
         if recipe["film_format_mm"] == nil || recipe["_filmFrame"] != nil || recipe["_filmSide"] != nil {
-            let side = recipe["_filmSide"]?.stringValue ?? "short"
-            let length = number("_sideLengthMM", 24)
-            values["film_format_mm"] = .double(min(200, max(4, side == "long" ? length : length * max(aspect, 1 / max(0.001, aspect)))))
+            values["film_format_mm"] = filmFormatMM(recipe, aspect: aspect)
         }
         if paper == "ilford_multigrade_iv_rc", !scan, !di, !digital {
-            if let url = Bundle.main.url(forResource: "paper_grades", withExtension: "json", subdirectory: StockCatalog.resourceDirectory + "/engine"),
-               let table = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any],
-               let grades = table["grades"] as? [String: [String: Double]], let grade = grades[recipe["_paperGrade"]?.stringValue ?? "2"] {
+            if let grade = try paperGrades.get()[recipe["_paperGrade"]?.stringValue ?? "2"] {
                 for key in ["m_filter_neutral", "y_filter_neutral", "c_filter_neutral"] { if let v = grade[key] { values[key] = .double(v) } }
                 values["print_exposure"] = .double(min(20, max(0.05, (values["print_exposure"]?.doubleValue ?? 1) * (grade["print_exposure"] ?? 1))))
                 values["m_filter_shift"] = .double(0); values["y_filter_shift"] = .double(0)

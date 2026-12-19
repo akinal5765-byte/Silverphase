@@ -47,6 +47,11 @@ enum CameraBrightnessFit {
         let quantiles: [Double]
         let nearWhite: Double
 
+        private nonisolated static let linearSRGB: [Double] = (0...255).map { i in
+            let v = Double(i) / 255
+            return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+
         nonisolated init(_ image: CGImage, space: CGColorSpace) throws {
             let scale = min(1, Double(CameraBrightnessFit.edge) / Double(max(image.width, image.height)))
             let width = max(1, Int(Double(image.width) * scale))
@@ -58,10 +63,7 @@ enum CameraBrightnessFit {
             context.interpolationQuality = .medium
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             let mx = width / 10, my = height / 10
-            let linear = (0...255).map { i in
-                let v = Double(i) / 255
-                return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
-            }
+            let linear = Self.linearSRGB
             var luminance: [Double] = []
             var whiteCount = 0
             luminance.reserveCapacity((width - 2 * mx) * (height - 2 * my))
