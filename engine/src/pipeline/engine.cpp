@@ -912,28 +912,30 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
                                                   &engine->setup_cache);
     if (!session->pipeline->build(session->params, error)) { g_error = error; return nullptr; }
 
-    Json meta = Json::object();
-    meta.set("width", Json(double(frame.width)));
-    meta.set("height", Json(double(frame.height)));
-    meta.set("megapixels", Json(std::round(double(frame.width) * double(frame.height) / 1e4) / 100.0));
-    meta.set("source", Json(std::string("<in-process>")));
+    if (out_json) {
+        Json meta = Json::object();
+        meta.set("width", Json(double(frame.width)));
+        meta.set("height", Json(double(frame.height)));
+        meta.set("megapixels", Json(std::round(double(frame.width) * double(frame.height) / 1e4) / 100.0));
+        meta.set("source", Json(std::string("<in-process>")));
 
-    // `detected_input` is the service's file sniffing, and the engine no
-    // longer opens files: the caller decoded the frame and knows its encoding,
-    // so it reports what it passed in. Kept in the reply because the frontend
-    // reads it (contract §2's additive fields).
-    Json detected = Json::object();
-    detected.set("input_color_space", Json(session->params.io.input_color_space));
-    detected.set("input_cctf_decoding", Json(session->params.io.input_cctf_decoding));
-    detected.set("input_color_space_source", Json(std::string("caller")));
+        // `detected_input` is the service's file sniffing, and the engine no
+        // longer opens files: the caller decoded the frame and knows its encoding,
+        // so it reports what it passed in. Kept in the reply because the frontend
+        // reads it (contract §2's additive fields).
+        Json detected = Json::object();
+        detected.set("input_color_space", Json(session->params.io.input_color_space));
+        detected.set("input_cctf_decoding", Json(session->params.io.input_cctf_decoding));
+        detected.set("input_color_space_source", Json(std::string("caller")));
 
-    Json out = Json::object();
-    out.set("session_id", Json(session->session_id));
-    out.set("meta", std::move(meta));
-    out.set("detected_input", std::move(detected));
-    out.set("params", read_params(session->params));
-    out.set("capabilities", engine->capabilities_json());
-    if (out_json) *out_json = dup_json(out);
+        Json out = Json::object();
+        out.set("session_id", Json(session->session_id));
+        out.set("meta", std::move(meta));
+        out.set("detected_input", std::move(detected));
+        out.set("params", read_params(session->params));
+        out.set("capabilities", engine->capabilities_json());
+        *out_json = dup_json(out);
+    }
 
     spk_session* raw = session.release();
     {
@@ -2019,10 +2021,12 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
         }
     }
 
-    Json out = Json::object();
-    out.set("invalidated", Json(std::string(shoot ? "shoot" : "print")));
-    out.set("params", read_params(session->params));
-    if (out_json) *out_json = dup_json(out);
+    if (out_json) {
+        Json out = Json::object();
+        out.set("invalidated", Json(std::string(shoot ? "shoot" : "print")));
+        out.set("params", read_params(session->params));
+        *out_json = dup_json(out);
+    }
     return SPK_OK;
 }
 

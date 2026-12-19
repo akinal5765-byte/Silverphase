@@ -284,19 +284,22 @@ actor MobileEngine {
                 galleryTrace?.mark("decode end \(decoded.width)x\(decoded.height)")
                 traceExport("decoded")
                 try Task.checkCancellation()
-                if recipe["overscan_active"]?.boolValue != true, recipe["film_format_mm"] == nil || recipe["_filmFrame"] != nil || recipe["_filmSide"] != nil {
-                    delta["film_format_mm"] = try processWire(recipe, aspect: decodeInfo["_sourceAspect"]?.doubleValue ?? aspect, orientedAspect: metadata.aspect, geometry: geometry)["film_format_mm"]
+                // Decode can refine the sensor aspect. Only the uncropped auto
+                // format depends on it. The crop override uses the oriented aspect.
+                if let sensorAspect = decodeInfo["_sourceAspect"]?.doubleValue, sensorAspect != aspect,
+                   recipe["overscan_active"]?.boolValue != true,
+                   !recalculatesCropFormat(recipe, geometry: geometry),
+                   recipe["film_format_mm"] == nil || recipe["_filmFrame"] != nil || recipe["_filmSide"] != nil {
+                    delta["film_format_mm"] = MobileProcessContract.filmFormatMM(recipe, aspect: sensorAspect)
                 }
                 var input = spk_device_image(buffer: Unmanaged.passUnretained(decoded.buffer as AnyObject).toOpaque(),
                                              width: UInt32(decoded.width), height: UInt32(decoded.height), channels: 4)
-                var reply: UnsafeMutablePointer<CChar>?
                 var openingDelta = delta
                 openingDelta["product_defaults"] = .bool(true)
                 let openingJSON = String(decoding: try JSONEncoder().encode(openingDelta), as: UTF8.self)
                 galleryTrace?.mark("open session start")
-                session = spk_open_device(engine, &input, openingJSON, &reply)
+                session = spk_open_device(engine, &input, openingJSON, nil)
                 galleryTrace?.mark("open session end")
-                if let reply { spk_string_free(reply) }
                 guard session != nil else { close(); throw MobileFailure.message(TDetached("The image engine session could not be opened", "无法打开图像引擎会话", "無法開啟影像引擎會話")) }
                 if let base = decoded.neutral {
                     input.buffer = Unmanaged.passUnretained(base as AnyObject).toOpaque()
@@ -312,9 +315,7 @@ actor MobileEngine {
                 let changed = delta.filter { appliedWire[$0.key] != $0.value }
                 if !changed.isEmpty {
                     let json = String(decoding: try JSONEncoder().encode(changed), as: UTF8.self)
-                    var reply: UnsafeMutablePointer<CChar>?
-                    let status = spk_set_params(session, json, &reply)
-                    if let reply { spk_string_free(reply) }
+                    let status = spk_set_params(session, json, nil)
                     guard status == SPK_OK else { throw failure() }
                 }
             }
@@ -387,13 +388,17 @@ actor MobileEngine {
             try Task.checkCancellation()
             if status == SPK_ERR_CANCELLED { throw CancellationError() }
             guard status == SPK_OK, let pixels = result.rgba16 else { throw failure() }
-            var reply: UnsafeMutablePointer<CChar>?
-            guard spk_get_params(session, &reply) == SPK_OK, let reply else { throw failure() }
-            defer { spk_string_free(reply) }
-            var resolved = try JSONDecoder().decode([String: WireValue].self, from: Data(String(cString: reply).utf8))
+            // Exposure fitting only samples the rendered image at each trial EV.
+            var resolved: [String: WireValue] = [:]
+            if !brightnessProbe {
+                var reply: UnsafeMutablePointer<CChar>?
+                guard spk_get_params(session, &reply) == SPK_OK, let reply else { throw failure() }
+                defer { spk_string_free(reply) }
+                resolved = try JSONDecoder().decode([String: WireValue].self, from: Data(bytes: reply, count: strlen(reply)))
+            }
             if recipe["_exporting"]?.boolValue == true, recipe["_keepExportSession"]?.boolValue != true, let engine {
                 let target = recipe["_exportTargetSpace"]?.stringValue.flatMap(MobileOutputSpace.init(rawValue:)) ?? .p3
-                _ = try colorPipeline().convert(original, engine: engine, target: target)
+                try colorPipeline().prepareOutput(engine: engine, target: target)
                 // spk_result owns the output texture independently of the
                 // session/engine. Drop source/negative/pool BEFORE its host copy.
                 close()
@@ -422,9 +427,13 @@ actor MobileEngine {
         }
     }
 
+    private func recalculatesCropFormat(_ recipe: [String: WireValue], geometry: MobileGeometry) -> Bool {
+        recipe["_cropRecalc"]?.boolValue == true && !geometry.value.isIdentity && recipe["overscan_active"]?.boolValue != true
+    }
+
     private func processWire(_ recipe: [String: WireValue], aspect: Double, orientedAspect: Double, geometry: MobileGeometry) throws -> [String: WireValue] {
         var wire = try MobileProcessContract.wire(recipe, aspect: aspect)
-        if recipe["_cropRecalc"]?.boolValue == true, !geometry.value.isIdentity, recipe["overscan_active"]?.boolValue != true {
+        if recalculatesCropFormat(recipe, geometry: geometry) {
             let source = CGSize(width: orientedAspect * 10000, height: 10000)
             let output = geometry.outputSize(for: source)
             let w = output.width, h = output.height
@@ -770,7 +779,7 @@ actor MobileEngine {
         let colors = try colorPipeline()
         // Fetch/copy the desktop transform's setup, then release the large
         // engine arena before allocating conversion and encoding buffers.
-        if let engine, let probe = cropped.cropping(to: CGRect(x: 0, y: 0, width: 1, height: 1)) { _ = try colors.convert(probe, engine: engine, target: options.colorSpace) }
+        if let engine { try colors.prepareOutput(engine: engine, target: options.colorSpace) }
         close()
 #if SILVERPHASE_FILM_DAMAGE_LAB
         cropped = try finishFilmDamage(cropped, recipe: recipe, wire: wire,

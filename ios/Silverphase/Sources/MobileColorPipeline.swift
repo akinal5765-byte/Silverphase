@@ -53,6 +53,11 @@ final class MobileColorPipeline {
         encoder.endEncoding(); command.commit(); command.waitUntilCompleted()
         if let error = command.error { throw error }
     }
+    /// Copy the transform and table while the engine is alive, without rendering a throwaway image.
+    func prepareOutput(engine: OpaquePointer, target: MobileOutputSpace) throws {
+        guard target != .prophoto else { return }
+        _ = try outputSetup(engine: engine, target: target)
+    }
     func convert(_ source: CGImage, engine: OpaquePointer?, target: MobileOutputSpace) throws -> CGImage {
         try autoreleasepool { try convertInPool(source, engine: engine, target: target) }
     }

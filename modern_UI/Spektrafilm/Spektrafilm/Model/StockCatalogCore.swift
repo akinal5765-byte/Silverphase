@@ -59,7 +59,7 @@ struct FilmFrame: Identifiable, Hashable, Sendable {
         custom,
     ]
 
-    static var all: [FilmFrame] { cine + still }
+    static let all: [FilmFrame] = cine + still
     static func named(_ id: String) -> FilmFrame { all.first { $0.id == id } ?? custom }
 
     func side(_ s: FilmSide) -> Double { s == .short ? short : long }
@@ -236,8 +236,24 @@ struct StockCatalog: Sendable {
     }
 
 
-    var films: [Stock] { stocks.filter(\.isFilm) }
-    var papers: [Stock] { stocks.filter(\.isPaper) }
+    let films: [Stock]
+    let papers: [Stock]
+    private let positions: [String: Int]
+
+    init(stocks: [Stock]) {
+        self.stocks = stocks
+        // Keep the first occurrence, matching the original linear lookup.
+        positions = Dictionary(stocks.enumerated().lazy.map { ($0.element.id, $0.offset) },
+                               uniquingKeysWith: { first, _ in first })
+        films = stocks.filter(\.isFilm)
+        papers = stocks.filter(\.isPaper)
+        filmsForPicker = films.filter { !$0.isCine } + films.filter(\.isCine)
+        filmGroups = Self.groupFilms(films)
+        paperGroups = Self.groupPapers(papers)
+        filmsInMaterialOrder = filmGroups.flatMap(\.films)
+        papersInMaterialOrder = paperGroups.flatMap(\.papers)
+    }
+
     static func canonicalID(_ id: String) -> String {
         switch id {
         case "kodak_tri_x_400_experimental": return "kodak_tri_x_400"
@@ -246,15 +262,11 @@ struct StockCatalog: Sendable {
         default: return id
         }
     }
-    func stock(_ id: String) -> Stock? { stocks.first { $0.id == Self.canonicalID(id) } }
+    func stock(_ id: String) -> Stock? { positions[Self.canonicalID(id)].map { stocks[$0] } }
 
     /// Films in the order the picker shows them: still first, brand-grouped,
     /// then cine. Within a brand the order is the catalog's (alphabetical).
-    var filmsForPicker: [Stock] {
-        let still = films.filter { !$0.isCine }
-        let cine = films.filter(\.isCine)
-        return still + cine
-    }
+    let filmsForPicker: [Stock]
 
     /// Films grouped as v3 draws them: **Positive**, then **Negative**.
     ///
@@ -266,7 +278,9 @@ struct StockCatalog: Sendable {
     /// The whole catalogue comes back: v3's illustration shows 3 positive and
     /// 4 negative rows, and those are the counts of a *viewport*, not a
     /// filter.
-    var filmGroups: [(title: String, films: [Stock])] {
+    let filmGroups: [(title: String, films: [Stock])]
+
+    private static func groupFilms(_ films: [Stock]) -> [(title: String, films: [Stock])] {
         let ordered = films.sorted {
             if $0.isCine != $1.isCine { return !$0.isCine }
             return $0.id < $1.id
@@ -279,7 +293,9 @@ struct StockCatalog: Sendable {
     }
 
     /// Papers grouped for the picker: Still, then Cine.
-    var paperGroups: [(title: String, papers: [Stock])] {
+    let paperGroups: [(title: String, papers: [Stock])]
+
+    private static func groupPapers(_ papers: [Stock]) -> [(title: String, papers: [Stock])] {
         let ordered = papers.sorted { $0.id < $1.id }
         return [("Still", ordered.filter { !$0.isCine }), ("Cine", ordered.filter(\.isCine))]
     }
@@ -288,8 +304,8 @@ struct StockCatalog: Sendable {
     /// positive, negative, experimental (still before cine inside each);
     /// photographic papers before motion-picture print stocks.
     /// Filter without reordering except in the explicit Recently Used view.
-    var filmsInMaterialOrder: [Stock] { filmGroups.flatMap(\.films) }
-    var papersInMaterialOrder: [Stock] { paperGroups.flatMap(\.papers) }
+    let filmsInMaterialOrder: [Stock]
+    let papersInMaterialOrder: [Stock]
 
     /// Choose a default only for an explicit new film choice or initial capture.
     /// Missing/invalid targets leave a colour negative's existing paper alone;
