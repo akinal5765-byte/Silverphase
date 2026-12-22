@@ -763,9 +763,9 @@ enum MobileSmokeChecks {
             let pickerSize = CGSize(width: 350, height: 56)
             let processPicker = ProcessSegmentsHost(size: pickerSize, vertical: false)
             var previousLabelPixels: Data?
-            // Assert the current Prep-stage copy explicitly, independently of the localized implementation.
-            for (language, expectedTitle) in [(MobileLanguage.simplifiedChinese, "预处理"),
-                                               (.english, "Prep"), (.traditionalChinese, "預處理")] {
+            // Assert the current Capture-stage copy explicitly, independently of the localized implementation.
+            for (language, expectedTitle) in [(MobileLanguage.simplifiedChinese, "拍摄"),
+                                               (.english, "Capture"), (.traditionalChinese, "拍攝")] {
                 processPicker.configure(size: pickerSize, vertical: false, stage: .camera, enabled: true, language: language)
                 let label = processPicker.control.imageForSegment(at: 0)
                 try require(label?.accessibilityLabel == expectedTitle, "Process picker retained an old accessibility label")
@@ -1166,7 +1166,29 @@ enum MobileSmokeChecks {
             guard condition else { throw MobileFailure.message(message) }
             checks.append(message)
         }
-        _ = try await engine.render(url: source, recipe: base)
+        // Cancel only the live render, after the session accepted the edit.
+        // No sleep or GPU timing assumption is needed to hit the rollback window.
+        var zero = base
+        for key in MobileProcessContract.basicToneKeys { zero[key] = .double(0) }
+        let baseline = try await engine.render(url: source, recipe: zero)
+        let pixels = baseline.image.dataProvider!.data! as Data
+        for key in MobileProcessContract.basicToneKeys {
+            var drag = zero
+            drag["_interactivePreview"] = .bool(true)
+            drag[key] = .double(90)
+            await engine.setProgressHandler { phase in
+                if phase == "before-render" { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+            let preview = Task { try await engine.render(url: source, recipe: drag) }
+            let result = await preview.result
+            await engine.setProgressHandler(nil)
+            guard case .failure(is CancellationError) = result else {
+                throw MobileFailure.message("Expected cancellation before rendering \(key)")
+            }
+            let reset = try await engine.render(url: source, recipe: zero)
+            try require(reset.resolved[key] == .double(0) && reset.image.dataProvider!.data! as Data == pixels,
+                        "Cancelled \(key) preview restores the requested zero and original pixels")
+        }
         var toneRecipe = base
         for key in MobileProcessContract.cameraToneKeys {
             toneRecipe[key] = .double((key == MobileCameraPrep.exposure || key == "basic_exposure_ev") ? -1.25 : -30)

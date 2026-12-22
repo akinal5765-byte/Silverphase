@@ -319,6 +319,12 @@ actor MobileEngine {
                 }
             }
             guard let session, let original else { throw failure() }
+            // Opening or updating the native session commits these values even
+            // if the preview is cancelled. Diff the next edit against that state
+            // so dragging back to the last displayed value still sends a reset.
+            appliedRecipe = recipe
+            appliedWire = delta
+            appliedGeometry = geometry
             traceExport("session-ready")
             try workGate.check()
             try Task.checkCancellation()
@@ -414,9 +420,6 @@ actor MobileEngine {
                 throw MobileFailure.message(TDetached("The colour-managed image could not be created", "无法创建带颜色配置的图像", "無法創建帶顏色設定檔的影像"))
             }
             resolved.merge(decodeInfo) { _, new in new }
-            appliedRecipe = recipe
-            appliedWire = delta
-            appliedGeometry = geometry
             let viewed = delta["digital_intermediate"]?.boolValue == true ? try colorPipeline().cineonView(image) : image
             return MobileRender(image: viewed, original: original, resolved: resolved, latitude: latitude, negativeWasCached: result.negative_was_cached != 0)
         }
