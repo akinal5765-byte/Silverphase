@@ -96,6 +96,7 @@ enum MobileInputColor {
 }
 
 actor MobileEngine {
+    nonisolated static let liveReopenLimitMP = 3.0
 #if SILVERPHASE_FILM_DAMAGE_LAB
     private var damageRenderer: MobileFilmDamageRenderer?
     private var damageRendererVersion: FilmDamageAtlasVersion?
@@ -112,6 +113,8 @@ actor MobileEngine {
     private var appliedRecipe: [String: WireValue] = [:]
     private var appliedWire: [String: WireValue] = [:]
     private let device = MTLCreateSystemDefaultDevice()
+    // Reuse CI setup, never a mutable RAW filter or a previous frame's pixels.
+    private var liveRAWContext: CIContext?
     private var outputPipeline: MobileColorPipeline?
     private var progressHandler: (@Sendable (String) -> Void)?
     // Imported URLs are immutable, app-owned copies. Keep only small metadata,
@@ -143,6 +146,8 @@ actor MobileEngine {
     }
     func close() {
         releaseSession()
+        liveRAWContext?.clearCaches()
+        liveRAWContext = nil
         if let engine { spk_engine_destroy(engine) }
         engine = nil
     }
@@ -264,7 +269,7 @@ actor MobileEngine {
                 // independent engine's Metal pipelines and material cache.
                 let keepKernels = (recipe["_galleryPreview"]?.boolValue == true && engine != nil)
                     || (recipe["_interactivePreview"]?.boolValue == true && sourceURL == url
-                        && openedMP == megapixels && megapixels <= 3)
+                        && openedMP == megapixels && megapixels <= Self.liveReopenLimitMP)
                 if keepKernels { releaseSession() } else { close() }
                 guard let device,
                       let resources = Bundle.main.url(forResource: "engine", withExtension: nil, subdirectory: StockCatalog.resourceDirectory) else {
@@ -897,8 +902,9 @@ actor MobileEngine {
     }
 
     /// Internal placeholder for the non-optional MobileRender payload.
-    /// The gallery has its own on-demand, unfilmed comparison rendition.
-    private static let unusedGalleryComparison: CGImage? = {
+    /// Gallery comparisons are on demand. Interactive RAW frames only replace
+    /// the processed canvas; the editor retains the last full comparison.
+    private static let unusedComparison: CGImage? = {
         guard let space = CGColorSpace(name: CGColorSpace.rommrgb),
               let provider = CGDataProvider(data: Data([0, 0, 0, 0, 0, 0, 255, 255]) as CFData) else { return nil }
         return CGImage(width: 1, height: 1, bitsPerComponent: 16, bitsPerPixel: 64,
@@ -947,6 +953,8 @@ actor MobileEngine {
         let inputMP = min(megapixels, simulationSize.map(MobileSimulationSize.megapixels) ?? megapixels)
         let isRaw = inputMetadata.isRaw
         let gallery = recipe["_galleryPreview"]?.boolValue == true
+        let liveRAW = isRaw && !gallery && recipe["_interactivePreview"]?.boolValue == true
+        let skipComparison = gallery || liveRAW
         let preview = gallery || recipe["_repairPhotoPreviewEdges"]?.boolValue == true
         let type = inputMetadata.typeIdentifier.flatMap(UTType.init)
         let opaquePhoto = isRaw || type?.conforms(to: .jpeg) == true
@@ -1022,7 +1030,7 @@ actor MobileEngine {
             }
             return output
         }
-        if !gallery || MobileProcessContract.mixesFilm(recipe) { comparison = prepared(comparison ?? image) }
+        if !skipComparison || MobileProcessContract.mixesFilm(recipe) { comparison = prepared(comparison ?? image) }
         image = prepared(image)
 #if SILVERPHASE_FILM_DAMAGE_LAB
         if !MobileFilmGate.presents(recipe),
@@ -1042,17 +1050,23 @@ actor MobileEngine {
         let placed = image.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
         try Task.checkCancellation()
         galleryTrace?.mark("CI context start")
-        let context = MobileInputColor.context(device: device)
+        let context: CIContext
+        if liveRAW {
+            context = liveRAWContext ?? MobileInputColor.context(device: device)
+            liveRAWContext = context
+        } else {
+            context = MobileInputColor.context(device: device)
+        }
         galleryTrace?.mark("CI context end")
-        defer { context.clearCaches() }
+        defer { if !liveRAW { context.clearCaches() } }
         let originalScale = recipe["_exporting"]?.boolValue == true || recipe["_interactivePreview"]?.boolValue == true
             || recipe["_galleryPreview"]?.boolValue == true ? min(1, 256 / Double(max(width, height))) : 1
         guard let linear = MobileInputColor.linearProPhoto() else {
             throw MobileFailure.message(TDetached("The input colour space could not be created", "无法创建输入颜色空间", "無法建立輸入色彩空間"))
         }
         let original: CGImage?
-        if gallery {
-            original = Self.unusedGalleryComparison
+        if skipComparison {
+            original = Self.unusedComparison
             galleryTrace?.mark("skipped unused comparison decode")
         } else {
             galleryTrace?.mark("comparison decode start")

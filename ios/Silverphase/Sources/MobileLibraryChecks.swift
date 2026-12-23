@@ -223,12 +223,49 @@ import UniformTypeIdentifiers
             && LibraryThumbnailSizePolicy.pixelEdge(size: CGSize(width: 500, height: 300), scale: 3, squareAspect: nil) == 768
     }
 
+    private static func checkWhiteBalance(_ directory: URL, require: (Bool, String) throws -> Void) throws {
+        let doc = MobileDocument(directory: directory); doc.active = false; doc.editorVisible = false
+        var raw = MobilePhoto(name: "WB", filename: "example.arw")
+        MobileCameraPrep.selectMeter(EditorMeter.original, in: &raw.recipe)
+        try require(raw.needsCameraBrightnessMatch, "a fresh original-brightness edit requires a fit before a film draft")
+        raw.recipe[MobileCameraPrep.baseline] = .double(1.25)
+        raw.recipe["_temperature"] = .double(5200)
+        raw.recipe["_tint"] = .double(5)
+        raw.recipe["_whiteBalancePreset"] = .string("custom")
+        doc.photos = [raw]; doc.selection = raw.id
+        for (key, value) in [("_temperature", 6200.0), ("_tint", 18.0)] {
+            doc.beginParameterInteraction()
+            doc.set(key, .double(value))
+            try require(doc.current?.recipe[MobileCameraPrep.baseline] == .double(1.25),
+                        "live white balance retains the matched exposure for " + key)
+            doc.endParameterInteraction()
+            try require(doc.current?.needsCameraBrightnessMatch == true && doc.current?.recipe[key] == .double(value),
+                        "committed white balance requests a new fit for " + key)
+            doc.undo()
+            try require(doc.current?.recipe == raw.recipe, "undo restores the previous matched exposure for " + key)
+        }
+        doc.beginParameterInteraction()
+        doc.set("_tint", .double(15))
+        doc.set("_tint", .double(5))
+        doc.endParameterInteraction()
+        try require(doc.current?.recipe == raw.recipe, "return to the original tint preserves the calibrated exposure")
+    }
+
     private static func checkProtectedDeletion(_ directory: URL, require: (Bool, String) throws -> Void) throws {
         let doc = MobileDocument(directory: directory); doc.active = false; doc.editorVisible = false
         let legacy = MobilePhoto(name: "Legacy", filename: "legacy.jpg")
         let local = MobilePhoto(name: "Local lock", filename: "local.jpg")
         var imported = MobilePhoto(name: "Imported lock", filename: "imported.jpg", rating: 4, flag: "pick")
         imported.protectedFromDeletion = true
+        let order = [imported.id, legacy.id, local.id]
+        let next = MobileLibrary.afterDeletion(legacy.id, in: order, viewing: legacy.id)
+        try require(next?.selection == local.id && next?.ids == [imported.id, local.id],
+                    "deleting in detail keeps the next photo in the captured order and removes the strip item")
+        let previous = MobileLibrary.afterDeletion(local.id, in: next?.ids ?? [], viewing: local.id)
+        try require(previous?.selection == imported.id && previous?.ids == [imported.id],
+                    "deleting the last position selects the previous photo")
+        try require(MobileLibrary.afterDeletion(legacy.id, in: [legacy.id], viewing: legacy.id) == nil,
+                    "only an exhausted detail scope dismisses the viewer")
         let originals = Data([1, 2, 3, 4])
         doc.photos = [legacy, local, imported]
         for photo in doc.photos { try originals.write(to: doc.url(for: photo)) }
@@ -271,6 +308,7 @@ import UniformTypeIdentifiers
             try require(photoPreviewAlphaEdgesAreRepaired(), "preview raster repairs only outer partial-alpha samples before film inversion")
             try require(scaledRAWPreviewReplicatesOnlyTheGuardBand(), "scaled RAW preview preserves extent and interior without brightness thresholds")
             let doc = MobileDocument(directory: directory); doc.active = false; doc.editorVisible = false
+            try checkWhiteBalance(directory.appendingPathComponent("WhiteBalance"), require: require)
             try checkProtectedDeletion(directory.appendingPathComponent("Protected"), require: require)
             try require(MobileLibraryMarkBadges.layoutRegression(),
                         "file format stays top-left; all rating/flag/key combinations fit bottom-left on 72/84/128-point cards; the key keeps its Sony playback silhouette")

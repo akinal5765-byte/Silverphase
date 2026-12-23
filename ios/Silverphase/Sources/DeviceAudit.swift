@@ -266,12 +266,17 @@ import ImageIO
                 for _ in 0..<400 { if !document.busy { break }; try await Task.sleep(for: .milliseconds(50)) }
                 guard !document.busy, document.image != nil else { throw MobileFailure.message("实时预览测试输入未完成") }
                 var cases: [[String: Any]] = []
-                for key in ["_printBrightnessStops", "exposure_compensation_ev", "_temperature"] {
+                for key in ["_printBrightnessStops", "exposure_compensation_ev", "_temperature", "_tint"] {
+                    func target(_ index: Int) -> Double {
+                        if key == "_temperature" { return 6000 + Double(index) * 20 }
+                        if key == "_tint" { return Double(index) - 25 }
+                        return Double(index) / 100
+                    }
                     let before = document.current?.recipe[key]
                     document.beginParameterInteraction()
                     let started = ContinuousClock.now
                     for index in 0..<50 {
-                        document.set(key, .double(key == "_temperature" ? 6000 + Double(index) * 20 : Double(index) / 100))
+                        document.set(key, .double(target(index)))
                         try await Task.sleep(for: .milliseconds(40))
                     }
                     let frames = document.interactionFrames
@@ -286,7 +291,7 @@ import ImageIO
                         "width": document.image?.width ?? 0, "height": document.image?.height ?? 0,
                         "error": document.error ?? "", "status": document.previewStatus]
                     write()
-                    guard frames > 1, !document.busy, document.current?.recipe[key]?.doubleValue == (key == "_temperature" ? 6980 : 0.49),
+                    guard frames > 1, !document.busy, document.current?.recipe[key]?.doubleValue == target(49),
                           document.resolved["_draft"]?.boolValue != true,
                           let image = document.image, max(image.width, image.height) >= 3800 else { throw MobileFailure.message("实时/最终预览没有正确更新") }
                     let elapsed = started.duration(to: .now)
@@ -299,8 +304,8 @@ import ImageIO
                 }
                 record["interaction"] = cases
                 let reused = MobileEngine()
-                for temperature in [6500.0, 6900] {
-                    let settings: [String: WireValue] = ["_temperature": .double(temperature), "_interactivePreview": .bool(true), "_interactiveEdge": .double(1600), "grain_active": .bool(false), "glare_active": .bool(false)]
+                for (temperature, tint) in [(6500.0, 0.0), (6900.0, 0.0), (6900.0, 15.0)] {
+                    let settings: [String: WireValue] = ["_temperature": .double(temperature), "_tint": .double(tint), "_interactivePreview": .bool(true), "_interactiveEdge": .double(1600), "grain_active": .bool(false), "glare_active": .bool(false)]
                     let a = try await reused.render(url: source, recipe: settings, megapixels: 2)
                     let fresh = MobileEngine()
                     let b = try await fresh.render(url: source, recipe: settings, megapixels: 2)
@@ -310,7 +315,7 @@ import ImageIO
                 await reused.close()
                 record["interactiveWBReopenPixelParity"] = true
                 let tiers = MobileEngine()
-                for (key, value) in [("_printBrightnessStops", 0.49), ("exposure_compensation_ev", 0.49), ("_temperature", 6980.0)] {
+                for (key, value) in [("_printBrightnessStops", 0.49), ("exposure_compensation_ev", 0.49), ("_temperature", 6980.0), ("_tint", 24.0)] {
                     var baseline: [String: WireValue] = ["grain_active": .bool(false), "glare_active": .bool(false)]
                     _ = try await tiers.render(url: source, recipe: baseline, megapixels: 2)
                     baseline[key] = .double(value)
@@ -319,7 +324,9 @@ import ImageIO
                     let final = try await tiers.render(url: source, recipe: baseline, megapixels: 2)
                     let fresh = MobileEngine()
                     let reference = try await fresh.render(url: source, recipe: baseline, megapixels: 2)
-                    guard final.resolved["_draft"]?.boolValue != true, final.image.dataProvider!.data! as Data == reference.image.dataProvider!.data! as Data else { throw MobileFailure.message("松手后的最终质量与独立渲染不一致：" + key) }
+                    guard final.resolved["_draft"]?.boolValue != true, final.original.width == reference.original.width,
+                          final.original.height == reference.original.height, final.original.width > 1,
+                          final.image.dataProvider!.data! as Data == reference.image.dataProvider!.data! as Data else { throw MobileFailure.message("松手后的最终质量与独立渲染不一致：" + key) }
                     await fresh.close()
                 }
                 await tiers.close()

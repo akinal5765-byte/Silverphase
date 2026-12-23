@@ -18,13 +18,14 @@ struct ToolTickRuler: View {
     var step: Double? = nil
     var resolution = 0.01
     var referenceValue: Double? = nil
+    var commitsWhileDragging = false
     var onPreview: (Double) -> Void
     var onDragging: (Bool) -> Void
     var onEnd: () -> Void
     var onReset: () -> Void
 
     var body: some View {
-        AnimatedToolRuler(value: $value, range: range, anchor: anchor, marksBounds: marksBounds, keyMarks: keyMarks, orientation: orientation, height: height, commitsWhileDragging: false, tickStep: step, resolution: resolution, referenceValue: referenceValue,
+        AnimatedToolRuler(value: $value, range: range, anchor: anchor, marksBounds: marksBounds, keyMarks: keyMarks, orientation: orientation, height: height, commitsWhileDragging: commitsWhileDragging, tickStep: step, resolution: resolution, referenceValue: referenceValue,
                           onPreview: onPreview, onDragging: onDragging, onEnd: onEnd, onReset: onReset)
     }
 }
@@ -38,7 +39,7 @@ private struct AnimatedToolRuler: View {
     let keyMarks: [Double]
     var orientation: ToolTickRuler.Orientation = .horizontal
     var height: CGFloat = 44
-    var commitsWhileDragging = true
+    let commitsWhileDragging: Bool
     var tickStep: Double? = nil
     var resolution = 0.01
     var referenceValue: Double? = nil
@@ -53,15 +54,15 @@ private struct AnimatedToolRuler: View {
     @State private var interactionValue: Double?
     private var displayedValue: Double { interactionValue ?? value }
     @State private var dragStart: Double?
-    @State private var overscroll = 0.0
+    @State private var dragPosition: Double?
     @State private var lastStep: Int?
     @State private var lastFeedback = -Double.infinity
-    @State private var feedback = UIImpactFeedbackGenerator(style: .light)
+    @State private var feedback: UIImpactFeedbackGenerator?
     private let spacing = ToolRulerScale.spacing
     private var unitsPerTick: Double { tickStep ?? ToolRulerScale.step(in: range) }
 
     var body: some View {
-        ToolRulerMarks(value: displayedValue + overscroll, range: range, spacing: spacing, unitsPerTick: unitsPerTick,
+        ToolRulerMarks(value: dragPosition ?? displayedValue, range: range, spacing: spacing, unitsPerTick: unitsPerTick,
                             anchor: anchor, marksBounds: marksBounds, keyMarks: keyMarks, referenceValue: referenceValue,
                             highlightDirection: highlightDirection, highlightStrength: highlightStrength,
                             orientation: orientation)
@@ -84,42 +85,56 @@ private struct AnimatedToolRuler: View {
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
                     onReset()
                 }
-                feedback.impactOccurred(intensity: 0.4)
+                haptics().impactOccurred(intensity: 0.4)
             })
             .onChange(of: range) { _, _ in resetInteraction() }
             .onChange(of: anchor) { _, _ in resetInteraction() }
             .onDisappear { resetInteraction() }
     }
 
+    private func haptics() -> UIImpactFeedbackGenerator {
+        if let feedback { return feedback }
+        let generator = UIImpactFeedbackGenerator(style: .light)
+        feedback = generator
+        return generator
+    }
+
     private func dragChanged(_ translation: CGSize) {
+        let unitsPerTick = self.unitsPerTick
         if dragStart == nil {
             motionID = UUID()
             dragStart = value
             onDragging(true)
             lastStep = Int((value / unitsPerTick).rounded())
             lastFeedback = -Double.infinity
-            feedback.prepare()
+            haptics().prepare()
         }
         let displacement = orientation == .horizontal ? translation.width : translation.height
         let proposed = (dragStart ?? value) - Double(displacement) / spacing * unitsPerTick
-        let clamped = ToolRulerScale.quantized(proposed, in: range, resolution: resolution)
-        if abs(clamped - displayedValue) > 0.0001 {
-            highlightDirection = clamped > displayedValue ? 1 : -1
+        // Move continuously even when a whole 12 pt tick is one numeric step.
+        // Only motion outside the bounds should feel rubber-banded.
+        let bounded = min(range.upperBound, max(range.lowerBound, proposed))
+        let excess = proposed - bounded
+        let position = bounded + excess / (1 + abs(excess) / (unitsPerTick * 2)) * 0.2
+        let previous = dragPosition ?? displayedValue
+        if abs(position - previous) > 0.0001 {
+            highlightDirection = position > previous ? 1 : -1
             highlightStrength = 1
         }
+        dragPosition = position
+        let clamped = ToolRulerScale.quantized(bounded, in: range, resolution: resolution)
+        guard clamped != interactionValue else { return }
+        interactionValue = clamped
         if commitsWhileDragging { value = clamped }
-        else { interactionValue = clamped }
         onPreview(clamped)
-        let excess = proposed - clamped
-        overscroll = excess / (1 + abs(excess) / (unitsPerTick * 2)) * 0.2
         let step = Int((clamped / unitsPerTick).rounded())
         let timestamp = ProcessInfo.processInfo.systemUptime
         if step != lastStep, timestamp - lastFeedback >= 0.065 {
             let tickValue = (clamped / unitsPerTick).rounded() * unitsPerTick
             let majorUnit = ToolRulerScale.majorStep(minor: unitsPerTick)
             let major = abs(clamped - anchor) < resolution / 2 || abs(tickValue / majorUnit - (tickValue / majorUnit).rounded()) < 1e-7
-            feedback.impactOccurred(intensity: major ? 1.0 : 0.6)
-            feedback.prepare()
+            feedback?.impactOccurred(intensity: major ? 1.0 : 0.6)
+            feedback?.prepare()
             lastFeedback = timestamp
         }
         lastStep = step
@@ -129,27 +144,22 @@ private struct AnimatedToolRuler: View {
         guard dragStart != nil else { return }
         // Release at the finger's value. No velocity projection:
         // fast swipes must not turn into a different adjustment.
-        let target = ToolRulerScale.quantized(displayedValue, in: range, resolution: resolution)
+        let target = displayedValue
         dragStart = nil
-        if abs(target - displayedValue) > 0.0001 {
-            highlightDirection = target > displayedValue ? 1 : -1
-            highlightStrength = 1
-        }
         let completedMotion = motionID
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-            value = target
+            if !commitsWhileDragging { value = target }
             interactionValue = nil
-            overscroll = 0
+            dragPosition = nil
         } completion: {
             guard motionID == completedMotion, dragStart == nil else { return }
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                 highlightStrength = 0
             }
         }
-        onPreview(target)
         onDragging(false)
         onEnd()
-        feedback.impactOccurred(intensity: 0.4)
+        feedback?.impactOccurred(intensity: 0.4)
         lastStep = nil
     }
 
@@ -159,7 +169,7 @@ private struct AnimatedToolRuler: View {
         highlightStrength = 0
         dragStart = nil
         interactionValue = nil
-        overscroll = 0
+        dragPosition = nil
         lastStep = nil
         if wasDragging {
             onDragging(false)
@@ -195,6 +205,9 @@ private struct ToolRulerMarks: View, Animatable {
             let center = length / 2
             let half = (Double(length) / (2 * spacing) + 1) * unitsPerTick
             let ticks = ToolRulerScale.ticks(in: (value - half)...(value + half), range: range, step: unitsPerTick, anchor: anchor, keyMarks: keyMarks, marksBounds: marksBounds)
+            // Only the ticks next to the pointer need individual opacity.
+            var minorMarks = Path()
+            var majorMarks = Path()
             for tick in ticks {
                 let x = center + (tick.value - value) / unitsPerTick * spacing
                 let major = tick.major
@@ -210,11 +223,18 @@ private struct ToolRulerMarks: View, Animatable {
                 let rect = orientation == .horizontal
                     ? CGRect(x: x - width / 2, y: size.height - height, width: width, height: height)
                     : CGRect(x: size.width - height, y: x - width / 2, width: height, height: width)
-                let path = Path(roundedRect: rect, cornerRadius: width / 2)
-                context.fill(path, with: .color(.primary.opacity((major ? 0.6 : 0.3) * (1 - highlight))))
-                context.fill(path, with: .color(MobileStyle.accent.opacity(highlight)))
-
+                if highlight > 0 {
+                    let path = Path(roundedRect: rect, cornerRadius: width / 2)
+                    context.fill(path, with: .color(.primary.opacity((major ? 0.6 : 0.3) * (1 - highlight))))
+                    context.fill(path, with: .color(MobileStyle.accent.opacity(highlight)))
+                } else {
+                    let radius = CGSize(width: width / 2, height: width / 2)
+                    if major { majorMarks.addRoundedRect(in: rect, cornerSize: radius) }
+                    else { minorMarks.addRoundedRect(in: rect, cornerSize: radius) }
+                }
             }
+            context.fill(minorMarks, with: .color(.primary.opacity(0.3)))
+            context.fill(majorMarks, with: .color(.primary.opacity(0.6)))
             if let referenceValue {
                 let position = center + (referenceValue - value) / unitsPerTick * spacing
                 let rect = orientation == .horizontal
