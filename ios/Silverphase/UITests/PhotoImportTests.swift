@@ -2679,6 +2679,107 @@ final class PhotoImportTests: XCTestCase {
         app.terminate()
     }
 
+    @MainActor func testNamedEditPresetFromPhotoDetail() {
+        let app = XCUIApplication()
+        let fixture = ["--library-ui-regression", "--edit-preset-material-fixture", "-mobile.language", "zh-Hans"]
+        app.launchArguments = fixture + ["--reset-library-fixture"]
+        XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+        defer { app.terminate(); XCUIDevice.shared.orientation = .portrait }
+        app.launch()
+        let source = app.buttons["library.photo.来源"]
+        XCTAssertTrue(source.waitForExistence(timeout: 15))
+        source.tap()
+        let more = app.buttons["photo-detail.menu"]
+        let entry = app.buttons["presets.detail-open"]
+        let create = app.buttons["presets.new"]
+        func openPresets() {
+            XCTAssertTrue(more.waitForExistence(timeout: 10))
+            more.tap()
+            XCTAssertTrue(entry.waitForExistence(timeout: 5))
+            entry.tap()
+            XCTAssertTrue(create.waitForExistence(timeout: 8))
+        }
+        XCTAssertTrue(more.waitForExistence(timeout: 10))
+        more.tap()
+        app.buttons["复制编辑项"].tap()
+        XCTAssertTrue(app.buttons["clipboard.confirm-copy"].waitForExistence(timeout: 8))
+        app.buttons["清除"].tap()
+        app.buttons["clipboard.expand.film"].tap()
+        app.buttons["clipboard.item.filmStock"].tap()
+        XCTAssertEqual(app.buttons["clipboard.group.film"].value as? String, "部分选中")
+        let reference = XCTAttachment(screenshot: app.screenshot())
+        reference.name = "Copy Reference — Partially Selected Film"
+        reference.lifetime = .keepAlways
+        add(reference)
+        app.buttons["取消"].tap()
+        openPresets()
+        XCTAssertTrue(app.staticTexts["保存一张照片上的可复用编辑，之后就能应用到其他照片。"].waitForExistence(timeout: 5),
+                      "The fixture preset domain starts empty")
+        create.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        let name = "QA " + String(UUID().uuidString.prefix(8))
+        alert.textFields.firstMatch.tap()
+        alert.textFields.firstMatch.typeText(name)
+        alert.buttons["保存"].tap()
+        let saved = app.staticTexts[name]
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["presets.apply"].isEnabled)
+        let row = app.buttons["presets.row"].firstMatch
+        XCTAssertTrue(row.label.contains("CineStill 400D"))
+        XCTAssertTrue(row.label.contains("Kodak Professional Ultra Endura"))
+        XCTAssertEqual(row.value as? String, "Fotufilm")
+        XCTAssertLessThan(abs(app.buttons["presets.done"].frame.maxX - app.buttons["presets.manage"].frame.maxX), 2,
+                          "Completion and management use the same trailing edge")
+        XCTAssertFalse(app.buttons["presets.scope"].exists)
+        XCTAssertFalse(app.buttons["clipboard.expand.film"].exists)
+
+        app.terminate()
+        app.launchArguments = fixture // Do not reset the isolated store on restart.
+        app.launch()
+        let target = app.buttons["library.photo.目标 A"]
+        XCTAssertTrue(target.waitForExistence(timeout: 15))
+        target.tap()
+        openPresets()
+        XCTAssertTrue(saved.waitForExistence(timeout: 8), "Named presets survive a process restart")
+        saved.tap()
+        let search = app.textFields["presets.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("no match")
+        XCTAssertTrue(app.staticTexts["没有匹配的预设"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["presets.apply"].isEnabled, "Hidden presets must not be applied")
+        app.buttons["presets.clear-search"].tap()
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["presets.apply"].isEnabled, "Clearing search restores the same selected preset")
+        saved.tap()
+        XCTAssertTrue(row.label.contains("CineStill 400D") && row.label.contains("Kodak Professional Ultra Endura"),
+                      "The card shows the saved film and paper, not the target photo's stocks")
+        let apply = app.buttons["presets.apply"]
+        XCTAssertTrue(apply.isEnabled)
+        apply.tap()
+        let undo = app.buttons["presets.undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        undo.tap()
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
+
+        create.tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        let ordinaryName = "QA Standard"
+        alert.textFields.firstMatch.tap()
+        alert.textFields.firstMatch.typeText(ordinaryName)
+        alert.buttons["保存"].tap()
+        let ordinary = app.buttons.matching(identifier: "presets.row").matching(NSPredicate(format: "label CONTAINS %@", ordinaryName)).firstMatch
+        XCTAssertTrue(ordinary.waitForExistence(timeout: 5))
+        XCTAssertTrue(ordinary.label.contains("Kodak Portra 400") || ordinary.label.contains("Kodak Professional Portra 400"))
+        XCTAssertTrue(ordinary.label.contains("Kodak Professional Portra Endura"))
+        XCTAssertNotEqual(ordinary.value as? String, "Fotufilm", "Ordinary film is not given a source badge")
+        let photo = XCTAttachment(screenshot: app.screenshot())
+        photo.name = "Named Edit Presets — Film Covers"
+        photo.lifetime = .keepAlways
+        add(photo)
+    }
+
     @MainActor func testIPadNativeProcessPickerAndActions() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture"]

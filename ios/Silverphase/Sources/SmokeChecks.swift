@@ -268,6 +268,25 @@ enum MobileSmokeChecks {
             second.sourceAspect = 1.5 // Different from the source square crop.
             second.recipe = ["exposure_compensation_ev": .double(-2), "film_stock": .string("kodak_portra_400")]
             let untouched = MobilePhoto(name: "Unselected", filename: "c.tif")
+            do {
+                let root = directory.appendingPathComponent("blocked-paste")
+                let blocked = MobileDocument(directory: root)
+                blocked.active = false
+                blocked.photos = [first, second]
+                blocked.copySettings(source, groups: [.camera])
+                let ids: Set<UUID> = [first.id, second.id]
+                try require(blocked.beginPhotoImport(total: 1), "lock clipboard fixture for import")
+                let lockedCount = blocked.pasteSettings(to: ids)
+                blocked.finishPhotoImportWithoutFiles()
+                try require(lockedCount == 0 && !blocked.canUndo, "locked paste processes no targets")
+                // Make the atomic manifest write fail after a successful library load.
+                try FileManager.default.createDirectory(at: root.appendingPathComponent("library.json"),
+                                                        withIntermediateDirectories: false)
+                let failedCount = blocked.pasteSettings(to: ids)
+                try require(failedCount == 0 && blocked.notification?.style == .failure
+                            && blocked.photos.map(\.recipe) == [first.recipe, second.recipe] && !blocked.canUndo,
+                            "failed paste rolls back both targets and preserves the save failure")
+            }
             document.photos = [source, first, second, untouched]; document.selection = first.id
             document.copySettings(source); document.pasteSettings()
             try require(document.current?.geometry == first.geometry, "default clipboard preserves target geometry")
@@ -318,6 +337,31 @@ enum MobileSmokeChecks {
             try require(pastedFilm.recipe["print_stock"] == materialTarget.recipe["print_stock"]
                         && pastedPair.recipe["print_stock"] == materialSource.recipe["print_stock"],
                         "Clipboard keeps the target paper or the explicitly copied paper, never substitutes a default")
+            let fields = MobileSettingsClip.capturePreset(materialSource)
+            let preset = EditPreset(name: "Material test", fields: fields)
+            try require(fields["paper"] != nil && fields["method"] != nil && fields["filmStock"] != nil,
+                        "preset saves film, paper and method independently")
+            try require(fields["dateBack"] == nil && fields["legacyPlacement"] == nil,
+                        "preset excludes photo-specific properties")
+            var digital = second
+            digital.recipe["digital_scan"] = .bool(true)
+            digital.recipe["scan_tint"] = .double(4)
+            let paperClip = MobileSettingsClip(preset: EditPreset(name: "Paper test", fields: fields.filter { $0.key == "paper" }))
+            let copyPaper = MobileSettingsClip(source: materialSource, items: [.paper])
+            try require(paperClip?.applied(to: digital).recipe == digital.recipe && copyPaper.applied(to: digital).recipe == digital.recipe,
+                        "paper-only preset and clipboard both leave Digital Scan alone")
+            let optical = MobileSettingsClip(preset: preset)?.applied(to: digital)
+            try require(optical?.recipe["print_stock"] == .string("kodak_ultra_endura")
+                        && optical?.recipe["digital_scan"] == nil && optical?.recipe["scan_tint"] == .double(4),
+                        "explicit method plus paper applies both while preserving unselected tuning")
+            let before = document.photos
+            try require(document.applyPreset(preset, to: [first.id, second.id]).changed == 2,
+                        "named preset applies the compatible fields to two photos")
+            try require(document.photos[1].recipe["film_stock"] == .string(nextFilm.id)
+                        && document.photos[1].recipe["print_stock"] == .string("kodak_ultra_endura"),
+                        "full preset applies both stored materials")
+            document.undo()
+            try require(document.photos.map(\.recipe) == before.map(\.recipe), "one undo restores the whole preset batch")
             document.copySettings(source, groups: [.camera])
             document.photos[0].recipe["camera_tone_highlights"] = .double(-10)
             document.photos[0].recipe["exposure_compensation_ev"] = .double(3)
@@ -342,7 +386,8 @@ enum MobileSmokeChecks {
             try require(document.photos[1].rating == 5 && document.photos[1].flag == "pick", "undo preserves later ratings and flags")
             document.redo()
             try require(document.photos[1].recipe["camera_tone_highlights"] == .double(-30) && document.photos[2].recipe["camera_tone_highlights"] == .double(-30), "one redo reapplies the entire batch")
-            document.pasteSettings()
+            try require(document.pasteSettings(to: [first.id, second.id, UUID()]) == 2,
+                        "identical paste counts existing targets and ignores missing IDs")
             document.undo()
             try require(document.photos[1].recipe == first.recipe && document.photos[2].recipe == second.recipe, "repeating an identical paste adds no empty undo step")
             document.redo()

@@ -132,6 +132,8 @@ struct EditorCommands: Commands {
                 .keyboardShortcut("c", modifiers: [.command, .shift]).disabled(!session.canRequestCopySettings)
             Button(L(.menuPasteSettings)) { session.pasteSettings() }
                 .keyboardShortcut("v", modifiers: [.command, .shift]).disabled(!session.canPasteSettings)
+            Button(EditPresetCopy.menu) { session.requestEditPresets() }
+                .disabled(!session.canOpenEditPresets)
         }
         CommandMenu(L(.menuView)) {
             // Greyed out in the crop tool, where the view is fitted to the

@@ -61,8 +61,10 @@ final class SettingsClipboardSessionTests: XCTestCase {
         let offlineSize = try XCTUnwrap(ImageDecoder.clipboardSourceSize(urls[1]))
         XCTAssertEqual(try XCTUnwrap(offline.geometry.clipboardCropRatio(in: offlineSize)), 1, accuracy: 0.000001)
         XCTAssertTrue(offline.geometry.fits(in: offlineSize))
+        XCTAssertEqual(s.thumbnailGeometry(for: urls[1]), offline.geometry)
         s.undo()
         XCTAssertEqual(s.geometry, original)
+        XCTAssertEqual(s.thumbnailGeometry(for: urls[1]), .default)
     }
 
 #if SILVERPHASE_FILM_DAMAGE_LAB
@@ -114,15 +116,14 @@ final class SettingsClipboardSessionTests: XCTestCase {
         s.pasteSettings()
         let repeatSeed = s.params.filmDamage.seed
         XCTAssertNotEqual(repeatSeed, results[0].seed, "pasting again asks for a fresh placement")
-        let repeatedOffline = try urls.dropFirst().map { try XCTUnwrap(Sidecar.load(for: $0)).params.filmDamage }
         s.undo()
         XCTAssertEqual(s.params.filmDamage, results[0], "rapid repeated pastes are distinct undo steps")
         s.undo()
         s.flushSave()
         XCTAssertEqual(s.params.filmDamage, original.params.filmDamage)
         XCTAssertEqual(try XCTUnwrap(Sidecar.load(for: urls[0])).params.filmDamage, original.params.filmDamage)
-        for (url, expected) in zip(urls.dropFirst(), repeatedOffline) {
-            XCTAssertEqual(try XCTUnwrap(Sidecar.load(for: url)).params.filmDamage, expected)
+        for url in urls.dropFirst() {
+            XCTAssertNil(Sidecar.load(for: url), "Both undos restore the pre-paste state of every selected photo")
         }
     }
 #endif
@@ -170,6 +171,75 @@ final class SettingsClipboardSessionTests: XCTestCase {
     }
 
     // MARK: - pasting onto frames that are not on the canvas
+
+    func testOfflineCropPresetRestoresExistingThumbnailOnUndo() async throws {
+        let urls = try copies(of: "_smoke_1mp.tif", count: 2)
+        let target = urls[1]
+        let size = try XCTUnwrap(ImageDecoder.clipboardSourceSize(target))
+        var old = Sidecar()
+        old.geometry = old.geometry.applyingClipboardCropRatio(2.35, in: size)
+        XCTAssertNotEqual(old.geometry, .default)
+        try old.save(for: target)
+        let session = Session()
+        session.open(urls: urls)
+        try await waitUntil("fixture selection") { session.selection == urls[0] }
+        XCTAssertEqual(session.thumbnailGeometry(for: target), old.geometry)
+        let preset = EditPreset(name: "Square", fields: [ClipboardItem.cropRatio.rawValue: try JSONEncoder().encode(1.0)])
+        XCTAssertEqual(session.applyPreset(preset, to: [target]).changed, 1)
+        let saved = try XCTUnwrap(Sidecar.load(for: target))
+        XCTAssertNotEqual(saved.geometry, old.geometry)
+        XCTAssertEqual(session.thumbnailGeometry(for: target), saved.geometry)
+        session.undo()
+        XCTAssertEqual(Sidecar.load(for: target)?.geometry, old.geometry)
+        XCTAssertEqual(session.thumbnailGeometry(for: target), old.geometry)
+    }
+
+    func testEditPresetUndoRestoresEveryTargetSidecar() async throws {
+        let urls = try copies(of: "_smoke_1mp.tif", count: 3)
+        let (a, b, c) = (urls[0], urls[1], urls[2])
+        let session = Session()
+        session.open(urls: urls)
+        try await waitUntil("fixture selection") { session.selection == a }
+        var old = Sidecar()
+        old.params.filmStock = "kodak_portra_400"
+        old.params.printStock = "kodak_ultra_endura"
+        try old.save(for: b)
+        var source = Sidecar()
+        source.params.filmStock = "kodak_gold_200"
+        source.params.printStock = "kodak_portra_endura"
+        let request = SettingsCopyRequest(settings: source, sourceName: "Source", items: [.filmStock, .paper, .method],
+                                          sourceSize: nil, supportsCameraMatch: false, isPair: false)
+        let preset = EditPreset(name: "Gold", fields: SettingsClip.capturePreset(request))
+        let result = session.applyPreset(preset, to: [a, b, c])
+        XCTAssertEqual(result.changed, 3)
+        XCTAssertEqual(Sidecar.load(for: b)?.params.filmStock, "kodak_gold_200")
+        XCTAssertEqual(Sidecar.load(for: b)?.params.printStock, "kodak_portra_endura")
+        XCTAssertEqual(Sidecar.load(for: c)?.params.filmStock, "kodak_gold_200")
+        XCTAssertEqual(Sidecar.load(for: c)?.params.printStock, "kodak_portra_endura")
+        session.undo()
+        XCTAssertEqual(session.params.filmStock, "kodak_portra_400")
+        XCTAssertEqual(Sidecar.load(for: b)?.params, old.params)
+        XCTAssertNil(Sidecar.load(for: c))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Sidecar.url(for: c).path))
+
+        // The offline preset created c's first sidecar. Undo must evict its
+        // old path from the in-memory identity index, not just delete the file.
+        let savedAgain = c.deletingLastPathComponent().appendingPathComponent("saved-again.tif")
+        let movedAgain = c.deletingLastPathComponent().appendingPathComponent("renamed-after-save.tif")
+        defer {
+            Sidecar.remove(for: savedAgain)
+            Sidecar.remove(for: movedAgain)
+        }
+        try FileManager.default.moveItem(at: c, to: savedAgain)
+        XCTAssertFalse(Sidecar.orphans().contains { $0.url == Sidecar.url(for: c) },
+                       "Undo must not leave an orphaned index entry pointing to a deleted sidecar")
+        var newer = Sidecar()
+        newer.params.filmStock = "fujifilm_pro_400h"
+        try newer.save(for: savedAgain)
+        try FileManager.default.moveItem(at: savedAgain, to: movedAgain)
+        XCTAssertEqual(Sidecar.load(for: movedAgain)?.params.filmStock, "fujifilm_pro_400h",
+                       "The latest edit must follow the renamed file in the same session")
+    }
 
     /// PRD R2: a pasted frame never shows its old look. Its sidecar is written
     /// at once, its resident print is dropped (`select` would show it first),

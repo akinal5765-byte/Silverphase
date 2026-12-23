@@ -479,6 +479,14 @@ struct Sidecar: Codable, Equatable, Sendable {
         noteRemoval(of: url(for: image))
     }
 
+    static func removeForPresetUndo(for image: URL) throws {
+        let saved = url(for: image)
+        if FileManager.default.fileExists(atPath: saved.path) {
+            try FileManager.default.removeItem(at: saved)
+        }
+        noteRemoval(of: saved)
+    }
+
     func save(for image: URL) throws {
         let destination = Sidecar.url(for: image)
         try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(),

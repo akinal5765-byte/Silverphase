@@ -104,6 +104,8 @@ struct NativeEditorMenu: View {
     @Binding var exporting: Bool
     @Binding var importing: Bool
     @Binding var pickingPhotos: Bool
+    @State private var copyRequest: MobileSettingsCopyRequest?
+    @State private var presetRequest: EditPresetRequest<UUID>?
     var body: some View {
         Menu {
             if let returnToLibrary {
@@ -123,6 +125,20 @@ struct NativeEditorMenu: View {
                 Button(T("Reset This Photo", "重置当前照片", "重設目前照片"), systemImage: "arrow.counterclockwise") { document.reset() }.disabled(document.current == nil)
             }
             Section {
+                Button(T("Copy Edits…", "复制编辑项…", "複製編輯項⋯"), systemImage: "doc.on.doc") {
+                    document.endParameterInteraction()
+                    if let photo = document.current { copyRequest = MobileSettingsCopyRequest(source: photo, items: document.copyItems) }
+                }.disabled(document.current == nil)
+                Button(T("Paste Edits", "粘贴编辑项", "貼上編輯項"), systemImage: "doc.on.clipboard") {
+                    if let id = document.selection { document.pasteSettings(to: [id]) }
+                }.disabled(document.current == nil || document.settingsClipboard == nil)
+                Button(EditPresetCopy.menu, systemImage: "slider.horizontal.3") {
+                    guard let photo = document.current else { return }
+                    let targets = document.isSelectingPhotos && !document.selectedPhotoIDs.isEmpty ? document.selectedPhotoIDs : [photo.id]
+                    presetRequest = document.presetRequest(for: targets, source: targets.count == 1 && targets.contains(photo.id) ? photo : nil)
+                }.disabled(document.current == nil).accessibilityIdentifier("presets.editor-open")
+            }
+            Section {
                 Button(T("Zoom to Fit", "适合窗口", "適合視窗"), systemImage: "arrow.down.right.and.arrow.up.left") { document.zoomToFit() }.disabled(document.image == nil || document.cropEditing)
                 Button(T("1:1 native pixels", "1:1 原始像素", "1:1 原始像素"), systemImage: "1.magnifyingglass") { document.zoomToNative() }.disabled(document.image == nil || document.cropEditing)
             }
@@ -130,6 +146,8 @@ struct NativeEditorMenu: View {
         .tint(.primary)
         .disabled(document.isInteractionLocked)
         .accessibilityIdentifier("editor.menu")
+        .sheet(item: $copyRequest) { MobileCopySettingsSheet(document: document, request: $0) }
+        .popover(item: $presetRequest) { MobileEditPresets(document: document, request: $0).frame(idealWidth: 460, idealHeight: 520) }
     }
 }
 
