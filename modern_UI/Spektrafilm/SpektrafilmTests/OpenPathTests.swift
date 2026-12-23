@@ -862,7 +862,11 @@ final class OpenPathTests: XCTestCase {
         session.solveNow()
         try await waitUntil("the frame to be refused", timeout: 120) { session.lastError != nil }
         let message = try XCTUnwrap(session.lastError)
-        XCTAssertTrue(message.contains("larger than"), "the user is told: \(message)")
+        // The explanatory copy is localized; the technical cause and the frame
+        // edge remain attached in every language. Checking both also rejects
+        // a generic error or a raw diagnostic without a user-facing limit.
+        XCTAssertTrue(message.contains("150") && message.contains("frame is too large for this GPU")
+                      && message.contains("16385"), "the user is told the limit and its cause: \(message)")
         XCTAssertNil(session.serviceSessionIDForExport, "the engine opened a frame it cannot draw")
     }
 
