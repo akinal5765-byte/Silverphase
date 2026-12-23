@@ -76,6 +76,12 @@ final class ThumbnailCacheTests: XCTestCase {
         let on = await cache.thumbnail(for: enabled)
         XCTAssertNil(off, "A new edit must also retire the previous in-memory variant")
         XCTAssertEqual(on?.width, 32)
+        let sharp = await cache.thumbnail(for: ThumbnailSource(url, localContrast: true, sharpening: true))
+        XCTAssertNil(sharp)
+        cache.store(makeImage(width: 32, height: 32, red: 1, green: 0, blue: 0), for: url,
+                    useSystemRAWLocalContrast: true, decoderVersion: "old")
+        let obsolete = await cache.thumbnail(for: enabled)
+        XCTAssertNil(obsolete, "A different decoder must not reuse the processed thumbnail")
     }
 
     func testCacheAndInFlightKeysIncludeMaxPixel() async throws {

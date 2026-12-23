@@ -112,6 +112,34 @@ enum MobileCameraLookChecks {
             defer { try? FileManager.default.removeItem(at: processedFile.deletingLastPathComponent()) }
             try require(document.captureBrightnessFitAttempts == 2 && document.current?.recipe["auto_exposure"]?.boolValue == false,
                         "Processed still was fitted or exposed a second time")
+            // A legacy fit and a failure from a different decoder each need one
+            // new fit. Re-export with the same decoder must reuse that fit.
+            var old = try await importShot(source, recipe: selected)
+            guard let index = document.photos.firstIndex(where: { $0.id == old.id }) else {
+                throw MobileFailure.message("Missing RAW migration fixture")
+            }
+            old.recipe[MobileCameraPrep.exposure] = .double(2.75)
+            old.recipe[MobileCameraPrep.baseline] = .double(-2)
+            document.photos[index] = old
+            let migrated = try await document.developCameraPhoto(old, animate: false).photo
+            try require(document.captureBrightnessFitAttempts == 3 &&
+                        migrated.recipe[MobileCameraPrep.decodeStamp] != nil &&
+                        migrated.recipe[MobileCameraPrep.exposure] == .double(2.75),
+                        "Legacy RAW fit was reused or manual EV was changed")
+            var failed = migrated
+            failed.recipe[MobileCameraPrep.baseline] = nil
+            failed.recipe[MobileCameraPrep.failure] = .string(CameraBrightnessFit.Failure.range.rawValue)
+            failed.recipe[MobileCameraPrep.decodeStamp] = .string("previous-decoder")
+            document.photos[index] = failed
+            let retried = try await document.developCameraPhoto(failed, animate: false).photo
+            try require(document.captureBrightnessFitAttempts == 4 &&
+                        retried.recipe[MobileCameraPrep.failure] == nil &&
+                        retried.recipe[MobileCameraPrep.baseline] != nil &&
+                        retried.recipe[MobileCameraPrep.exposure] == .double(2.75),
+                        "Stale RAW failure blocked recalibration")
+            let reused = try await document.renderFinishedCameraPhoto(retried)
+            defer { try? FileManager.default.removeItem(at: reused.deletingLastPathComponent()) }
+            try require(document.captureBrightnessFitAttempts == 4, "Unchanged RAW export fitted twice")
             evidence["passed"] = true
         } catch {
             evidence["passed"] = false

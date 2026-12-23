@@ -74,6 +74,8 @@ final class MobileWorkGate: @unchecked Sendable {
 /// Shared file/video input boundary; keep the same ColorSync conversion and
 /// calibrated linear ProPhoto primaries rather than interpreting video as RAW.
 enum MobileInputColor {
+    struct DecoderChanged: Error {}
+    static let rawVersionKey = "_rawRequestedVersion"
     static let rawDecodeLocalContrastKey = "_rawDecodeLocalContrast"
     static let rawDecodeSharpeningKey = "_rawDecodeSharpening"
     static func applyRAWDecodeSharpening(_ raw: CIRAWFilter, recipe: [String: WireValue]) {
@@ -271,7 +273,7 @@ actor MobileEngine {
                 return !["_interactivePreview", "_interactiveEdge"].contains(key) && recipe[key] == nil
             }
             let filmChanged = appliedRecipe["film_stock"] != recipe["film_stock"]
-            let decodeChanged = MobileProcessContract.mixesFilm(appliedRecipe) != MobileProcessContract.mixesFilm(recipe) || MobileProcessContract.rendersFilmColour(appliedRecipe) != MobileProcessContract.rendersFilmColour(recipe) || [MobileInputColor.rawDecodeSharpeningKey, MobileInputColor.rawDecodeLocalContrastKey, "_temperature", "_tint", "_lens", "overscan_active", "overscan_format", "date_imprint_active", "date_imprint_style", "date_imprint_placement", MobileSimulationSize.key].contains { appliedRecipe[$0] != recipe[$0] } || (decodeInfo["_draft"]?.boolValue == true && recipe["_interactivePreview"]?.boolValue != true)
+            let decodeChanged = MobileProcessContract.mixesFilm(appliedRecipe) != MobileProcessContract.mixesFilm(recipe) || MobileProcessContract.rendersFilmColour(appliedRecipe) != MobileProcessContract.rendersFilmColour(recipe) || [MobileInputColor.rawVersionKey, MobileInputColor.rawDecodeSharpeningKey, MobileInputColor.rawDecodeLocalContrastKey, "_temperature", "_tint", "_lens", "overscan_active", "overscan_format", "date_imprint_active", "date_imprint_style", "date_imprint_placement", MobileSimulationSize.key].contains { appliedRecipe[$0] != recipe[$0] } || (decodeInfo["_draft"]?.boolValue == true && recipe["_interactivePreview"]?.boolValue != true)
             if sourceURL != url || openedMP != megapixels || session == nil || removedOverride || filmChanged || decodeChanged || ((presentation || recipe[MobileSimulationSize.key] != nil) && appliedGeometry != geometry) {
                 // Gallery discards each decoded photo/session, not the
                 // independent engine's Metal pipelines and material cache.
@@ -979,6 +981,7 @@ actor MobileEngine {
                 let info: [String: WireValue] = [
                     "_temperature": .double(Double(raw.neutralTemperature)), "_tint": .double(Double(raw.neutralTint)),
                     "_asShotTemperature": .double(Double(raw.neutralTemperature)), "_asShotTint": .double(Double(raw.neutralTint)),
+                    MobileInputColor.rawVersionKey: .string(raw.decoderVersion.rawValue),
                     "_draft": .bool(recipe["_interactivePreview"]?.boolValue == true),
                     "_raw": .bool(true), "_lensSupported": .bool(raw.isLensCorrectionSupported),
                     "_sourceAspect": .double(raw.nativeSize.width / raw.nativeSize.height)
@@ -1006,6 +1009,11 @@ actor MobileEngine {
             }
             guard let decoded else {
                 throw MobileFailure.message(TDetached("RAW decoding produced no output", "RAW 解码没有输出", "RAW 解碼沒有輸出"))
+            }
+            if let requested = recipe[MobileInputColor.rawVersionKey]?.stringValue,
+               requested != decoded.2[MobileInputColor.rawVersionKey]?.stringValue {
+                // The stock retry succeeded. Rebuild the exposure and cache key before rendering.
+                throw MobileInputColor.DecoderChanged()
             }
             (image, comparison, decodeInfo) = decoded
         } else {

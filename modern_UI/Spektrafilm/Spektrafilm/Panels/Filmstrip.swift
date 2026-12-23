@@ -396,7 +396,10 @@ struct FilmstripCell: View {
     var markLibrary: PhotoMarkLibrary? = nil
     var cropGeometry = Geometry()
     @AppStorage(RAWDecoder.localContrastKey) private var localContrast = false
-    private var thumbnailSource: ThumbnailSource { ThumbnailSource(frame.id, localContrast: localContrast) }
+    @AppStorage(RAWDecodeSharpening.preferenceKey) private var rawSharpening = false
+    private var thumbnailSource: ThumbnailSource {
+        ThumbnailSource(frame.id, localContrast: localContrast, sharpening: rawSharpening)
+    }
     @State private var rawImage: CGImage?
     @State private var shownImage: CGImage?
     private var image: CGImage? { shownImage ?? rawImage }
@@ -514,7 +517,10 @@ private struct SelectedFrameTile: View {
     let isOpen: Bool
     var cropGeometry = Geometry()
     @AppStorage(RAWDecoder.localContrastKey) private var localContrast = false
-    private var thumbnailSource: ThumbnailSource { ThumbnailSource(frame.id, localContrast: localContrast) }
+    @AppStorage(RAWDecodeSharpening.preferenceKey) private var rawSharpening = false
+    private var thumbnailSource: ThumbnailSource {
+        ThumbnailSource(frame.id, localContrast: localContrast, sharpening: rawSharpening)
+    }
     @State private var rawImage: CGImage?
     @State private var shownImage: CGImage?
     private var image: CGImage? { shownImage ?? rawImage }

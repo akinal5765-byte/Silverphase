@@ -51,6 +51,7 @@ enum PairComposer {
             let rect = layout.rect(side)
             let rectCI = CGRect(x: rect.minX, y: layout.size.height - rect.maxY, width: rect.width, height: rect.height)
             let key = renderKey(s.hole, size: s.decoded.pixelSize, hole: layout.hole, aspect: pair.holeAspect, useSystemRAWSharpening: useSystemRAWSharpening, useSystemRAWLocalContrast: useSystemRAWLocalContrast)
+                + "|" + (s.decoded.decoderVersion ?? "-")
             let picture: CIImage
             if let kept = rendered.image(for: key) {
                 picture = kept
@@ -75,7 +76,8 @@ enum PairComposer {
         return DecodedImage(linear: linear.cropped(to: full), display: display.cropped(to: full),
                             pixelSize: layout.size, isRAW: false, sourceURL: url,
                             sourceEXIF: (sources[.left] ?? sources[.right])?.decoded.sourceEXIF,
-                            asShotTemperature: nil, asShotTint: nil)
+                            asShotTemperature: nil, asShotTint: nil,
+                            decoderVersion: HalfFramePair.Side.allCases.map { sources[$0]?.decoded.decoderVersion ?? "-" }.joined(separator: "/"))
     }
 
     /// The piece's pixel layout. The holes are as large as the smaller of the

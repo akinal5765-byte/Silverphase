@@ -9,8 +9,11 @@ import ImageIO
 struct ThumbnailSource: Hashable, Sendable {
     let url: URL
     let localContrast: Bool
+    let sharpening: Bool
+    var decoderVersion: String?
 
-    init(_ url: URL, localContrast: Bool) {
+    init(_ url: URL, localContrast: Bool, sharpening: Bool = false) {
+        self.sharpening = sharpening && ImageDecoder.usesRAWDecoder(url)
         self.url = url
         self.localContrast = localContrast && ImageDecoder.usesRAWDecoder(url)
     }
@@ -174,14 +177,21 @@ final class ThumbnailCache: @unchecked Sendable {
     }
 
     func thumbnail(for source: ThumbnailSource, maxPixel: Int = 320) async -> CGImage? {
+        var source = source
         let url = source.url
+        let edited = FileManager.default.fileExists(atPath: Sidecar.url(for: url).path)
+        // An unedited filmstrip cell only needs the embedded JPEG.
+        if edited {
+            source.decoderVersion = ImageDecoder.expectedVersion(for: url)
+        } else if ImageDecoder.rawExtensions.contains(url.pathExtension.lowercased()) {
+            source.decoderVersion = RAWDecoder.knownVersion(for: url) ?? "unavailable"
+        }
         let key = ThumbnailKey(source: source, maxPixel: max(1, maxPixel))
         if let cached = storage.image(for: key) { return cached }
 
         // Most filmstrip frames are unedited. Avoid a sidecar identity scan
         // and SQLite lookup until there is an edit record for this path.
-        if FileManager.default.fileExists(atPath: Sidecar.url(for: url).path),
-           let diskCache = lock.withLock({ diskCache }),
+        if edited, let diskCache = lock.withLock({ diskCache }),
            let cacheKey = Self.cacheKey(for: source, edit: Sidecar.load(for: url)) {
             let diskRevision = lock.withLock { revision[url] ?? 0 }
             let disk = try? await diskCache.load(cacheKey)
@@ -243,8 +253,9 @@ final class ThumbnailCache: @unchecked Sendable {
     }
 
     func store(_ image: CGImage, for url: URL, edit: Sidecar? = nil, ticket: Int? = nil,
-               useSystemRAWLocalContrast: Bool = false) {
-        let source = ThumbnailSource(url, localContrast: useSystemRAWLocalContrast)
+               useSystemRAWLocalContrast: Bool = false, sharpening: Bool = false, decoderVersion: String? = nil) {
+        var source = ThumbnailSource(url, localContrast: useSystemRAWLocalContrast, sharpening: sharpening)
+        source.decoderVersion = decoderVersion ?? ImageDecoder.expectedVersion(for: url)
         let result: (accepted: Bool, stale: [Task<Decoded?, Never>]) = lock.withLock {
             if let ticket, ticket != revision[url, default: 0] { return (false, []) }
             revision[url, default: 0] += 1
@@ -326,7 +337,8 @@ final class ThumbnailCache: @unchecked Sendable {
         return CacheKey(kind: .thumbnail,
                         sourceIdentity: CacheKey.sourceIdentity(for: url),
                         configuration: CacheKey.encodedConfiguration(state)
-                            + ImageDecoder.decoderStamp(for: url, useSystemRAWLocalContrast: source.localContrast),
+                            + ImageDecoder.decoderStamp(for: url, useSystemRAWLocalContrast: source.localContrast,
+                                                        sharpening: source.sharpening, version: source.decoderVersion),
                         engineVersion: "developed-thumbnail-v3")
     }
 

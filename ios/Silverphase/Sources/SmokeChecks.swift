@@ -780,13 +780,15 @@ enum MobileSmokeChecks {
         let id = UUID()
         let raw = MobilePhoto(id: id, name: "test.dng", filename: "test.dng")
         let flat = MobilePhoto(id: id, name: "test.jpg", filename: "test.jpg")
-        func key(_ photo: MobilePhoto, _ enabled: Bool, _ contrast: Bool = false) -> URL {
+        func key(_ photo: MobilePhoto, _ enabled: Bool, _ contrast: Bool = false, _ version: String = "8") -> URL {
             MobileLibraryPreview.url(photo: photo, cropRemapsEffects: false, diBlueCompensation: false,
-                                     rawDecodeSharpening: enabled, rawDecodeLocalContrast: contrast)
+                                     rawDecodeSharpening: enabled, rawDecodeLocalContrast: contrast, decoderVersion: version)
         }
         guard !restored.rawDecodeSharpening, restoredEnabled.rawDecodeSharpening,
               !restored.rawDecodeLocalContrast, restoredEnabled.rawDecodeLocalContrast,
               Set([key(raw, false), key(raw, true), key(raw, false, true), key(raw, true, true)]).count == 4,
+              Set(["8", "9", "9DNG"].map { key(raw, false, false, $0) }).count == 3,
+              key(flat, false) == key(flat, true, true, "9"),
               key(flat, false) == key(flat, true), key(flat, false) == key(flat, false, true) else {
             throw MobileFailure.message("RAW preferences or preview cache identity drifted")
         }

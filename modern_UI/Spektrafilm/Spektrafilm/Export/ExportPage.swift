@@ -1983,7 +1983,10 @@ private struct ExportStripCell: View {
     let state: FrameState
     var cropGeometry = Geometry()
     @AppStorage(RAWDecoder.localContrastKey) private var localContrast = false
-    private var thumbnailSource: ThumbnailSource { ThumbnailSource(frame.id, localContrast: localContrast) }
+    @AppStorage(RAWDecodeSharpening.preferenceKey) private var rawSharpening = false
+    private var thumbnailSource: ThumbnailSource {
+        ThumbnailSource(frame.id, localContrast: localContrast, sharpening: rawSharpening)
+    }
     @State private var rawImage: CGImage?
     @State private var shownImage: CGImage?
     private var image: CGImage? { shownImage ?? rawImage }
@@ -2075,7 +2078,10 @@ private struct ExportGridCell: View {
     let width: CGFloat
     var cropGeometry = Geometry()
     @AppStorage(RAWDecoder.localContrastKey) private var localContrast = false
-    private var thumbnailSource: ThumbnailSource { ThumbnailSource(frame.id, localContrast: localContrast) }
+    @AppStorage(RAWDecodeSharpening.preferenceKey) private var rawSharpening = false
+    private var thumbnailSource: ThumbnailSource {
+        ThumbnailSource(frame.id, localContrast: localContrast, sharpening: rawSharpening)
+    }
     @State private var rawImage: CGImage?
     @State private var shownImage: CGImage?
     private var image: CGImage? { shownImage ?? rawImage }

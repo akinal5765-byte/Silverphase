@@ -351,8 +351,14 @@ struct CameraTone: Codable, Equatable, Sendable {
     var matchesCameraBrightness: Bool?
     // A per-photo fit. Clipboard paste carries the switch.
     var matchedCameraExposure: Double?
+    var matchedCameraDecode: String?
     var cameraBrightnessMatchFailed: Bool?
     var matchedCameraHighlightLimited: Bool?
+
+    mutating func invalidateCameraMatch(for stamp: String) {
+        guard matchesCameraBrightness == true, matchedCameraDecode != stamp else { return }
+        clearCameraBrightnessMatch()
+    }
 
     var needsCameraBrightnessMatch: Bool {
         matchesCameraBrightness == true && matchedCameraExposure == nil && cameraBrightnessMatchFailed != true
@@ -373,6 +379,7 @@ struct CameraTone: Codable, Equatable, Sendable {
 
     mutating func clearCameraBrightnessMatch() {
         matchedCameraExposure = nil
+        matchedCameraDecode = nil
         cameraBrightnessMatchFailed = nil
         matchedCameraHighlightLimited = nil
     }

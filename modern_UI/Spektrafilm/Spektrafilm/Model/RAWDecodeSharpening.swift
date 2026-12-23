@@ -4,7 +4,7 @@ import Foundation
 /// Optional system edge sharpening at the RAW input boundary. This does not
 /// touch demosaicing, lens correction, local contrast, or the scanner stage.
 enum RAWDecodeSharpening {
-    static let disabledStamp = "|raw-sharpening-off-v1"
+    static let preferenceKey = "ui2.rawDecodeSharpening"
 
     static func apply(to raw: CIRAWFilter, useSystemDefault: Bool) {
         if !useSystemDefault, raw.isSharpnessSupported { raw.sharpnessAmount = 0 }
@@ -16,10 +16,40 @@ enum RAWDecodeSharpening {
 enum RAWDecoder {
     static let localContrastKey = "ui2.rawDecodeLocalContrast"
 
-    static func cacheStamp(useSystemLocalContrast: Bool) -> String {
-        let contrast = useSystemLocalContrast ? "|raw-local-contrast-system-v1" : "|raw-local-contrast-off-v1"
-        if #available(iOS 27, macOS 27, *) { return "|apple-raw9-v1" + contrast }
-        return contrast
+    static func cacheStamp(version: String, useSystemLocalContrast: Bool, sharpening: Bool) -> String {
+        let contrast = useSystemLocalContrast ? "system" : "off"
+        return "|apple-raw-v2=\(version)|contrast=\(contrast)|sharpen=\(sharpening)"
+    }
+
+    // Never persist a failed opt-in as a camera capability. A fresh process
+    // probes the file again, including after system camera support updates.
+    private final class Versions: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [URL: String] = [:]
+        private var fallback: Set<URL> = []
+        func known(_ url: URL) -> String? { lock.withLock { values[url] } }
+        func usesStock(_ url: URL) -> Bool { lock.withLock { fallback.contains(url) } }
+        func remember(_ version: String, for url: URL, stock: Bool, probe: Bool = false) {
+            lock.withLock {
+                if probe && values[url] != nil { return }
+                if stock { fallback.insert(url) }
+                if stock || !fallback.contains(url) { values[url] = version }
+            }
+        }
+    }
+    private static let versions = Versions()
+    static func knownVersion(for url: URL) -> String? { versions.known(url) }
+
+    /// Cold cache lookup only. Never render pixels or assume that OS 27 means RAW 9.
+    static func version(for url: URL) -> String {
+        if let value = versions.known(url) { return value }
+        guard let filter = CIRAWFilter(imageURL: url) else { return "unavailable" }
+        if let version = preferred(in: filter.supportedDecoderVersions), version != filter.decoderVersion {
+            filter.decoderVersion = version
+        }
+        let selected = filter.decoderVersion.rawValue
+        versions.remember(selected, for: url, stock: false, probe: true)
+        return versions.known(url) ?? selected
     }
 
     // Apply after selecting the decoder. Handle edge contrast independently
@@ -41,19 +71,31 @@ enum RAWDecoder {
     /// Recreate the filter so no adjustments survive a switch back to stock.
     /// Thrown errors (especially cancellation) must never trigger a retry.
     static func decode<Value>(useSystemLocalContrast: Bool = false, make: () -> CIRAWFilter?,
-                              _ read: (CIRAWFilter) throws -> Value?) rethrows -> Value? {
+                              source: URL? = nil, _ read: (CIRAWFilter) throws -> Value?) rethrows -> Value? {
         guard let raw = make() else { return nil }
-        guard let version = preferred(in: raw.supportedDecoderVersions),
-              version != raw.decoderVersion else { return try read(prepared(raw, useSystemLocalContrast: useSystemLocalContrast)) }
-        raw.decoderVersion = version
-        if raw.decoderVersion == version, let value = try read(prepared(raw, useSystemLocalContrast: useSystemLocalContrast)) { return value }
-        guard let stock = make() else { return nil }
-        return try read(prepared(stock, useSystemLocalContrast: useSystemLocalContrast))
+        let useStock = source.map { versions.usesStock($0) } ?? false
+        var selected = raw
+        var fellBack = false
+        if !useStock, let version = preferred(in: raw.supportedDecoderVersions), version != raw.decoderVersion {
+            raw.decoderVersion = version
+            if raw.decoderVersion == version,
+               let value = try read(prepared(raw, useSystemLocalContrast: useSystemLocalContrast)) {
+                if let source { versions.remember(raw.decoderVersion.rawValue, for: source, stock: false) }
+                return value
+            }
+            guard let stock = make() else { return nil }
+            selected = stock
+            fellBack = true
+        }
+        guard let value = try read(prepared(selected, useSystemLocalContrast: useSystemLocalContrast)) else { return nil }
+        if let source { versions.remember(selected.decoderVersion.rawValue, for: source, stock: useStock || fellBack) }
+        return value
     }
 
     static func decode<Value>(_ url: URL, useSystemLocalContrast: Bool = false,
                               _ read: (CIRAWFilter) throws -> Value?) rethrows -> Value? {
-        try decode(useSystemLocalContrast: useSystemLocalContrast, make: { CIRAWFilter(imageURL: url) }, read)
+        try decode(useSystemLocalContrast: useSystemLocalContrast, make: { CIRAWFilter(imageURL: url) },
+                   source: url, read)
     }
 
     static func companion(_ url: URL, matching raw: CIRAWFilter,

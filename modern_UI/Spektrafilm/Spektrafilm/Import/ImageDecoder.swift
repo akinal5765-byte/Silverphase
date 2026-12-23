@@ -68,6 +68,7 @@ struct DecodedImage: @unchecked Sendable {
     let asShotTemperature: Double?
     let asShotTint: Double?
     let rawPreviewEdge: Int?
+    let decoderVersion: String?
     let lifetime: DecodeLifetime
 
     init(linear: CIImage, display: CIImage, pixelSize: CGSize, isRAW: Bool,
@@ -75,7 +76,7 @@ struct DecodedImage: @unchecked Sendable {
          sourceURL: URL, sourceEXIF: [CFString: Any]? = nil,
          sourceMetadata: [CFString: Any]? = nil,
          asShotTemperature: Double?, asShotTint: Double?,
-         lifetime: DecodeLifetime = DecodeLifetime(), rawPreviewEdge: Int? = nil) {
+         lifetime: DecodeLifetime = DecodeLifetime(), rawPreviewEdge: Int? = nil, decoderVersion: String? = nil) {
         self.linear = linear
         self.display = display
         self.pixelSize = pixelSize
@@ -86,6 +87,7 @@ struct DecodedImage: @unchecked Sendable {
         self.asShotTemperature = asShotTemperature
         self.asShotTint = asShotTint
         self.lifetime = lifetime
+        self.decoderVersion = decoderVersion
         self.rawPreviewEdge = rawPreviewEdge
     }
 
@@ -118,8 +120,27 @@ enum ImageDecoder {
         return rawExtensions.contains(ext) || ext == HalfFramePair.fileExtension
     }
 
-    static func decoderStamp(for url: URL, useSystemRAWLocalContrast: Bool) -> String {
-        usesRAWDecoder(url) ? RAWDecoder.cacheStamp(useSystemLocalContrast: useSystemRAWLocalContrast) : ""
+    static func cacheDecoderVersion(for url: URL) async -> String? {
+        guard usesRAWDecoder(url) else { return nil }
+        if let known = RAWDecoder.knownVersion(for: url) { return known }
+        return await Task.detached(priority: .userInitiated) { expectedVersion(for: url) }.value
+    }
+
+    static func expectedVersion(for url: URL) -> String? {
+        if rawExtensions.contains(url.pathExtension.lowercased()) { return RAWDecoder.version(for: url) }
+        guard url.pathExtension.lowercased() == HalfFramePair.fileExtension,
+              let pair = HalfFramePair.load(url) else { return nil }
+        return HalfFramePair.Side.allCases.map { side -> String in
+            guard let hole = pair[side], hole.exists else { return "-" }
+            return rawExtensions.contains(hole.url.pathExtension.lowercased()) ? RAWDecoder.version(for: hole.url) : "-"
+        }.joined(separator: "/")
+    }
+
+    static func decoderStamp(for url: URL, useSystemRAWLocalContrast: Bool,
+                             sharpening: Bool, version: String? = nil) -> String {
+        guard usesRAWDecoder(url) else { return "" }
+        return RAWDecoder.cacheStamp(version: version ?? expectedVersion(for: url) ?? "unavailable",
+                                     useSystemLocalContrast: useSystemRAWLocalContrast, sharpening: sharpening)
     }
 
     static let flatExtensions: Set<String> = ["tif", "tiff", "png", "jpg", "jpeg", "heic", "exr"]
@@ -348,7 +369,7 @@ enum ImageDecoder {
                                 sourceMetadata: sourceMetadata,
                                 asShotTemperature: displayResult.asShotTemperature,
                                 asShotTint: displayResult.asShotTint,
-                                rawPreviewEdge: scale < 1 ? rawPreviewEdge : nil)
+                                rawPreviewEdge: scale < 1 ? rawPreviewEdge : nil, decoderVersion: raw.decoderVersion.rawValue)
         }
         guard let decoded else { throw Failure.rawFilterUnavailable(url) }
         return decoded

@@ -29,7 +29,9 @@ final class DecodeSeparationTests: XCTestCase {
     }
 
     func testRejectedRAWAttemptUsesFreshStockFilterOnlyAfterOptIn() throws {
-        let url = try nef()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".nef")
+        try FileManager.default.copyItem(at: nef(), to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
         let stock = try XCTUnwrap(CIRAWFilter(imageURL: url))
         let preferred = RAWDecoder.preferred(in: stock.supportedDecoderVersions)
         let shouldRetry = preferred != nil && preferred != stock.decoderVersion
@@ -44,6 +46,8 @@ final class DecodeSeparationTests: XCTestCase {
         if shouldRetry {
             XCTAssertFalse(attempts.first === attempts.last)
             XCTAssertEqual(result, stock.decoderVersion)
+            XCTAssertEqual(RAWDecoder.version(for: url), stock.decoderVersion.rawValue)
+            XCTAssertEqual(RAWDecoder.decode(url) { $0.decoderVersion }, stock.decoderVersion)
         } else {
             XCTAssertNil(result)
         }

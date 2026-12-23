@@ -188,7 +188,7 @@ struct MobilePhotoDetail: View {
             }
             guard let photo else { return }
             let cached = document.libraryPreviewURL(photo)
-            let awaitingMatch = photo.needsCameraBrightnessMatch && photo.isRAWSource
+            let awaitingMatch = document.needsCameraBrightnessMatch(photo)
             let started = ProcessInfo.processInfo.systemUptime
             let edge = fitEdge ?? 1600
             if !awaitingMatch, let ready = recentRenditions.first(where: { $0.key == cached && $0.edge >= edge }) {

@@ -161,6 +161,7 @@ struct CameraSection: View {
                                           whites: old.whites, blacks: old.blacks)
                 p.cameraTone.matchesCameraBrightness = old.matchesCameraBrightness
                 p.cameraTone.matchedCameraExposure = old.matchedCameraExposure
+                p.cameraTone.matchedCameraDecode = old.matchedCameraDecode
                 p.cameraTone.matchedCameraHighlightLimited = old.matchedCameraHighlightLimited
                 p.cameraTone.cameraBrightnessMatchFailed = old.cameraBrightnessMatchFailed
                 session.params = p
