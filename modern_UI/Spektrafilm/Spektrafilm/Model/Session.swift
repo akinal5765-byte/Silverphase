@@ -921,8 +921,8 @@ final class Session: CanvasHost {
         didSet {
             guard oldValue != useSystemRAWSharpening else { return }
             UserDefaults.standard.set(useSystemRAWSharpening, forKey: Self.rawDecodeSharpeningKey)
-            renderer.store.invalidateFrames(where: Self.rawSharpeningApplies)
-            guard let url = selection, Self.rawSharpeningApplies(to: url) else { return }
+            renderer.store.invalidateFrames(where: ImageDecoder.usesRAWDecoder)
+            guard let url = selection, ImageDecoder.usesRAWDecoder(url) else { return }
             cancelInteractiveDecode()
             loadTask?.cancel()
             cancelNativeOriginal()
@@ -934,11 +934,6 @@ final class Session: CanvasHost {
             renderer.original = nil
             scheduleReopen()
         }
-    }
-
-    nonisolated private static func rawSharpeningApplies(to url: URL) -> Bool {
-        ImageDecoder.rawExtensions.contains(url.pathExtension.lowercased())
-            || url.pathExtension.lowercased() == HalfFramePair.fileExtension
     }
 
     var fastStockPreview: Bool = UserDefaults.standard.bool(forKey: "fastStockPreview") {
@@ -2253,7 +2248,8 @@ final class Session: CanvasHost {
             kind: .decode,
             sourceIdentity: CacheKey.sourceIdentity(for: url),
             configuration: CacheKey.encodedConfiguration(settings)
-                + (rawSharpeningApplies(to: url) && !useSystemRAWSharpening ? RAWDecodeSharpening.disabledStamp : ""),
+                + ImageDecoder.decoderStamp(for: url)
+                + (ImageDecoder.usesRAWDecoder(url) && !useSystemRAWSharpening ? RAWDecodeSharpening.disabledStamp : ""),
             previewLongEdge: previewLongEdge,
             engineVersion: engineVersion
         )
@@ -2271,7 +2267,8 @@ final class Session: CanvasHost {
             // not; omitting it restored an old print until zoom forced a
             // fresh render.
             configuration: printStamp(params) + "|" + CacheKey.encodedConfiguration(decode)
-                + (rawSharpeningApplies(to: url) && !useSystemRAWSharpening ? RAWDecodeSharpening.disabledStamp : ""),
+                + ImageDecoder.decoderStamp(for: url)
+                + (ImageDecoder.usesRAWDecoder(url) && !useSystemRAWSharpening ? RAWDecodeSharpening.disabledStamp : ""),
             tier: tier,
             previewLongEdge: tier == .live ? previewLongEdge : nil,
             engineVersion: engineVersion
@@ -2953,7 +2950,7 @@ final class Session: CanvasHost {
             canvasLog("applyRender dropped: generation \(generation) != \(serviceGeneration)"); return
         }
         guard let url = selection else { canvasLog("applyRender dropped: no selection"); return }
-        if Self.rawSharpeningApplies(to: url), decodeResidency.key?.useSystemRAWSharpening != useSystemRAWSharpening {
+        if ImageDecoder.usesRAWDecoder(url), decodeResidency.key?.useSystemRAWSharpening != useSystemRAWSharpening {
             noteRenderOutcome(r, generation: generation, outcome: "superseded")
             return
         }

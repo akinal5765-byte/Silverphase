@@ -305,7 +305,7 @@ final class ThumbnailCache: @unchecked Sendable {
                                     masks: edit.masks)
         return CacheKey(kind: .thumbnail,
                         sourceIdentity: CacheKey.sourceIdentity(for: url),
-                        configuration: CacheKey.encodedConfiguration(state),
+                        configuration: CacheKey.encodedConfiguration(state) + ImageDecoder.decoderStamp(for: url),
                         engineVersion: "developed-thumbnail-v3")
     }
 

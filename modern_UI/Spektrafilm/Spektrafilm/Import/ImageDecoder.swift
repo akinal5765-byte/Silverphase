@@ -113,6 +113,15 @@ struct EngineFrame: @unchecked Sendable {
 enum ImageDecoder {
     static let rawExtensions: Set<String> =
         ["nef", "arw", "dng", "cr2", "cr3", "raf", "rw2", "orf", "pef", "srw", "3fr", "iiq"]
+    static func usesRAWDecoder(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        return rawExtensions.contains(ext) || ext == HalfFramePair.fileExtension
+    }
+
+    static func decoderStamp(for url: URL) -> String {
+        usesRAWDecoder(url) ? (RAWDecoder.cacheStamp ?? "") : ""
+    }
+
     static let flatExtensions: Set<String> = ["tif", "tiff", "png", "jpg", "jpeg", "heic", "exr"]
     static var openable: Set<String> { rawExtensions.union(flatExtensions).union([HalfFramePair.fileExtension]) }
 
@@ -262,10 +271,9 @@ enum ImageDecoder {
     /// come from this filter itself: constructing a third probe filter costs
     /// another RAW allocation, while an overridden filter no longer exposes
     /// the as-shot pair after the switch below.
-    static func rawFilter(_ url: URL, look: RAWLook, settings: DecodeSettings,
-                          useSystemRAWSharpening: Bool = false) throws
+    static func rawFilter(_ filter: CIRAWFilter, look: RAWLook, settings: DecodeSettings,
+                          useSystemRAWSharpening: Bool = false)
         -> (filter: CIRAWFilter, asShotTemperature: Double, asShotTint: Double) {
-        guard let filter = CIRAWFilter(imageURL: url) else { throw Failure.rawFilterUnavailable(url) }
         RAWDecodeSharpening.apply(to: filter, useSystemDefault: useSystemRAWSharpening)
         let asShotTemperature = Double(filter.neutralTemperature)
         let asShotTint = Double(filter.neutralTint)
@@ -299,40 +307,46 @@ enum ImageDecoder {
         // (which is where the demosaic actually happens) is what makes a
         // superseded decode cost at most one filter.
         try checkpoint()
-        let linearResult = try rawFilter(url, look: .linear, settings: settings, useSystemRAWSharpening: useSystemRAWSharpening)
-        let nativeEdge = max(linearResult.filter.nativeSize.width, linearResult.filter.nativeSize.height)
-        let scale = rawPreviewEdge.map { min(1, CGFloat($0) / max(nativeEdge, 1)) } ?? 1
-        linearResult.filter.scaleFactor = Float(scale)
-        try checkpoint()
-        guard let linearSmall = linearResult.filter.outputImage else { throw Failure.unsupported(url) }
-        try checkpoint()
-        let displayResult = try rawFilter(url, look: .display, settings: settings, useSystemRAWSharpening: useSystemRAWSharpening)
-        displayResult.filter.scaleFactor = Float(scale)
-        let asShotT = displayResult.asShotTemperature
-        let asShotTint = displayResult.asShotTint
-        try checkpoint()
-        guard let displaySmall = displayResult.filter.outputImage else { throw Failure.unsupported(url) }
-        // Keep source/geometry coordinates native. The affine lift is lazy;
-        // engineFrame and the display preview evaluate at the requested edge.
-        var logical = linearResult.filter.nativeSize
-        if (logical.width >= logical.height) != (linearSmall.extent.width >= linearSmall.extent.height) {
-            logical = CGSize(width: logical.height, height: logical.width)
+        let decoded = try RAWDecoder.decode(url) { raw -> DecodedImage? in
+            guard raw.nativeSize.width > 0, raw.nativeSize.height > 0 else { return nil }
+            _ = rawFilter(raw, look: .linear, settings: settings, useSystemRAWSharpening: useSystemRAWSharpening)
+            let nativeEdge = max(raw.nativeSize.width, raw.nativeSize.height)
+            let scale = rawPreviewEdge.map { min(1, CGFloat($0) / max(nativeEdge, 1)) } ?? 1
+            raw.scaleFactor = Float(scale)
+            try checkpoint()
+            guard let linearSmall = raw.outputImage else { return nil }
+            try checkpoint()
+            guard let other = RAWDecoder.companion(url, matching: raw) else { return nil }
+            let displayResult = rawFilter(other, look: .display, settings: settings,
+                                          useSystemRAWSharpening: useSystemRAWSharpening)
+            other.scaleFactor = Float(scale)
+            try checkpoint()
+            guard let displaySmall = other.outputImage else { return nil }
+            // Keep source/geometry coordinates native. The affine lift is lazy;
+            // engineFrame and the display preview evaluate at the requested edge.
+            var logical = raw.nativeSize
+            if (logical.width >= logical.height) != (linearSmall.extent.width >= linearSmall.extent.height) {
+                logical = CGSize(width: logical.height, height: logical.width)
+            }
+            func liftToNative(_ image: CIImage) -> CIImage {
+                let placed = image.transformed(by: .init(translationX: -image.extent.minX, y: -image.extent.minY))
+                return placed.transformed(by: .init(scaleX: logical.width / image.extent.width,
+                                                   y: logical.height / image.extent.height))
+                    .cropped(to: CGRect(origin: .zero, size: logical))
+            }
+            let linear = scale < 1 ? liftToNative(linearSmall) : linearSmall
+            let display = scale < 1 ? liftToNative(displaySmall) : displaySmall
+            return DecodedImage(linear: linear, display: display, pixelSize: scale < 1 ? logical : linear.extent.size,
+                                isRAW: true,
+                                lensCorrectionSupported: displayResult.filter.isLensCorrectionSupported,
+                                sourceURL: url,
+                                sourceMetadata: sourceMetadata,
+                                asShotTemperature: displayResult.asShotTemperature,
+                                asShotTint: displayResult.asShotTint,
+                                rawPreviewEdge: scale < 1 ? rawPreviewEdge : nil)
         }
-        func liftToNative(_ image: CIImage) -> CIImage {
-            let placed = image.transformed(by: .init(translationX: -image.extent.minX, y: -image.extent.minY))
-            return placed.transformed(by: .init(scaleX: logical.width / image.extent.width,
-                                               y: logical.height / image.extent.height))
-                .cropped(to: CGRect(origin: .zero, size: logical))
-        }
-        let linear = scale < 1 ? liftToNative(linearSmall) : linearSmall
-        let display = scale < 1 ? liftToNative(displaySmall) : displaySmall
-        return DecodedImage(linear: linear, display: display, pixelSize: scale < 1 ? logical : linear.extent.size,
-                            isRAW: true,
-                            lensCorrectionSupported: displayResult.filter.isLensCorrectionSupported,
-                            sourceURL: url,
-                            sourceMetadata: sourceMetadata,
-                            asShotTemperature: asShotT, asShotTint: asShotTint,
-                            rawPreviewEdge: scale < 1 ? rawPreviewEdge : nil)
+        guard let decoded else { throw Failure.rawFilterUnavailable(url) }
+        return decoded
     }
 
     private static func decodeFlat(_ url: URL, sourceMetadata: [CFString: Any]?,
@@ -569,9 +583,6 @@ enum ImageDecoder {
 
     /// The RAW filter's own estimate of temperature/tint that makes `p` neutral.
     static func neutral(at p: CGPoint, in url: URL) -> (temperature: Double, tint: Double)? {
-        guard let f = CIRAWFilter(imageURL: url) else { return nil }
-        let e = f.outputImage?.extent ?? .zero
-        f.neutralLocation = CGPoint(x: e.origin.x + p.x * e.width, y: e.origin.y + (1 - p.y) * e.height)
-        return (Double(f.neutralTemperature), Double(f.neutralTint))
+        RAWDecoder.neutral(at: p, in: url)
     }
 }

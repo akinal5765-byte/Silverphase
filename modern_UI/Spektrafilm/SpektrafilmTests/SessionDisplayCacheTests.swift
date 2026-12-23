@@ -13,6 +13,11 @@ final class SessionDisplayCacheTests: XCTestCase {
                                                 previewLongEdge: 2048, engineVersion: "test")
             let printOn = Session.printCacheKey(url: url, params: .default, decode: settings, tier: .live,
                                                previewLongEdge: 2048, engineVersion: "test", useSystemRAWSharpening: true)
+            let expectsStamp: Bool
+            if #available(macOS 27, *) { expectsStamp = ext != "jpeg" } else { expectsStamp = false }
+            for key in [displayOff, displayOn, printOff, printOn] {
+                XCTAssertEqual(key.configuration.contains("|apple-raw9-v1"), expectsStamp, ext)
+            }
             XCTAssertEqual(displayOff == displayOn, ext == "jpeg", ext)
             XCTAssertEqual(printOff == printOn, ext == "jpeg", ext)
         }

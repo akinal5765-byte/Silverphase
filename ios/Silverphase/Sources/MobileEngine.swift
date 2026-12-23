@@ -78,6 +78,18 @@ enum MobileInputColor {
     static func applyRAWDecodeSharpening(_ raw: CIRAWFilter, recipe: [String: WireValue]) {
         RAWDecodeSharpening.apply(to: raw, useSystemDefault: recipe[rawDecodeSharpeningKey]?.boolValue == true)
     }
+    static func displayRAW(_ url: URL, recipe: [String: WireValue], maxEdge: CGFloat? = nil) -> CIImage? {
+        RAWDecoder.decode(url) { raw in
+            applyRAWDecodeSharpening(raw, recipe: recipe)
+            let edge = max(1, max(raw.nativeSize.width, raw.nativeSize.height))
+            raw.scaleFactor = Float(maxEdge.map { min(1, $0 / edge) } ?? 1)
+            raw.isDraftModeEnabled = false
+            raw.isLensCorrectionEnabled = recipe["_lens"]?.boolValue ?? false
+            if let t = recipe["_temperature"]?.doubleValue { raw.neutralTemperature = Float(t) }
+            if let t = recipe["_tint"]?.doubleValue { raw.neutralTint = Float(t) }
+            return raw.outputImage
+        }
+    }
     static func prepareSceneLinearRAW(_ raw: CIRAWFilter) {
         raw.boostAmount = 0; raw.boostShadowAmount = 0
         raw.isGamutMappingEnabled = false
@@ -157,14 +169,9 @@ actor MobileEngine {
         guard metadata.isRaw, let space = CGColorSpace(name: CGColorSpace.sRGB) else {
             throw CameraBrightnessFit.Failure.reference
         }
-        guard let device, let display = CIRAWFilter(imageURL: url) else { throw CameraBrightnessFit.Failure.reference }
-        MobileInputColor.applyRAWDecodeSharpening(display, recipe: recipe)
-        display.scaleFactor = Float(min(1, 1024 / max(1, max(display.nativeSize.width, display.nativeSize.height))))
-        display.isDraftModeEnabled = false
-        display.isLensCorrectionEnabled = recipe["_lens"]?.boolValue ?? false
-        if let temperature = recipe["_temperature"]?.doubleValue { display.neutralTemperature = Float(temperature) }
-        if let tint = recipe["_tint"]?.doubleValue { display.neutralTint = Float(tint) }
-        guard let image = display.outputImage else { throw CameraBrightnessFit.Failure.reference }
+        guard let device, let image = MobileInputColor.displayRAW(url, recipe: recipe, maxEdge: 1024) else {
+            throw CameraBrightnessFit.Failure.reference
+        }
         let reference = try CameraBrightnessFit.reference(display: image, context: MobileInputColor.context(device: device), space: space)
         var neutral = recipe.filter { key, _ in
             !MobileProcessContract.cameraToneKeys.contains(key) &&
@@ -585,13 +592,9 @@ actor MobileEngine {
             let metadata = MobileImageMetadata.read(url)
             var image: CIImage
             if metadata.isRaw {
-                guard let raw = CIRAWFilter(imageURL: url) else { throw MobileFailure.message(TDetached("The original detail could not be read", "无法读取原图细节", "無法讀取原圖細節")) }
-                MobileInputColor.applyRAWDecodeSharpening(raw, recipe: recipe)
-                raw.scaleFactor = 1; raw.isDraftModeEnabled = false
-                raw.isLensCorrectionEnabled = recipe["_lens"]?.boolValue ?? false
-                if let t = recipe["_temperature"]?.doubleValue { raw.neutralTemperature = Float(t) }
-                if let t = recipe["_tint"]?.doubleValue { raw.neutralTint = Float(t) }
-                guard let output = raw.outputImage else { throw MobileFailure.message(TDetached("The original produced no output", "原图没有输出", "原圖沒有輸出")) }
+                guard let output = MobileInputColor.displayRAW(url, recipe: recipe) else {
+                    throw MobileFailure.message(TDetached("The original detail could not be read", "无法读取原图细节", "無法讀取原圖細節"))
+                }
                 image = output
             } else {
                 guard let input = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]) else { throw MobileFailure.message(TDetached("The original could not be read", "无法读取原图", "無法讀取原圖")) }
@@ -637,9 +640,10 @@ actor MobileEngine {
     }
 
     func neutralPoint(url: URL, point: CGPoint) throws -> (Double, Double) {
-        guard let filter = CIRAWFilter(imageURL: url), let extent = filter.outputImage?.extent else { throw MobileFailure.message(TDetached("White balance cannot be sampled from this RAW", "当前 RAW 无法取样白平衡", "目前 RAW 無法取樣白平衡")) }
-        filter.neutralLocation = CGPoint(x: extent.minX + point.x * extent.width, y: extent.minY + (1 - point.y) * extent.height)
-        return (Double(filter.neutralTemperature), Double(filter.neutralTint))
+        guard let neutral = RAWDecoder.neutral(at: point, in: url) else {
+            throw MobileFailure.message(TDetached("White balance cannot be sampled from this RAW", "当前 RAW 无法取样白平衡", "目前 RAW 無法取樣白平衡"))
+        }
+        return neutral
     }
 
     func export(url: URL, recipe: [String: WireValue], geometry: MobileGeometry,
@@ -961,38 +965,47 @@ actor MobileEngine {
             || type?.conforms(to: .heic) == true || type?.conforms(to: .heif) == true
         if isRaw {
             galleryTrace?.mark("RAW filter open start")
-            guard let raw = CIRAWFilter(imageURL: url), raw.nativeSize.width > 0, raw.nativeSize.height > 0 else { throw MobileFailure.message(TDetached("The system cannot decode this RAW", "系统无法解码这款 RAW", "系統無法解碼這款 RAW")) }
-            galleryTrace?.mark("RAW filter open end")
-            MobileInputColor.applyRAWDecodeSharpening(raw, recipe: recipe)
-            raw.scaleFactor = Float(min(1, sqrt(inputMP * 1_000_000 / (raw.nativeSize.width * raw.nativeSize.height))))
-            let useFilm = MobileProcessContract.rendersFilmColour(recipe)
-            raw.isDraftModeEnabled = useFilm && recipe["_interactivePreview"]?.boolValue == true
-            decodeInfo = ["_temperature": .double(Double(raw.neutralTemperature)), "_tint": .double(Double(raw.neutralTint)),
-                          "_asShotTemperature": .double(Double(raw.neutralTemperature)), "_asShotTint": .double(Double(raw.neutralTint)),
-                          "_draft": .bool(recipe["_interactivePreview"]?.boolValue == true),
-                          "_raw": .bool(true), "_lensSupported": .bool(raw.isLensCorrectionSupported),
-                          "_sourceAspect": .double(raw.nativeSize.width / raw.nativeSize.height)]
-            raw.isLensCorrectionEnabled = recipe["_lens"]?.boolValue ?? false
-            if let temperature = recipe["_temperature"]?.doubleValue { raw.neutralTemperature = Float(temperature) }
-            if let tint = recipe["_tint"]?.doubleValue { raw.neutralTint = Float(tint) }
-            if MobileProcessContract.mixesFilm(recipe) || useFilm && recipe["_exporting"]?.boolValue != true && recipe["_interactivePreview"]?.boolValue != true
-                && recipe["_galleryPreview"]?.boolValue != true {
-            guard let display = CIRAWFilter(imageURL: url) else { throw MobileFailure.message(TDetached("The RAW original preview could not be created", "无法创建 RAW 原图预览", "無法創建 RAW 原圖預覽")) }
-            MobileInputColor.applyRAWDecodeSharpening(display, recipe: recipe)
-            display.scaleFactor = raw.scaleFactor
-            display.isDraftModeEnabled = false
-            display.isLensCorrectionEnabled = raw.isLensCorrectionEnabled
-            if let temperature = recipe["_temperature"]?.doubleValue { display.neutralTemperature = Float(temperature) }
-            if let tint = recipe["_tint"]?.doubleValue { display.neutralTint = Float(tint) }
-            guard let base = display.outputImage else { throw MobileFailure.message("RAW comparison unavailable") }
-            comparison = preview && raw.scaleFactor < 1 ? Self.stabilizeScaledRAWPreview(base) : base
+            let decoded = try RAWDecoder.decode(url) { raw -> (CIImage, CIImage?, [String: WireValue])? in
+                try Task.checkCancellation()
+                guard raw.nativeSize.width > 0, raw.nativeSize.height > 0 else { return nil }
+                galleryTrace?.mark("RAW filter open end decoder=\(raw.decoderVersion.rawValue)")
+                var comparison: CIImage?
+                MobileInputColor.applyRAWDecodeSharpening(raw, recipe: recipe)
+                raw.scaleFactor = Float(min(1, sqrt(inputMP * 1_000_000 / (raw.nativeSize.width * raw.nativeSize.height))))
+                let useFilm = MobileProcessContract.rendersFilmColour(recipe)
+                raw.isDraftModeEnabled = useFilm && recipe["_interactivePreview"]?.boolValue == true
+                let info: [String: WireValue] = [
+                    "_temperature": .double(Double(raw.neutralTemperature)), "_tint": .double(Double(raw.neutralTint)),
+                    "_asShotTemperature": .double(Double(raw.neutralTemperature)), "_asShotTint": .double(Double(raw.neutralTint)),
+                    "_draft": .bool(recipe["_interactivePreview"]?.boolValue == true),
+                    "_raw": .bool(true), "_lensSupported": .bool(raw.isLensCorrectionSupported),
+                    "_sourceAspect": .double(raw.nativeSize.width / raw.nativeSize.height)
+                ]
+                raw.isLensCorrectionEnabled = recipe["_lens"]?.boolValue ?? false
+                if let temperature = recipe["_temperature"]?.doubleValue { raw.neutralTemperature = Float(temperature) }
+                if let tint = recipe["_tint"]?.doubleValue { raw.neutralTint = Float(tint) }
+                if MobileProcessContract.mixesFilm(recipe) || useFilm && recipe["_exporting"]?.boolValue != true && recipe["_interactivePreview"]?.boolValue != true
+                    && recipe["_galleryPreview"]?.boolValue != true {
+                    guard let display = RAWDecoder.companion(url, matching: raw) else { return nil }
+                    MobileInputColor.applyRAWDecodeSharpening(display, recipe: recipe)
+                    display.scaleFactor = raw.scaleFactor
+                    display.isDraftModeEnabled = false
+                    display.isLensCorrectionEnabled = raw.isLensCorrectionEnabled
+                    if let temperature = recipe["_temperature"]?.doubleValue { display.neutralTemperature = Float(temperature) }
+                    if let tint = recipe["_tint"]?.doubleValue { display.neutralTint = Float(tint) }
+                    guard let base = display.outputImage else { return nil }
+                    comparison = preview && raw.scaleFactor < 1 ? Self.stabilizeScaledRAWPreview(base) : base
+                }
+                if useFilm { MobileInputColor.prepareSceneLinearRAW(raw) }
+                guard let output = raw.outputImage else { return nil }
+                // Repair scaled preview edges only, never touch export.
+                let image = preview && raw.scaleFactor < 1 ? Self.stabilizeScaledRAWPreview(output) : output
+                return (image, comparison, info)
             }
-            if useFilm { MobileInputColor.prepareSceneLinearRAW(raw) }
-            guard let output = raw.outputImage else { throw MobileFailure.message(TDetached("RAW decoding produced no output", "RAW 解码没有输出", "RAW 解碼沒有輸出")) }
-            // A scaled RAW decode can emit a spurious perimeter in any
-            // orientation. Extend the valid interior over that perimeter
-            // before geometry or film processing; never touch export.
-            image = preview && raw.scaleFactor < 1 ? Self.stabilizeScaledRAWPreview(output) : output
+            guard let decoded else {
+                throw MobileFailure.message(TDetached("RAW decoding produced no output", "RAW 解码没有输出", "RAW 解碼沒有輸出"))
+            }
+            (image, comparison, decodeInfo) = decoded
         } else {
             decodeInfo = ["_raw": .bool(false), "_lensSupported": .bool(false)]
             let badge = MobileImageMetadata.formatBadge(for: inputMetadata.typeIdentifier) ?? "unknown"

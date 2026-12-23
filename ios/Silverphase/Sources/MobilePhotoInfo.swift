@@ -36,7 +36,7 @@ struct MobilePhotoInfoMetadata: Sendable {
         let exif = properties[kCGImagePropertyExifDictionary as String] as? [String: Any] ?? [:]
         let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any] ?? [:]
         let raw = result.typeIdentifier.flatMap(UTType.init)?.conforms(to: .rawImage) == true
-        let native = raw ? CIRAWFilter(imageURL: url)?.nativeSize : nil
+        let native = raw ? RAWDecoder.nativeSize(url) : nil
         // A RAW container's first ImageIO image may be its embedded JPEG. Do
         // not describe the embedded image's dimensions, depth, or profile as RAW.
         let width = raw ? integer(native.map { Double($0.width) }) : integer(number(properties, kCGImagePropertyPixelWidth))

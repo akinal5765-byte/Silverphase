@@ -106,9 +106,9 @@ struct MobileImageMetadata: Sendable {
         }
         // RAW ImageIO dimensions may describe its embedded JPEG, not sensor data.
         // Budget/export from the decoder's native frame, never that preview.
-        if result.isRaw, let raw = CIRAWFilter(imageURL: url), raw.nativeSize.width > 0, raw.nativeSize.height > 0 {
-            result.megapixels = raw.nativeSize.width * raw.nativeSize.height / 1_000_000
-            result.aspect = raw.nativeSize.width / raw.nativeSize.height
+        if result.isRaw, let size = RAWDecoder.nativeSize(url) {
+            result.megapixels = size.width * size.height / 1_000_000
+            result.aspect = size.width / size.height
             if let orientation = properties?[kCGImagePropertyOrientation as String] as? NSNumber, (5...8).contains(orientation.intValue) { result.aspect = 1 / result.aspect }
         }
         let exif = properties?[kCGImagePropertyExifDictionary as String] as? [String: Any] ?? [:]

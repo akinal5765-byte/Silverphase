@@ -94,12 +94,20 @@ enum MobileCameraExposureProbe {
                     throw MobileFailure.message(TDetached("The video frame before the shutter is stale", "快门前的视频帧已过期", "快門前的影片幀已過期"))
                 }
                 guard let source = CGImageSourceCreateWithData(rawData as CFData, nil),
-                      let raw = CIRAWFilter(imageData: rawData, identifierHint: CGImageSourceGetType(source) as String?),
                       let device = MTLCreateSystemDefaultDevice() else { throw MobileFailure.message(TDetached("The RAW input reference could not be prepared", "无法准备 RAW 输入对照", "無法準備 RAW 輸入對照")) }
-                raw.scaleFactor = Float(min(1, 256 / max(raw.nativeSize.width, raw.nativeSize.height)))
-                raw.isDraftModeEnabled = false; raw.isLensCorrectionEnabled = false
-                MobileInputColor.prepareSceneLinearRAW(raw)
-                guard let image = raw.outputImage else { throw MobileFailure.message(TDetached("The RAW input reference failed to decode", "RAW 输入对照解码失败", "RAW 輸入對照解碼失敗")) }
+                let input = RAWDecoder.decode(make: {
+                    CIRAWFilter(imageData: rawData, identifierHint: CGImageSourceGetType(source) as String?)
+                }) { raw -> (CIRAWFilter, CIImage)? in
+                    raw.scaleFactor = Float(min(1, 256 / max(raw.nativeSize.width, raw.nativeSize.height)))
+                    raw.isDraftModeEnabled = false; raw.isLensCorrectionEnabled = false
+                    MobileInputColor.prepareSceneLinearRAW(raw)
+                    guard let image = raw.outputImage else { return nil }
+                    return (raw, image)
+                }
+                guard let (raw, image) = input else {
+                    throw MobileFailure.message(TDetached("The RAW input reference failed to decode", "RAW 输入对照解码失败", "RAW 輸入對照解碼失敗"))
+                }
+                object["rawDecoderVersion"] = raw.decoderVersion.rawValue
                 let context = MobileInputColor.context(device: device)
                 defer { context.clearCaches() }
                 let video = try summarize(MobileCameraLookGeometry.orientedImage(frame, angle: angle, mirrored: mirrored), context: context)
