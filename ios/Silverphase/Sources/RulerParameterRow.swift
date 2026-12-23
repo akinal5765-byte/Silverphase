@@ -10,7 +10,6 @@ struct RulerParameterRow: View {
     var step: Double? = nil
     var scalesToWidth = false
     var referenceValue: Double? = nil
-    var glide: EditorRulerGlide?
     var onInteraction: ((Bool) -> Void)? = nil
     let onReset: () -> Void
     @State private var preview: Double?
@@ -44,7 +43,7 @@ struct RulerParameterRow: View {
             }.frame(minHeight: EditorDesign.hitSize)
             ToolTickRuler(value: $value, range: range, keyMarks: [], anchor: defaultValue,
                           height: EditorDesign.hitSize, step: step, scalesToWidth: scalesToWidth, resolution: resolution, referenceValue: referenceValue,
-                          glide: glide, commitsWhileDragging: onInteraction != nil, onPreview: { preview = $0 },
+                          commitsWhileDragging: onInteraction != nil, onPreview: { preview = $0 },
                           onDragging: { onInteraction?($0) }, onEnd: { preview = nil },
                           onReset: onReset)
                 .frame(maxWidth: .infinity, minHeight: EditorDesign.hitSize, maxHeight: EditorDesign.hitSize)
@@ -55,7 +54,6 @@ struct RulerParameterRow: View {
                 .accessibilityHint(T("Double-tap the ruler to restore the default", "双击刻度尺恢复默认值", "按兩下刻度尺恢復預設值"))
                 .accessibilityAction(named: T("Restore the default", "恢复默认值", "恢復預設值")) { preview = nil; onReset() }
                 .accessibilityAdjustableAction { direction in
-                    glide?.finish()
                     value = ToolRulerScale.advanced(value, forward: direction == .increment, range: range, resolution: resolution)
                 }
         }

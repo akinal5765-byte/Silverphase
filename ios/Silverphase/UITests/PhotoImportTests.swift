@@ -3137,8 +3137,8 @@ final class PhotoImportTests: XCTestCase {
         let edited = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", baseline), object: hue)
         XCTAssertEqual(XCTWaiter.wait(for: [edited], timeout: 5), .completed)
         let orangeValue = try XCTUnwrap(hue.value as? String)
-        XCTAssertGreaterThan(try XCTUnwrap(Double(orangeValue)), try XCTUnwrap(Double(baseline)),
-                             "Grading rulers must increase to the right, like the Mac parameter bar")
+        XCTAssertLessThan(try XCTUnwrap(Double(orangeValue)), try XCTUnwrap(Double(baseline)),
+                          "Dragging the scale right brings lower values under the centre pointer")
         for _ in 0..<4 { if blue.isHittable { break }; app.otherElements["editor.parameters"].swipeDown() }
         blue.tap()
         XCTAssertEqual(hue.value as? String, baseline)
@@ -3151,7 +3151,7 @@ final class PhotoImportTests: XCTestCase {
 #endif
     }
 
-    @MainActor func testGradingRulerSettlesAtFingerOrCoastsForwardAndUndoesOnce() throws {
+    @MainActor func testMovingGradingRulerStopsAtBothLimitsAndUndoes() throws {
 #if targetEnvironment(simulator)
         let app = XCUIApplication()
         app.launchArguments = ["--ipad-chrome-regression", "--parameter-label-regression", "-mobile.language", "zh-Hans"]
@@ -3165,34 +3165,25 @@ final class PhotoImportTests: XCTestCase {
         for _ in 0..<4 { if hue.isHittable { break }; panel.swipeUp() }
         XCTAssertTrue(hue.isHittable)
         func read() throws -> Double { try XCTUnwrap(Double(try XCTUnwrap(hue.value as? String))) }
-        func pan(_ from: CGFloat, _ to: CGFloat, _ speed: XCUIGestureVelocity, _ hold: Double) {
+        func pan(_ from: CGFloat, _ to: CGFloat, _ speed: XCUIGestureVelocity) {
             let start = hue.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5))
             let end = hue.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.5))
-            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: speed, thenHoldForDuration: hold)
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: speed, thenHoldForDuration: 0)
         }
         func undo() {
             if app.buttons["editor.undo"].exists { app.buttons["editor.undo"].tap() }
             else { app.buttons["editor.menu"].tap(); app.buttons["撤销"].tap() }
         }
-        let origin = try read()
-        pan(0.35, 0.55, .slow, 0.4) // A parked finger should not launch a glide.
-        let slow = try read()
-        XCTAssertGreaterThan(slow, origin)
-        pan(0.35, 0.55, .fast, 0)
-        let fast = try read()
-        XCTAssertGreaterThan(fast, slow)
-        // Second stroke starts at the first stroke's settled number; a flick
-        // may add at most 18pt. UIKit can absorb the pan recognition threshold.
-        let maxDelta = (0.20 + 18 / hue.frame.width) * 200 + 1
-        XCTAssertLessThanOrEqual(fast - slow, maxDelta)
-        undo(); XCTAssertEqual(try read(), slow)
-        pan(0.05, 0.95, .fast, 0)
+        let initial = try read()
+        pan(0.05, 0.95, .fast)
+        XCTAssertEqual(try read(), -100)
+        pan(0.65, 0.45, .slow)
+        XCTAssertGreaterThan(try read(), -100)
+        undo(); XCTAssertEqual(try read(), -100)
+        undo(); XCTAssertEqual(try read(), initial)
+        pan(0.95, 0.05, .fast)
         XCTAssertEqual(try read(), 100)
-        pan(0.65, 0.45, .slow, 0.4) // Must move inward immediately from the limit.
-        XCTAssertLessThan(try read(), 100)
-        undo(); XCTAssertEqual(try read(), 100)
-        undo(); XCTAssertEqual(try read(), slow)
-        undo(); XCTAssertEqual(try read(), origin)
+        undo(); XCTAssertEqual(try read(), initial)
 #else
         throw XCTSkip("The editable deterministic fixture is simulator-only.")
 #endif

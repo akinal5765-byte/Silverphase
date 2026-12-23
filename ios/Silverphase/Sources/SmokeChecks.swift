@@ -346,7 +346,7 @@ enum MobileSmokeChecks {
                 let range = -100.0...100.0
                 let step = MobileProcessContract.steps["hsl_blue_hue"] ?? ToolRulerScale.step(in: range)
                 let spacing = ToolRulerScale.fittedSpacing(width: width, step: step, range: range)
-                try require(ToolRulerScale.quantized(ToolRulerScale.dragDelta(width / 4, spacing: spacing, step: step, fitted: true), in: range, resolution: 1) == 50,
+                try require(ToolRulerScale.quantized(width / 4 / spacing * step, in: range, resolution: 1) == 50,
                             "HSL quarter-width displacement matches desktop")
             }
             let gradedWire = try MobileProcessContract.wire(materialSource.recipe, aspect: 1)
@@ -898,8 +898,6 @@ enum MobileSmokeChecks {
             try require(first.image.colorSpace?.name == CGColorSpace.rommrgb, "预览未标记 ProPhoto")
             checks.append("encoded TIFF input and tagged ProPhoto preview")
             if gradingOnly || (!prepOnly && !cineStillOnly) {
-                try MobileRulerChecks.releaseChecks()
-                checks.append("bounded monotonic ruler release, precision stop, same-row catch and single-owner settlement")
                 try await checkGrading(source: source, base: base)
                 checks.append("ProPhoto live/committed HSL, bypass, tint reset scope and undo, vibrance/saturation, full-resolution strip consistency")
                 if gradingOnly {

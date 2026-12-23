@@ -10,7 +10,6 @@ struct MobileCropControls: View {
                 Text(T("Crop ratio", "裁切比例", "裁切比例")).foregroundStyle(.secondary)
                 Spacer()
                 Picker(T("Crop ratio", "裁切比例", "裁切比例"), selection: Binding(get: { g.aspect.canonical }, set: { aspect in
-                    document.rulerGlide.finish()
                     var next = g; next.aspect = g.aspect.isPortrait ? aspect.transposed : aspect
                     document.setGeometry(next.constrained(in: size))
                 })) {
@@ -19,7 +18,6 @@ struct MobileCropControls: View {
                     }
                 }.labelsHidden().pickerStyle(.menu).font(EditorDesign.selectedValue)
                 Button {
-                    document.rulerGlide.finish()
                     var next = g; next.aspect = g.aspect.transposed
                     document.setGeometry(next.constrained(in: size))
                 } label: { Image(systemName: g.aspect.isPortrait ? "rectangle.portrait" : "rectangle") }
@@ -29,7 +27,7 @@ struct MobileCropControls: View {
             RulerParameterRow(title: T("Straighten · °", "校直 · °", "校直 · °"), value: Binding(get: { g.angle }, set: {
                 document.setGeometry(g.straightened(to: $0, in: size))
             }), range: -45...45, defaultValue: 0, fractionDigits: 1, step: 0.1,
-                              glide: document.rulerGlide, onInteraction: document.parameterInteraction, onReset: { document.setGeometry(g.straightened(to: 0, in: size)) })
+                              onInteraction: document.parameterInteraction, onReset: { document.setGeometry(g.straightened(to: 0, in: size)) })
             HStack {
                 tool("rotate.left", T("Rotate left", "向左旋转", "向左旋轉")) { document.setGeometry(g.turned(by: -1)) }
                 tool("rotate.right", T("Rotate right", "向右旋转", "向右旋轉")) { document.setGeometry(g.turned(by: 1)) }
@@ -47,7 +45,7 @@ struct MobileCropControls: View {
                 .modifier(AdjustmentNumberTransition(value: output.width * output.height / 1e6, fractionDigits: 1))
             Text(T("Drag inside the frame to move the crop, drag an edge or corner to resize it, and drag on empty space to draw a new one.", "拖动框内移动裁切；拖动边缘或四角调整范围。空白处拖动可重新框选。", "拖曳框內移動裁切；拖曳邊緣或四角調整範圍。空白處拖曳可重新框選。"))
                 .font(EditorDesign.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Button(T("Restore the whole frame", "恢复完整画面", "恢復完整畫面")) { document.rulerGlide.finish(); document.setGeometry(Geometry()) }
+            Button(T("Restore the whole frame", "恢复完整画面", "恢復完整畫面")) { document.setGeometry(Geometry()) }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }.font(EditorDesign.parameter).buttonStyle(.plain)
         if MobileFilmGate.presents(document.current?.recipe ?? [:]) {
@@ -56,7 +54,7 @@ struct MobileCropControls: View {
         }
     }
     private func tool(_ symbol: String, _ title: String, active: Bool = false, action: @escaping () -> Void) -> some View {
-        Button { document.rulerGlide.finish(); action() } label: { Image(systemName: symbol).font(.system(size: 18)).frame(width: 44, height: 44) }
+        Button(action: action) { Image(systemName: symbol).font(.system(size: 18)).frame(width: 44, height: 44) }
             .foregroundStyle(active ? Color.orange : Color.primary).accessibilityLabel(title)
     }
 }
