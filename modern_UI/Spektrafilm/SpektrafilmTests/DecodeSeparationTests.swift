@@ -35,6 +35,7 @@ final class DecodeSeparationTests: XCTestCase {
         let shouldRetry = preferred != nil && preferred != stock.decoderVersion
         var attempts: [CIRAWFilter] = []
         let result = RAWDecoder.decode(url) { raw -> CIRAWDecoderVersion? in
+            if raw.isContrastSupported { XCTAssertEqual(raw.contrastAmount, 0) }
             attempts.append(raw)
             return attempts.count == 1 ? nil : raw.decoderVersion
         }
@@ -46,6 +47,19 @@ final class DecodeSeparationTests: XCTestCase {
         } else {
             XCTAssertNil(result)
         }
+    }
+
+    func testRAWLocalContrastStaysOffWithSystemSharpening() throws {
+        let url = try nef()
+        let filter = try XCTUnwrap(CIRAWFilter(imageURL: url))
+        if let version = RAWDecoder.preferred(in: filter.supportedDecoderVersions) { filter.decoderVersion = version }
+        try XCTSkipUnless(filter.isContrastSupported, "fixture has no local contrast control")
+        filter.contrastAmount = 1
+        let selected = try XCTUnwrap(RAWDecoder.decode(make: { filter }) { $0 })
+        let sharpness = selected.sharpnessAmount
+        RAWDecodeSharpening.apply(to: selected, useSystemDefault: true)
+        XCTAssertEqual(selected.contrastAmount, 0)
+        XCTAssertEqual(selected.sharpnessAmount, sharpness)
     }
 
     func testCancelledRAWAttemptDoesNotRetry() throws {
@@ -238,6 +252,9 @@ final class DecodeSeparationTests: XCTestCase {
         let display = ImageDecoder.rawFilter(companion, look: .display, settings: settings).filter
         XCTAssertEqual(linear.decoderVersion, display.decoderVersion)
         XCTAssertEqual(linear.decoderVersion, stock.decoderVersion)
+        for filter in [linear, display] where filter.isContrastSupported {
+            XCTAssertEqual(filter.contrastAmount, 0)
+        }
 
         XCTAssertFalse(linear.isLensCorrectionEnabled)
         XCTAssertFalse(display.isLensCorrectionEnabled, "the original would be misregistered against the print")

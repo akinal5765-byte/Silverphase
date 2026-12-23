@@ -14,9 +14,17 @@ enum RAWDecodeSharpening {
 /// Shared by the desktop and mobile targets. Select the decoder before reading
 /// calibration, native dimensions or adjustment support from the filter.
 enum RAWDecoder {
-    static var cacheStamp: String? {
-        if #available(iOS 27, macOS 27, *) { return "|apple-raw9-v1" }
-        return nil
+    static var cacheStamp: String {
+        let contrast = "|raw-local-contrast-off-v1"
+        if #available(iOS 27, macOS 27, *) { return "|apple-raw9-v1" + contrast }
+        return contrast
+    }
+
+    // Apply after selecting the decoder. Keep edge contrast off independently
+    // of the user's sharpening preference, including on a stock retry.
+    private static func prepared(_ raw: CIRAWFilter) -> CIRAWFilter {
+        if raw.isContrastSupported { raw.contrastAmount = 0 }
+        return raw
     }
 
     static func preferred(in versions: [CIRAWDecoderVersion]) -> CIRAWDecoderVersion? {
@@ -34,11 +42,11 @@ enum RAWDecoder {
                               _ read: (CIRAWFilter) throws -> Value?) rethrows -> Value? {
         guard let raw = make() else { return nil }
         guard let version = preferred(in: raw.supportedDecoderVersions),
-              version != raw.decoderVersion else { return try read(raw) }
+              version != raw.decoderVersion else { return try read(prepared(raw)) }
         raw.decoderVersion = version
-        if raw.decoderVersion == version, let value = try read(raw) { return value }
+        if raw.decoderVersion == version, let value = try read(prepared(raw)) { return value }
         guard let stock = make() else { return nil }
-        return try read(stock)
+        return try read(prepared(stock))
     }
 
     static func decode<Value>(_ url: URL, _ read: (CIRAWFilter) throws -> Value?) rethrows -> Value? {
@@ -48,10 +56,12 @@ enum RAWDecoder {
     static func companion(_ url: URL, matching raw: CIRAWFilter) -> CIRAWFilter? {
         guard let other = CIRAWFilter(imageURL: url) else { return nil }
         let version = raw.decoderVersion
-        if other.decoderVersion == version { return other }
-        guard other.supportedDecoderVersions.contains(version) else { return nil }
-        other.decoderVersion = version
-        return other.decoderVersion == version ? other : nil
+        if other.decoderVersion != version {
+            guard other.supportedDecoderVersions.contains(version) else { return nil }
+            other.decoderVersion = version
+            guard other.decoderVersion == version else { return nil }
+        }
+        return prepared(other)
     }
 
     static func nativeSize(_ url: URL) -> CGSize? {

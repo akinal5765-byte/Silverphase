@@ -17,6 +17,7 @@ final class SessionDisplayCacheTests: XCTestCase {
             if #available(macOS 27, *) { expectsStamp = ext != "jpeg" } else { expectsStamp = false }
             for key in [displayOff, displayOn, printOff, printOn] {
                 XCTAssertEqual(key.configuration.contains("|apple-raw9-v1"), expectsStamp, ext)
+                XCTAssertEqual(key.configuration.contains("|raw-local-contrast-off-v1"), ext != "jpeg", ext)
             }
             XCTAssertEqual(displayOff == displayOn, ext == "jpeg", ext)
             XCTAssertEqual(printOff == printOn, ext == "jpeg", ext)

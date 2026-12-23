@@ -119,7 +119,7 @@ enum ImageDecoder {
     }
 
     static func decoderStamp(for url: URL) -> String {
-        usesRAWDecoder(url) ? (RAWDecoder.cacheStamp ?? "") : ""
+        usesRAWDecoder(url) ? RAWDecoder.cacheStamp : ""
     }
 
     static let flatExtensions: Set<String> = ["tif", "tiff", "png", "jpg", "jpeg", "heic", "exr"]
