@@ -898,6 +898,8 @@ enum MobileSmokeChecks {
             try require(first.image.colorSpace?.name == CGColorSpace.rommrgb, "预览未标记 ProPhoto")
             checks.append("encoded TIFF input and tagged ProPhoto preview")
             if gradingOnly || (!prepOnly && !cineStillOnly) {
+                try MobileRulerChecks.releaseChecks()
+                checks.append("bounded monotonic ruler release, precision stop, same-row catch and single-owner settlement")
                 try await checkGrading(source: source, base: base)
                 checks.append("ProPhoto live/committed HSL, bypass, tint reset scope and undo, vibrance/saturation, full-resolution strip consistency")
                 if gradingOnly {

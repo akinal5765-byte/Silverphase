@@ -10,7 +10,7 @@ enum MobileRulerChecks {
         var step: Double?
         var resolution = 0.01
     }
-    static func run(_ cases: [Case]) throws {
+    @MainActor static func run(_ cases: [Case]) throws {
         func require(_ passed: Bool, _ message: String) throws { if !passed { throw Failure(errorDescription: message) } }
         for item in cases {
             let minor = item.step ?? ToolRulerScale.step(in: item.range)
@@ -43,6 +43,42 @@ enum MobileRulerChecks {
                             "精细数值被吸附到粗刻度/默认值")
             }
         }
+    }
+    @MainActor static func releaseChecks() throws {
+        func require(_ ok: Bool, _ message: String) throws { if !ok { throw Failure(errorDescription: message) } }
+        try require(ToolRulerScale.Release(speed: 119) == nil && ToolRulerScale.Release(speed: -119) == nil, "A precision release must stay put")
+        try require(ToolRulerScale.Release(speed: 500, idle: 0.4) == nil, "UIKit stale velocity after holding still must not coast")
+        try require(ToolRulerScale.quantized(-1, in: 0.125...2, resolution: 0.01) == 0.125, "Preserve the exact material bound")
+        for speed in [-3000.0, -350, 350, 3000] {
+            guard let motion = ToolRulerScale.Release(speed: speed) else { throw Failure(errorDescription: "Missing flick glide") }
+            try require(motion.duration <= 0.14 && abs(motion.distance) <= 18, "Unbounded glide")
+            for fitted in [false, true] {
+                let travel = ToolRulerScale.dragDelta(motion.distance, spacing: 2, step: 1, fitted: fitted)
+                for start in [-99.0, 0, 99] {
+                    var previous = start
+                    for frame in 0...36 {
+                        let t = Double(frame) / 36
+                        let position = ToolRulerScale.quantized(start + travel * motion.fraction(at: t), in: -100...100, resolution: 1)
+                        try require((position - previous) * travel >= 0 && (-100...100).contains(position), "Coast reversed or crossed the bound")
+                        previous = position
+                    }
+                    let end = ToolRulerScale.quantized(start + travel, in: -100...100, resolution: 1)
+                    try require(end == previous, "Glide did not finish at committed position")
+                }
+            }
+        }
+        // A second contact before the next display frame pauses the same edit;
+        // releasing again replaces the continuation without adding an undo.
+        let glide = EditorRulerGlide(), owner = UUID(), next = UUID()
+        var finishes = 0
+        glide.play(owner, duration: 0.1, tick: { _ in true }, settled: { finishes += 1 })
+        try require(!glide.pause(next) && glide.pause(owner) && finishes == 0, "Re-grab committed or missed its owner")
+        glide.play(owner, duration: 0.1, tick: { _ in true }, settled: { finishes += 1 })
+        glide.play(next, duration: 0.1, tick: { _ in true }, settled: { finishes += 1 })
+        try require(finishes == 1, "Switching rulers did not settle previous edit exactly once")
+        glide.clear(owner)
+        glide.finish(); glide.finish()
+        try require(finishes == 2, "Wrong owner / duplicated finish")
     }
 }
 #endif

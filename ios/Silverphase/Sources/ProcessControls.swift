@@ -529,7 +529,7 @@ struct ProcessControls: View {
     private var sideLength: some View {
         let unit = document.value("_sideUnit")?.stringValue ?? "mm"
         let factor = unit == "inch" ? 25.4 : unit == "cm" ? 10.0 : 1.0
-        return RulerParameterRow(title: T("Reference Size · ", "基准尺寸 · ", "基準尺寸 · ") + unit, value: Binding(get: { (document.value("_sideLengthMM")?.doubleValue ?? 24) / factor }, set: { document.set("_sideLengthMM", .double($0 * factor)) }), range: (4 / factor)...(200 / factor), defaultValue: (document.defaultNumber("_sideLengthMM") ?? 24) / factor, fractionDigits: unit == "inch" ? 3 : 1, onInteraction: document.parameterInteraction, onReset: { document.resetKeys(["_sideLengthMM"]) })
+        return RulerParameterRow(title: T("Reference Size · ", "基准尺寸 · ", "基準尺寸 · ") + unit, value: Binding(get: { (document.value("_sideLengthMM")?.doubleValue ?? 24) / factor }, set: { document.set("_sideLengthMM", .double($0 * factor)) }), range: (4 / factor)...(200 / factor), defaultValue: (document.defaultNumber("_sideLengthMM") ?? 24) / factor, fractionDigits: unit == "inch" ? 3 : 1, glide: document.rulerGlide, onInteraction: document.parameterInteraction, onReset: { document.resetKeys(["_sideLengthMM"]) })
     }
     private func asShotAxis(_ title: String, key: String) -> some View {
         Button { document.resetKeys([key]) } label: {
@@ -538,7 +538,7 @@ struct ProcessControls: View {
         }.buttonStyle(.plain)
     }
     private var printBrightness: some View {
-        RulerParameterRow(title: Copy.enlargerExposure, value: Binding(get: { document.value("_printBrightnessStops")?.doubleValue ?? 0 }, set: { document.set("_printBrightnessStops", .double($0)) }), range: -3...3, defaultValue: 0, step: 0.25, onInteraction: document.parameterInteraction, onReset: { document.resetKeys(["_printBrightnessStops", "print_exposure"]) })
+        RulerParameterRow(title: Copy.enlargerExposure, value: Binding(get: { document.value("_printBrightnessStops")?.doubleValue ?? 0 }, set: { document.set("_printBrightnessStops", .double($0)) }), range: -3...3, defaultValue: 0, step: 0.25, glide: document.rulerGlide, onInteraction: document.parameterInteraction, onReset: { document.resetKeys(["_printBrightnessStops", "print_exposure"]) })
     }
     private var paperGrades: some View {
         Menu {
@@ -562,7 +562,7 @@ struct ProcessControls: View {
         if let value = document.value(key)?.doubleValue {
             let baseline = document.defaultNumber(key) ?? range.lowerBound
             let rulerRange = min(range.lowerBound, baseline)...max(range.upperBound, baseline)
-            RulerParameterRow(title: title, value: Binding(get: { document.value(key)?.doubleValue ?? value }, set: { document.set(key, .double($0)) }), range: rulerRange, defaultValue: baseline, fractionDigits: fractionDigits ?? (key == "_temperature" || key == "overscan_frame_number" ? 0 : key == "preflash_exposure" ? 3 : 2), entryRange: entryRange, step: MobileProcessContract.steps[key], scalesToWidth: stage == .grading, onInteraction: document.parameterInteraction, onReset: { document.resetKeys([key]) })
+            RulerParameterRow(title: title, value: Binding(get: { document.value(key)?.doubleValue ?? value }, set: { document.set(key, .double($0)) }), range: rulerRange, defaultValue: baseline, fractionDigits: fractionDigits ?? (key == "_temperature" || key == "overscan_frame_number" ? 0 : key == "preflash_exposure" ? 3 : 2), entryRange: entryRange, step: MobileProcessContract.steps[key], scalesToWidth: stage == .grading, glide: document.rulerGlide, onInteraction: document.parameterInteraction, onReset: { document.resetKeys([key]) })
         }
     }
     @ViewBuilder private func flag(_ title: String, _ key: String) -> some View {

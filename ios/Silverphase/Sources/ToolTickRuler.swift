@@ -1,6 +1,5 @@
 // Adapted from the user-owned Lumina-HDR ToolTickRuler.swift (2026-10-26).
-// Retains moving ticks, haptics and Reduce Motion. Precision release
-// deliberately has no velocity projection or spring overshoot.
+// Moving or fitted ticks, bounded kinetic release, haptics and Reduce Motion.
 // Silverphase: compact height, semantic ticks and exact default markers,
 // vertical-scroll cooperation and cancellation when a control disappears.
 import SwiftUI
@@ -19,6 +18,7 @@ struct ToolTickRuler: View {
     var scalesToWidth = false
     var resolution = 0.01
     var referenceValue: Double? = nil
+    var glide: EditorRulerGlide?
     var commitsWhileDragging = false
     var onPreview: (Double) -> Void
     var onDragging: (Bool) -> Void
@@ -26,7 +26,7 @@ struct ToolTickRuler: View {
     var onReset: () -> Void
 
     var body: some View {
-        AnimatedToolRuler(value: $value, range: range, anchor: anchor, marksBounds: marksBounds, keyMarks: keyMarks, orientation: orientation, height: height, commitsWhileDragging: commitsWhileDragging, tickStep: step, scalesToWidth: scalesToWidth, resolution: resolution, referenceValue: referenceValue,
+        AnimatedToolRuler(value: $value, range: range, anchor: anchor, marksBounds: marksBounds, keyMarks: keyMarks, orientation: orientation, height: height, glide: glide, commitsWhileDragging: commitsWhileDragging, tickStep: step, scalesToWidth: scalesToWidth, resolution: resolution, referenceValue: referenceValue,
                           onPreview: onPreview, onDragging: onDragging, onEnd: onEnd, onReset: onReset)
     }
 }
@@ -40,6 +40,7 @@ private struct AnimatedToolRuler: View {
     let keyMarks: [Double]
     var orientation: ToolTickRuler.Orientation = .horizontal
     var height: CGFloat = 44
+    let glide: EditorRulerGlide?
     let commitsWhileDragging: Bool
     var tickStep: Double? = nil
     var scalesToWidth = false
@@ -52,11 +53,11 @@ private struct AnimatedToolRuler: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var highlightDirection = 0.0
     @State private var highlightStrength = 0.0
-    @State private var motionID = UUID()
+    @State private var owner = UUID()
     @State private var interactionValue: Double?
     private var displayedValue: Double { interactionValue ?? value }
+    @State private var ignoreContact = false
     @State private var dragStart: Double?
-    @State private var dragPosition: Double?
     @State private var lastStep: Int?
     @State private var lastFeedback = -Double.infinity
     @State private var feedback: UIImpactFeedbackGenerator?
@@ -68,7 +69,7 @@ private struct AnimatedToolRuler: View {
     private var unitsPerTick: Double { tickStep ?? ToolRulerScale.step(in: range) }
 
     var body: some View {
-        ToolRulerMarks(value: dragPosition ?? displayedValue, range: range, spacing: spacing, unitsPerTick: unitsPerTick,
+        ToolRulerMarks(value: displayedValue, range: range, spacing: spacing, unitsPerTick: unitsPerTick,
                             anchor: anchor, marksBounds: marksBounds, keyMarks: keyMarks, referenceValue: referenceValue,
                             highlightDirection: highlightDirection, highlightStrength: highlightStrength,
                             orientation: orientation, fitted: scalesToWidth)
@@ -85,11 +86,11 @@ private struct AnimatedToolRuler: View {
                 }
             }
             .contentShape(Rectangle())
-            .gesture(RulerPanGesture(orientation: orientation, onChanged: dragChanged,
-                                     onEnded: dragEnded, onCancelled: resetInteraction))
+            .gesture(RulerPanGesture(orientation: orientation, onTouchDown: catchGlide,
+                                     onChanged: dragChanged, onEnded: dragEnded,
+                                     onCancelled: cancelInteraction))
             .simultaneousGesture(TapGesture(count: 2).onEnded {
-                resetInteraction()
-                onEnd()
+                finishInteraction()
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
                     onReset()
                 }
@@ -98,9 +99,9 @@ private struct AnimatedToolRuler: View {
             .onGeometryChange(for: Double.self) { proxy in
                 scalesToWidth ? Double(proxy.size.width) : 0
             } action: { rulerWidth = $0 }
-            .onChange(of: range) { _, _ in resetInteraction() }
-            .onChange(of: anchor) { _, _ in resetInteraction() }
-            .onDisappear { resetInteraction() }
+            .onChange(of: range) { _, _ in cancelInteraction() }
+            .onChange(of: anchor) { _, _ in cancelInteraction() }
+            .onDisappear { cancelInteraction() }
     }
 
     private func haptics() -> UIImpactFeedbackGenerator {
@@ -110,31 +111,53 @@ private struct AnimatedToolRuler: View {
         return generator
     }
 
+    // Re-grabbing the same control freezes it on touch-down, before UIKit's
+    // pan threshold. Keep the current undo group alive until the last release.
+    private func catchGlide() -> Bool {
+        ignoreContact = false
+        guard let glide else { return false }
+        if glide.pause(owner) { return true }
+        glide.finish()
+        return false
+    }
+
     private func dragChanged(_ translation: CGSize) {
-        let unitsPerTick = self.unitsPerTick
+        guard !ignoreContact else { return }
         if dragStart == nil {
-            motionID = UUID()
-            dragStart = value
-            onDragging(true)
-            lastStep = Int((value / unitsPerTick).rounded())
-            lastFeedback = -Double.infinity
-            haptics().prepare()
+            let origin = displayedValue
+            if interactionValue == nil {
+                onDragging(true)
+                glide?.own(owner, settled: finishInteraction)
+                lastFeedback = -Double.infinity
+                haptics().prepare()
+            }
+            dragStart = origin
+            lastStep = Int((origin / unitsPerTick).rounded())
         }
         let displacement = orientation == .horizontal ? translation.width : translation.height
-        let proposed = (dragStart ?? value) + ToolRulerScale.dragDelta(displacement, spacing: spacing, step: unitsPerTick, fitted: scalesToWidth)
-        // Move continuously even when a whole 12 pt tick is one numeric step.
-        // Only motion outside the bounds should feel rubber-banded.
+        let origin = dragStart ?? displayedValue
+        let proposed = origin + delta(displacement)
         let bounded = min(range.upperBound, max(range.lowerBound, proposed))
-        let excess = proposed - bounded
-        let position = bounded + excess / (1 + abs(excess) / (unitsPerTick * 2)) * 0.2
-        let previous = dragPosition ?? displayedValue
-        if abs(position - previous) > 0.0001 {
-            highlightDirection = position > previous ? 1 : -1
+        // Consume overtravel while still under the finger so reversing away
+        // from an end stop moves immediately, without a hidden dead zone.
+        if proposed != bounded { dragStart = origin + (bounded - proposed) }
+        update(bounded)
+    }
+
+    private func delta(_ points: Double) -> Double {
+        ToolRulerScale.dragDelta(points, spacing: spacing, step: unitsPerTick, fitted: scalesToWidth)
+    }
+
+    private func update(_ proposed: Double) {
+        // One bounded, precision-correct position drives the ticks, label,
+        // live recipe and commit. Do not draw a second rubber-banded value.
+        let clamped = ToolRulerScale.quantized(proposed, in: range, resolution: resolution)
+        let previous = displayedValue
+        guard clamped != interactionValue else { return }
+        if clamped != previous {
+            highlightDirection = clamped > previous ? 1 : -1
             highlightStrength = 1
         }
-        dragPosition = position
-        let clamped = ToolRulerScale.quantized(bounded, in: range, resolution: resolution)
-        guard clamped != interactionValue else { return }
         interactionValue = clamped
         if commitsWhileDragging { value = clamped }
         onPreview(clamped)
@@ -151,43 +174,94 @@ private struct AnimatedToolRuler: View {
         lastStep = step
     }
 
-    private func dragEnded() {
+    private func dragEnded(_ translation: CGSize, _ speed: Double, _ idle: Double) {
         guard dragStart != nil else { return }
-        // Release at the finger's value. No velocity projection:
-        // fast swipes must not turn into a different adjustment.
-        let target = displayedValue
+        // UIKit's ended event can contain travel newer than the last changed.
+        dragChanged(translation)
         dragStart = nil
-        let completedMotion = motionID
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-            if !commitsWhileDragging { value = target }
-            interactionValue = nil
-            dragPosition = nil
-        } completion: {
-            guard motionID == completedMotion, dragStart == nil else { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-                highlightStrength = 0
-            }
+        let start = displayedValue
+        guard !reduceMotion, let glide,
+              let motion = ToolRulerScale.Release(speed: speed, idle: idle) else {
+            finishInteraction(); return
         }
+        let travel = delta(motion.distance)
+        let target = ToolRulerScale.quantized(start + travel, in: range, resolution: resolution)
+        guard target != start else { finishInteraction(); return }
+        glide.play(owner, duration: motion.duration, tick: { progress in
+            update(start + travel * motion.fraction(at: progress))
+            return displayedValue != target
+        }, settled: finishInteraction)
+    }
+
+    private func cancelInteraction() {
+        // Non-editor tools defer their write to a successful release.
+        if !commitsWhileDragging { interactionValue = nil }
+        finishInteraction()
+    }
+
+    private func finishInteraction() {
+        glide?.clear(owner)
+        if dragStart != nil { ignoreContact = true }
+        guard interactionValue != nil || dragStart != nil else { return }
+        // Commit the same last shown value before exposing the model binding.
+        // Never interpolate the transition from transient to committed state.
+        if !commitsWhileDragging, let interactionValue { value = interactionValue }
         onDragging(false)
         onEnd()
-        feedback?.impactOccurred(intensity: 0.4)
-        lastStep = nil
-    }
-
-    private func resetInteraction() {
-        let wasDragging = dragStart != nil
-        motionID = UUID()
-        highlightStrength = 0
-        dragStart = nil
         interactionValue = nil
-        dragPosition = nil
+        dragStart = nil
         lastStep = nil
-        if wasDragging {
-            onDragging(false)
-            onEnd()
-        }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { highlightStrength = 0 }
+    }
+}
+
+/// Per-editor ownership. A new tool, undo, selection change or ruler can
+/// synchronously settle this edit before it reads or changes the document.
+@MainActor final class EditorRulerGlide: NSObject {
+    private var link: CADisplayLink?
+    private var owner: UUID?
+    private var started = 0.0, duration = 0.0
+    private var tick: ((Double) -> Bool)?
+    private var settled: (() -> Void)?
+
+    func own(_ id: UUID, settled: @escaping () -> Void) {
+        if owner != id { finish() }
+        clear(id)
+        owner = id; self.settled = settled
     }
 
+    func play(_ id: UUID, duration: Double, tick: @escaping (Double) -> Bool, settled: @escaping () -> Void) {
+        own(id, settled: settled)
+        self.tick = tick
+        started = CACurrentMediaTime(); self.duration = duration
+        let display = CADisplayLink(target: self, selector: #selector(frame))
+        link = display
+        display.add(to: .main, forMode: .common)
+    }
+
+    func pause(_ id: UUID) -> Bool {
+        guard id == owner else { return false }
+        link?.invalidate(); link = nil; tick = nil
+        return true
+    }
+
+    func clear(_ id: UUID) {
+        guard id == owner else { return }
+        link?.invalidate(); link = nil; tick = nil; settled = nil; owner = nil
+    }
+
+    func finish() {
+        guard let owner else { return }
+        let action = settled
+        clear(owner)
+        action?()
+    }
+
+    @objc private func frame() {
+        guard let tick else { return }
+        let t = min(1, max(0, (CACurrentMediaTime() - started) / duration))
+        if !tick(t) || t >= 1 { finish() }
+    }
 }
 
 private struct ToolRulerMarks: View, Animatable {
@@ -203,12 +277,10 @@ private struct ToolRulerMarks: View, Animatable {
     var highlightStrength: Double
     let orientation: ToolTickRuler.Orientation
     var fitted = false
-    nonisolated var animatableData: AnimatablePair<Double, Double> {
-        get { AnimatablePair(value, highlightStrength) }
-        set {
-            value = newValue.first
-            highlightStrength = newValue.second
-        }
+    // Only the trail fades; a parent animation must never replay the scale.
+    nonisolated var animatableData: Double {
+        get { highlightStrength }
+        set { highlightStrength = newValue }
     }
 
     var body: some View {
@@ -281,28 +353,40 @@ private struct ToolRulerMarks: View, Animatable {
 /// enclosing scroll view can take the same touch sequence.
 private struct RulerPanGesture: UIGestureRecognizerRepresentable {
     let orientation: ToolTickRuler.Orientation
+    let onTouchDown: () -> Bool
     let onChanged: (CGSize) -> Void
-    let onEnded: () -> Void
+    let onEnded: (CGSize, Double, Double) -> Void
     let onCancelled: () -> Void
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
         Coordinator(orientation: orientation)
     }
-    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
-        let pan = UIPanGestureRecognizer()
+    func makeUIGestureRecognizer(context: Context) -> RulerPan {
+        let pan = RulerPan()
+        pan.orientation = orientation
+        pan.takeOver = onTouchDown
+        pan.finishCatch = onCancelled
         pan.maximumNumberOfTouches = 1
         pan.delegate = context.coordinator
         return pan
     }
-    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+    func updateUIGestureRecognizer(_ recognizer: RulerPan, context: Context) {
+        recognizer.orientation = orientation
+        recognizer.takeOver = onTouchDown
+        recognizer.finishCatch = onCancelled
         context.coordinator.orientation = orientation
     }
-    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+    func handleUIGestureRecognizerAction(_ pan: RulerPan, context: Context) {
         switch pan.state {
         case .began, .changed:
+            pan.caughtWithoutPan = false
             let translation = pan.translation(in: pan.view)
             onChanged(CGSize(width: translation.x, height: translation.y))
-        case .ended: onEnded()
+        case .ended:
+            let t = pan.translation(in: pan.view)
+            let v = pan.velocity(in: pan.view)
+            let speed = orientation == .horizontal ? v.x : v.y
+            onEnded(CGSize(width: t.x, height: t.y), speed * pan.lastDirection > 0 ? speed : 0, pan.idle)
         case .cancelled, .failed: onCancelled()
         default: break
         }
@@ -321,5 +405,47 @@ private struct RulerPanGesture: UIGestureRecognizerRepresentable {
             // immediately fails above and releases the parent scroll view.
             otherGestureRecognizer is UIPanGestureRecognizer && otherGestureRecognizer.view is UIScrollView
         }
+    }
+}
+
+private final class RulerPan: UIPanGestureRecognizer {
+    var takeOver: (() -> Bool)?
+    var finishCatch: (() -> Void)?
+    var caughtWithoutPan = false
+    var orientation: ToolTickRuler.Orientation = .horizontal
+    private var previous = 0.0, lastMove = 0.0, lastEvent = 0.0
+    private(set) var lastDirection = 0.0
+    var idle: Double { max(0, lastEvent - lastMove) }
+
+    private func record(_ touches: Set<UITouch>, first: Bool = false) {
+        guard let touch = touches.first else { return }
+        let point = touch.location(in: view)
+        let position = orientation == .horizontal ? point.x : point.y
+        lastEvent = touch.timestamp
+        if first {
+            previous = position; lastMove = lastEvent; lastDirection = 0
+        } else if abs(position - previous) >= 0.5 {
+            lastDirection = position > previous ? 1 : -1
+            previous = position; lastMove = lastEvent
+        }
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        record(touches)
+        super.touchesMoved(touches, with: event)
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        // UIKit can report the last nonzero velocity even after the finger
+        // parked for half a second. Use touch timestamps, not render time.
+        record(touches)
+        super.touchesEnded(touches, with: event)
+    }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        record(touches, first: true)
+        caughtWithoutPan = takeOver?() ?? false
+        super.touchesBegan(touches, with: event)
+    }
+    override func reset() {
+        if caughtWithoutPan { caughtWithoutPan = false; finishCatch?() }
+        super.reset()
     }
 }

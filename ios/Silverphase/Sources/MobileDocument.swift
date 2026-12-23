@@ -254,6 +254,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
     private var detailCleanupTask: Task<Void, Never>?
     private var detailReconciliationTask: Task<Void, Never>?
     private var detailGeneration = 0
+    let rulerGlide = EditorRulerGlide()
     private var interactionStart: MobilePhoto?
     // The active row draws its own value. Let the render loop sample the latest
     // recipe without invalidating every observer of the library on each pan.
@@ -1471,6 +1472,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         return removed.count
     }
     func resetKeys(_ keys: [String]) {
+        rulerGlide.finish()
         guard !isInteractionLocked, current != nil else { return }
         for key in keys {
             if let number = defaultNumber(key) { pendingDefaultValues[key] = .double(number) }
@@ -1488,6 +1490,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
     }
     func setValues(_ values: [String: WireValue]) { endParameterInteraction(); edit { $0.recipe.merge(values) { _, new in new } } }
     func beginParameterInteraction() {
+        rulerGlide.finish()
         guard !isInteractionLocked, interactionStart == nil, let photo = current else { return }
         finishDevelopment()
         interactionStart = photo; interactionGeneration += 1
@@ -1504,6 +1507,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         if dragging { beginParameterInteraction() } else { endParameterInteraction() }
     }
     func endParameterInteraction() {
+        rulerGlide.finish()
         guard let start = interactionStart else { return }
         let latest = current
         interactionRecipe = nil

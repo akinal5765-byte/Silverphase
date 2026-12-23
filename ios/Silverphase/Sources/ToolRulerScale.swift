@@ -16,6 +16,22 @@ enum ToolRulerScale {
         (fitted ? points : -points) / spacing * step
     }
 
+    /// A flick coasts for at most 140 ms / 18 pt, in the same direction.
+    /// Ignore precision releases; displacement has zero speed at the end.
+    struct Release {
+        let duration: Double, distance: Double
+        init?(speed: Double, idle: Double = 0) {
+            guard idle <= 0.085, speed.isFinite, abs(speed) > 120 else { return nil }
+            let v = min(700, abs(speed) - 120)
+            duration = min(0.140, 0.075 + v / 10_000)
+            distance = (speed < 0 ? -1 : 1) * min(18, v * duration / 3)
+        }
+        func fraction(at t: Double) -> Double {
+            let remaining = 1 - min(1, max(0, t))
+            return 1 - remaining * remaining * remaining
+        }
+    }
+
     static func step(in range: ClosedRange<Double>) -> Double {
         let raw = max(0.0001, (range.upperBound - range.lowerBound) / 40)
         let scale = pow(10, floor(log10(raw)))
@@ -25,8 +41,9 @@ enum ToolRulerScale {
     /// Display ticks describe the scale, never the permitted parameter values.
     /// Quantise only to the numeric label's precision; landmarks exert no pull.
     static func quantized(_ value: Double, in range: ClosedRange<Double>, resolution: Double) -> Double {
-        let bounded = min(range.upperBound, max(range.lowerBound, value))
-        let rounded = (bounded / resolution).rounded() * resolution
+        if value <= range.lowerBound { return range.lowerBound }
+        if value >= range.upperBound { return range.upperBound }
+        let rounded = (value / resolution).rounded() * resolution
         return min(range.upperBound, max(range.lowerBound, rounded))
     }
     static func advanced(_ value: Double, forward: Bool, range: ClosedRange<Double>, resolution: Double) -> Double {
