@@ -23,6 +23,20 @@ final class ParamsTests: XCTestCase {
         XCTAssertEqual(restored, edited)
     }
 
+    func testResetWheelTintPreservesLightnessOtherZonesAndGlobalColour() {
+        var mixed = FilmParams.default
+        mixed.wheels = ["grade_midtones_hue": 210, "grade_midtones_saturation": 70, "grade_midtones_lightness": 17,
+                        "grade_shadows_hue": 42, "grade_shadows_saturation": 70, "grade_balance": -11, "grade_blending": 32]
+        mixed.globalColour = ["grade_vibrance": 55]
+        var expected = mixed
+        expected.wheels["grade_midtones_hue"] = nil
+        expected.wheels["grade_midtones_saturation"] = nil
+        let reset = mixed.resettingWheelTint(.midtones)
+        XCTAssertEqual(expected, reset)
+        XCTAssertEqual(reset.resettingWheelTint(.midtones), reset)
+        XCTAssertEqual(Set(reset.delta(from: mixed).delta.keys), Set(GradeZone.midtones.tintKeys))
+    }
+
     @MainActor func testWheelCoordinatesClampAndRetainHueAtCentre() {
         let edge = GradeWheel.coordinates(CGPoint(x: 75, y: -40), radius: 75, previousHue: 19)
         XCTAssertEqual(edge.0, 270)

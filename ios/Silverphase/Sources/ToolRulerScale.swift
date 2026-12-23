@@ -11,6 +11,11 @@ enum ToolRulerScale {
         return width * step / span
     }
 
+    // A grading bar moves its thumb; other tools move the scale under a fixed pointer.
+    static func dragDelta(_ points: Double, spacing: Double, step: Double, fitted: Bool) -> Double {
+        (fitted ? points : -points) / spacing * step
+    }
+
     static func step(in range: ClosedRange<Double>) -> Double {
         let raw = max(0.0001, (range.upperBound - range.lowerBound) / 40)
         let scale = pow(10, floor(log10(raw)))

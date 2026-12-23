@@ -402,7 +402,8 @@ struct ProcessControls: View {
             VStack(spacing: 0) {
                 GradeWheel(zone: $gradeZone, value: { document.value($0)?.doubleValue ?? 0 },
                            update: { document.setWheel(gradeZone, hue: $0, saturation: $1) },
-                           interaction: document.parameterInteraction, reset: { document.resetKeys(gradeZone.keys) })
+                           interaction: document.parameterInteraction, reset: { document.resetKeys(gradeZone.keys) },
+                           resetTint: { document.resetKeys(gradeZone.tintKeys) })
                 ForEach(MixerAxis.allCases) { axis in
                     let key = gradeZone.key(axis)
                     number(axis.title, key, GradeControl.range(key), fractionDigits: 0)

@@ -71,16 +71,18 @@ private struct AnimatedToolRuler: View {
         ToolRulerMarks(value: dragPosition ?? displayedValue, range: range, spacing: spacing, unitsPerTick: unitsPerTick,
                             anchor: anchor, marksBounds: marksBounds, keyMarks: keyMarks, referenceValue: referenceValue,
                             highlightDirection: highlightDirection, highlightStrength: highlightStrength,
-                            orientation: orientation)
+                            orientation: orientation, fitted: scalesToWidth)
             .frame(width: orientation == .vertical ? 26 : nil,
                    height: orientation == .horizontal ? height : nil)
             .overlay(alignment: orientation == .horizontal ? .bottom : .trailing) {
-                Capsule()
-                    .fill(MobileStyle.accent)
-                    .frame(width: orientation == .horizontal ? 3 : 22,
-                           height: orientation == .horizontal ? 22 : 3)
-                    .shadow(color: MobileStyle.accent.opacity(0.3), radius: 4)
-                    .allowsHitTesting(false)
+                if !scalesToWidth {
+                    Capsule()
+                        .fill(MobileStyle.accent)
+                        .frame(width: orientation == .horizontal ? 3 : 22,
+                               height: orientation == .horizontal ? 22 : 3)
+                        .shadow(color: MobileStyle.accent.opacity(0.3), radius: 4)
+                        .allowsHitTesting(false)
+                }
             }
             .contentShape(Rectangle())
             .gesture(RulerPanGesture(orientation: orientation, onChanged: dragChanged,
@@ -119,7 +121,7 @@ private struct AnimatedToolRuler: View {
             haptics().prepare()
         }
         let displacement = orientation == .horizontal ? translation.width : translation.height
-        let proposed = (dragStart ?? value) - Double(displacement) / spacing * unitsPerTick
+        let proposed = (dragStart ?? value) + ToolRulerScale.dragDelta(displacement, spacing: spacing, step: unitsPerTick, fitted: scalesToWidth)
         // Move continuously even when a whole 12 pt tick is one numeric step.
         // Only motion outside the bounds should feel rubber-banded.
         let bounded = min(range.upperBound, max(range.lowerBound, proposed))
@@ -200,6 +202,7 @@ private struct ToolRulerMarks: View, Animatable {
     let highlightDirection: Double
     var highlightStrength: Double
     let orientation: ToolTickRuler.Orientation
+    var fitted = false
     nonisolated var animatableData: AnimatablePair<Double, Double> {
         get { AnimatablePair(value, highlightStrength) }
         set {
@@ -213,15 +216,20 @@ private struct ToolRulerMarks: View, Animatable {
             let length = orientation == .horizontal ? size.width : size.height
             let center = length / 2
             let half = (Double(length) / (2 * spacing) + 1) * unitsPerTick
-            let ticks = ToolRulerScale.ticks(in: (value - half)...(value + half), range: range, step: unitsPerTick, anchor: anchor, keyMarks: keyMarks, marksBounds: marksBounds)
+            func xPosition(_ v: Double) -> Double {
+                fitted ? (v - range.lowerBound) / (range.upperBound - range.lowerBound) * length
+                       : center + (v - value) / unitsPerTick * spacing
+            }
+            let cursor = xPosition(value)
+            let ticks = ToolRulerScale.ticks(in: fitted ? range : (value - half)...(value + half), range: range, step: unitsPerTick, anchor: anchor, keyMarks: keyMarks, marksBounds: marksBounds)
             // Only the ticks next to the pointer need individual opacity.
             var minorMarks = Path()
             var majorMarks = Path()
             for tick in ticks {
-                let x = center + (tick.value - value) / unitsPerTick * spacing
+                let x = xPosition(tick.value)
                 let major = tick.major
                 // Only ticks that have crossed the pointer receive a trailing highlight.
-                let distancePastPointer = (center - x) * highlightDirection
+                let distancePastPointer = (cursor - x) * highlightDirection
                 let proximity = distancePastPointer >= 0
                     ? max(0, 1 - distancePastPointer / (spacing * 1.25)) : 0
                 let highlight = proximity * proximity * (3 - 2 * proximity) * highlightStrength
@@ -245,18 +253,23 @@ private struct ToolRulerMarks: View, Animatable {
             context.fill(minorMarks, with: .color(.primary.opacity(0.3)))
             context.fill(majorMarks, with: .color(.primary.opacity(0.6)))
             if let referenceValue {
-                let position = center + (referenceValue - value) / unitsPerTick * spacing
+                let position = xPosition(referenceValue)
                 let rect = orientation == .horizontal
                     ? CGRect(x: position - 1, y: size.height - 30, width: 2, height: 6)
                     : CGRect(x: size.width - 30, y: position - 1, width: 6, height: 2)
                 context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(MobileStyle.accent))
             }
+            if fitted {
+                let x = min(max(cursor, 1.5), length - 1.5)
+                context.fill(Path(roundedRect: CGRect(x: x - 1.5, y: size.height - 22, width: 3, height: 22), cornerRadius: 1.5),
+                             with: .color(MobileStyle.accent))
+            }
         }
         .mask(LinearGradient(stops: [
-            .init(color: .clear, location: 0),
+            .init(color: fitted ? .black : .clear, location: 0),
             .init(color: .black, location: 0.18),
             .init(color: .black, location: 0.82),
-            .init(color: .clear, location: 1)
+            .init(color: fitted ? .black : .clear, location: 1)
         ], startPoint: orientation == .horizontal ? .leading : .top,
            endPoint: orientation == .horizontal ? .trailing : .bottom))
         .clipped()

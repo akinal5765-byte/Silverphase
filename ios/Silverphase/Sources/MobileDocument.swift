@@ -459,7 +459,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         let key = libraryPreviewURL(photo)
         let preview = try await cameraEngine.cameraDevelopment(url: url(for: photo), recipe: cameraRenderRecipe(photo),
                                                               geometry: photo.geometry, animate: animate)
-        if key == libraryPreviewURL(photo) { cacheLibraryPreview(preview.image, photo: photo, key: key) }
+        if key == libraryPreviewURL(photo) { cacheLibraryPreview(preview.libraryImage, photo: photo, key: key) }
         if preview.animation != nil { photosOfferedDevelopment.insert(photo.id) }
         return (photo, preview)
     }
@@ -659,10 +659,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 if mode == "editor-reference" {
                     let result = try await engine.render(url: url, recipe: recipe, megapixels: mp,
                                                          geometry: photo.geometry, galleryTrace: trace)
-                    let working = try await engine.presentationImage(result, recipe: recipe, geometry: photo.geometry)
-                    let before = try MobileFilmGate.presents(recipe) ? result.original : photo.geometry.apply(to: result.original)
-                    image = try await engine.canvasImage(working)
-                    _ = try await engine.canvasImage(before)
+                    image = try await engine.presentationImage(result, recipe: recipe, geometry: photo.geometry)
                 } else {
                     var settings = recipe
                     if mode == "previous-gallery" { settings["_galleryLegacyJPEG"] = .bool(true) }
@@ -1562,11 +1559,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
                     try Task.checkCancellation()
                     let working = try await engine.presentationImage(result, recipe: photo.recipe, geometry: photo.geometry)
                     try Task.checkCancellation()
-                    let display = try await engine.canvasImage(working)
-                    try Task.checkCancellation()
                     guard active, token == interactionGeneration, selection == photo.id else { return }
                     displayedInteractionEdit = MobileEditSnapshot(photo)
-                    image = display; resolved = result.resolved
+                    image = working; resolved = result.resolved
                     if let latitude = result.latitude { self.latitude = latitude }
                     let elapsed = began.duration(to: .now)
                     let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
@@ -1795,14 +1790,12 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 guard !Task.isCancelled, generation == revision, active else { return }
                 let working = try await engine.presentationImage(result, recipe: photo.recipe, geometry: photo.geometry)
                 let before = try MobileFilmGate.presents(photo.recipe) ? result.original : photo.geometry.apply(to: result.original)
-                let display = try await engine.canvasImage(working)
-                let displayOriginal = try await engine.canvasImage(before)
                 let cropDisplay: CGImage?
                 if !cropEditing { cropDisplay = nil }
                 else if MobileFilmGate.presents(photo.recipe) {
                     if let source = cropSourceImage { cropDisplay = source }
                     else { cropDisplay = try await engine.cropCanvasImage(url: url, recipe: settings, megapixels: targetMP) }
-                } else { cropDisplay = photo.geometry.value.isIdentity ? display : try await engine.canvasImage(result.image) }
+                } else { cropDisplay = photo.geometry.value.isIdentity ? working : result.image }
                 guard !Task.isCancelled, generation == revision, active else { return }
                 let alreadyOffered = preferences.values.printAnimationFrequency == .perPhoto
                     ? photosOfferedDevelopment.contains(photo.id) : !photosOfferedDevelopment.isEmpty
@@ -1811,8 +1804,8 @@ final class MobileOriginalExport: Identifiable, Sendable {
                     framed: MobileFilmGate.presents(photo.recipe), scanStyle: result.resolved["digital_intermediate"]?.boolValue == true || result.resolved["digital_scan"]?.boolValue == true) : nil
                 guard !Task.isCancelled, generation == revision, active else { return }
                 if developmentAssets != nil { photosOfferedDevelopment.insert(photo.id) }
-                image = display; original = displayOriginal; cropSourceImage = cropDisplay
-                if previewKey == libraryPreviewURL(photo) { cacheLibraryPreview(display, photo: photo, key: previewKey) }
+                image = working; original = before; cropSourceImage = cropDisplay
+                if previewKey == libraryPreviewURL(photo) { cacheLibraryPreview(working, photo: photo, key: previewKey) }
                 development = developmentAssets; developmentRunning = false
                 if let size = simulationWorkingSize(photo) {
                     let nativeMP = MobileSimulationSize.megapixels(size)

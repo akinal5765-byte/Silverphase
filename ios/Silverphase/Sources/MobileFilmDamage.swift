@@ -392,10 +392,10 @@ enum MobileFilmDamageChecks {
             let previewBase = try crop.apply(to: render.image)
             let preview = try await engine.presentationImage(render, recipe: on, geometry: crop)
             let original = try crop.apply(to: render.original)
-            let origDisplay = try await engine.canvasImage(original)
+            let origDisplay = original
             let offRender = try await engine.render(url: url, recipe: initial, megapixels: 1, geometry: crop)
             let comparisonReference = try crop.apply(to: offRender.original)
-            let origReference = try await engine.canvasImage(comparisonReference)
+            let origReference = comparisonReference
             try require(pixels(preview) != pixels(previewBase) && pixels(origDisplay) == pixels(origReference),
                         "Presentation must not add damage to compare/original.")
 

@@ -465,7 +465,9 @@ actor MobileEngine {
         return pipeline
     }
 
-    func canvasImage(_ working: CGImage) throws -> CGImage {
+    /// Camera preview intentionally matches its LUT/Photos output. The normal
+    /// editor instead presents the already-tagged ROMM image, as the Mac does.
+    func cameraDisplayP3(_ working: CGImage) throws -> CGImage {
         try colorPipeline().convert(working, engine: engine, target: .p3)
     }
 
@@ -515,7 +517,7 @@ actor MobileEngine {
 #endif
 #endif
 
-    /// Gallery frames reuse engine and color-transform setup, but never
+    /// Gallery frames reuse the engine, but never
     /// retain a previous photo's decoded RAW or working session.
     func renderGalleryFrame(url: URL, recipe: [String: WireValue], geometry: MobileGeometry,
                             megapixels: Double, draft: Bool = false, trace: GalleryRenderTrace? = nil) throws -> CGImage {
@@ -528,12 +530,11 @@ actor MobileEngine {
         }
         let result = try render(url: url, recipe: settings, megapixels: megapixels, geometry: geometry, galleryTrace: trace)
         try Task.checkCancellation()
-        trace?.mark("crop and display color start")
+        trace?.mark("prepare working-space gallery frame")
         let working = try presentationImage(result, recipe: recipe, geometry: geometry)
-        let display = try canvasImage(working)
-        trace?.mark("crop and display color end \(display.width)x\(display.height)")
+        trace?.mark("working-space gallery frame ready \(working.width)x\(working.height)")
         try Task.checkCancellation()
-        return display
+        return working
     }
 
     func cameraDevelopment(url: URL, recipe: [String: WireValue], geometry: MobileGeometry = MobileGeometry(),
@@ -544,14 +545,14 @@ actor MobileEngine {
         let result = try render(url: url, recipe: settings, megapixels: megapixels, geometry: geometry)
         let framed = MobileFilmGate.presents(recipe)
         let print = try presentationImage(result, recipe: settings, geometry: geometry)
-        let display = try canvasImage(print)
+        let display = try cameraDisplayP3(print)
         let animation = animate && result.resolved["scan_film"]?.boolValue != true
-            ? try? developmentAssets(print: print, geometry: geometry, framed: framed, scanStyle: false)
+            ? try? developmentAssets(print: print, geometry: geometry, framed: framed, scanStyle: false, cameraP3: true)
             : nil
-        return MobileCameraDevelopment(image: display, animation: animation)
+        return MobileCameraDevelopment(image: display, libraryImage: print, animation: animation)
     }
 
-    func developmentAssets(print: CGImage, geometry: MobileGeometry, framed: Bool, scanStyle: Bool) throws -> MobileDevelopmentAssets {
+    func developmentAssets(print: CGImage, geometry: MobileGeometry, framed: Bool, scanStyle: Bool, cameraP3: Bool = false) throws -> MobileDevelopmentAssets {
         try Task.checkCancellation()
         guard let session else { throw MobileFailure.message(TDetached("The development session is not prepared", "未准备显影会话", "未準備顯影會話")) }
         var result = spk_result()
@@ -566,7 +567,7 @@ actor MobileEngine {
                 bytesPerRow: Int(result.row_stride_px) * 8, space: space,
                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue).union(.byteOrder16Little),
                 provider: provider, decode: nil, shouldInterpolate: true, intent: .relativeColorimetric) else { throw MobileFailure.message(TDetached("The film scan preview could not be created", "无法创建胶片扫描预览", "無法創建膠片掃描預覽")) }
-        return try colorPipeline().developmentAssets(print: print, scan: framed ? scan : geometry.apply(to: scan), engine: engine, scanStyle: scanStyle)
+        return try colorPipeline().developmentAssets(print: print, scan: framed ? scan : geometry.apply(to: scan), engine: engine, scanStyle: scanStyle, cameraP3: cameraP3)
     }
     func cropCanvasImage(url: URL, recipe: [String: WireValue], megapixels: Double) throws -> CGImage {
         guard let device else { throw MobileFailure.message(TDetached("No Metal device", "缺少 Metal 设备", "缺少 Metal 設備")) }
@@ -575,7 +576,7 @@ actor MobileEngine {
         unframed["_wideEnabled"] = .bool(false); unframed["overscan_wide_light"] = .double(0)
         unframed["overscan_active"] = .bool(false); unframed["date_imprint_active"] = .bool(false)
         let input = try decode(url: url, megapixels: megapixels, device: device, recipe: unframed, geometry: MobileGeometry())
-        return try canvasImage(input.original)
+        return input.original
     }
     /// Camera-rendered before image, using the same RAW display defaults/WB
     /// as decode(). Only materialise the visible native pixels: no film render,
@@ -629,12 +630,7 @@ actor MobileEngine {
             guard let working = CGColorSpace(name: CGColorSpace.rommrgb),
                   let tile = context.createCGImage(image, from: pixels, format: .RGBA16, colorSpace: working) else { throw MobileFailure.message(TDetached("The original detail could not be created", "无法创建原图细节", "無法創建原圖細節")) }
             try Task.checkCancellation()
-            if engine == nil {
-                guard let resources = Bundle.main.url(forResource: "engine", withExtension: nil, subdirectory: StockCatalog.resourceDirectory) else { throw MobileFailure.message(TDetached("The colour resources are missing", "缺少色彩资源", "缺少色彩資源")) }
-                engine = spk_engine_create(resources.path, Unmanaged.passUnretained(device as AnyObject).toOpaque())
-            }
-            let display = try canvasImage(tile)
-            return MobileDetailTile(image: display, rect: CGRect(x: pixels.minX / extent.width, y: 1 - pixels.maxY / extent.height,
+            return MobileDetailTile(image: tile, rect: CGRect(x: pixels.minX / extent.width, y: 1 - pixels.maxY / extent.height,
                 width: pixels.width / extent.width, height: pixels.height / extent.height), nativeSize: scale >= 0.9999 ? native : nil)
         }
     }

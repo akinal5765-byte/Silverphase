@@ -146,6 +146,7 @@ enum GradeZone: String, CaseIterable, Identifiable {
     var id: Self { self }
     func key(_ axis: MixerAxis) -> String { "grade_\(rawValue)_\(axis.rawValue)" }
     var keys: [String] { MixerAxis.allCases.map(key) }
+    var tintKeys: [String] { [key(.hue), key(.saturation)] }
     @MainActor var title: String {
         switch self {
         case .shadows: T("Shadows", "阴影", "陰影")
@@ -212,8 +213,16 @@ struct GradeWheel: View {
     let update: (Double, Double) -> Void
     let interaction: (Bool) -> Void
     let reset: () -> Void
+    let resetTint: () -> Void
+    @State private var grabPoint: CGPoint?
     @GestureState private var dragging = false
     private let radius: CGFloat = 76
+#if os(macOS)
+    // Do not take clicks away from the Mac disc outside the visible handle.
+    private let handleTarget: CGFloat = 16
+#else
+    private let handleTarget: CGFloat = 44
+#endif
 
     // OKLab hue angles of the sRGB primaries and secondaries, in screen order.
     private static let stops: [Gradient.Stop] = [
@@ -247,12 +256,6 @@ struct GradeWheel: View {
                 .overlay(Circle().fill(RadialGradient(colors: [.gray, .gray.opacity(0)], center: .center,
                                                        startRadius: 0, endRadius: radius)))
                 .overlay(Circle().stroke(.white.opacity(0.35), lineWidth: 0.5).scaleEffect(0.5))
-                .overlay {
-                    Circle().stroke(.black.opacity(0.75), lineWidth: 4)
-                        .overlay(Circle().stroke(.white, lineWidth: 2))
-                        .frame(width: 13, height: 13)
-                        .offset(x: radius * cos(angle) * amount / 100, y: radius * sin(angle) * amount / 100)
-                }
                 .frame(width: 2 * radius, height: 2 * radius)
                 .contentShape(Circle())
                 .gesture(DragGesture(minimumDistance: 0)
@@ -263,10 +266,51 @@ struct GradeWheel: View {
                         update(pair.0, pair.1)
                     }
                     .onEnded { _ in interaction(false) })
-                .onChange(of: dragging) { _, active in if !active { interaction(false) } }
-                .onDisappear { if dragging { interaction(false) } }
+                .accessibilityHidden(true)
+                .overlay {
+                    // Only the handle owns the double click. Touch-down in its
+                    // touch target must not move it before the second tap.
+                    let dx = radius * cos(angle) * amount / 100
+                    let dy = radius * sin(angle) * amount / 100
+                    Circle().stroke(.black.opacity(0.75), lineWidth: 4)
+                        .overlay(Circle().stroke(.white, lineWidth: 2))
+                        .frame(width: 13, height: 13)
+                        .frame(width: handleTarget, height: handleTarget).contentShape(Circle())
+                        .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("grading.disc"))
+                            .updating($dragging) { _, active, _ in active = true }
+                            .onChanged { event in
+                                if grabPoint == nil {
+                                    grabPoint = CGPoint(x: radius + dx, y: radius + dy)
+                                    interaction(true)
+                                }
+#if os(macOS)
+                                let point = event.location // retain absolute pointer placement
+#else
+                                guard let origin = grabPoint else { return }
+                                let point = CGPoint(x: origin.x + event.translation.width,
+                                                    y: origin.y + event.translation.height)
+#endif
+                                let pair = Self.coordinates(point, radius: radius, previousHue: hue)
+                                update(pair.0, pair.1)
+                            }
+                            .onEnded { _ in grabPoint = nil; interaction(false) })
+                        .simultaneousGesture(TapGesture(count: 2).onEnded {
+                            if amount != 0 || hue != 0 { resetTint() }
+                        })
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(zone.title + " · " + T("Reset tint", "色轮归零", "色輪歸零"))
+                        .accessibilityValue(String(format: "%.0f° · %.0f%%", hue, amount))
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { if amount != 0 || hue != 0 { resetTint() } }
+                        .accessibilityIdentifier("grading.knob." + zone.rawValue)
+                        .offset(x: dx, y: dy)
+                }
+                .coordinateSpace(name: "grading.disc")
+                .onChange(of: dragging) { _, active in
+                    if !active { grabPoint = nil; interaction(false) }
+                }
+                .onDisappear { if dragging { grabPoint = nil; interaction(false) } }
                 .padding(.vertical, 6)
-                .accessibilityHidden(true) // The two labelled rulers provide precision and VoiceOver input.
             HStack {
                 Text(String(format: "%.0f°  ·  %.0f%%", hue, amount)).monospacedDigit()
                 Spacer()
@@ -278,6 +322,14 @@ struct GradeWheel: View {
 }
 
 #if os(macOS)
+extension FilmParams {
+    func resettingWheelTint(_ zone: GradeZone) -> Self {
+        var copy = self
+        for key in zone.tintKeys { copy.wheels[key] = nil }
+        return copy
+    }
+}
+
 struct GradingSection: View {
     @Bindable var session: Session
     @State private var tool = GradeTool.hsl
@@ -314,6 +366,8 @@ struct GradingSection: View {
                             var p = session.params
                             for key in zone.keys { p.wheels[key] = nil }
                             session.params = p
+                        }, resetTint: {
+                            session.params = session.params.resettingWheelTint(zone)
                         }).disabled(!enabled)
                         ForEach(MixerAxis.allCases) { axis in slider(axis.title, zone.key(axis)) }.id(zone)
                         slider(GradeControl.balance, "grade_balance")

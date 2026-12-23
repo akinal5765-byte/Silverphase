@@ -10,7 +10,7 @@ enum MobileLibraryPreview {
     private static let lock = NSLock()
     // The rendered defaults changed; an older finished thumbnail need not
     // represent the same recipe in this pipeline.
-    private static let rasterVersion = 4
+    private static let rasterVersion = 5
     private struct Key: Encodable {
         let rasterVersion: Int
         let recipe: [String: ParamValue]
