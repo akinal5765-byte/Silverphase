@@ -154,18 +154,26 @@ private struct AnimatedToolRuler: View {
         let target = displayedValue
         dragStart = nil
         let completedMotion = motionID
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+        // Commit directly. Animating the change from the transient drawn
+        // position to the committed value can apply a second displacement
+        // on the release frame, then visibly snap the marks back.
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
             if !commitsWhileDragging { value = target }
             interactionValue = nil
             dragPosition = nil
-        } completion: {
+            onDragging(false)
+            onEnd()
+        }
+        // Preserve the independent trail fade, not a positional release.
+        Task { @MainActor in
+            if !reduceMotion { try? await Task.sleep(for: .milliseconds(140)) }
             guard motionID == completedMotion, dragStart == nil else { return }
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                 highlightStrength = 0
             }
         }
-        onDragging(false)
-        onEnd()
         feedback?.impactOccurred(intensity: 0.4)
         lastStep = nil
     }
