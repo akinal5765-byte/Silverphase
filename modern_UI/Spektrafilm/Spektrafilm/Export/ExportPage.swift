@@ -330,7 +330,7 @@ struct ExportPage: View {
 
     /// The picked set, in the strip's order, is the page's content.
     private var worklist: [Frame] {
-        session.frames.filter { session.isPicked($0.id) }
+        session.selectedFrameItems
     }
 
     /// `notes.md`: "Multi-select is allowed, and the export setting is applied

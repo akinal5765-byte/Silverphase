@@ -335,6 +335,33 @@ final class ParamsTests: XCTestCase {
         XCTAssertEqual(restored.params, changed.params)
     }
 
+    func testDeltaMatchesKeyedComparisonAcrossRecipeLayouts() {
+        let base = FilmParams.default
+        var drag = base
+        drag.printBrightnessStops = 1
+        drag.exposureCompensationEV = -0.5
+        var legacy = drag
+        legacy.autoExposureMethod = nil
+        var graded = drag
+        graded.printStock = "ilford_multigrade_iv_rc"
+        graded.paperGrade = .five
+        var differentFilm = graded
+        differentFilm.filmStock = "kodak_tri_x_400"
+        let recipes = [base, drag, legacy, graded, differentFilm]
+        for previous in recipes {
+            let before = previous.fullDelta
+            for next in recipes {
+                let changed = next.wire.filter { before[$0.name] != $0.value }
+                let expected = Dictionary(uniqueKeysWithValues: changed.map { ($0.name, $0.value) })
+                var layers = Set(changed.map { $0.layer })
+                if expected["film_stock"] != nil { layers.insert(.print) }
+                let actual = next.delta(from: previous)
+                XCTAssertEqual(actual.delta, expected)
+                XCTAssertEqual(actual.layers, layers)
+            }
+        }
+    }
+
     func testDeltaIsEmptyForEqualParams() {
         let (d, l) = FilmParams.default.delta(from: .default)
         XCTAssertTrue(d.isEmpty); XCTAssertTrue(l.isEmpty)

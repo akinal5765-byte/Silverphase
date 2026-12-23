@@ -344,7 +344,18 @@ import UniformTypeIdentifiers
             loaded.beginPhotoSelection(portrait.id); loaded.togglePhotoSelection(landscape.id)
             loaded.copySettings(portrait, groups: [.geometry]); loaded.pasteSettings()
             try require(loaded.selectedPhotoIDs.count == 2, "library batch paste retains selection")
+            let other = MobilePhoto(name: "Untouched", filename: "untouched.jpg")
+            let otherPreview = loaded.libraryPreviewURL(other)
+            let landscapePreview = loaded.libraryPreviewURL(landscape)
+            defer { MobileLibraryPreview.remove([other.id, landscape.id]) }
+            for url in [legacyPreview, currentPreview, landscapePreview, otherPreview] {
+                try Data("fixture".utf8).write(to: url)
+            }
             loaded.removePhotos([portrait.id, landscape.id])
+            try require([legacyPreview, currentPreview, landscapePreview].allSatisfy {
+                !FileManager.default.fileExists(atPath: $0.path)
+            } && FileManager.default.fileExists(atPath: otherPreview.path),
+                        "batch cleanup removes every version for deleted IDs and preserves unrelated previews")
             let empty = MobileDocument(directory: directory)
             try require(empty.photos.isEmpty && !FileManager.default.fileExists(atPath: loaded.url(for: landscape).path), "batch delete persists and removes owned originals")
             let scoped = MobileDocument(directory: directory.appendingPathComponent("scoped"))

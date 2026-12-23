@@ -167,6 +167,7 @@ final class RenderScheduler {
         // installed a new loop. Only that loop may clear its own handle.
         defer { if gen == generation { loop = nil } }
         while !Task.isCancelled, gen == generation, let sid = sessionID {
+            guard pending else { return }
             let (delta, layers) = wanted.delta(from: sent)
             if delta.isEmpty && desiredPreviewEdge == renderedPreviewEdge { return }
             let shoot = layers.contains(.shoot)
@@ -175,7 +176,8 @@ final class RenderScheduler {
             // edit waits exactly the window, as it always did, and an edit
             // that was made while the previous render ran is sent at once.
             let still = ContinuousClock.now - lastRequestAt
-            if still < window { try? await Task.sleep(for: window - still) }
+            let needsWait = still < window
+            if needsWait { try? await Task.sleep(for: window - still) }
             if Task.isCancelled || gen != generation {
                 // A render that was never issued: the edit it was for has been
                 // superseded before the engine saw anything. Recorded at
@@ -189,9 +191,9 @@ final class RenderScheduler {
                 ])
                 return
             }
-            // Re-read after the debounce: the user kept dragging.
+            // Only a suspension lets another edit arrive on the main actor.
             let target = wanted
-            var (d2, l2) = target.delta(from: sent)
+            var (d2, l2) = needsWait ? target.delta(from: sent) : (delta, layers)
             let targetEdge = desiredPreviewEdge
             if targetEdge != renderedPreviewEdge, let targetEdge {
                 d2["preview_long_edge"] = .double(Double(targetEdge))
