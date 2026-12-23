@@ -61,6 +61,23 @@ private func firstPixel(_ image: CGImage) -> (Int, Int, Int) {
 }
 
 final class ThumbnailCacheTests: XCTestCase {
+    func testRAWLocalContrastSeparatesDevelopedThumbnails() async throws {
+        let cache = ThumbnailCache(decoder: { _, _ in nil })
+        let url = URL(fileURLWithPath: "/tmp/thumbnail-local-contrast.nef")
+        let flat = url.deletingPathExtension().appendingPathExtension("jpg")
+        XCTAssertEqual(ThumbnailSource(flat, localContrast: true), ThumbnailSource(flat, localContrast: false))
+        let enabled = ThumbnailSource(url, localContrast: true)
+        cache.store(makeImage(width: 16, height: 16, red: 1, green: 0, blue: 0), for: url)
+        let miss = await cache.thumbnail(for: enabled)
+        XCTAssertNil(miss)
+        cache.store(makeImage(width: 32, height: 32, red: 0, green: 1, blue: 0), for: url,
+                    useSystemRAWLocalContrast: true)
+        let off = await cache.thumbnail(for: url)
+        let on = await cache.thumbnail(for: enabled)
+        XCTAssertNil(off, "A new edit must also retire the previous in-memory variant")
+        XCTAssertEqual(on?.width, 32)
+    }
+
     func testCacheAndInFlightKeysIncludeMaxPixel() async throws {
         let counter = DecodeCounter()
         let cache = ThumbnailCache(decoder: { _, maxPixel in

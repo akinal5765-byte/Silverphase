@@ -21,6 +21,7 @@ struct DetailFilmstrip: UIViewRepresentable {
         let cropRemapsEffects: Bool
         let diBlueCompensation: Bool
         let rawDecodeSharpening: Bool
+        let rawDecodeLocalContrast: Bool
     }
 
     let photoIDs: [UUID]

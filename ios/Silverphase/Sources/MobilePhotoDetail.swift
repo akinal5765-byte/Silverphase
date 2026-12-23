@@ -1007,7 +1007,8 @@ struct MobilePhotoDetail: View {
         let preferences = document.preferences.values
         let revision = DetailFilmstrip.ContentRevision(records: document.libraryPhotosRevision,
             previews: document.libraryPreviewRevision, cropRemapsEffects: preferences.cropRemapsEffects,
-            diBlueCompensation: preferences.diBlueCompensation, rawDecodeSharpening: preferences.rawDecodeSharpening)
+            diBlueCompensation: preferences.diBlueCompensation, rawDecodeSharpening: preferences.rawDecodeSharpening,
+            rawDecodeLocalContrast: preferences.rawDecodeLocalContrast)
         return DetailFilmstrip(photoIDs: photoIDs, contentRevision: revision, thumbnails: thumbnails ?? fallbackStripThumbnails, item: { id in
             guard let photo = document.libraryPhoto(withID: id) else { return nil }
             return DetailFilmstrip.Item(id: id, name: photo.name, previewURL: document.libraryPreviewURL(photo),

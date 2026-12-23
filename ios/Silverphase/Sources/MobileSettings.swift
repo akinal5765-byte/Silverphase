@@ -25,6 +25,11 @@ enum MobileCameraSavePolicy: String, Codable {
             get { savedRAWDecodeSharpening ?? false }
             set { savedRAWDecodeSharpening = newValue }
         }
+        private var savedRAWDecodeLocalContrast: Bool? = nil
+        var rawDecodeLocalContrast: Bool {
+            get { savedRAWDecodeLocalContrast ?? false }
+            set { savedRAWDecodeLocalContrast = newValue }
+        }
         private var savedPrefers12MP: Bool? = nil
         var prefers12MP: Bool {
             get { savedPrefers12MP ?? MobileCameraRecipe.defaultPrefers12MP }
@@ -185,6 +190,15 @@ struct MobileSettingsView: View {
                         Text(T("Off by default. Turn on to use the system’s sharpening for supported RAW files. Scan sharpening is separate.",
                                "默认关闭。开启后，支持的 RAW 使用系统默认锐化；与扫描锐化独立。",
                                "預設關閉。開啟後，支援的 RAW 使用系統預設銳化；與掃描銳化獨立。"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle(T("RAW local contrast", "RAW 局部对比度", "RAW 局部對比度"), isOn: $preferences.values.rawDecodeLocalContrast)
+                            .tint(MobileStyle.accent)
+                            .accessibilityIdentifier("settings.rendering.rawDecodeLocalContrast")
+                        Text(T("Off by default. Turn on to use the system’s local contrast enhancement for supported RAW files.",
+                              "默认关闭。开启后，系统会按每张 RAW 的默认强度增强边缘对比度。",
+                              "預設關閉。開啟後，系統會按每張 RAW 的預設強度增強邊緣對比度。"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Toggle(T("Rescale physical effects after crop", "裁切后重新计算物理效果尺度", "裁切後重新計算物理效果尺度"), isOn: $preferences.values.cropRemapsEffects).tint(MobileStyle.accent)

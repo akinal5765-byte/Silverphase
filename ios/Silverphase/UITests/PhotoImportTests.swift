@@ -2394,6 +2394,21 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(tile.isHittable)
         XCTAssertEqual(tile.frame, originalFrame, "No scrolling or relayout to rebind a visible cell")
         waitForRed { $0 > 115 }
+
+        menu.tap()
+        app.buttons["Settings"].tap()
+        let contrast = app.switches["settings.rendering.rawDecodeLocalContrast"]
+        for _ in 0..<4 {
+            if contrast.isHittable && contrast.frame.midY < app.frame.maxY - 90 { break }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertEqual(contrast.value as? String, "0")
+        contrast.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        let contrastOn = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: contrast)
+        XCTAssertEqual(XCTWaiter.wait(for: [contrastOn], timeout: 5), .completed)
+        XCTAssertEqual(sharp.value as? String, "1")
+        app.buttons["settings.close"].tap()
+        waitForRed { (5..<95).contains($0) }
     }
 
     @MainActor func testGalleryDisplaysSeparateMarkBadges() throws {

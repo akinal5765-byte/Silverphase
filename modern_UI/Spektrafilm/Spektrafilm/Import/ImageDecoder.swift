@@ -118,8 +118,8 @@ enum ImageDecoder {
         return rawExtensions.contains(ext) || ext == HalfFramePair.fileExtension
     }
 
-    static func decoderStamp(for url: URL) -> String {
-        usesRAWDecoder(url) ? RAWDecoder.cacheStamp : ""
+    static func decoderStamp(for url: URL, useSystemRAWLocalContrast: Bool) -> String {
+        usesRAWDecoder(url) ? RAWDecoder.cacheStamp(useSystemLocalContrast: useSystemRAWLocalContrast) : ""
     }
 
     static let flatExtensions: Set<String> = ["tif", "tiff", "png", "jpg", "jpeg", "heic", "exr"]
@@ -228,14 +228,19 @@ enum ImageDecoder {
     // MARK: decode
 
     static func decode(_ url: URL, settings: DecodeSettings, rawPreviewEdge: Int? = nil,
-                       useSystemRAWSharpening: Bool = false,
+                       useSystemRAWSharpening: Bool = false, useSystemRAWLocalContrast: Bool = false,
                        checkpoint: () throws -> Void = {}) throws -> DecodedImage {
         let trace = PerformanceTrace.begin("Image Decode")
         defer { PerformanceTrace.end("Image Decode", trace) }
-        if url.pathExtension.lowercased() == HalfFramePair.fileExtension { return try PairComposer.decode(url, useSystemRAWSharpening: useSystemRAWSharpening, checkpoint: checkpoint) }
+        if url.pathExtension.lowercased() == HalfFramePair.fileExtension {
+            return try PairComposer.decode(url, useSystemRAWSharpening: useSystemRAWSharpening,
+                                           useSystemRAWLocalContrast: useSystemRAWLocalContrast, checkpoint: checkpoint)
+        }
         let metadata = sourceMetadata(from: url)
         return rawExtensions.contains(url.pathExtension.lowercased())
-            ? try decodeRAW(url, settings: settings, sourceMetadata: metadata, rawPreviewEdge: rawPreviewEdge, useSystemRAWSharpening: useSystemRAWSharpening, checkpoint: checkpoint)
+            ? try decodeRAW(url, settings: settings, sourceMetadata: metadata, rawPreviewEdge: rawPreviewEdge,
+                            useSystemRAWSharpening: useSystemRAWSharpening,
+                            useSystemRAWLocalContrast: useSystemRAWLocalContrast, checkpoint: checkpoint)
             : try decodeFlat(url, sourceMetadata: metadata, checkpoint: checkpoint)
     }
 
@@ -302,12 +307,12 @@ enum ImageDecoder {
     private static func decodeRAW(_ url: URL, settings: DecodeSettings,
                                   sourceMetadata: [CFString: Any]?,
                                   rawPreviewEdge: Int? = nil, useSystemRAWSharpening: Bool,
-                                  checkpoint: () throws -> Void) throws -> DecodedImage {
+                                  useSystemRAWLocalContrast: Bool, checkpoint: () throws -> Void) throws -> DecodedImage {
         // A checkpoint before each filter and before each `outputImage` read
         // (which is where the demosaic actually happens) is what makes a
         // superseded decode cost at most one filter.
         try checkpoint()
-        let decoded = try RAWDecoder.decode(url) { raw -> DecodedImage? in
+        let decoded = try RAWDecoder.decode(url, useSystemLocalContrast: useSystemRAWLocalContrast) { raw -> DecodedImage? in
             guard raw.nativeSize.width > 0, raw.nativeSize.height > 0 else { return nil }
             _ = rawFilter(raw, look: .linear, settings: settings, useSystemRAWSharpening: useSystemRAWSharpening)
             let nativeEdge = max(raw.nativeSize.width, raw.nativeSize.height)
@@ -316,7 +321,7 @@ enum ImageDecoder {
             try checkpoint()
             guard let linearSmall = raw.outputImage else { return nil }
             try checkpoint()
-            guard let other = RAWDecoder.companion(url, matching: raw) else { return nil }
+            guard let other = RAWDecoder.companion(url, matching: raw, useSystemLocalContrast: useSystemRAWLocalContrast) else { return nil }
             let displayResult = rawFilter(other, look: .display, settings: settings,
                                           useSystemRAWSharpening: useSystemRAWSharpening)
             other.scaleFactor = Float(scale)
@@ -582,7 +587,7 @@ enum ImageDecoder {
     }
 
     /// The RAW filter's own estimate of temperature/tint that makes `p` neutral.
-    static func neutral(at p: CGPoint, in url: URL) -> (temperature: Double, tint: Double)? {
-        RAWDecoder.neutral(at: p, in: url)
+    static func neutral(at p: CGPoint, in url: URL, useSystemRAWLocalContrast: Bool = false) -> (temperature: Double, tint: Double)? {
+        RAWDecoder.neutral(at: p, in: url, useSystemLocalContrast: useSystemRAWLocalContrast)
     }
 }

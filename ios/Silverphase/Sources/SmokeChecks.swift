@@ -775,17 +775,20 @@ enum MobileSmokeChecks {
         let restored = try JSONDecoder().decode(MobilePreferences.Values.self, from: bytes)
         var enabled = saved
         enabled.rawDecodeSharpening = true
+        enabled.rawDecodeLocalContrast = true
         let restoredEnabled = try JSONDecoder().decode(MobilePreferences.Values.self, from: JSONEncoder().encode(enabled))
         let id = UUID()
         let raw = MobilePhoto(id: id, name: "test.dng", filename: "test.dng")
         let flat = MobilePhoto(id: id, name: "test.jpg", filename: "test.jpg")
-        func key(_ photo: MobilePhoto, _ enabled: Bool) -> URL {
+        func key(_ photo: MobilePhoto, _ enabled: Bool, _ contrast: Bool = false) -> URL {
             MobileLibraryPreview.url(photo: photo, cropRemapsEffects: false, diBlueCompensation: false,
-                                     rawDecodeSharpening: enabled)
+                                     rawDecodeSharpening: enabled, rawDecodeLocalContrast: contrast)
         }
         guard !restored.rawDecodeSharpening, restoredEnabled.rawDecodeSharpening,
-              key(raw, false) != key(raw, true), key(flat, false) == key(flat, true) else {
-            throw MobileFailure.message("RAW sharpening default or preview cache identity drifted")
+              !restored.rawDecodeLocalContrast, restoredEnabled.rawDecodeLocalContrast,
+              Set([key(raw, false), key(raw, true), key(raw, false, true), key(raw, true, true)]).count == 4,
+              key(flat, false) == key(flat, true), key(flat, false) == key(flat, false, true) else {
+            throw MobileFailure.message("RAW preferences or preview cache identity drifted")
         }
 
         let previousIdle = UIApplication.shared.isIdleTimerDisabled

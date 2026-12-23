@@ -55,6 +55,8 @@ final class DecodeSeparationTests: XCTestCase {
         if let version = RAWDecoder.preferred(in: filter.supportedDecoderVersions) { filter.decoderVersion = version }
         try XCTSkipUnless(filter.isContrastSupported, "fixture has no local contrast control")
         filter.contrastAmount = 1
+        let enabled = try XCTUnwrap(RAWDecoder.decode(useSystemLocalContrast: true, make: { filter }) { $0 })
+        XCTAssertEqual(enabled.contrastAmount, 1, "Enabling must leave the supplied value untouched")
         let selected = try XCTUnwrap(RAWDecoder.decode(make: { filter }) { $0 })
         let sharpness = selected.sharpnessAmount
         RAWDecodeSharpening.apply(to: selected, useSystemDefault: true)

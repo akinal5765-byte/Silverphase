@@ -373,16 +373,19 @@ final class MobileOriginalExport: Identifiable, Sendable {
         let cropRemapsEffects: Bool
         let diBlueCompensation: Bool
         let rawDecodeSharpening: Bool
+        let rawDecodeLocalContrast: Bool
         let url: URL
 
-        init(photo: MobilePhoto, cropRemapsEffects: Bool, diBlueCompensation: Bool, rawDecodeSharpening: Bool) {
+        init(photo: MobilePhoto, cropRemapsEffects: Bool, diBlueCompensation: Bool,
+             rawDecodeSharpening: Bool, rawDecodeLocalContrast: Bool) {
             recipe = photo.recipe
             geometry = photo.geometry
             self.cropRemapsEffects = cropRemapsEffects
             self.diBlueCompensation = diBlueCompensation
             self.rawDecodeSharpening = rawDecodeSharpening
+            self.rawDecodeLocalContrast = rawDecodeLocalContrast
             url = MobileLibraryPreview.url(photo: photo, cropRemapsEffects: cropRemapsEffects, diBlueCompensation: diBlueCompensation,
-                                           rawDecodeSharpening: rawDecodeSharpening)
+                                           rawDecodeSharpening: rawDecodeSharpening, rawDecodeLocalContrast: rawDecodeLocalContrast)
         }
     }
 
@@ -408,13 +411,15 @@ final class MobileOriginalExport: Identifiable, Sendable {
         let cropRemapsEffects: Bool
         let diBlueCompensation: Bool
         let rawDecodeSharpening: Bool
+        let rawDecodeLocalContrast: Bool
     }
 
     var libraryPreviewRendering: LibraryPreviewRendering {
         let values = preferences.values
         return LibraryPreviewRendering(cropRemapsEffects: values.cropRemapsEffects,
                                        diBlueCompensation: values.diBlueCompensation,
-                                       rawDecodeSharpening: values.rawDecodeSharpening)
+                                       rawDecodeSharpening: values.rawDecodeSharpening,
+                                       rawDecodeLocalContrast: values.rawDecodeLocalContrast)
     }
 
     func libraryPreviewURL(_ photo: MobilePhoto) -> URL {
@@ -422,13 +427,16 @@ final class MobileOriginalExport: Identifiable, Sendable {
         let crop = rendering.cropRemapsEffects
         let blue = rendering.diBlueCompensation
         let sharp = photo.isRAWSource && rendering.rawDecodeSharpening
+        let contrast = photo.isRAWSource && rendering.rawDecodeLocalContrast
         let key = photo.id as NSUUID
         if let cached = libraryPreviewKeys.object(forKey: key), cached.cropRemapsEffects == crop,
            cached.diBlueCompensation == blue, cached.rawDecodeSharpening == sharp,
+           cached.rawDecodeLocalContrast == contrast,
            cached.recipe == photo.recipe, cached.geometry == photo.geometry {
             return cached.url
         }
-        let entry = LibraryPreviewKeyEntry(photo: photo, cropRemapsEffects: crop, diBlueCompensation: blue, rawDecodeSharpening: sharp)
+        let entry = LibraryPreviewKeyEntry(photo: photo, cropRemapsEffects: crop, diBlueCompensation: blue,
+                                           rawDecodeSharpening: sharp, rawDecodeLocalContrast: contrast)
         libraryPreviewKeys.countLimit = 256
         libraryPreviewKeys.setObject(entry, forKey: key)
         return entry.url
@@ -443,13 +451,17 @@ final class MobileOriginalExport: Identifiable, Sendable {
         if input.recipe == photo.recipe { return libraryPreviewURL(photo) }
         return MobileLibraryPreview.url(photo: input, cropRemapsEffects: preferences.values.cropRemapsEffects,
                                         diBlueCompensation: preferences.values.diBlueCompensation,
-                                        rawDecodeSharpening: preferences.values.rawDecodeSharpening)
+                                        rawDecodeSharpening: preferences.values.rawDecodeSharpening,
+                                        rawDecodeLocalContrast: preferences.values.rawDecodeLocalContrast)
     }
     private func cameraRenderRecipe(_ photo: MobilePhoto) -> [String: WireValue] {
         var recipe = photo.recipe
         recipe["_diBlue"] = .bool(preferences.values.diBlueCompensation)
         recipe["_cropRecalc"] = .bool(preferences.values.cropRemapsEffects)
-        if photo.isRAWSource { recipe[MobileInputColor.rawDecodeSharpeningKey] = .bool(preferences.values.rawDecodeSharpening) }
+        if photo.isRAWSource {
+            recipe[MobileInputColor.rawDecodeSharpeningKey] = .bool(preferences.values.rawDecodeSharpening)
+            recipe[MobileInputColor.rawDecodeLocalContrastKey] = .bool(preferences.values.rawDecodeLocalContrast)
+        }
         return recipe
     }
 
@@ -870,7 +882,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         let generation = revision
         renderTask?.cancel(); engine.workGate.cancel(); busy = true
         let url = url(for: photo)
-        var sampling = photo.recipe
+        var sampling = cameraRenderRecipe(photo)
         sampling["_wideEnabled"] = .bool(false)
         sampling["overscan_active"] = .bool(false); sampling["date_imprint_active"] = .bool(false)
         renderTask = Task {
@@ -887,7 +899,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         let url = url(for: photo)
         renderTask = Task {
             do {
-                let pair = try await engine.neutralPoint(url: url, point: point)
+                let pair = try await engine.neutralPoint(url: url, point: point, useSystemLocalContrast: preferences.values.rawDecodeLocalContrast)
                 guard selection == photo.id, pickingNeutral else { return }
                 pickingNeutral = false; neutralPreview = nil
                 setValues(["_temperature": .double(pair.0), "_tint": .double(pair.1), "_whiteBalancePreset": .string("custom")])
@@ -1739,7 +1751,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
         }
     }
     func settingsDidChange(from old: MobilePreferences.Values) {
-        if old.rawDecodeSharpening != preferences.values.rawDecodeSharpening, current?.isRAWSource == true {
+        if current?.isRAWSource == true,
+           old.rawDecodeSharpening != preferences.values.rawDecodeSharpening ||
+           old.rawDecodeLocalContrast != preferences.values.rawDecodeLocalContrast {
             cancelOriginalDetail(clear: true)
             showOriginal = false
             cropSourceImage = nil

@@ -468,6 +468,7 @@ import UniformTypeIdentifiers
         let testRenderingPreference = ProcessInfo.processInfo.arguments.contains("--gallery-rendering-pref-fixture")
         if testRenderingPreference {
             document.preferences.values.rawDecodeSharpening = false
+            document.preferences.values.rawDecodeLocalContrast = false
         }
         let base = Date(timeIntervalSince1970: 1_600_000_000)
         document.photos = (0..<(testRenderingPreference ? 4 : 240)).compactMap { index in
@@ -496,12 +497,12 @@ import UniformTypeIdentifiers
                 try encoded[variant].write(to: source)
                 if testRenderingPreference {
                     // Distinct pixels for each cache key make a wrong or stale binding visible.
-                    for sharpen in [false, true] {
+                    for (sharpen, contrast, color) in [(false, false, 0), (true, false, 3), (true, true, 0)] {
                         let values = document.preferences.values
                         let preview = MobileLibraryPreview.url(photo: photo, cropRemapsEffects: values.cropRemapsEffects,
-                            diBlueCompensation: values.diBlueCompensation, rawDecodeSharpening: sharpen)
+                            diBlueCompensation: values.diBlueCompensation, rawDecodeSharpening: sharpen, rawDecodeLocalContrast: contrast)
                         try FileManager.default.createDirectory(at: preview.deletingLastPathComponent(), withIntermediateDirectories: true)
-                        try encoded[sharpen ? 3 : 0].write(to: preview)
+                        try encoded[color].write(to: preview)
                     }
                 }
             } catch { return nil }

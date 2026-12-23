@@ -13,6 +13,14 @@ final class SessionDisplayCacheTests: XCTestCase {
                                                 previewLongEdge: 2048, engineVersion: "test")
             let printOn = Session.printCacheKey(url: url, params: .default, decode: settings, tier: .live,
                                                previewLongEdge: 2048, engineVersion: "test", useSystemRAWSharpening: true)
+            let displayContrast = Session.displayCacheKey(url: url, settings: settings, previewLongEdge: 2048,
+                                                          engineVersion: "test", useSystemRAWLocalContrast: true)
+            let printContrast = Session.printCacheKey(url: url, params: .default, decode: settings, tier: .live,
+                                                      previewLongEdge: 2048, engineVersion: "test", useSystemRAWLocalContrast: true)
+            XCTAssertEqual(displayOff == displayContrast, ext == "jpeg", ext)
+            XCTAssertEqual(printOff == printContrast, ext == "jpeg", ext)
+            XCTAssertEqual(displayOn == displayContrast, ext == "jpeg", ext)
+            XCTAssertEqual(printOn == printContrast, ext == "jpeg", ext)
             let expectsStamp: Bool
             if #available(macOS 27, *) { expectsStamp = ext != "jpeg" } else { expectsStamp = false }
             for key in [displayOff, displayOn, printOff, printOn] {

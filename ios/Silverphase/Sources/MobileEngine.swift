@@ -74,12 +74,13 @@ final class MobileWorkGate: @unchecked Sendable {
 /// Shared file/video input boundary; keep the same ColorSync conversion and
 /// calibrated linear ProPhoto primaries rather than interpreting video as RAW.
 enum MobileInputColor {
+    static let rawDecodeLocalContrastKey = "_rawDecodeLocalContrast"
     static let rawDecodeSharpeningKey = "_rawDecodeSharpening"
     static func applyRAWDecodeSharpening(_ raw: CIRAWFilter, recipe: [String: WireValue]) {
         RAWDecodeSharpening.apply(to: raw, useSystemDefault: recipe[rawDecodeSharpeningKey]?.boolValue == true)
     }
     static func displayRAW(_ url: URL, recipe: [String: WireValue], maxEdge: CGFloat? = nil) -> CIImage? {
-        RAWDecoder.decode(url) { raw in
+        RAWDecoder.decode(url, useSystemLocalContrast: recipe[rawDecodeLocalContrastKey]?.boolValue == true) { raw in
             applyRAWDecodeSharpening(raw, recipe: recipe)
             let edge = max(1, max(raw.nativeSize.width, raw.nativeSize.height))
             raw.scaleFactor = Float(maxEdge.map { min(1, $0 / edge) } ?? 1)
@@ -270,7 +271,7 @@ actor MobileEngine {
                 return !["_interactivePreview", "_interactiveEdge"].contains(key) && recipe[key] == nil
             }
             let filmChanged = appliedRecipe["film_stock"] != recipe["film_stock"]
-            let decodeChanged = MobileProcessContract.mixesFilm(appliedRecipe) != MobileProcessContract.mixesFilm(recipe) || MobileProcessContract.rendersFilmColour(appliedRecipe) != MobileProcessContract.rendersFilmColour(recipe) || [MobileInputColor.rawDecodeSharpeningKey, "_temperature", "_tint", "_lens", "overscan_active", "overscan_format", "date_imprint_active", "date_imprint_style", "date_imprint_placement", MobileSimulationSize.key].contains { appliedRecipe[$0] != recipe[$0] } || (decodeInfo["_draft"]?.boolValue == true && recipe["_interactivePreview"]?.boolValue != true)
+            let decodeChanged = MobileProcessContract.mixesFilm(appliedRecipe) != MobileProcessContract.mixesFilm(recipe) || MobileProcessContract.rendersFilmColour(appliedRecipe) != MobileProcessContract.rendersFilmColour(recipe) || [MobileInputColor.rawDecodeSharpeningKey, MobileInputColor.rawDecodeLocalContrastKey, "_temperature", "_tint", "_lens", "overscan_active", "overscan_format", "date_imprint_active", "date_imprint_style", "date_imprint_placement", MobileSimulationSize.key].contains { appliedRecipe[$0] != recipe[$0] } || (decodeInfo["_draft"]?.boolValue == true && recipe["_interactivePreview"]?.boolValue != true)
             if sourceURL != url || openedMP != megapixels || session == nil || removedOverride || filmChanged || decodeChanged || ((presentation || recipe[MobileSimulationSize.key] != nil) && appliedGeometry != geometry) {
                 // Gallery discards each decoded photo/session, not the
                 // independent engine's Metal pipelines and material cache.
@@ -639,8 +640,8 @@ actor MobileEngine {
         }
     }
 
-    func neutralPoint(url: URL, point: CGPoint) throws -> (Double, Double) {
-        guard let neutral = RAWDecoder.neutral(at: point, in: url) else {
+    func neutralPoint(url: URL, point: CGPoint, useSystemLocalContrast: Bool = false) throws -> (Double, Double) {
+        guard let neutral = RAWDecoder.neutral(at: point, in: url, useSystemLocalContrast: useSystemLocalContrast) else {
             throw MobileFailure.message(TDetached("White balance cannot be sampled from this RAW", "当前 RAW 无法取样白平衡", "目前 RAW 無法取樣白平衡"))
         }
         return neutral
@@ -965,7 +966,8 @@ actor MobileEngine {
             || type?.conforms(to: .heic) == true || type?.conforms(to: .heif) == true
         if isRaw {
             galleryTrace?.mark("RAW filter open start")
-            let decoded = try RAWDecoder.decode(url) { raw -> (CIImage, CIImage?, [String: WireValue])? in
+            let localContrast = recipe[MobileInputColor.rawDecodeLocalContrastKey]?.boolValue == true
+            let decoded = try RAWDecoder.decode(url, useSystemLocalContrast: localContrast) { raw -> (CIImage, CIImage?, [String: WireValue])? in
                 try Task.checkCancellation()
                 guard raw.nativeSize.width > 0, raw.nativeSize.height > 0 else { return nil }
                 galleryTrace?.mark("RAW filter open end decoder=\(raw.decoderVersion.rawValue)")
@@ -986,7 +988,7 @@ actor MobileEngine {
                 if let tint = recipe["_tint"]?.doubleValue { raw.neutralTint = Float(tint) }
                 if MobileProcessContract.mixesFilm(recipe) || useFilm && recipe["_exporting"]?.boolValue != true && recipe["_interactivePreview"]?.boolValue != true
                     && recipe["_galleryPreview"]?.boolValue != true {
-                    guard let display = RAWDecoder.companion(url, matching: raw) else { return nil }
+                    guard let display = RAWDecoder.companion(url, matching: raw, useSystemLocalContrast: localContrast) else { return nil }
                     MobileInputColor.applyRAWDecodeSharpening(display, recipe: recipe)
                     display.scaleFactor = raw.scaleFactor
                     display.isDraftModeEnabled = false

@@ -921,19 +921,31 @@ final class Session: CanvasHost {
         didSet {
             guard oldValue != useSystemRAWSharpening else { return }
             UserDefaults.standard.set(useSystemRAWSharpening, forKey: Self.rawDecodeSharpeningKey)
-            renderer.store.invalidateFrames(where: ImageDecoder.usesRAWDecoder)
-            guard let url = selection, ImageDecoder.usesRAWDecoder(url) else { return }
-            cancelInteractiveDecode()
-            loadTask?.cancel()
-            cancelNativeOriginal()
-            developTask?.cancel(); developTask = nil
-            fullTask?.cancel(); fullTask = nil
-            renderer.dropFullRender()
-            decodeIsStale = true
-            wantsDevelop = true
-            renderer.original = nil
-            scheduleReopen()
+            rawDecodePreferencesChanged()
         }
+    }
+
+    var useSystemRAWLocalContrast = UserDefaults.standard.bool(forKey: RAWDecoder.localContrastKey) {
+        didSet {
+            guard oldValue != useSystemRAWLocalContrast else { return }
+            UserDefaults.standard.set(useSystemRAWLocalContrast, forKey: RAWDecoder.localContrastKey)
+            rawDecodePreferencesChanged()
+        }
+    }
+
+    private func rawDecodePreferencesChanged() {
+        renderer.store.invalidateFrames(where: ImageDecoder.usesRAWDecoder)
+        guard let url = selection, ImageDecoder.usesRAWDecoder(url) else { return }
+        cancelInteractiveDecode()
+        loadTask?.cancel()
+        cancelNativeOriginal()
+        developTask?.cancel(); developTask = nil
+        fullTask?.cancel(); fullTask = nil
+        renderer.dropFullRender()
+        decodeIsStale = true
+        wantsDevelop = true
+        renderer.original = nil
+        scheduleReopen()
     }
 
     var fastStockPreview: Bool = UserDefaults.standard.bool(forKey: "fastStockPreview") {
@@ -2243,12 +2255,13 @@ final class Session: CanvasHost {
 
     nonisolated static func displayCacheKey(url: URL, settings: DecodeSettings,
                                             previewLongEdge: Int,
-                                            engineVersion: String, useSystemRAWSharpening: Bool = false) -> CacheKey {
+                                            engineVersion: String, useSystemRAWSharpening: Bool = false,
+                                            useSystemRAWLocalContrast: Bool = false) -> CacheKey {
         CacheKey(
             kind: .decode,
             sourceIdentity: CacheKey.sourceIdentity(for: url),
             configuration: CacheKey.encodedConfiguration(settings)
-                + ImageDecoder.decoderStamp(for: url)
+                + ImageDecoder.decoderStamp(for: url, useSystemRAWLocalContrast: useSystemRAWLocalContrast)
                 + (ImageDecoder.usesRAWDecoder(url) && !useSystemRAWSharpening ? RAWDecodeSharpening.disabledStamp : ""),
             previewLongEdge: previewLongEdge,
             engineVersion: engineVersion
@@ -2258,7 +2271,8 @@ final class Session: CanvasHost {
     nonisolated static func printCacheKey(url: URL, params: FilmParams,
                                           decode: DecodeSettings, tier: CacheTier,
                                           previewLongEdge: Int,
-                                          engineVersion: String, useSystemRAWSharpening: Bool = false) -> CacheKey {
+                                          engineVersion: String, useSystemRAWSharpening: Bool = false,
+                                          useSystemRAWLocalContrast: Bool = false) -> CacheKey {
         CacheKey(
             kind: tier == .live ? .printLive : .printFull,
             sourceIdentity: CacheKey.sourceIdentity(for: url),
@@ -2267,7 +2281,7 @@ final class Session: CanvasHost {
             // not; omitting it restored an old print until zoom forced a
             // fresh render.
             configuration: printStamp(params) + "|" + CacheKey.encodedConfiguration(decode)
-                + ImageDecoder.decoderStamp(for: url)
+                + ImageDecoder.decoderStamp(for: url, useSystemRAWLocalContrast: useSystemRAWLocalContrast)
                 + (ImageDecoder.usesRAWDecoder(url) && !useSystemRAWSharpening ? RAWDecodeSharpening.disabledStamp : ""),
             tier: tier,
             previewLongEdge: tier == .live ? previewLongEdge : nil,
@@ -2288,7 +2302,8 @@ final class Session: CanvasHost {
             decode: sidecar.decode,
             tier: .live,
             previewLongEdge: previewLongEdge,
-            engineVersion: diagnostics.engineVersion ?? "unknown", useSystemRAWSharpening: useSystemRAWSharpening
+            engineVersion: diagnostics.engineVersion ?? "unknown",
+            useSystemRAWSharpening: useSystemRAWSharpening, useSystemRAWLocalContrast: useSystemRAWLocalContrast
         )
         guard let payload = try? await diskCache.load(key),
               payload.kind == .printLive,
@@ -2308,7 +2323,7 @@ final class Session: CanvasHost {
     /// but it is not allowed to satisfy `decoded`, the engine input, or the
     /// white-balance sampler.
     func displayPicture(for url: URL, settings: DecodeSettings) async -> DisplayPicture? {
-        let key = DecodeKey(url: url, settings: settings, useSystemRAWSharpening: useSystemRAWSharpening)
+        let key = DecodeKey(url: url, settings: settings, useSystemRAWSharpening: useSystemRAWSharpening, useSystemRAWLocalContrast: useSystemRAWLocalContrast)
         if decodeResidency.contains(key), let d = decoded,
            let texture = renderer.store.source(for: url) {
             return DisplayPicture(texture: texture, sourceSize: d.pixelSize, costMs: 0)
@@ -2321,7 +2336,8 @@ final class Session: CanvasHost {
             url: url,
             settings: settings,
             previewLongEdge: previewLongEdge,
-            engineVersion: engineVersion, useSystemRAWSharpening: useSystemRAWSharpening
+            engineVersion: engineVersion,
+            useSystemRAWSharpening: useSystemRAWSharpening, useSystemRAWLocalContrast: useSystemRAWLocalContrast
         )
         let started = Date()
         let payload: DiskCachePayload?
@@ -2378,6 +2394,7 @@ final class Session: CanvasHost {
         guard !Task.isCancelled, selection == url else { return }
         let settings = sidecar.decode
         let sharpen = useSystemRAWSharpening
+        let localContrast = useSystemRAWLocalContrast
         let device = renderer.device
         let edge = previewLongEdge
         // **The ceremony's frame does not take the print cache.**
@@ -2439,10 +2456,10 @@ final class Session: CanvasHost {
         decodeCount += 1
         if FeatureFlags.framePipeline {
             decodedImage = try? await pipeline.run(generation: generation) { checkpoint in
-                try ImageDecoder.decode(url, settings: settings, rawPreviewEdge: rawPreviewEdge, useSystemRAWSharpening: sharpen, checkpoint: checkpoint)
+                try ImageDecoder.decode(url, settings: settings, rawPreviewEdge: rawPreviewEdge, useSystemRAWSharpening: sharpen, useSystemRAWLocalContrast: localContrast, checkpoint: checkpoint)
             }
         } else {
-            decodedImage = try? ImageDecoder.decode(url, settings: settings, rawPreviewEdge: rawPreviewEdge, useSystemRAWSharpening: sharpen)
+            decodedImage = try? ImageDecoder.decode(url, settings: settings, rawPreviewEdge: rawPreviewEdge, useSystemRAWSharpening: sharpen, useSystemRAWLocalContrast: localContrast)
         }
         clock.lap("decode")
         guard !Task.isCancelled, selection == url, let d = decodedImage else {
@@ -2465,7 +2482,7 @@ final class Session: CanvasHost {
             sidecar.decode.temperature = t
             sidecar.decode.tint = tn
         }
-        let key = DecodeKey(url: url, settings: sidecar.decode, useSystemRAWSharpening: sharpen)
+        let key = DecodeKey(url: url, settings: sidecar.decode, useSystemRAWSharpening: sharpen, useSystemRAWLocalContrast: localContrast)
         decodeResidency.adopt(d, for: key)
         decodedGeneration = generation
         decodeIsStale = false
@@ -2533,7 +2550,8 @@ final class Session: CanvasHost {
                     url: url,
                     settings: sidecar.decode,
                     previewLongEdge: edge,
-                    engineVersion: diagnostics.engineVersion ?? "unknown", useSystemRAWSharpening: sharpen
+                    engineVersion: diagnostics.engineVersion ?? "unknown",
+                    useSystemRAWSharpening: sharpen, useSystemRAWLocalContrast: localContrast
                 )
                 diskWrite = (cacheKey, tex.rgba16Bytes(), tex.width, tex.height,
                              Int(d.pixelSize.width.rounded()),
@@ -2950,7 +2968,9 @@ final class Session: CanvasHost {
             canvasLog("applyRender dropped: generation \(generation) != \(serviceGeneration)"); return
         }
         guard let url = selection else { canvasLog("applyRender dropped: no selection"); return }
-        if ImageDecoder.usesRAWDecoder(url), decodeResidency.key?.useSystemRAWSharpening != useSystemRAWSharpening {
+        if ImageDecoder.usesRAWDecoder(url),
+           decodeResidency.key?.useSystemRAWSharpening != useSystemRAWSharpening ||
+           decodeResidency.key?.useSystemRAWLocalContrast != useSystemRAWLocalContrast {
             noteRenderOutcome(r, generation: generation, outcome: "superseded")
             return
         }
@@ -2969,7 +2989,8 @@ final class Session: CanvasHost {
             url: url, params: scheduler.sent, decode: sidecar.decode, tier: .live,
             previewLongEdge: renderedPreviewEdge,
             engineVersion: diagnostics.engineVersion ?? "unknown",
-            useSystemRAWSharpening: decodeResidency.key?.useSystemRAWSharpening ?? useSystemRAWSharpening
+            useSystemRAWSharpening: decodeResidency.key?.useSystemRAWSharpening ?? useSystemRAWSharpening,
+            useSystemRAWLocalContrast: decodeResidency.key?.useSystemRAWLocalContrast ?? useSystemRAWLocalContrast
         ) : nil
         renderer.store.setPrint(
             tex, stamp: Self.printStamp(scheduler.sent), for: url,
@@ -3073,6 +3094,7 @@ final class Session: CanvasHost {
         // is still tiny compared with the live print this is derived from.
         let maxEdge = 640
         let edit = sidecar
+        let localContrast = useSystemRAWLocalContrast
         let ticket = ThumbnailCache.shared.beginRenderedThumbnail(for: url)
         let long = max(tex.width, tex.height)
         let renderer = self.renderer
@@ -3095,14 +3117,14 @@ final class Session: CanvasHost {
             if edit.params.digitalIntermediateActive(filmIsPositive: self.catalog.stock(edit.params.filmStock)?.isPositive ?? false),
                let view = renderer.applyCineonView(to: source) { source = view }
             Session.encodeThumbnail(TextureBox(source), maxEdge: maxEdge, url: url,
-                                    edit: edit, ticket: ticket)
+                                    edit: edit, ticket: ticket, localContrast: localContrast)
         }
     }
 
     /// The CPU half of `updateThumbnail`: readback, scale, store, announce.
     private nonisolated static func encodeThumbnail(_ box: TextureBox, maxEdge: Int, url: URL,
                                                     edit: Sidecar,
-                                                    ticket: Int) {
+                                                    ticket: Int, localContrast: Bool) {
         Task.detached(priority: .utility) {
             guard let cg = box.texture?.makeCGImage() else { return }
             let s = Double(maxEdge) / Double(max(cg.width, cg.height))
@@ -3112,7 +3134,7 @@ final class Session: CanvasHost {
             ctx.interpolationQuality = .high
             ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
             if let small = ctx.makeImage() {
-                ThumbnailCache.shared.store(small, for: url, edit: edit, ticket: ticket)
+                ThumbnailCache.shared.store(small, for: url, edit: edit, ticket: ticket, useSystemRAWLocalContrast: localContrast)
             }
             await MainActor.run { NotificationCenter.default.post(name: .thumbnailUpdated, object: url) }
         }
@@ -3372,8 +3394,9 @@ final class Session: CanvasHost {
         guard let url = selection else { return }
         Task {
             guard let dec = await ensureDecoded(), dec.isRAW else { return }
+            let localContrast = useSystemRAWLocalContrast
             let result = await Task.detached(priority: .userInitiated) {
-                ImageDecoder.neutral(at: n, in: url)
+                ImageDecoder.neutral(at: n, in: url, useSystemRAWLocalContrast: localContrast)
             }.value
             guard let r = result, selection == url else { return }
             var d = decode
@@ -4204,7 +4227,8 @@ final class Session: CanvasHost {
             url: url, params: scheduler.sent, decode: sidecar.decode, tier: .full,
             previewLongEdge: previewLongEdge,
             engineVersion: diagnostics.engineVersion ?? "unknown",
-            useSystemRAWSharpening: decodeResidency.key?.useSystemRAWSharpening ?? useSystemRAWSharpening
+            useSystemRAWSharpening: decodeResidency.key?.useSystemRAWSharpening ?? useSystemRAWSharpening,
+            useSystemRAWLocalContrast: decodeResidency.key?.useSystemRAWLocalContrast ?? useSystemRAWLocalContrast
         ) : nil
         renderer.store.setFullRender(
             tex, stamp: printStamp,
@@ -4310,7 +4334,8 @@ final class Session: CanvasHost {
                 url: url, params: scheduler.sent, decode: sidecar.decode, tier: .full,
                 previewLongEdge: previewLongEdge,
                 engineVersion: diagnostics.engineVersion ?? "unknown",
-                useSystemRAWSharpening: decodeResidency.key?.useSystemRAWSharpening ?? useSystemRAWSharpening
+                useSystemRAWSharpening: decodeResidency.key?.useSystemRAWSharpening ?? useSystemRAWSharpening,
+                useSystemRAWLocalContrast: decodeResidency.key?.useSystemRAWLocalContrast ?? useSystemRAWLocalContrast
             ) : nil
             renderer.store.setFullRender(
                 tex, stamp: stamp, costMs: r.elapsedMs + (openClock?.setupMs ?? 0),

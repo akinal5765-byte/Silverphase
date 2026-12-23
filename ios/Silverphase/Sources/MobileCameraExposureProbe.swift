@@ -83,7 +83,7 @@ enum MobileCameraExposureProbe {
     }
 
     static func record(rawData: Data, frame: MobileCameraLookFrame, angle: CGFloat, mirrored: Bool,
-                       shutterUptime: Double, recipe: MobileCameraRecipe) {
+                       shutterUptime: Double, recipe: MobileCameraRecipe, useSystemLocalContrast: Bool) {
         autoreleasepool {
             let report = URL.documentsDirectory.appendingPathComponent("camera-exposure-report.json")
             var object: [String: Any] = ["version": 1, "film": recipe.filmID ?? "", "metering": recipe.metering.rawValue,
@@ -95,7 +95,7 @@ enum MobileCameraExposureProbe {
                 }
                 guard let source = CGImageSourceCreateWithData(rawData as CFData, nil),
                       let device = MTLCreateSystemDefaultDevice() else { throw MobileFailure.message(TDetached("The RAW input reference could not be prepared", "无法准备 RAW 输入对照", "無法準備 RAW 輸入對照")) }
-                let input = RAWDecoder.decode(make: {
+                let input = RAWDecoder.decode(useSystemLocalContrast: useSystemLocalContrast, make: {
                     CIRAWFilter(imageData: rawData, identifierHint: CGImageSourceGetType(source) as String?)
                 }) { raw -> (CIRAWFilter, CIImage)? in
                     raw.scaleFactor = Float(min(1, 256 / max(raw.nativeSize.width, raw.nativeSize.height)))

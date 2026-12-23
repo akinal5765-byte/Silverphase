@@ -2338,10 +2338,11 @@ struct MobileCameraView: View {
 #if DEBUG && SILVERPHASE_APP
                 if selectedRecipe.metering == .custom, selectedFlash == .off, !usesDepth,
                    format == .proRAW || format == .bayer, let exposureFrame {
+                    let localContrast = MobilePreferences().values.rawDecodeLocalContrast
                     Task.detached(priority: .utility) {
                         MobileCameraExposureProbe.record(rawData: data, frame: exposureFrame,
                             angle: exposureGeometry.angle, mirrored: exposureGeometry.mirrored,
-                            shutterUptime: shutterUptime, recipe: selectedRecipe)
+                            shutterUptime: shutterUptime, recipe: selectedRecipe, useSystemLocalContrast: localContrast)
                     }
                 }
 #endif
