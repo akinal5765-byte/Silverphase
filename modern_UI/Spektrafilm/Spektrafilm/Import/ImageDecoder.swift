@@ -122,7 +122,6 @@ enum ImageDecoder {
 
     static func cacheDecoderVersion(for url: URL) async -> String? {
         guard usesRAWDecoder(url) else { return nil }
-        if let known = RAWDecoder.knownVersion(for: url) { return known }
         return await Task.detached(priority: .userInitiated) { expectedVersion(for: url) }.value
     }
 

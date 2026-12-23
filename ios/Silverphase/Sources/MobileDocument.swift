@@ -223,6 +223,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
     private var fitPreviewEdge = 1920
     private var lastFinalRequestedEdge = 0
     private var lastCompletedPreviewRevision = -1
+    private var previewDecoder: (id: UUID, version: String)?
     private var detailRetryAfter = 0.0
     private var lastMemoryWarning = -Double.infinity
     private var memoryWarningBurst = 0
@@ -482,11 +483,14 @@ final class MobileOriginalExport: Identifiable, Sendable {
         for field in MobileCameraPrep.resultKeys {
             input.recipe[field] = nil
         }
-        // Version discovery and stock retry belong to this request too.
+        // A late fallback changes the fit backing a zoomed tile. Observe the
+        // notification, but keep ordinary writes of the same version idempotent.
+        if photo.isRAWSource { _ = libraryPreviewVersions[photo.id] }
         return MobileLibraryPreview.url(photo: input, cropRemapsEffects: preferences.values.cropRemapsEffects,
                                         diBlueCompensation: preferences.values.diBlueCompensation,
                                         rawDecodeSharpening: preferences.values.rawDecodeSharpening,
-                                        rawDecodeLocalContrast: preferences.values.rawDecodeLocalContrast)
+                                        rawDecodeLocalContrast: preferences.values.rawDecodeLocalContrast,
+                                        decoderVersion: previewVersion(photo))
     }
     private func cameraRenderRecipe(_ photo: MobilePhoto) -> [String: WireValue] {
         var recipe = photo.recipe
@@ -615,20 +619,47 @@ final class MobileOriginalExport: Identifiable, Sendable {
         return galleryPictureSize(photo, input: original ? source : simulationWorkingSize(photo) ?? source)
     }
 
+    // A native tile can be the first request that rejects RAW 9. The original
+    // path uses displayRAW directly and can switch without throwing. Never
+    // publish either kind of tile on top of a different decoder's preview.
+    func checkedDetail(_ photo: MobilePhoto,
+                       render: @MainActor ([String: WireValue]) async throws -> MobileDetailTile) async throws -> MobileDetailTile {
+        let settings = cameraRenderRecipe(photo)
+        guard photo.isRAWSource else { return try await render(settings) }
+        let source = url(for: photo)
+        let requested = settings[MobileInputColor.rawVersionKey]?.stringValue
+        let result: Result<MobileDetailTile, Error>
+        do { result = .success(try await render(settings)) }
+        catch { result = .failure(error) }
+        // Even a cancelled comparison may have pinned the stock decoder.
+        if RAWDecoder.knownVersion(for: source) != requested {
+            libraryPreviewDidWrite(photo.id)
+            if editorVisible, selection == photo.id { queueDetailReconciliation() }
+            try Task.checkCancellation()
+            throw MobileInputColor.DecoderChanged()
+        }
+        try Task.checkCancellation()
+        return try result.get()
+    }
+
     func renderLibraryOriginalTile(_ photo: MobilePhoto, viewport: MobileViewport,
                                    using renderer: MobileEngine) async throws -> MobileDetailTile {
-        try await renderer.originalDetail(url: url(for: photo), recipe: cameraRenderRecipe(photo),
-                                           geometry: photo.geometry, viewport: viewport.rect,
-                                           pixelLongEdge: viewport.pixelLongEdge, gallery: true)
+        try await checkedDetail(photo) { recipe in
+            try await renderer.originalDetail(url: url(for: photo), recipe: recipe,
+                                              geometry: photo.geometry, viewport: viewport.rect,
+                                              pixelLongEdge: viewport.pixelLongEdge, gallery: true)
+        }
     }
 
     func renderLibraryTile(_ photo: MobilePhoto, viewport: MobileViewport,
                            using renderer: MobileDetailRenderer) async throws -> MobileDetailTile {
         let native = galleryNativeOutput(photo, original: false)
-        return try await renderer.tile(url: url(for: photo), recipe: cameraRenderRecipe(photo),
-                                geometry: photo.geometry, viewport: viewport.rect, pixelLongEdge: viewport.pixelLongEdge,
-                                galleryFitEdge: viewport.previewLongEdge,
-                                galleryNativeEdge: max(native.width, native.height), trace: GalleryRenderTrace("detail"))
+        return try await checkedDetail(photo) { recipe in
+            try await renderer.tile(url: url(for: photo), recipe: recipe,
+                                    geometry: photo.geometry, viewport: viewport.rect, pixelLongEdge: viewport.pixelLongEdge,
+                                    galleryFitEdge: viewport.previewLongEdge,
+                                    galleryNativeEdge: max(native.width, native.height), trace: GalleryRenderTrace("detail"))
+        }
     }
 
 #if DEBUG
@@ -1720,8 +1751,10 @@ final class MobileOriginalExport: Identifiable, Sendable {
             do {
                 try Task.checkCancellation()
                 while let requested = originalViewport, showOriginal {
-                    let tile = try await originalDetailEngine.originalDetail(url: url(for: photo), recipe: cameraRenderRecipe(photo),
-                        geometry: photo.geometry, viewport: requested.rect, pixelLongEdge: requested.pixelLongEdge)
+                    let tile = try await checkedDetail(photo) { recipe in
+                        try await originalDetailEngine.originalDetail(url: url(for: photo), recipe: recipe,
+                            geometry: photo.geometry, viewport: requested.rect, pixelLongEdge: requested.pixelLongEdge)
+                    }
                     try Task.checkCancellation()
                     guard token == originalDetailGeneration, selection == photo.id, showOriginal else { return }
                     if let latest = originalViewport, originalSatisfies(tile, latest) {
@@ -1730,6 +1763,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
                     }
                 }
             } catch is CancellationError { }
+            catch is MobileInputColor.DecoderChanged {
+                if token == originalDetailGeneration { refreshDetailPreviewIfNeeded(photo) }
+            }
             catch { if token == originalDetailGeneration { previewStatus = T("Original detail is unavailable", "原图细节暂不可用", "原圖細節暫不可用") } }
         }
     }
@@ -1761,8 +1797,27 @@ final class MobileOriginalExport: Identifiable, Sendable {
             reconcileDetail()
         }
     }
+    // Invalidate the base, not just the failed tile. scheduleRender runs
+    // brightness matching again and reconciles the latest stationary viewport.
+    @discardableResult
+    private func refreshDetailPreviewIfNeeded(_ photo: MobilePhoto) -> Bool {
+        guard active, editorVisible, selection == photo.id, !busy, !isInteractionLocked, interactionStart == nil,
+              let previewDecoder, previewDecoder.id == photo.id,
+              let actual = RAWDecoder.knownVersion(for: url(for: photo)), actual != previewDecoder.version else { return false }
+        let held = showOriginal ? originalViewport : nil
+        // Consume this mismatch once. A failed refresh must not schedule itself.
+        self.previewDecoder = nil
+        cropSourceImage = nil
+        scheduleRender()
+        if let held { requestOriginalDetail(held) }
+        return true
+    }
+
     private func reconcileDetail() {
-        guard !showOriginal, development == nil, let request = currentDetailDemand else { return }
+        guard !showOriginal, development == nil else { return }
+        // A comparison can be released while its decoder is falling back.
+        if let photo = current, refreshDetailPreviewIfNeeded(photo) { return }
+        guard let request = currentDetailDemand else { return }
         guard ProcessInfo.processInfo.systemUptime >= detailRetryAfter else { return }
         if request.zoom <= 1.05, lastFinalRequestedEdge < finalPreviewEdge, !busy, !isInteractionLocked, interactionStart == nil {
             schedule(); return
@@ -1798,9 +1853,10 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 var failures = 0
                 while let requested = currentDetailDemand, requested.needsDetail {
                     do {
-                        let settings = cameraRenderRecipe(photo)
-                        let tile = try await detailRenderer.tile(url: url(for: photo), recipe: settings, geometry: photo.geometry,
-                                                               viewport: requested.rect, pixelLongEdge: requested.pixelLongEdge)
+                        let tile = try await checkedDetail(photo) { recipe in
+                            try await detailRenderer.tile(url: url(for: photo), recipe: recipe, geometry: photo.geometry,
+                                                          viewport: requested.rect, pixelLongEdge: requested.pixelLongEdge)
+                        }
                         try Task.checkCancellation()
                         guard active, token == detailGeneration, selection == photo.id else { return }
                         // Zoom/pan may have changed while the GPU was running.
@@ -1810,6 +1866,11 @@ final class MobileOriginalExport: Identifiable, Sendable {
                             if let native = tile.nativeSize { nativeCanvasSize = native; nativeCanvasSizeIsExact = true }
                             break
                         }
+                    } catch is MobileInputColor.DecoderChanged {
+                        guard !Task.isCancelled, token == detailGeneration else { return }
+                        reconcileOnCompletion = false
+                        refreshDetailPreviewIfNeeded(photo)
+                        return
                     } catch {
                         guard !Task.isCancelled, active, token == detailGeneration, failures < 2 else { throw error }
                         failures += 1
@@ -1907,6 +1968,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 }
                 lastFinalRequestedEdge = targetEdge
                 lastFinalSourceMP = targetMP
+                previewDecoder = settings[MobileInputColor.rawVersionKey]?.stringValue.map { (id: photo.id, version: $0) }
                 lastCompletedPreviewRevision = generation
                 resolved = result.resolved
                 pendingDefaultValues = [:]

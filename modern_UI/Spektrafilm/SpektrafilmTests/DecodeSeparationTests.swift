@@ -48,9 +48,31 @@ final class DecodeSeparationTests: XCTestCase {
             XCTAssertEqual(result, stock.decoderVersion)
             XCTAssertEqual(RAWDecoder.version(for: url), stock.decoderVersion.rawValue)
             XCTAssertEqual(RAWDecoder.decode(url) { $0.decoderVersion }, stock.decoderVersion)
+            let changed = Date(timeIntervalSinceNow: -3600)
+            try FileManager.default.setAttributes([.modificationDate: changed], ofItemAtPath: url.path)
+            XCTAssertNil(RAWDecoder.knownVersion(for: url))
+            XCTAssertEqual(RAWDecoder.decode(url) { $0.decoderVersion }, preferred,
+                           "Editing in place must release the stock pin")
         } else {
             XCTAssertNil(result)
         }
+    }
+
+    func testDecoderRecordDoesNotFollowReplacementWithSameSizeAndDate() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".nef")
+        let data = try Data(contentsOf: nef())
+        defer { try? FileManager.default.removeItem(at: url) }
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        func replace() throws {
+            try data.write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        }
+        try replace()
+        let version = RAWDecoder.version(for: url)
+        XCTAssertEqual(RAWDecoder.knownVersion(for: url), version)
+        try replace()
+        XCTAssertNil(RAWDecoder.knownVersion(for: url))
+        XCTAssertEqual(RAWDecoder.version(for: url), version)
     }
 
     func testRAWLocalContrastStaysOffWithSystemSharpening() throws {

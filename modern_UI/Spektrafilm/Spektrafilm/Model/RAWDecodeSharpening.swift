@@ -21,35 +21,72 @@ enum RAWDecoder {
         return "|apple-raw-v2=\(version)|contrast=\(contrast)|sharpen=\(sharpening)"
     }
 
-    // Never persist a failed opt-in as a camera capability. A fresh process
-    // probes the file again, including after system camera support updates.
+    // Mobile originals are private, immutable library copies. Desktop URLs can
+    // be overwritten in place or atomically replaced during the same session.
+    private struct Source: Hashable {
+        let url: URL
+#if os(macOS)
+        let volume: UInt64
+        let file: UInt64
+        let modified: Date
+        let size: UInt64
+#endif
+
+        init?(_ url: URL) {
+            self.url = url
+#if os(macOS)
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path),
+                  let volume = attributes[.systemNumber] as? NSNumber,
+                  let file = attributes[.systemFileNumber] as? NSNumber,
+                  let modified = attributes[.modificationDate] as? Date,
+                  let size = attributes[.size] as? NSNumber else { return nil }
+            self.volume = volume.uint64Value
+            self.file = file.uint64Value
+            self.modified = modified
+            self.size = size.uint64Value
+#endif
+        }
+    }
+
     private final class Versions: @unchecked Sendable {
         private let lock = NSLock()
-        private var values: [URL: String] = [:]
-        private var fallback: Set<URL> = []
-        func known(_ url: URL) -> String? { lock.withLock { values[url] } }
-        func usesStock(_ url: URL) -> Bool { lock.withLock { fallback.contains(url) } }
-        func remember(_ version: String, for url: URL, stock: Bool, probe: Bool = false) {
+        private var values: [Source: (version: String, stock: Bool)] = [:]
+
+        func known(_ source: Source) -> String? { lock.withLock { values[source]?.version } }
+        func usesStock(_ source: Source) -> Bool { lock.withLock { values[source]?.stock == true } }
+
+        func remember(_ version: String, for source: Source, stock: Bool, probe: Bool = false) {
             lock.withLock {
-                if probe && values[url] != nil { return }
-                if stock { fallback.insert(url) }
-                if stock || !fallback.contains(url) { values[url] = version }
+                if let current = values[source], probe || current.stock { return }
+                values[source] = (version, stock)
             }
         }
     }
     private static let versions = Versions()
-    static func knownVersion(for url: URL) -> String? { versions.known(url) }
+    static func knownVersion(for url: URL) -> String? {
+        Source(url).flatMap { versions.known($0) }
+    }
+
+#if DEBUG && os(iOS)
+    // Model a preview selected before the native decoder returns its real
+    // version, even on simulators that only offer one DNG decoder.
+    static func seedPreviewVersionForTesting(_ version: String, for url: URL) {
+        if let source = Source(url) { versions.remember(version, for: source, stock: false) }
+    }
+#endif
 
     /// Cold cache lookup only. Never render pixels or assume that OS 27 means RAW 9.
     static func version(for url: URL) -> String {
-        if let value = versions.known(url) { return value }
+        let source = Source(url)
+        if let source, let value = versions.known(source) { return value }
         guard let filter = CIRAWFilter(imageURL: url) else { return "unavailable" }
         if let version = preferred(in: filter.supportedDecoderVersions), version != filter.decoderVersion {
             filter.decoderVersion = version
         }
         let selected = filter.decoderVersion.rawValue
-        versions.remember(selected, for: url, stock: false, probe: true)
-        return versions.known(url) ?? selected
+        guard let source else { return selected }
+        versions.remember(selected, for: source, stock: false, probe: true)
+        return versions.known(source) ?? selected
     }
 
     // Apply after selecting the decoder. Handle edge contrast independently
@@ -71,7 +108,9 @@ enum RAWDecoder {
     /// Recreate the filter so no adjustments survive a switch back to stock.
     /// Thrown errors (especially cancellation) must never trigger a retry.
     static func decode<Value>(useSystemLocalContrast: Bool = false, make: () -> CIRAWFilter?,
-                              source: URL? = nil, _ read: (CIRAWFilter) throws -> Value?) rethrows -> Value? {
+                              source url: URL? = nil, _ read: (CIRAWFilter) throws -> Value?) rethrows -> Value? {
+        // Capture before opening so a late result cannot tag a replacement file.
+        let source = url.flatMap { Source($0) }
         guard let raw = make() else { return nil }
         let useStock = source.map { versions.usesStock($0) } ?? false
         var selected = raw
