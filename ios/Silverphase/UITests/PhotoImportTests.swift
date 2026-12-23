@@ -3016,40 +3016,45 @@ final class PhotoImportTests: XCTestCase {
 
     @MainActor func testRulerDoubleTapResetsWithoutContextMenu() throws {
         let app = XCUIApplication()
+#if targetEnvironment(simulator)
+        // This gesture does not need a full export or a positive process-memory
+        // budget. Use the normal editor with its deterministic in-memory image.
+        app.launchArguments = ["--ipad-chrome-regression", "--parameter-label-regression", "-mobile.language", "zh-Hans"]
+        app.launch()
+#else
         app.launchArguments = ["--smoke-test"]
         // Can attach to the smoke fixture opened by devicectl when Xcode's
         // debugger launch channel is unavailable on the paired device.
         if app.state == .notRunning { app.launch() } else { app.activate() }
+#endif
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: app.buttons["editor.export"])
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 35), .completed)
-        let ruler = app.openFilmExposure()
+        app.processStage("camera").tap()
+        let ruler = app.descendants(matching: .any).matching(identifier: "ruler.曝光 · EV").firstMatch
         for _ in 0..<5 { if ruler.isHittable { break }; app.otherElements["editor.parameters"].swipeUp() }
-        XCTAssertTrue(ruler.isHittable)
-        app.buttons["输入胶片曝光 · EV"].tap()
-        let field = app.alerts.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 3))
-        field.tap()
-        let previous = field.value as? String ?? ""
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count) + "1")
-        app.alerts.buttons["确定"].tap()
-        if app.alerts.firstMatch.exists { app.alerts.buttons["确定"].tap() }
-        XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 4))
-        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1.00"), object: ruler)
+        XCTAssertTrue(ruler.isHittable && ruler.isEnabled, app.debugDescription)
+        // The camera-prep baseline is camera-dependent; read it before editing.
+        let baseline = try XCTUnwrap(ruler.value as? String)
+        // Exercise the same physical drag and double tap as a person. Numeric
+        // entry is a separate control and is not needed to seed a nonzero EV.
+        let first = ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        first.press(forDuration: 0.1, thenDragTo: first.withOffset(CGVector(dx: 54, dy: 0)))
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", baseline), object: ruler)
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
         ruler.doubleTap()
-        let reset = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0.00"), object: ruler)
+        let reset = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", baseline), object: ruler)
         XCTAssertEqual(XCTWaiter.wait(for: [reset], timeout: 5), .completed, "Physical double tap failed to restore the default")
         // A subsequent edit must still reset to the default, never undo the
         // reset back to the previous edited value.
         let start = ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -48, dy: 0)))
-        let editedAgain = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", "0.00"), object: ruler)
+        let editedAgain = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", baseline), object: ruler)
         XCTAssertEqual(XCTWaiter.wait(for: [editedAgain], timeout: 3), .completed)
         ruler.doubleTap()
-        let defaultAgain = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0.00"), object: ruler)
+        let defaultAgain = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", baseline), object: ruler)
         XCTAssertEqual(XCTWaiter.wait(for: [defaultAgain], timeout: 5), .completed)
         ruler.press(forDuration: 0.8)
-        XCTAssertFalse(app.buttons["重置胶片曝光 · EV"].exists)
+        XCTAssertFalse(app.buttons["重置曝光 · EV"].exists)
         XCTAssertFalse(app.buttons["重置场景置位"].exists)
         app.terminate()
     }
