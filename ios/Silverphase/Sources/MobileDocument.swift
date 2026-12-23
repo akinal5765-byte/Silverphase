@@ -1298,20 +1298,24 @@ final class MobileOriginalExport: Identifiable, Sendable {
     @discardableResult func pasteSettings(to ids: Set<UUID>? = nil) -> Int {
         guard let clip = settingsClipboard else { return 0 }
         let targets = ids ?? (isSelectingPhotos ? selectedPhotoIDs : Set(selection.map { [$0] } ?? []))
-        let result = applyEditClip(clip, to: targets)
+        let (result, processed) = applyEditClip(clip, to: targets)
+        // save() already posted the failure. A partial compatibility warning must not replace it.
+        guard result.failed == 0 else { return 0 }
         if result.changed > 0 || result.skipped > 0 {
             postNotification(result.title, detail: result.detail, style: result.skipped > 0 ? .warning : .success)
         }
-        return targets.intersection(photos.map(\.id)).count
+        return processed
     }
 
     func applyPreset(_ preset: EditPreset, to targets: Set<UUID>) -> EditPresetResult {
         guard let clip = MobileSettingsClip(preset: preset) else { return EditPresetResult() }
-        return applyEditClip(clip, to: targets)
+        return applyEditClip(clip, to: targets).result
     }
 
-    private func applyEditClip(_ clip: MobileSettingsClip, to targets: Set<UUID>) -> EditPresetResult {
-        guard !isInteractionLocked, libraryWritable else { return EditPresetResult() }
+    // Ordinary paste counts existing targets, including identical edits. Presets report changes.
+    private func applyEditClip(_ clip: MobileSettingsClip, to targets: Set<UUID>) -> (result: EditPresetResult, processed: Int) {
+        guard !isInteractionLocked, libraryWritable else { return (EditPresetResult(), 0) }
+        var processed = 0
         endParameterInteraction()
         let initial = photos
         var transaction: MobileEditTransaction = [:]
@@ -1321,6 +1325,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
 #endif
         for index in photos.indices where targets.contains(photos[index].id) {
             let before = photos[index]
+            processed += 1
             if clip.applicableItems(to: before) != clip.items { result.skipped += 1 }
 #if SILVERPHASE_FILM_DAMAGE_LAB
             let after = clip.applied(to: before, damageSeeds: &damageSeeds)
@@ -1336,7 +1341,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
             guard save() else {
                 photos = initial
                 result.failed = transaction.count
-                return result
+                return (result, 0)
             }
             result.changed = transaction.count
             undoStack.append(transaction)
@@ -1347,7 +1352,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 schedule()
             }
         }
-        return result
+        return (result, processed)
     }
     func mark(_ id: UUID, rating: Int? = nil, flag: String? = nil) { markPhotos([id], rating: rating, flag: flag) }
     func markPhotos(_ ids: Set<UUID>, rating: Int? = nil, flag: String? = nil) {

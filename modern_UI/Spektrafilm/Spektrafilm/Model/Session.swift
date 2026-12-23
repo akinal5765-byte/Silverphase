@@ -4370,6 +4370,7 @@ final class Session: CanvasHost {
                 } else {
                     try Sidecar.removeForPresetUndo(for: url)
                 }
+                savedGeometry[url] = original?.geometry ?? .default
                 renderer.store.setPrint(nil, for: url)
                 frameStates[url] = .stale
             } catch {
@@ -4627,6 +4628,7 @@ final class Session: CanvasHost {
         guard next != current else { return false }
         next.state = .stale
         try next.save(for: url)
+        savedGeometry[url] = next.geometry
         renderer.store.setPrint(nil, for: url)
         frameStates[url] = .stale
         return true

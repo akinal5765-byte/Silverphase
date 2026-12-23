@@ -61,8 +61,10 @@ final class SettingsClipboardSessionTests: XCTestCase {
         let offlineSize = try XCTUnwrap(ImageDecoder.clipboardSourceSize(urls[1]))
         XCTAssertEqual(try XCTUnwrap(offline.geometry.clipboardCropRatio(in: offlineSize)), 1, accuracy: 0.000001)
         XCTAssertTrue(offline.geometry.fits(in: offlineSize))
+        XCTAssertEqual(s.thumbnailGeometry(for: urls[1]), offline.geometry)
         s.undo()
         XCTAssertEqual(s.geometry, original)
+        XCTAssertEqual(s.thumbnailGeometry(for: urls[1]), .default)
     }
 
 #if SILVERPHASE_FILM_DAMAGE_LAB
@@ -169,6 +171,28 @@ final class SettingsClipboardSessionTests: XCTestCase {
     }
 
     // MARK: - pasting onto frames that are not on the canvas
+
+    func testOfflineCropPresetRestoresExistingThumbnailOnUndo() async throws {
+        let urls = try copies(of: "_smoke_1mp.tif", count: 2)
+        let target = urls[1]
+        let size = try XCTUnwrap(ImageDecoder.clipboardSourceSize(target))
+        var old = Sidecar()
+        old.geometry = old.geometry.applyingClipboardCropRatio(2.35, in: size)
+        XCTAssertNotEqual(old.geometry, .default)
+        try old.save(for: target)
+        let session = Session()
+        session.open(urls: urls)
+        try await waitUntil("fixture selection") { session.selection == urls[0] }
+        XCTAssertEqual(session.thumbnailGeometry(for: target), old.geometry)
+        let preset = EditPreset(name: "Square", fields: [ClipboardItem.cropRatio.rawValue: try JSONEncoder().encode(1.0)])
+        XCTAssertEqual(session.applyPreset(preset, to: [target]).changed, 1)
+        let saved = try XCTUnwrap(Sidecar.load(for: target))
+        XCTAssertNotEqual(saved.geometry, old.geometry)
+        XCTAssertEqual(session.thumbnailGeometry(for: target), saved.geometry)
+        session.undo()
+        XCTAssertEqual(Sidecar.load(for: target)?.geometry, old.geometry)
+        XCTAssertEqual(session.thumbnailGeometry(for: target), old.geometry)
+    }
 
     func testEditPresetUndoRestoresEveryTargetSidecar() async throws {
         let urls = try copies(of: "_smoke_1mp.tif", count: 3)
