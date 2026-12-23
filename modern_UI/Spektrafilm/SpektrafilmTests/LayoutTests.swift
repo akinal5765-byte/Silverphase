@@ -30,6 +30,44 @@ import XCTest
 
 @MainActor
 final class LayoutTests: XCTestCase {
+    func testGradingToolbarDestinationHostsThreeWiredRulers() async throws {
+        let key = Session.uiKey + "section.grading"
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let previous { UserDefaults.standard.set(previous, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        let session = Session()
+        // This is the same selection handler as the visible toolbar and overflow menu.
+        session.selectInspectorStage(.grading)
+        XCTAssertEqual(session.inspectorStage, .grading)
+        XCTAssertFalse(session.rightCollapsed)
+        let host = NSHostingView(rootView: RightPanel(session: session))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 354, height: 500),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        func inputs(in v: NSView) -> [DesktopRulerInput.InputView] {
+            (v as? DesktopRulerInput.InputView).map { [$0] } ?? v.subviews.flatMap(inputs(in:))
+        }
+        var rulers: [DesktopRulerInput.InputView] = []
+        for _ in 0..<10 {
+            host.layoutSubtreeIfNeeded()
+            rulers = inputs(in: host)
+            if rulers.count == 3 { break }
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        XCTAssertEqual(rulers.count, 3, "Hue, saturation and lightness must be reachable in Grading")
+        guard rulers.count == 3 else { return }
+        for ruler in rulers {
+            XCTAssertTrue(ruler.inputEnabled)
+            ruler.advance(true)
+        }
+        XCTAssertEqual(Set(session.params.hsl.keys), Set(MixerBand.red.keys))
+        XCTAssertTrue(session.params.hsl.values.allSatisfy { $0 == 1 }, "One key step must move the displayed integer by one")
+        for ruler in rulers { ruler.reset() }
+        XCTAssertTrue(session.params.hsl.isEmpty)
+    }
+
     static let sizes: [(String, CGSize)] = [
         ("macbook-pro-14", CGSize(width: 1512, height: 982)),
         ("16x9", CGSize(width: 1920, height: 1080)),

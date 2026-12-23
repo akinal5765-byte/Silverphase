@@ -3115,6 +3115,40 @@ final class PhotoImportTests: XCTestCase {
         app.terminate()
     }
 
+    @MainActor func testGradingStageEditsOnlyTheSelectedBandAndResetsIt() throws {
+#if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launchArguments = ["--ipad-chrome-regression", "--parameter-label-regression", "-mobile.language", "zh-Hans"]
+        app.launch()
+        defer { app.terminate() }
+        let stage = app.processStage("grading")
+        XCTAssertTrue(stage.waitForExistence(timeout: 20))
+        stage.tap()
+        let orange = app.buttons["mixer.orange"], blue = app.buttons["mixer.blue"]
+        let reset = app.buttons["重置此颜色"]
+        let hue = app.descendants(matching: .any).matching(identifier: "ruler.色相").firstMatch
+        XCTAssertTrue(orange.waitForExistence(timeout: 8))
+        orange.tap()
+        for _ in 0..<4 { if hue.isHittable { break }; app.otherElements["editor.parameters"].swipeUp() }
+        XCTAssertTrue(hue.isHittable && hue.isEnabled)
+        let baseline = try XCTUnwrap(hue.value as? String)
+        let start = hue.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 55, dy: 0)))
+        let edited = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", baseline), object: hue)
+        XCTAssertEqual(XCTWaiter.wait(for: [edited], timeout: 5), .completed)
+        let orangeValue = try XCTUnwrap(hue.value as? String)
+        for _ in 0..<4 { if blue.isHittable { break }; app.otherElements["editor.parameters"].swipeDown() }
+        blue.tap()
+        XCTAssertEqual(hue.value as? String, baseline)
+        orange.tap()
+        XCTAssertEqual(hue.value as? String, orangeValue)
+        reset.tap()
+        XCTAssertEqual(hue.value as? String, baseline)
+#else
+        throw XCTSkip("The editable deterministic fixture is simulator-only.")
+#endif
+    }
+
     @MainActor func testRulerDoubleTapResetsWithoutContextMenu() throws {
         let app = XCUIApplication()
 #if targetEnvironment(simulator)

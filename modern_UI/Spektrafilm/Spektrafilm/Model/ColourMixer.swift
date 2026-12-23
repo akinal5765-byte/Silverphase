@@ -131,7 +131,7 @@ struct ColourMixerSection: View {
                         set: { session.params.hsl[key] = $0 == 0 ? nil : $0 }),
                         range: -100...100, zero: 0, snap: 1,
                         format: { String(format: "%+.0f", $0) },
-                        disabled: !session.params.hslEnabled)
+                        disabled: !session.params.hslEnabled, resolution: 1)
                 }
                 .id(band)
             }

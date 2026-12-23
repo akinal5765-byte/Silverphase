@@ -33,6 +33,24 @@ def check_hue_order(engine, options, bands):
             assert abs(steps.sum() - 360) < .01
 
 
+def check_near_neutral(engine, options, bands):
+    # Equal-lightness warm/cool tints increasing from barely off gray. All
+    # bands receive the same lightness request: protection must not depend on
+    # landing in a lucky unedited band. Use a visibly coloured control, too.
+    tints = np.array([0, .0001, -.0001, .002, -.002, .08, -.08], np.float32)
+    patches = .18 + np.stack((tints, 0 * tints, -tints), axis=1)
+    chart = np.tile(patches[None, :, :], (32, 1, 1))
+    with engine.open(chart, options) as session:
+        base = session.render("full")[0]
+        for value in (-100, 100):
+            session.set_params({f"hsl_{band}_lightness": value for band in bands})
+            edit = session.render("full", reprint=True)[0]
+            shift = np.abs(edit[16, :, :3].astype(float) - base[16, :, :3]) / 65535
+            assert not shift[0].any(), "neutral gray changed"
+            assert shift[1:5].max() < .002, shift
+            assert shift[5:].max(axis=1).min() > .01, "both coloured controls must move"
+
+
 def check_grain(engine):
     # Keep the same negative for all reprints. Only the edit should change.
     patches = np.array([[.24, .16, .13], [.32, .21, .13], [.4, .25, .14], [.45, .24, .10],
@@ -72,6 +90,7 @@ def run():
                               extended_dynamic_range=False)
     with Engine() as engine:
         check_hue_order(engine, options, bands)
+        check_near_neutral(engine, options, bands)
         check_grain(engine)
         schema = {field["name"]: field for field in engine.params_schema()["fields"]}
         assert {name for name in schema if name.startswith("hsl_")} == set(keys)

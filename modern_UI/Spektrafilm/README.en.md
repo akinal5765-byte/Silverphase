@@ -21,7 +21,7 @@ The app has one layout: a top toolbar, a floating process panel, and bottom film
 
 A newly opened photo starts in **Prep**, where you can adjust input tone, exposure, detail, and color before film exposure. Camera-preview brightness matching for supported RAW files is a Prep option. The main process is **Prep → Film → Development → Color Enlargement (Print) → Scan / Output**; Crop and Film Edge are separate tools. Metering and film exposure are in **Film**.
 
-There is no second legacy layout or separate general-purpose color-grading rail. The app can still read old grading information from existing sidecars. See the [current UI specification](../design/UI-SPEC.md).
+Open **Grading** in the toolbar to use the HSL mixer. Pick one of eight colour bands and adjust hue, saturation or lightness. Turn HSL off to compare without losing edits. It grades the finished ProPhoto image, not the developed negative or Cineon DI output. See the [current UI specification](../design/UI-SPEC.md).
 
 ## Build
 
