@@ -16,6 +16,7 @@ struct ToolTickRuler: View {
     var orientation: Orientation = .horizontal
     var height: CGFloat = 44
     var step: Double? = nil
+    var scalesToWidth = false
     var resolution = 0.01
     var referenceValue: Double? = nil
     var commitsWhileDragging = false
@@ -25,7 +26,7 @@ struct ToolTickRuler: View {
     var onReset: () -> Void
 
     var body: some View {
-        AnimatedToolRuler(value: $value, range: range, anchor: anchor, marksBounds: marksBounds, keyMarks: keyMarks, orientation: orientation, height: height, commitsWhileDragging: commitsWhileDragging, tickStep: step, resolution: resolution, referenceValue: referenceValue,
+        AnimatedToolRuler(value: $value, range: range, anchor: anchor, marksBounds: marksBounds, keyMarks: keyMarks, orientation: orientation, height: height, commitsWhileDragging: commitsWhileDragging, tickStep: step, scalesToWidth: scalesToWidth, resolution: resolution, referenceValue: referenceValue,
                           onPreview: onPreview, onDragging: onDragging, onEnd: onEnd, onReset: onReset)
     }
 }
@@ -41,6 +42,7 @@ private struct AnimatedToolRuler: View {
     var height: CGFloat = 44
     let commitsWhileDragging: Bool
     var tickStep: Double? = nil
+    var scalesToWidth = false
     var resolution = 0.01
     var referenceValue: Double? = nil
     var onPreview: (Double) -> Void = { _ in }
@@ -58,7 +60,11 @@ private struct AnimatedToolRuler: View {
     @State private var lastStep: Int?
     @State private var lastFeedback = -Double.infinity
     @State private var feedback: UIImpactFeedbackGenerator?
-    private let spacing = ToolRulerScale.spacing
+    @State private var rulerWidth = 0.0
+    private var spacing: Double {
+        guard scalesToWidth, rulerWidth > 0 else { return ToolRulerScale.spacing }
+        return ToolRulerScale.fittedSpacing(width: rulerWidth, step: unitsPerTick, range: range)
+    }
     private var unitsPerTick: Double { tickStep ?? ToolRulerScale.step(in: range) }
 
     var body: some View {
@@ -87,6 +93,9 @@ private struct AnimatedToolRuler: View {
                 }
                 haptics().impactOccurred(intensity: 0.4)
             })
+            .onGeometryChange(for: Double.self) { proxy in
+                scalesToWidth ? Double(proxy.size.width) : 0
+            } action: { rulerWidth = $0 }
             .onChange(of: range) { _, _ in resetInteraction() }
             .onChange(of: anchor) { _, _ in resetInteraction() }
             .onDisappear { resetInteraction() }

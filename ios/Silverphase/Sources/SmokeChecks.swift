@@ -338,6 +338,25 @@ enum MobileSmokeChecks {
                         && pastedPair.recipe["print_stock"] == materialSource.recipe["print_stock"],
                         "Clipboard keeps the target paper or the explicitly copied paper, never substitutes a default")
             materialSource.recipe["hsl_green_saturation"] = .double(-36)
+            materialSource.recipe["grade_shadows_hue"] = .double(215)
+            materialSource.recipe["grade_shadows_saturation"] = .double(23)
+            materialSource.recipe["_wheelsEnabled"] = .bool(false)
+            materialSource.recipe["grade_vibrance"] = .double(40)
+            for width in [245.0, 320, 568] {
+                let range = -100.0...100.0
+                let step = MobileProcessContract.steps["hsl_blue_hue"] ?? ToolRulerScale.step(in: range)
+                let spacing = ToolRulerScale.fittedSpacing(width: width, step: step, range: range)
+                try require(ToolRulerScale.quantized(width / 4 / spacing * step, in: range, resolution: 1) == 50,
+                            "HSL quarter-width displacement matches desktop")
+            }
+            let gradedWire = try MobileProcessContract.wire(materialSource.recipe, aspect: 1)
+            try require(gradedWire["grade_shadows_saturation"] == .double(0) &&
+                        gradedWire["grade_vibrance"] == .double(40) &&
+                        gradedWire["hsl_green_saturation"] == .double(-36), "independent grading bypass and HSL wire")
+            let wheels = MobileSettingsClip(source: materialSource, items: [.wheels]).applied(to: materialTarget)
+            try require(wheels.recipe["grade_shadows_hue"] == .double(215) &&
+                        wheels.recipe["_wheelsEnabled"] == .bool(false) &&
+                        wheels.recipe["grade_vibrance"] == materialTarget.recipe["grade_vibrance"], "wheel-only copy includes bypass")
             let fields = MobileSettingsClip.capturePreset(materialSource)
             let preset = EditPreset(name: "Material test", fields: fields)
             try require(fields["paper"] != nil && fields["method"] != nil && fields["filmStock"] != nil,
@@ -375,6 +394,9 @@ enum MobileSmokeChecks {
                         "full preset applies both stored materials")
             try require(document.photos[1...2].allSatisfy { $0.recipe["hsl_green_saturation"] == .double(-36) },
                         "full preset applies HSL to both photos")
+            try require(document.photos[1...2].allSatisfy {
+                $0.recipe["_wheelsEnabled"] == .bool(false) && $0.recipe["grade_vibrance"] == .double(40)
+            }, "preset keeps bypassed wheels and global colour")
             document.undo()
             try require(document.photos.map(\.recipe) == before.map(\.recipe), "one undo restores the whole preset batch")
             document.copySettings(source, groups: [.camera])
@@ -793,8 +815,9 @@ enum MobileSmokeChecks {
         defer { UIApplication.shared.isIdleTimerDisabled = previousIdle }
         let directory = URL.documentsDirectory
         let cineStillOnly = ProcessInfo.processInfo.arguments.contains("--cinestill-regression")
+        let gradingOnly = ProcessInfo.processInfo.arguments.contains("--grading-regression")
         let prepOnly = ProcessInfo.processInfo.arguments.contains("--camera-prep-regression")
-        let reportURL = directory.appendingPathComponent(cineStillOnly ? "cinestill-report.json" : prepOnly ? "camera-prep-report.json" : "smoke-report.json")
+        let reportURL = directory.appendingPathComponent(gradingOnly ? "grading-report.json" : cineStillOnly ? "cinestill-report.json" : prepOnly ? "camera-prep-report.json" : "smoke-report.json")
         try? FileManager.default.removeItem(at: reportURL)
         var checks: [String] = []
         do {
@@ -874,6 +897,15 @@ enum MobileSmokeChecks {
             try require(first.image.width == 192 && first.image.height == 128, "输入尺寸未保留")
             try require(first.image.colorSpace?.name == CGColorSpace.rommrgb, "预览未标记 ProPhoto")
             checks.append("encoded TIFF input and tagged ProPhoto preview")
+            if gradingOnly || (!prepOnly && !cineStillOnly) {
+                try await checkGrading(source: source, base: base)
+                checks.append("HSL live, committed P3 canvas, bypass, reset, wheel undo and export pixels")
+                if gradingOnly {
+                    try JSONSerialization.data(withJSONObject: ["passed": true, "checks": checks])
+                        .write(to: reportURL, options: .atomic)
+                    return source
+                }
+            }
             let prepChecks = try await checkCameraPrep(source: source, base: base, original: first.image)
             checks += prepChecks
             if prepOnly {
@@ -1243,6 +1275,72 @@ enum MobileSmokeChecks {
             throw error
         }
     }
+    @MainActor private static func checkGrading(source: URL, base: [String: WireValue]) async throws {
+        // Exercise the document used by the actual sliders, not only their labels.
+        let directory = URL.temporaryDirectory.appendingPathComponent("Grading-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let document = MobileDocument(directory: directory)
+        var photo = MobilePhoto(name: "Gradient", filename: "gradient.tif")
+        photo.recipe = base
+        photo.sourceAspect = 1.5
+        photo.sourceMegapixels = 0.024576
+        try FileManager.default.copyItem(at: source, to: document.url(for: photo))
+        document.photos = [photo]
+        document.selection = photo.id
+        func canvas(_ phase: String, live: Bool = false) async throws -> Data {
+            for _ in 0..<500 {
+                if let error = document.error { throw MobileFailure.message(error) }
+                if !document.busy, let image = document.image, let pixels = image.dataProvider?.data,
+                   !live || document.resolved["hsl_blue_saturation"] == .double(-100) {
+                    return pixels as Data
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            throw MobileFailure.message("Grading preview timeout: " + phase)
+        }
+        document.schedule()
+        let original = try await canvas("original")
+        document.showOriginal = true
+        document.beginParameterInteraction()
+        document.set("hsl_blue_saturation", .double(-100))
+        let live = try await canvas("blue drag", live: true)
+        document.endParameterInteraction()
+        let graded = try await canvas("blue commit")
+        guard !document.showOriginal, original != live, original != graded,
+              document.resolved["hsl_blue_saturation"] == .double(-100) else {
+            throw MobileFailure.message("Blue slider did not change both live and committed P3 pixels")
+        }
+        document.setDiscrete("_hslEnabled", .bool(false))
+        let bypass = try await canvas("bypass")
+        document.setDiscrete("_hslEnabled", .bool(true))
+        let restored = try await canvas("restore")
+        document.resetKeys(MixerBand.blue.keys)
+        let reset = try await canvas("reset")
+        guard original == bypass, restored == graded, original == reset else {
+            throw MobileFailure.message("Mixer bypass or reset left stale pixels")
+        }
+        document.beginParameterInteraction()
+        document.setWheel(.midtones, hue: 190, saturation: 20)
+        document.setWheel(.midtones, hue: 210, saturation: 70)
+        document.endParameterInteraction()
+        let tinted = try await canvas("wheel")
+        document.undo()
+        let undone = try await canvas("wheel undo")
+        guard tinted != original, undone == original else { throw MobileFailure.message("Wheel drag/undo mismatch") }
+        let renderer = MobileEngine()
+        var recipe = base
+        recipe["_exporting"] = .bool(true)
+        recipe["_keepExportSession"] = .bool(true)
+        recipe["hsl_blue_saturation"] = .double(-100)
+        let exported = try await renderer.render(url: source, recipe: recipe)
+        let converted = try await renderer.canvasImage(exported.image)
+        await renderer.close()
+        guard let pixels = converted.dataProvider?.data, (pixels as Data) == graded else {
+            throw MobileFailure.message("Striped export and committed P3 pixels differ")
+        }
+    }
+
     private static func checkCameraPrep(source: URL, base: [String: WireValue], original: CGImage) async throws -> [String] {
         let engine = MobileEngine()
         var checks: [String] = []

@@ -23,7 +23,7 @@ enum MobileProcessContract {
     static var defaults: [String: WireValue] { (try? loaded.get().wire) ?? [:] }
     static var frames: [Frame] { (try? loaded.get().ui.frames) ?? [] }
     static let clientDefaults: [String: WireValue] = [
-        "_hslEnabled": .bool(true),
+        "_hslEnabled": .bool(true), "_wheelsEnabled": .bool(true), "_globalColourEnabled": .bool(true),
         "film_strength": .double(100),
         "film_concentration": .double(100),
         "film_colour_active": .bool(true),
@@ -48,6 +48,7 @@ enum MobileProcessContract {
         "date_imprint_corner": .string("br"), "date_imprint_ev": .double(3.5), "date_imprint_size": .double(1),
         "date_imprint_inset_x": .double(3), "date_imprint_inset_y": .double(2.4),
     ]
+    static let gradingKeys = MixerBand.allKeys + GradeControl.allKeys + ["_hslEnabled", "_wheelsEnabled", "_globalColourEnabled"]
     static let developmentKeys = ["density_curve_gamma"]
     static let emulsionKeys = ["dir_couplers_active", "dir_couplers_amount"]
     static let basicToneKeys = ["basic_contrast", "basic_highlights", "basic_shadows", "basic_whites", "basic_blacks"]
@@ -73,7 +74,8 @@ enum MobileProcessContract {
         "preflash_exposure": 0.005, "_scannerStrength": 0.1, "glare_amount": 0.1,
         "camera_diffusion_strength": 0.125, "enlarger_diffusion_strength": 0.125,
         "camera_diffusion_range": 0.1, "enlarger_diffusion_range": 0.1, "overscan_frame_number": 1,
-    ].merging(Dictionary(uniqueKeysWithValues: MixerBand.allKeys.map { ($0, 1.0) })) { old, _ in old }
+    ]
+
     static func ownGrain(_ id: String) -> Double {
         switch StockCatalog.canonicalID(id) {
         case "kodak_tri_x_400": 1.70
@@ -134,6 +136,11 @@ enum MobileProcessContract {
         values["digital_intermediate"] = .bool(di)
         for key in MixerBand.allKeys {
             let amount = bool("_hslEnabled", true) ? number(key, 0).clamped(to: -100...100) : 0
+            values[key] = .double(amount)
+        }
+        for key in GradeControl.allKeys {
+            let toggle = GradeControl.globalKeys.contains(key) ? "_globalColourEnabled" : "_wheelsEnabled"
+            let amount = bool(toggle, true) ? number(key, 0).clamped(to: GradeControl.range(key)) : 0
             values[key] = .double(amount)
         }
         values["digital_intermediate_blue_compensation"] = .bool(di && bool("_diBlue", false))

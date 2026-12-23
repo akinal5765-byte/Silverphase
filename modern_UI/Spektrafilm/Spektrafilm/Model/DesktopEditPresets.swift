@@ -30,7 +30,7 @@ extension ClipboardItem {
             supported.remove(.paperGrade)
         }
         if route != .digital { supported.subtract(scanTuning) }
-        if route == .cineon { supported.subtract([.scannerSharpening, .hsl]) }
+        if route == .cineon { supported.subtract([.scannerSharpening, .hsl, .wheels, .globalColour]) }
         if film?.isPositive == true { supported.remove(.method) }
         if film?.isMonochrome == true { supported.subtract([.colourSeparation, .scanWarmth, .scanTint]) }
         return supported
@@ -56,7 +56,7 @@ extension SettingsClip {
             resulting.darkroomRoute = settings.params.darkroomRoute
         }
         if items.contains(.paper) { resulting.printStock = settings.params.printStock }
-        applicable.subtract(ClipboardItem.darkroom.union([.hsl]).subtracting(ClipboardItem.supported(in: resulting)))
+        applicable.subtract(ClipboardItem.darkroom.union([.hsl, .wheels, .globalColour]).subtracting(ClipboardItem.supported(in: resulting)))
         if !supportsCameraMatch {
             applicable.remove(.whiteBalance)
             if settings.params.cameraTone.matchesCameraBrightness == true {

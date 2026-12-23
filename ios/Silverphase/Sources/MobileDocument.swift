@@ -968,7 +968,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
 
     func value(_ key: String) -> WireValue? {
         func raw(_ key: String) -> WireValue? { current?.recipe[key] ?? pendingDefaultValues[key] ?? resolved[key] ?? MobileProcessContract.clientDefaults[key] ?? MobileProcessContract.defaults[key] }
-        if key.hasPrefix("hsl_") {
+        if key.hasPrefix("hsl_") || key.hasPrefix("grade_") {
             return current?.recipe[key] ?? MobileProcessContract.defaults[key]
         }
         if key == "film_colour_active" || key == "film_strength" {
@@ -1178,7 +1178,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
             if route == "digital" { keys = scan + DigitalScan.keys }
             else if route == "paper" { keys = scan + ["glare_active", "glare_amount", "extended_dynamic_range", "_printBrightnessStops", "print_exposure", "print_contrast", "_paperGrade", "y_filter_shift", "m_filter_shift", "preflash_exposure", "_printEffects", "enlarger_diffusion_active", "enlarger_diffusion_family", "enlarger_diffusion_strength", "enlarger_diffusion_range"]
             } else { keys = scan }
-        case .grading: keys = MixerBand.allKeys + ["_hslEnabled"]
+        case .grading: keys = MobileProcessContract.gradingKeys
         case .filmEdge:
             keys = MobileProcessContract.clientDefaults.keys.filter {
                 $0.hasPrefix("overscan_")
@@ -1227,6 +1227,10 @@ final class MobileOriginalExport: Identifiable, Sendable {
         guard !isInteractionLocked, let before = current else { return }
         var after = before
         change(&after)
+        // A latched original comparison otherwise hides even a completed edit.
+        if showOriginal, MobileProcessContract.gradingKeys.contains(where: { before.recipe[$0] != after.recipe[$0] }) {
+            showOriginal = false
+        }
         if pickingNeutral { pickingNeutral = false }
         if neutralPreview != nil { neutralPreview = nil }
         if interactionStart?.id == before.id {
@@ -1477,6 +1481,12 @@ final class MobileOriginalExport: Identifiable, Sendable {
         edit { photo in
             keys.forEach { photo.recipe.removeValue(forKey: $0) }
             if keys.contains("_temperature") || keys.contains("_tint"), photo.recipe["_temperature"] == nil, photo.recipe["_tint"] == nil { photo.recipe["_whiteBalancePreset"] = .string("asShot") }
+        }
+    }
+    func setWheel(_ zone: GradeZone, hue: Double, saturation: Double) {
+        edit { photo in
+            photo.recipe[zone.key(.hue)] = .double(hue)
+            photo.recipe[zone.key(.saturation)] = .double(saturation)
         }
     }
     func setValues(_ values: [String: WireValue]) { endParameterInteraction(); edit { $0.recipe.merge(values) { _, new in new } } }

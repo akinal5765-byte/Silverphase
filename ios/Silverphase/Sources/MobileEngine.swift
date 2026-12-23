@@ -260,7 +260,10 @@ actor MobileEngine {
 #if SILVERPHASE_FILM_DAMAGE_LAB
                 if MobileFilmDamageRecipe.defaults[key] != nil { return false }
 #endif
-                return !["_interactivePreview", "_interactiveEdge"].contains(key) && recipe[key] == nil
+                // Grading is fully materialised in every wire, including resets.
+                // Removing a band or a bypass only needs a cached reprint.
+                guard recipe[key] == nil, !["_interactivePreview", "_interactiveEdge"].contains(key) else { return false }
+                return !MobileProcessContract.gradingKeys.contains(key)
             }
             let filmChanged = appliedRecipe["film_stock"] != recipe["film_stock"]
             let decodeChanged = MobileProcessContract.mixesFilm(appliedRecipe) != MobileProcessContract.mixesFilm(recipe) || MobileProcessContract.rendersFilmColour(appliedRecipe) != MobileProcessContract.rendersFilmColour(recipe) || [MobileInputColor.rawDecodeSharpeningKey, "_temperature", "_tint", "_lens", "overscan_active", "overscan_format", "date_imprint_active", "date_imprint_style", "date_imprint_placement", MobileSimulationSize.key].contains { appliedRecipe[$0] != recipe[$0] } || (decodeInfo["_draft"]?.boolValue == true && recipe["_interactivePreview"]?.boolValue != true)

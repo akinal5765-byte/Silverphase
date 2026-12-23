@@ -77,6 +77,63 @@ def check_grain(engine):
         np.testing.assert_array_equal(base, session.render("full", reprint=True)[0])
 
 
+def check_grading(engine, options):
+    """Tonal isolation on a neutral ramp, then chroma on independent colour patches."""
+    zones = ("shadows", "midtones", "highlights")
+    fields = {f"grade_{zone}_{axis}" for zone in zones for axis in ("hue", "saturation", "lightness")}
+    fields.update(("grade_balance", "grade_blending", "grade_vibrance", "grade_saturation"))
+    schema = {f["name"]: f for f in engine.params_schema()["fields"] if f["name"].startswith("grade_")}
+    assert set(schema) == fields
+    for key, field in schema.items():
+        assert field["live"] and field["layer"] == "print" and field["default"] == 0
+        bounds = [0, 360] if key.endswith("_hue") else (
+            [0, 100] if key.endswith("_saturation") and key != "grade_saturation" else [-100, 100])
+        assert field["range"] == bounds
+    ramp = np.linspace(0, 1, 513, dtype=np.float32) ** 3
+    chart = np.tile(ramp[None, :, None], (32, 1, 3))
+    zero = dict.fromkeys(fields, 0)
+    with engine.open(chart, options) as session:
+        clean = session.render("full")[0]
+        session.set_params(dict(grade_shadows_hue=220, grade_balance=55, grade_blending=100))
+        np.testing.assert_array_equal(clean, session.render("full", reprint=True)[0])
+        for index, zone in enumerate(zones):
+            wheel = {f"grade_{zone}_hue": 220, f"grade_{zone}_saturation": 70}
+            session.set_params(zero | wheel)
+            result, info = session.render("full", reprint=True)
+            assert info.negative_was_cached
+            np.testing.assert_array_equal(result[..., 3], clean[..., 3])
+            delta = result[16, :, :3].astype(int) - clean[16, :, :3].astype(int)
+            samples = delta[[102, 282, 461]]
+            assert np.argmax(np.max(abs(samples), axis=1)) == index, zone
+            assert samples[index, 2] > samples[index, 0] + 200, zone
+            for key in ("grade_balance", "grade_blending", f"grade_{zone}_lightness", f"grade_{zone}_hue"):
+                session.set_params(zero | wheel | {key: 80})
+                assert not np.array_equal(result, session.render("full", reprint=True)[0]), key
+        for direction in (-1, 1):
+            session.set_params(zero | dict(grade_shadows_lightness=100 * direction,
+                                          grade_midtones_lightness=-100 * direction,
+                                          grade_highlights_lightness=100 * direction, grade_blending=-100))
+            grey = session.render("full", reprint=True)[0][16, :, :3].astype(int)
+            assert np.diff(grey, axis=0).min() >= -2
+            assert np.ptp(grey, axis=1).max() < 5
+        session.set_params(zero)
+        np.testing.assert_array_equal(clean, session.render("full", reprint=True)[0])
+    patches = np.array([[.32, .19, .14], [.19, .21, .33], [.18, .18, .18]], np.float32)
+    with engine.open(np.tile(patches[None, :, :], (32, 32, 1)), options) as session:
+        clean = session.render("full")[0]
+        session.set_params({"grade_vibrance": 80})
+        vivid = session.render("full", reprint=True)[0]
+        assert np.ptp(vivid[16, :2, :3].astype(int), axis=1).min() > 0
+        assert np.all(np.ptp(vivid[16, :2, :3], axis=1) > np.ptp(clean[16, :2, :3], axis=1))
+        session.set_params(dict(grade_saturation=-100, grade_midtones_saturation=40, hsl_blue_hue=75))
+        grey = session.render("full", reprint=True)[0]
+        assert np.ptp(grey[..., :3].astype(int), axis=2).max() < 5
+        for tier in ("live", "preview"):
+            np.testing.assert_array_equal(grey, session.render(tier)[0])
+        session.set_params({"striped": True})
+        np.testing.assert_array_equal(grey, session.render("full", reprint=True)[0])
+
+
 def run():
     bands = "red orange yellow green aqua blue purple magenta".split()
     axes = ("hue", "saturation", "lightness")
@@ -92,6 +149,7 @@ def run():
         check_hue_order(engine, options, bands)
         check_near_neutral(engine, options, bands)
         check_grain(engine)
+        check_grading(engine, options)
         schema = {field["name"]: field for field in engine.params_schema()["fields"]}
         assert {name for name in schema if name.startswith("hsl_")} == set(keys)
         for key in keys:
@@ -139,7 +197,7 @@ def run():
                        dict(film_colour_active=True, digital_intermediate=True)):
             with engine.open(chart, options | bypass) as session:
                 clean = session.render("full")[0]
-                session.set_params(edit)
+                session.set_params(edit | dict(grade_midtones_saturation=85, grade_vibrance=-60))
                 np.testing.assert_array_equal(clean, session.render("full", reprint=True)[0])
     print("HSL mixer PASS")
 

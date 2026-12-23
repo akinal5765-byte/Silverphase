@@ -664,20 +664,12 @@ inline float2 mixer_reference(float3 lab, uint i, constant uint* meta,
     return mix(lab.yz, fit, smoothstep(.01f, .9f, total));
 }
 
-kernel void spk_hsl_mixer(device ushort4* pixels [[buffer(0)]],
-                         constant uint* meta [[buffer(1)]],
-                         constant packed_float3* controls [[buffer(2)]],
-                         device const packed_float3* guide [[buffer(3)]],
-                         uint i [[thread_position_in_grid]]) {
-    if (i >= meta[0]) return;
-    uint offset = (i / meta[1]) * meta[2] + i % meta[1];
-    ushort4 pixel = pixels[offset];
-    float3 v = float3(pixel.rgb) / 65535.0f;
-    float3 lab = mixer_decode(v);
-    if (length_squared(lab.yz) <= 2.5e-7f) return;
+inline float3 apply_mixer(float3 lab, uint i, constant uint* meta,
+                          constant packed_float3* controls, device const packed_float3* guide) {
+    if (length_squared(lab.yz) <= 2.5e-7f) return lab;
     float2 reference = mixer_reference(lab, i, meta, guide);
     float chroma = length(reference);
-    if (chroma <= .0005f) return;
+    if (chroma <= .0005f) return lab;
     float h = atan2(reference.y, reference.x) * (180.0f / M_PI_F);
     if (h < mixer_centres[0]) h += 360;
     uint k = 0;
@@ -695,7 +687,7 @@ kernel void spk_hsl_mixer(device ushort4* pixels [[buffer(0)]],
     // OKLab chroma and bounded lightness instead of encoded Display P3.
     edit.z *= smoothstep(0.0f, 0.2f, 2.0f * chroma);
     edit.y *= edit.y < 0 ? smoothstep(.0005f, .008f, chroma) : protection;
-    if (all(edit == 0)) return;
+    if (all(edit == 0)) return lab;
 
     float angle = (M_PI_F / 180.0f) * edit.x;
     // Add the colour change without multiplying the high-frequency residual.
@@ -703,6 +695,53 @@ kernel void spk_hsl_mixer(device ushort4* pixels [[buffer(0)]],
     float2 ab = (reference * cos(angle) + float2(-reference.y, reference.x) * sin(angle)) * (1 + edit.y)
               + (lab.yz - reference) * (1 + min(edit.y, 0.0f));
     float L = lab.x + .72f * edit.z * lab.x * (1 - lab.x);
+    return float3(L, ab);
+}
+
+// Grade the mixed image in the same conversion, without another frame buffer.
+// Soft masks form a partition of unity. Move both crossovers together, keeping
+// the centre region distinct even at maximum blending. Positive balance
+// extends the highlights. The taper anchors absolute black and paper white.
+inline float3 apply_grade(float3 lab, constant float* g) {
+    float L = saturate(lab.x);
+    float2 ab = lab.yz;
+    float pivot = .55f - .13f * g[9];
+    // Even at opposite lightness limits, keep the slope of the resulting
+    // lightness curve positive (1 - .07 * (4 + 1.5/.15) > 0).
+    float width = .20f + .05f * g[10];
+    float shadow = 1 - smoothstep(pivot - .20f - width, pivot - .20f + width, L);
+    float high = smoothstep(pivot + .20f - width, pivot + .20f + width, L);
+    float3 shift = shadow * float3(g[0], g[1], g[2])
+                 + (1 - shadow - high) * float3(g[3], g[4], g[5])
+                 + high * float3(g[6], g[7], g[8]);
+    float taper = 4 * L * (1 - L);
+    // Vibrance acts on muted colours. Avoid amplifying near-neutral noise.
+    float chroma = length(ab);
+    float relative = chroma / .085f;
+    float muted = smoothstep(.002f, .025f, chroma) / (1 + relative * relative);
+    ab *= 1 + g[11] * muted * (g[11] < 0 ? .5f : 1.0f);
+    ab += taper * shift.xy;
+    ab *= 1 + g[12];
+    return float3(L + .07f * taper * shift.z, ab);
+}
+
+kernel void spk_hsl_mixer(device ushort4* pixels [[buffer(0)]],
+                         constant uint* meta [[buffer(1)]],
+                         constant packed_float3* controls [[buffer(2)]],
+                         device const packed_float3* guide [[buffer(3)]],
+                         constant float* grade [[buffer(4)]],
+                         uint i [[thread_position_in_grid]]) {
+    if (i >= meta[0]) return;
+    uint offset = (i / meta[1]) * meta[2] + i % meta[1];
+    ushort4 pixel = pixels[offset];
+    float3 v = float3(pixel.rgb) / 65535.0f;
+    float3 lab = mixer_decode(v);
+    if (pixel.r == pixel.g && pixel.g == pixel.b) lab.yz = 0;
+    float3 edited = meta[5] ? apply_mixer(lab, i, meta, controls, guide) : lab;
+    if (meta[6]) edited = apply_grade(edited, grade);
+    if (all(edited == lab)) return;
+    float L = edited.x;
+    float2 ab = edited.yz;
     float3 rgb = mixer_rgb(L, ab);
     // Preserve the requested lightness and hue at the ProPhoto boundary.
     // Only out-of-gamut pixels pay for the chroma search.

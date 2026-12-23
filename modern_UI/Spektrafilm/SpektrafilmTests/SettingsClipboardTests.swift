@@ -50,6 +50,9 @@ final class SettingsClipboardTests: XCTestCase {
         source.params.filmStock = "fujifilm_pro_400h"
         source.params.printStock = "kodak_ultra_endura"
         source.params.hsl = ["hsl_blue_hue": 20, "hsl_red_lightness": -12]
+        source.params.wheels = ["grade_shadows_hue": 200, "grade_shadows_saturation": 36]
+        source.params.wheelsEnabled = false
+        source.params.globalColour = ["grade_vibrance": 11]
         source.decode.temperature = 4321 // Camera's As Shot value must not be archived.
         source.solvedEV = 5.12345
         let request = SettingsCopyRequest(settings: source, sourceName: "private original.arw",
@@ -84,6 +87,16 @@ final class SettingsClipboardTests: XCTestCase {
         let legacy = try snapshot(Set(fields.keys).subtracting(["hsl"]))
         XCTAssertEqual(legacy.applied(to: target).params.hsl, target.params.hsl)
         XCTAssertEqual(all.applied(to: target).params.hsl, source.params.hsl)
+        target.params.wheels = ["grade_balance": 55]
+        let prior = try snapshot(Set(fields.keys).subtracting(["wheels", "globalColour"]))
+        XCTAssertEqual(prior.applied(to: target).params.wheels, target.params.wheels)
+        let wheels = try snapshot(["wheels"]).applied(to: target)
+        XCTAssertEqual(wheels.params.wheels, source.params.wheels)
+        XCTAssertFalse(wheels.params.wheelsEnabled)
+        XCTAssertEqual(wheels.params.globalColour, target.params.globalColour)
+        let global = try snapshot(["globalColour"]).applied(to: target)
+        XCTAssertEqual(global.params.globalColour, source.params.globalColour)
+        XCTAssertEqual(global.params.wheels, target.params.wheels)
         var expected = target
         expected.params.hsl = source.params.hsl
         XCTAssertEqual(try snapshot(["hsl"]).applied(to: target), expected)
@@ -378,6 +391,8 @@ final class SettingsClipboardTests: XCTestCase {
         p.autoExposureMethod = "protect_highlights"
         p.autoExposure = false
         p.hsl = ["hsl_green_saturation": 28]
+        p.wheels = ["grade_midtones_saturation": 25]
+        p.globalColour = ["grade_saturation": -10]
         p.filmFormatMM = 60
         p.filmFrame = "120"
         p.filmSide = FilmSide.long.rawValue

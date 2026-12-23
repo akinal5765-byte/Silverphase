@@ -72,6 +72,8 @@ struct ProcessControls: View {
         static var dateBack: String { T("Date Back", "日期背", "日期背") }
     }
 
+    @State private var gradeTool = GradeTool.hsl
+    @State private var gradeZone = GradeZone.shadows
     @State private var band = MixerBand.red
     @Bindable var document: MobileDocument
     @Environment(MobileOverlays.self) private var overlays
@@ -202,7 +204,8 @@ struct ProcessControls: View {
                     Text(T("Enable Film Colour and raise simulation strength to use this stage.", "在「胶片」中开启胶片色彩，并将模拟强度调至 0 以上即可使用暗房。", "在「膠片」中開啟膠片色彩，並將模擬強度調至 0 以上即可使用暗房。")).font(EditorDesign.help)
                 }
             case .grading:
-                mixerControls.disabled(diActive)
+                GradePicker(tool: $gradeTool)
+                gradingControls.disabled(diActive)
             case .filmEdge:
                 section(T("Film Edge", "片边", "片邊"))
                 let format = document.value("overscan_format")?.stringValue ?? "135"
@@ -385,6 +388,31 @@ struct ProcessControls: View {
     private var filmIsMonochrome: Bool {
         document.value("film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isMonochrome == true
     }
+    @ViewBuilder private var gradingControls: some View {
+        switch gradeTool {
+        case .hsl: mixerControls
+        case .global:
+            flag(gradeTool.title, "_globalColourEnabled")
+            Group {
+                number(GradeControl.vibrance, "grade_vibrance", -100...100, fractionDigits: 0)
+                number(MixerAxis.saturation.title, "grade_saturation", -100...100, fractionDigits: 0)
+            }.disabled(document.value("_globalColourEnabled")?.boolValue == false)
+        case .wheels:
+            flag(gradeTool.title, "_wheelsEnabled")
+            VStack(spacing: 0) {
+                GradeWheel(zone: $gradeZone, value: { document.value($0)?.doubleValue ?? 0 },
+                           update: { document.setWheel(gradeZone, hue: $0, saturation: $1) },
+                           interaction: document.parameterInteraction, reset: { document.resetKeys(gradeZone.keys) })
+                ForEach(MixerAxis.allCases) { axis in
+                    let key = gradeZone.key(axis)
+                    number(axis.title, key, GradeControl.range(key), fractionDigits: 0)
+                }.id(gradeZone)
+                number(GradeControl.balance, "grade_balance", -100...100, fractionDigits: 0)
+                number(GradeControl.blending, "grade_blending", -100...100, fractionDigits: 0)
+            }.disabled(document.value("_wheelsEnabled")?.boolValue == false)
+        }
+    }
+
     private var mixerControls: some View {
         VStack(alignment: .leading, spacing: 0) {
             flag(T("HSL Colour Mixer", "HSL 色彩混合器", "HSL 色彩混合器"), "_hslEnabled")
@@ -533,7 +561,7 @@ struct ProcessControls: View {
         if let value = document.value(key)?.doubleValue {
             let baseline = document.defaultNumber(key) ?? range.lowerBound
             let rulerRange = min(range.lowerBound, baseline)...max(range.upperBound, baseline)
-            RulerParameterRow(title: title, value: Binding(get: { document.value(key)?.doubleValue ?? value }, set: { document.set(key, .double($0)) }), range: rulerRange, defaultValue: baseline, fractionDigits: fractionDigits ?? (key == "_temperature" || key == "overscan_frame_number" ? 0 : key == "preflash_exposure" ? 3 : 2), entryRange: entryRange, step: MobileProcessContract.steps[key], onInteraction: document.parameterInteraction, onReset: { document.resetKeys([key]) })
+            RulerParameterRow(title: title, value: Binding(get: { document.value(key)?.doubleValue ?? value }, set: { document.set(key, .double($0)) }), range: rulerRange, defaultValue: baseline, fractionDigits: fractionDigits ?? (key == "_temperature" || key == "overscan_frame_number" ? 0 : key == "preflash_exposure" ? 3 : 2), entryRange: entryRange, step: MobileProcessContract.steps[key], scalesToWidth: stage == .grading, onInteraction: document.parameterInteraction, onReset: { document.resetKeys([key]) })
         }
     }
     @ViewBuilder private func flag(_ title: String, _ key: String) -> some View {

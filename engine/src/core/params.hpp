@@ -496,6 +496,8 @@ struct DebugParams {
 struct Params {
     // Per-colour hue, saturation and lightness in UI units (-100...100).
     std::array<double, 24> hsl{};
+    // Three H/S/L wheels, balance, blending, vibrance and saturation.
+    std::array<double, 13> grade{};
     Profile film, print;
     /// The paper whose spectral sensitivity defines the DI's printing density:
     /// the film's own `target_print`, the paper it was balanced for, loaded

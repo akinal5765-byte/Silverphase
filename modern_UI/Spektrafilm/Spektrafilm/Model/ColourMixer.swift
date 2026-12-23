@@ -140,3 +140,200 @@ struct ColourMixerSection: View {
     }
 }
 #endif
+
+enum GradeZone: String, CaseIterable, Identifiable {
+    case shadows, midtones, highlights
+    var id: Self { self }
+    func key(_ axis: MixerAxis) -> String { "grade_\(rawValue)_\(axis.rawValue)" }
+    var keys: [String] { MixerAxis.allCases.map(key) }
+    @MainActor var title: String {
+        switch self {
+        case .shadows: T("Shadows", "阴影", "陰影")
+        case .midtones: T("Midtones", "中间调", "中間調")
+        case .highlights: T("Highlights", "高光", "高光")
+        }
+    }
+}
+
+enum GradeControl {
+    static let wheelKeys = GradeZone.allCases.flatMap(\.keys) + ["grade_balance", "grade_blending"]
+    static let globalKeys = ["grade_vibrance", "grade_saturation"]
+    static let allKeys = wheelKeys + globalKeys
+
+    static func range(_ key: String) -> ClosedRange<Double> {
+        if key.hasSuffix("_hue") { return 0...360 }
+        if key.hasSuffix("_saturation"), key != "grade_saturation" { return 0...100 }
+        return -100...100
+    }
+
+    static func cleaned(_ values: [String: Double], keys: [String]) -> [String: Double] {
+        var result: [String: Double] = [:]
+        for key in keys {
+            if let v = values[key]?.clamped(to: range(key)), v != 0 { result[key] = v }
+        }
+        return result
+    }
+
+    @MainActor static var balance: String { T("Balance", "平衡", "平衡") }
+    @MainActor static var blending: String { T("Blending", "混合", "混合") }
+    @MainActor static var vibrance: String { T("Vibrance", "自然饱和度", "自然飽和度") }
+}
+
+enum GradeTool: String, CaseIterable, Identifiable {
+    case hsl, wheels, global
+    var id: Self { self }
+
+    @MainActor var title: String {
+        switch self {
+        case .hsl: "HSL"
+        case .wheels: T("Colour Wheels", "三向色轮", "三向色輪")
+        case .global: T("Global Colour", "全局色彩", "全域色彩")
+        }
+    }
+    @MainActor static var summary: String {
+        T("Colour mixer, colour wheels and global colour.", "色彩混合器、三向色轮和全局色彩。", "色彩混合器、三向色輪和全域色彩。")
+    }
+}
+
+struct GradePicker: View {
+    @Binding var tool: GradeTool
+    var body: some View {
+        Picker("", selection: $tool) {
+            ForEach(GradeTool.allCases) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.segmented).labelsHidden().padding(.vertical, 6)
+        .accessibilityIdentifier("grading.tools")
+    }
+}
+
+struct GradeWheel: View {
+    @Binding var zone: GradeZone
+    let value: (String) -> Double
+    let update: (Double, Double) -> Void
+    let interaction: (Bool) -> Void
+    let reset: () -> Void
+    @GestureState private var dragging = false
+    private let radius: CGFloat = 76
+
+    // OKLab hue angles of the sRGB primaries and secondaries, in screen order.
+    private static let stops: [Gradient.Stop] = [
+        .init(color: Color(red: 1, green: 0, blue: 0.55), location: 0),
+        .init(color: .red, location: 29/360), .init(color: .yellow, location: 110/360),
+        .init(color: .green, location: 142/360), .init(color: .cyan, location: 195/360),
+        .init(color: .blue, location: 264/360), .init(color: Color(red: 1, green: 0, blue: 1), location: 328/360),
+        .init(color: Color(red: 1, green: 0, blue: 0.55), location: 1)
+    ]
+
+    static func coordinates(_ point: CGPoint, radius: CGFloat, previousHue: Double) -> (Double, Double) {
+        let x = point.x - radius, y = point.y - radius
+        let saturation = min(100, (100 * hypot(x, y) / radius).rounded())
+        let degrees = (atan2(y, x) * 180 / .pi).rounded()
+        return (saturation == 0 ? previousHue : (degrees < 0 ? degrees + 360 : degrees), saturation)
+    }
+
+    var body: some View {
+        let hue = value(zone.key(.hue))
+        let amount = value(zone.key(.saturation))
+        let angle = hue * .pi / 180
+        VStack(spacing: 8) {
+            Picker("", selection: $zone) {
+                ForEach(GradeZone.allCases) { item in
+                    Text(item.title + (item.keys.contains { value($0) != 0 } ? " •" : "")).tag(item)
+                }
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            Circle()
+                .fill(AngularGradient(stops: Self.stops, center: .center))
+                .overlay(Circle().fill(RadialGradient(colors: [.gray, .gray.opacity(0)], center: .center,
+                                                       startRadius: 0, endRadius: radius)))
+                .overlay(Circle().stroke(.white.opacity(0.35), lineWidth: 0.5).scaleEffect(0.5))
+                .overlay {
+                    Circle().stroke(.black.opacity(0.75), lineWidth: 4)
+                        .overlay(Circle().stroke(.white, lineWidth: 2))
+                        .frame(width: 13, height: 13)
+                        .offset(x: radius * cos(angle) * amount / 100, y: radius * sin(angle) * amount / 100)
+                }
+                .frame(width: 2 * radius, height: 2 * radius)
+                .contentShape(Circle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .updating($dragging) { _, state, _ in state = true }
+                    .onChanged { event in
+                        interaction(true)
+                        let pair = Self.coordinates(event.location, radius: radius, previousHue: hue)
+                        update(pair.0, pair.1)
+                    }
+                    .onEnded { _ in interaction(false) })
+                .onChange(of: dragging) { _, active in if !active { interaction(false) } }
+                .onDisappear { if dragging { interaction(false) } }
+                .padding(.vertical, 6)
+                .accessibilityHidden(true) // The two labelled rulers provide precision and VoiceOver input.
+            HStack {
+                Text(String(format: "%.0f°  ·  %.0f%%", hue, amount)).monospacedDigit()
+                Spacer()
+                Button(T("Reset Range", "重置此影调", "重置此影調"), action: reset)
+                    .buttonStyle(.plain).disabled(!zone.keys.contains { value($0) != 0 })
+            }.font(.callout).foregroundStyle(.secondary)
+        }
+    }
+}
+
+#if os(macOS)
+struct GradingSection: View {
+    @Bindable var session: Session
+    @State private var tool = GradeTool.hsl
+    @State private var zone = GradeZone.shadows
+
+    private var global: Bool { tool == .global }
+    private var enabled: Bool { global ? session.params.globalColourEnabled : session.params.wheelsEnabled }
+
+    var body: some View {
+        GradePicker(tool: $tool)
+        if tool == .hsl {
+            ColourMixerSection(session: session)
+        } else {
+            PanelSection(tool.title, key: tool.rawValue, blockTitle: tool.title, menu: { AnyView(
+                Button(T("Reset", "重置", "重置")) {
+                    var p = session.params
+                    if global { p.globalColour = [:]; p.globalColourEnabled = true }
+                    else { p.wheels = [:]; p.wheelsEnabled = true }
+                    session.params = p
+                }
+            ) }) {
+                RailRows {
+                    ToggleRow(label: tool.title, isOn: global ? $session.params.globalColourEnabled : $session.params.wheelsEnabled)
+                    if global {
+                        slider(GradeControl.vibrance, "grade_vibrance")
+                        slider(MixerAxis.saturation.title, "grade_saturation")
+                    } else {
+                        GradeWheel(zone: $zone, value: { session.params.wheels[$0, default: 0] }, update: { hue, amount in
+                            var p = session.params
+                            p.wheels[zone.key(.hue)] = hue == 0 ? nil : hue
+                            p.wheels[zone.key(.saturation)] = amount == 0 ? nil : amount
+                            session.params = p
+                        }, interaction: session.parameterInteraction, reset: {
+                            var p = session.params
+                            for key in zone.keys { p.wheels[key] = nil }
+                            session.params = p
+                        }).disabled(!enabled)
+                        ForEach(MixerAxis.allCases) { axis in slider(axis.title, zone.key(axis)) }.id(zone)
+                        slider(GradeControl.balance, "grade_balance")
+                        slider(GradeControl.blending, "grade_blending")
+                    }
+                }
+            }
+            .id(tool)
+            .disabled(session.digitalIntermediateActive)
+        }
+    }
+
+    private func slider(_ label: String, _ key: String) -> some View {
+        let path = global ? \FilmParams.globalColour : \FilmParams.wheels
+        return ScrubSlider(label: label, value: Binding(
+            get: { session.params[keyPath: path][key, default: 0] },
+            set: { session.params[keyPath: path][key] = $0 == 0 ? nil : $0 }),
+            range: GradeControl.range(key), zero: 0, snap: ToolRulerScale.step(in: GradeControl.range(key)),
+            format: { String(format: key.hasSuffix("_hue") ? "%.0f°" : "%.0f", $0) },
+            disabled: !enabled, resolution: 1)
+    }
+}
+#endif
