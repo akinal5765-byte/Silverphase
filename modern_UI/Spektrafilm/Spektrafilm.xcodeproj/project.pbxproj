@@ -144,6 +144,7 @@
 		84E1A9EFD37DC4FCA386919E /* CachePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CachePolicy.swift"; sourceTree = "<group>"; };
 		DBB30F8D45C532075F0987CE /* CameraBrightnessFit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraBrightnessFit.swift"; sourceTree = "<group>"; };
 		5EBA1EA96734DA21A5F7B3AD /* CameraFilterChoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraFilterChoice.swift"; sourceTree = "<group>"; };
+		D445BA4ED85A136B5CA626EA /* ColourMixer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ColourMixer.swift"; sourceTree = "<group>"; };
 		2C3EFD7B5DE8EA57D406BDBB /* CurveMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CurveMath.swift"; sourceTree = "<group>"; };
 		1FBA54A8DDF9F7C6003FE5D2 /* DecodeResidency.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DecodeResidency.swift"; sourceTree = "<group>"; };
 		9664E857B0594E50B4E99308 /* DesktopEditPresets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DesktopEditPresets.swift"; sourceTree = "<group>"; };
@@ -178,6 +179,7 @@
 				84E1A9EFD37DC4FCA386919E /* CachePolicy.swift */,
 				DBB30F8D45C532075F0987CE /* CameraBrightnessFit.swift */,
 				5EBA1EA96734DA21A5F7B3AD /* CameraFilterChoice.swift */,
+				D445BA4ED85A136B5CA626EA /* ColourMixer.swift */,
 				2C3EFD7B5DE8EA57D406BDBB /* CurveMath.swift */,
 				1FBA54A8DDF9F7C6003FE5D2 /* DecodeResidency.swift */,
 				9664E857B0594E50B4E99308 /* DesktopEditPresets.swift */,
@@ -656,6 +658,7 @@
 		EE83664DB0A731881AA7AC0B /* CachePolicy.swift */ = {isa = PBXBuildFile; fileRef = 84E1A9EFD37DC4FCA386919E; };
 		EF7DD6D178135AA3D1CE965B /* CameraBrightnessFit.swift */ = {isa = PBXBuildFile; fileRef = DBB30F8D45C532075F0987CE; };
 		AE231648B1800BBE1F87C312 /* CameraFilterChoice.swift */ = {isa = PBXBuildFile; fileRef = 5EBA1EA96734DA21A5F7B3AD; };
+		DAC23B11252FD460F8BDE182 /* ColourMixer.swift */ = {isa = PBXBuildFile; fileRef = D445BA4ED85A136B5CA626EA; };
 		E886BD4074E7E3786311553F /* CurveMath.swift */ = {isa = PBXBuildFile; fileRef = 2C3EFD7B5DE8EA57D406BDBB; };
 		4DBB0A11BA317C74BFCD4D8E /* DecodeResidency.swift */ = {isa = PBXBuildFile; fileRef = 1FBA54A8DDF9F7C6003FE5D2; };
 		EB7AD1EC1D016EA6F054C03E /* DesktopEditPresets.swift */ = {isa = PBXBuildFile; fileRef = 9664E857B0594E50B4E99308; };
@@ -788,6 +791,7 @@
 				EE83664DB0A731881AA7AC0B /* CachePolicy.swift */,
 				EF7DD6D178135AA3D1CE965B /* CameraBrightnessFit.swift */,
 				AE231648B1800BBE1F87C312 /* CameraFilterChoice.swift */,
+				DAC23B11252FD460F8BDE182 /* ColourMixer.swift */,
 				E886BD4074E7E3786311553F /* CurveMath.swift */,
 				4DBB0A11BA317C74BFCD4D8E /* DecodeResidency.swift */,
 				EB7AD1EC1D016EA6F054C03E /* DesktopEditPresets.swift */,
@@ -1000,6 +1004,7 @@
 		8B3873684B00443EECCEC693 /* CachePolicy.swift */ = {isa = PBXBuildFile; fileRef = 84E1A9EFD37DC4FCA386919E; };
 		CF1FF706D72476DFB06C4557 /* CameraBrightnessFit.swift */ = {isa = PBXBuildFile; fileRef = DBB30F8D45C532075F0987CE; };
 		FEBB7BDE2190736D767753C0 /* CameraFilterChoice.swift */ = {isa = PBXBuildFile; fileRef = 5EBA1EA96734DA21A5F7B3AD; };
+		4ED8EE8B3CDF83362E7A21F8 /* ColourMixer.swift */ = {isa = PBXBuildFile; fileRef = D445BA4ED85A136B5CA626EA; };
 		945B7C96E6D95C47077CA637 /* CurveMath.swift */ = {isa = PBXBuildFile; fileRef = 2C3EFD7B5DE8EA57D406BDBB; };
 		842D1F1ADDED2E0D85465F76 /* DecodeResidency.swift */ = {isa = PBXBuildFile; fileRef = 1FBA54A8DDF9F7C6003FE5D2; };
 		53683BA8777E5EDB2737375B /* DesktopEditPresets.swift */ = {isa = PBXBuildFile; fileRef = 9664E857B0594E50B4E99308; };
@@ -1189,6 +1194,7 @@
 				8B3873684B00443EECCEC693 /* CachePolicy.swift */,
 				CF1FF706D72476DFB06C4557 /* CameraBrightnessFit.swift */,
 				FEBB7BDE2190736D767753C0 /* CameraFilterChoice.swift */,
+				4ED8EE8B3CDF83362E7A21F8 /* ColourMixer.swift */,
 				945B7C96E6D95C47077CA637 /* CurveMath.swift */,
 				842D1F1ADDED2E0D85465F76 /* DecodeResidency.swift */,
 				53683BA8777E5EDB2737375B /* DesktopEditPresets.swift */,

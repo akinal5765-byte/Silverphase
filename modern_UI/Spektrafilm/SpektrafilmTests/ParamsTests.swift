@@ -2,6 +2,28 @@ import CoreGraphics
 import XCTest
 
 final class ParamsTests: XCTestCase {
+    func testMixerIsPrintOnlyAndBypassPreservesTheRecipe() throws {
+        let encoded = try JSONEncoder().encode(FilmParams.default)
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        legacy.removeValue(forKey: "hsl")
+        legacy.removeValue(forKey: "hslEnabled")
+        let old = try JSONDecoder().decode(FilmParams.self, from: JSONSerialization.data(withJSONObject: legacy))
+        XCTAssertTrue(old.hslEnabled)
+        XCTAssertEqual(old.hsl, [:])
+        XCTAssertEqual(Set(MixerBand.allKeys).count, 24)
+        var edited = old
+        edited.hsl = ["hsl_orange_hue": 19, "hsl_blue_lightness": -33]
+        let change = edited.delta(from: old)
+        XCTAssertEqual(change.layers, [.print])
+        XCTAssertEqual(change.delta, ["hsl_orange_hue": .double(19), "hsl_blue_lightness": .double(-33)])
+        edited.hslEnabled = false
+        XCTAssertEqual(edited.fullDelta, old.fullDelta)
+        var restored = try JSONDecoder().decode(FilmParams.self, from: JSONEncoder().encode(edited))
+        XCTAssertFalse(restored.hslEnabled)
+        restored.hslEnabled = true
+        XCTAssertEqual(restored.delta(from: old).delta, change.delta)
+    }
+
     func testNegativeDarkroomChoiceSurvivesReversalDetourAndSidecar() throws {
         for route in [DarkroomRoute.paper, .digital, .direct, .cineon] {
             var params = FilmParams.default
@@ -682,7 +704,7 @@ final class ParamsTests: XCTestCase {
                                   // sent until the 2026-09-17 rework, which is
                                   // why `Custom` needed no new field.
                                   "auto_exposure"]
-        XCTAssertEqual(Set(FilmParams.default.wire.map(\.name)), known)
+        XCTAssertEqual(Set(FilmParams.default.wire.map(\.name)), known.union(MixerBand.allKeys))
     }
 
     /// `Custom` is `auto_exposure = false` and nothing else, and the four

@@ -14,8 +14,8 @@ final class SettingsClipboardTests: XCTestCase {
         for name in symbols {
             XCTAssertNotNil(NSImage(systemSymbolName: name, accessibilityDescription: nil), name)
         }
-        let groups: [ClipboardGroup] = [.camera, .film, .print, .filmEdge]
-        let stages: [InspectorStage] = [.camera, .film, .print, .filmEdge]
+        let groups: [ClipboardGroup] = [.camera, .film, .print, .grading, .filmEdge]
+        let stages: [InspectorStage] = [.camera, .film, .print, .grading, .filmEdge]
         XCTAssertEqual(Array(ClipboardGroup.topLevel.prefix(groups.count)), groups)
         XCTAssertEqual(InspectorStage.allCases, stages + [.geometry])
         XCTAssertEqual(ClipboardGroup.print.presentedSubgroups, [.development, .output])
@@ -49,6 +49,7 @@ final class SettingsClipboardTests: XCTestCase {
         var source = Sidecar()
         source.params.filmStock = "fujifilm_pro_400h"
         source.params.printStock = "kodak_ultra_endura"
+        source.params.hsl = ["hsl_blue_hue": 20, "hsl_red_lightness": -12]
         source.decode.temperature = 4321 // Camera's As Shot value must not be archived.
         source.solvedEV = 5.12345
         let request = SettingsCopyRequest(settings: source, sourceName: "private original.arw",
@@ -79,6 +80,13 @@ final class SettingsClipboardTests: XCTestCase {
         let paper = try snapshot(["paperStock"])
         let all = try XCTUnwrap(SettingsClip(preset: restored))
         XCTAssertEqual(Set(all.items.map(\.rawValue)), Set(fields.keys))
+        target.params.hsl = ["hsl_orange_saturation": 30]
+        let legacy = try snapshot(Set(fields.keys).subtracting(["hsl"]))
+        XCTAssertEqual(legacy.applied(to: target).params.hsl, target.params.hsl)
+        XCTAssertEqual(all.applied(to: target).params.hsl, source.params.hsl)
+        var expected = target
+        expected.params.hsl = source.params.hsl
+        XCTAssertEqual(try snapshot(["hsl"]).applied(to: target), expected)
         let materials = SettingsClip.presetMaterials(restored)
         XCTAssertEqual(materials.film?.id, source.params.filmStock)
         XCTAssertEqual(materials.paper?.id, source.params.printStock)
@@ -369,6 +377,7 @@ final class SettingsClipboardTests: XCTestCase {
         p.exposureCompensationEV = 1.5
         p.autoExposureMethod = "protect_highlights"
         p.autoExposure = false
+        p.hsl = ["hsl_green_saturation": 28]
         p.filmFormatMM = 60
         p.filmFrame = "120"
         p.filmSide = FilmSide.long.rawValue

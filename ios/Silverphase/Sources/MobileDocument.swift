@@ -968,6 +968,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
 
     func value(_ key: String) -> WireValue? {
         func raw(_ key: String) -> WireValue? { current?.recipe[key] ?? pendingDefaultValues[key] ?? resolved[key] ?? MobileProcessContract.clientDefaults[key] ?? MobileProcessContract.defaults[key] }
+        if key.hasPrefix("hsl_") {
+            return current?.recipe[key] ?? MobileProcessContract.defaults[key]
+        }
         if key == "film_colour_active" || key == "film_strength" {
             return current?.recipe[key] ?? pendingDefaultValues[key] ?? MobileProcessContract.clientDefaults[key]
         }
@@ -1175,6 +1178,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
             if route == "digital" { keys = scan + DigitalScan.keys }
             else if route == "paper" { keys = scan + ["glare_active", "glare_amount", "extended_dynamic_range", "_printBrightnessStops", "print_exposure", "print_contrast", "_paperGrade", "y_filter_shift", "m_filter_shift", "preflash_exposure", "_printEffects", "enlarger_diffusion_active", "enlarger_diffusion_family", "enlarger_diffusion_strength", "enlarger_diffusion_range"]
             } else { keys = scan }
+        case .grading: keys = MixerBand.allKeys + ["_hslEnabled"]
         case .filmEdge:
             keys = MobileProcessContract.clientDefaults.keys.filter {
                 $0.hasPrefix("overscan_")

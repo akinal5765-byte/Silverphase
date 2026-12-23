@@ -11,7 +11,7 @@ damage_lab = '--film-damage-lab' in sys.argv
 project_name = 'SilverphaseFilmDamageLab.xcodeproj' if damage_lab else 'Silverphase.xcodeproj'
 bundle_prefix = 'com.silverphase.editor.filmdamagelab' if damage_lab else 'com.silverphase.editor'
 shared = repo / 'modern_UI/Spektrafilm/Spektrafilm/Model'
-sources = sorted((root / 'Sources').glob('*.swift')) + [shared / 'StockCatalogCore.swift', shared / 'ParamValue.swift', shared / 'EditPresets.swift', shared / 'Geometry.swift', shared / 'CameraBrightnessFit.swift', shared / 'OutputGamutPolicy.swift', shared / 'RAWDecodeSharpening.swift', shared.parent / 'Canvas/FilmDamage.swift']
+sources = sorted((root / 'Sources').glob('*.swift')) + [shared / 'StockCatalogCore.swift', shared / 'ParamValue.swift', shared / 'ColourMixer.swift', shared / 'EditPresets.swift', shared / 'Geometry.swift', shared / 'CameraBrightnessFit.swift', shared / 'OutputGamutPolicy.swift', shared / 'RAWDecodeSharpening.swift', shared.parent / 'Canvas/FilmDamage.swift']
 def uid(value): return hashlib.sha1(value.encode()).hexdigest()[:24].upper()
 def quote(value): return '"' + value.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n') + '"'
 objects = []

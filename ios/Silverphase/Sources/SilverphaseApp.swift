@@ -255,7 +255,7 @@ import OSLog
 }
 
 enum MobileStage: String, CaseIterable, Identifiable {
-    case camera = "拍摄", film = "胶片", print = "彩色放大", filmEdge = "片边", geometry = "构图"
+    case camera = "拍摄", film = "胶片", print = "彩色放大", grading = "调色", filmEdge = "片边", geometry = "构图"
 
     /// The stage's name, for the toolbar and for the clipboard's group headers.
     ///
@@ -271,6 +271,7 @@ enum MobileStage: String, CaseIterable, Identifiable {
         case .film: T("Film", "胶片", "膠片", in: language)
         case .print: T("Darkroom", "暗房", "暗房", in: language)
         case .geometry: T("Crop", "构图", "構圖", in: language)
+        case .grading: T("Grading", "调色", "調色", in: language)
         case .filmEdge: T("Film Appearance", "胶片外观", "膠片外觀", in: language)
         }
     }
@@ -293,6 +294,7 @@ enum MobileStage: String, CaseIterable, Identifiable {
         case .film: "film"
         case .print: "print"
         case .geometry: "geometry"
+        case .grading: "grading"
         case .filmEdge: "filmEdge"
         }
     }
@@ -302,6 +304,7 @@ enum MobileStage: String, CaseIterable, Identifiable {
         case .film: "film"
         case .print: "flask"
         case .geometry: "crop"
+        case .grading: "slider.horizontal.3"
         case .filmEdge: "photo.artframe"
         }
     }
@@ -527,6 +530,7 @@ struct MobileEditor: View {
             .onChange(of: document.selection) { _, id in if id == nil { returnToLibrary?() } }
             .onAppear {
 #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("--show-grading") { inspector = true; stage = .grading }
                 if ProcessInfo.processInfo.arguments.contains("--show-parameters") { inspector = true }
                 if ProcessInfo.processInfo.arguments.contains("--show-materials") { materials = true; inspector = true; stage = .film }
 #endif

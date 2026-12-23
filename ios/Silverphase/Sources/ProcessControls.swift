@@ -72,6 +72,7 @@ struct ProcessControls: View {
         static var dateBack: String { T("Date Back", "日期背", "日期背") }
     }
 
+    @State private var band = MixerBand.red
     @Bindable var document: MobileDocument
     @Environment(MobileOverlays.self) private var overlays
     let stage: MobileStage
@@ -200,6 +201,8 @@ struct ProcessControls: View {
                 } else {
                     Text(T("Enable Film Colour and raise simulation strength to use this stage.", "在「胶片」中开启胶片色彩，并将模拟强度调至 0 以上即可使用暗房。", "在「膠片」中開啟膠片色彩，並將模擬強度調至 0 以上即可使用暗房。")).font(EditorDesign.help)
                 }
+            case .grading:
+                mixerControls.disabled(diActive)
             case .filmEdge:
                 section(T("Film Edge", "片边", "片邊"))
                 let format = document.value("overscan_format")?.stringValue ?? "135"
@@ -382,6 +385,20 @@ struct ProcessControls: View {
     private var filmIsMonochrome: Bool {
         document.value("film_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isMonochrome == true
     }
+    private var mixerControls: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            flag(T("HSL Colour Mixer", "HSL 色彩混合器", "HSL 色彩混合器"), "_hslEnabled")
+            MixerBandPicker(selection: $band, modified: { colour in
+                colour.keys.contains { (document.value($0)?.doubleValue ?? 0) != 0 }
+            }, reset: { document.resetKeys(band.keys) })
+            ForEach(MixerAxis.allCases) { axis in
+                number(axis.title, band.key(axis), -100...100, fractionDigits: 0)
+            }
+            .id(band)
+            .disabled(document.value("_hslEnabled")?.boolValue == false)
+        }
+    }
+
     private func section(_ title: String) -> some View {
         ToolSectionTitle(title: title)
     }

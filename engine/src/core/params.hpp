@@ -21,6 +21,7 @@
 // `engine/tests/parity_schema.py` diffs the two, so a row added on one side
 // and not the other is a test failure rather than a slider that does nothing.
 #pragma once
+#include <array>
 #include <string>
 #include <vector>
 
@@ -493,6 +494,8 @@ struct DebugParams {
 };
 
 struct Params {
+    // Per-colour hue, saturation and lightness in UI units (-100...100).
+    std::array<double, 24> hsl{};
     Profile film, print;
     /// The paper whose spectral sensitivity defines the DI's printing density:
     /// the film's own `target_print`, the paper it was balanced for, loaded

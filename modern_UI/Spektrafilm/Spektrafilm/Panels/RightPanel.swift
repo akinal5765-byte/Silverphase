@@ -24,7 +24,7 @@
 import SwiftUI
 
 enum InspectorStage: String, CaseIterable, Identifiable {
-    case camera, film, print, filmEdge, geometry
+    case camera, film, print, grading, filmEdge, geometry
 
     var id: String { rawValue }
 
@@ -33,6 +33,7 @@ enum InspectorStage: String, CaseIterable, Identifiable {
         case .camera: T("Capture", "拍摄", "拍攝")
         case .film: L(.sectionFilm)
         case .print: T("Darkroom", "暗房", "暗房")
+        case .grading: T("Grading", "调色", "調色")
         case .filmEdge: T("Film Appearance", "胶片外观", "膠片外觀")
         case .geometry: T("Crop", "构图", "構圖")
         }
@@ -43,6 +44,7 @@ enum InspectorStage: String, CaseIterable, Identifiable {
         case .camera: "camera"
         case .film: "film"
         case .print: "flask"
+        case .grading: "slider.horizontal.3"
         case .filmEdge: "photo.artframe"
         case .geometry: "crop"
         }
@@ -73,6 +75,7 @@ struct RightPanel: View {
                                 .font(.callout).foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                    case .grading: ColourMixerSection(session: session)
                     case .filmEdge: FilmEdgeSection(session: session)
                     case .geometry:
                         if session.halfFramePair == nil { CropSection(session: session) } else { HalfFramePairSection(session: session) }
