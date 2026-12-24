@@ -17,7 +17,7 @@
 
 Silverphase 是一间在设备上运行的**开源数字暗房**，适用于 **macOS、iPhone 和 iPad**。
 
-**1.5.0 发版准备中。** 这一版可以把同一张模拟负片印到不同相纸上，也可以跳过相纸，直接把负片冲扫成正像。冲扫之后，再用八色 HSL 和三向色轮调整成片；想在下一张沿用同一套处理，可保存为本地编辑预设。[查看 1.5.0 的变化](docs/development/RELEASE-1.5.0.md#简体中文)
+**1.5.0 macOS 已发布，iOS／iPadOS 已上传、尚未送审。** 这一版可以把同一张模拟负片印到不同相纸上，也可以跳过相纸，直接把负片冲扫成正像。冲扫之后，再用八色 HSL 和三向色轮调整成片；想在下一张沿用同一套处理，可保存为本地编辑预设。[查看 1.5.0 的变化](docs/development/RELEASE-1.5.0.md#简体中文)
 
 ### 同一张底片，两种相纸
 
@@ -29,7 +29,7 @@ Silverphase 是一间在设备上运行的**开源数字暗房**，适用于 **m
 
 | 平台 | 下载入口 | 系统要求 |
 |---|---|---|
-| macOS | [1.4.6（构建 9）](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) · Apple Silicon DMG | macOS 15 或更高 |
+| macOS | [1.5.0（构建 10）](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) · Apple Silicon DMG | macOS 15 或更高 |
 | iPhone／iPad | [App Store](https://apps.apple.com/app/id6829987567) · [TestFlight 测试版](https://testflight.apple.com/join/uwY3ZYJp) | iOS／iPadOS 18 或更高 |
 
 macOS 可在「设置 → 软件更新」检查新版。GitHub DMG 使用 ad-hoc 签名，未经 Apple 公证。[安装与校验指南](docs/BINARY-RELEASES.zh-CN.md)
@@ -144,14 +144,16 @@ CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素*
 
 ### iPhone 与 iPad
 
-可从「照片」或「文件」导入，也可直接拍摄。支持本地图库、评分与旗标、批量编辑与导出，并为常规 iPhone、iPhone Duo 和 iPad 提供各自的布局。[iOS 指南](ios/README.zh-CN.md) · [平台控制与设备限制](ios/CONTROL-AUDIT.md) · [真实照片界面截图](screenshots/ios/2026-11-27/README.md)
+可从「照片」或「文件」导入，也可直接拍摄。支持本地图库、评分与旗标、批量编辑与导出，并为常规 iPhone、iPhone Duo 和 iPad 提供各自的布局。iPhone 18 Pro 等支持硬件可变光圈的设备可在兼容拍摄格式下使用光圈优先。[iOS 指南](ios/README.zh-CN.md) · [平台控制与设备限制](ios/CONTROL-AUDIT.md) · [真实照片界面截图](screenshots/ios/2026-11-27/README.md)
 
 ## 版本记录
 
-[1.5.0 双端版本说明（发版准备）](docs/development/RELEASE-1.5.0.md#简体中文)包括暗房、调色、编辑预设、Apple RAW 9 的适用条件和移动端调整。下表保留已记录版本；实际下载入口见[下载](#下载)。
+[1.5.0 双端版本说明](docs/development/RELEASE-1.5.0.md#简体中文)包括暗房、调色、编辑预设、Apple RAW 9 的适用条件和移动端调整。下表区分发布与源码记录；实际下载入口见[下载](#下载)。
 
 | 版本 | 平台 | 构建 | 主要改动 | 说明 |
 |---|---|---:|---|---|
+| 1.5.0 | macOS | 10 | 三种暗房方式、HSL、三向色轮、编辑预设、受支持的 Apple RAW 9。 | [发布说明](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) |
+| 1.5.0 | iOS / iPadOS | 27 | 同步暗房与调色、RAW 9、具名预设、硬件可变光圈。 | [源码记录](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.0) · [商店状态](ios/APP-STORE.zh-CN.md#ios-150-build-27) |
 | 1.4.6 | macOS | 9 | 实验性胶片瑕疵：可独立添加灰尘与毛发、过片划痕。 | [发布说明](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) |
 | 1.4.5 | macOS | 8 | 八语界面、按项目复制编辑、可关闭胶片色彩。 | [发布说明](modern_UI/Spektrafilm/releases/1.4.5.md) |
 | 1.4.5 | iOS / iPadOS | 13 | 八语界面、按项目复制编辑、常规 iPhone 可横滑切换胶片和相纸。 | [版本说明](ios/releases/1.4.5.md) · [商店状态](ios/APP-STORE.zh-CN.md#ios-145-build-13) |

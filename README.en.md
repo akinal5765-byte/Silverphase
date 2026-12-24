@@ -17,7 +17,7 @@
 
 Silverphase is an **open-source, on-device darkroom** for **macOS, iPhone and iPad**.
 
-**1.5.0 is in preparation.** Print the same simulated negative on different papers, or scan it to a positive without paper. Then use the eight-band HSL mixer and three-way color wheels to grade the result. Save the edits as a local preset to reuse them on your next photo. [What's changing in 1.5.0](docs/development/RELEASE-1.5.0.md#english)
+**1.5.0 is available for macOS; the iOS/iPadOS build has been uploaded, pending submission for review.** Print the same simulated negative on different papers, or scan it to a positive without paper. Then use the eight-band HSL mixer and three-way color wheels to grade the result. Save the edits as a local preset to reuse them on your next photo. [What's changing in 1.5.0](docs/development/RELEASE-1.5.0.md#english)
 
 ### Same negative, two papers
 
@@ -29,7 +29,7 @@ One Portra 400 negative, two simulated prints: **Portra Endura** and **Supra End
 
 | Platform | Download | Requirements |
 |---|---|---|
-| macOS | [1.4.6 (build 9)](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) · Apple silicon DMG | macOS 15 or later |
+| macOS | [1.5.0 (build 10)](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) · Apple silicon DMG | macOS 15 or later |
 | iPhone and iPad | [App Store](https://apps.apple.com/app/id6829987567) · [TestFlight beta](https://testflight.apple.com/join/uwY3ZYJp) | iOS or iPadOS 18 or later |
 
 On macOS, check for updates in Settings → Software Update. The GitHub DMG uses an ad-hoc signature and has no Apple notarization. [Installation and checksum guide](docs/BINARY-RELEASES.md)
@@ -144,14 +144,16 @@ Work with folders, soft-proof images, and create two-photo half-frame compositio
 
 ### iPhone and iPad
 
-Import from Photos or Files, or use the in-app camera. The editor has a local library, ratings and flags, batch editing and export, and layouts for conventional iPhones, iPhone Duo, and iPad. [iOS guide](ios/README.md) · [Controls and device limitations](ios/CONTROL-AUDIT.en.md) · [Real-photo screenshots](screenshots/ios/2026-11-27/README.md)
+Import from Photos or Files, or use the in-app camera. The editor has a local library, ratings and flags, batch editing and export, and layouts for conventional iPhones, iPhone Duo, and iPad. Aperture priority supports hardware variable aperture on compatible capture formats, including on iPhone 18 Pro. [iOS guide](ios/README.md) · [Controls and device limitations](ios/CONTROL-AUDIT.en.md) · [Real-photo screenshots](screenshots/ios/2026-11-27/README.md)
 
 ## Release notes
 
-The [1.5.0 release preview](docs/development/RELEASE-1.5.0.md#english) covers the darkroom, grading, edit presets, Apple RAW 9 requirements and mobile changes. The table below lists earlier versions; see [Download](#download) for available builds.
+The [1.5.0 release notes](docs/development/RELEASE-1.5.0.md#english) covers the darkroom, grading, edit presets, Apple RAW 9 requirements and mobile changes. The table distinguishes published releases and source milestones; see [Download](#download) for available builds.
 
 | Version | Platform | Build | Highlights | Details |
 |---|---|---:|---|---|
+| 1.5.0 | macOS | 10 | Three darkroom methods, HSL, three-way color grading, edit presets, supported Apple RAW 9. | [Release notes](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) |
+| 1.5.0 | iOS / iPadOS | 27 | Shared darkroom and grading, RAW 9, named presets, hardware variable aperture. | [Source milestone](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.0) · [Store status](ios/APP-STORE.md#ios-150-build-27) |
 | 1.4.6 | macOS | 9 | Experimental film damage, with separate controls for dust and fibers and for film-transport scratches. | [Release notes](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) |
 | 1.4.5 | macOS | 8 | Eight interface languages, selective copying of edits, and optional film color. | [Notes](modern_UI/Spektrafilm/releases/1.4.5.md) |
 | 1.4.5 | iOS / iPadOS | 13 | Eight interface languages, selective copying of edits, and swipe-to-switch film and paper on standard iPhones. | [Notes](ios/releases/1.4.5.md) · [Store status](ios/APP-STORE.md#ios-145-build-13) |

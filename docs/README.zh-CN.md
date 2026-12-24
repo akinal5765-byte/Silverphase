@@ -10,8 +10,8 @@ Silverphase 是 Hanze Qiu 的 SpektraLab 与 Andrea Volpato 的 spektrafilm 的�
 |---|---|
 | 产品介绍和基本构建 | [中文 README](../README.md) |
 | macOS 下载、签名、App Store、TestFlight | [下载与发布渠道](BINARY-RELEASES.zh-CN.md) |
-| macOS 安装包与移动端分发记录 | [macOS 1.4.6（构建 9）](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) · [iOS／iPadOS 分发历史](../ios/APP-STORE.zh-CN.md) |
-| 下一版本源码 | [Silverphase 1.5.0 发版准备](development/RELEASE-1.5.0.md#简体中文) |
+| macOS 安装包与移动端分发记录 | [macOS 1.5.0（构建 10）](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) · [iOS／iPadOS 分发历史](../ios/APP-STORE.zh-CN.md) |
+| 当前版本源码 | [Silverphase 1.5.0 版本说明](development/RELEASE-1.5.0.md#简体中文) |
 | App Store 上传、送审和测试 | [分发记录](../ios/APP-STORE.zh-CN.md) |
 | 升级、使用帮助和隐私 | [macOS 迁移](MACOS-IDENTITY-UPGRADE.md#macos-新版如何保留旧编辑) · [支持](SUPPORT.md) · [隐私政策](PRIVACY.md) |
 | Lightroom Classic 外部编辑 | [图文教程](LIGHTROOM-CLASSIC.md) |
