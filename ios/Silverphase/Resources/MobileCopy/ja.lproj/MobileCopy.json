@@ -212,9 +212,7 @@
   "MobileEngine|The 8-bit image could not be written": "8ビット画像を書き込めませんでした",
   "MobileEngine|The Digital Intermediate could not be created": "デジタルインターミディエイトを作成できませんでした",
   "MobileEngine|The Digital Intermediate view LUT is missing": "デジタルインターミディエイトの表示用LUTが見つかりません",
-  "MobileEngine|The RAW original preview could not be created": "RAWの元データのプレビューを作成できませんでした",
   "MobileEngine|The TIFF preview page could not be written": "TIFFプレビューを書き込めませんでした",
-  "MobileEngine|The colour resources are missing": "色処理に必要なデータが見つかりません",
   "MobileEngine|The colour-managed image could not be created": "カラー管理された画像を作成できませんでした",
   "MobileEngine|The development session is not prepared": "現像の準備ができていません",
   "MobileEngine|The export file could not be created": "書き出しファイルを作成できませんでした",
@@ -227,10 +225,8 @@
   "MobileEngine|The original could not be read": "元の写真を読み込めませんでした",
   "MobileEngine|The original detail could not be created": "元の解像度の画像を作成できませんでした",
   "MobileEngine|The original detail could not be read": "元の解像度の画像を読み込めませんでした",
-  "MobileEngine|The original produced no output": "元の写真から画像を生成できませんでした",
   "MobileEngine|The output size could not be scaled": "出力サイズを変更できませんでした",
   "MobileEngine|The scene placement is outside the usable range": "シーンの露出配置が対応範囲外です",
-  "MobileEngine|The system cannot decode this RAW": "システムがこのRAWに対応していません",
   "MobileEngine|There is not enough memory for this simulation size. Restore the original simulation size from the Film stage menu.": "このシミュレーションサイズに必要なメモリが足りません。「フィルム」工程のメニューで、元のシミュレーションサイズに戻してください。",
   "MobileEngine|There is not enough memory to export at this size safely. Lower the pixel limit or the output long edge.": "このサイズで安全に書き出すためのメモリが足りません。ピクセル数の上限または書き出し時の長辺のサイズを小さくしてください。",
   "MobileEngine|This image is larger than the memory budget on this phone allows": "この画像を読み込むためのメモリが、このデバイスでは足りません",
@@ -1005,5 +1001,10 @@
   "SilverphaseApp|Fine-tune colour with the eight-band HSL mixer, three-way colour wheels, and global vibrance and saturation.": "8色域のHSLカラーミキサー、3方向カラーホイール、全体の自然な彩度と彩度で色を細かく調整できます。",
   "SilverphaseApp|Save reusable editing presets and choose which adjustments to apply.": "再利用できる編集プリセットを保存し、適用する調整項目を選べます。",
   "SilverphaseApp|On iOS and iPadOS 27, supported RAW files can use Apple RAW 9, with automatic fallback when needed.": "iOSおよびiPadOS 27では対応するRAWファイルにApple RAW 9を使用し、必要に応じて自動的に従来のデコーダーに切り替えます。",
-  "SilverphaseApp|Refined ruler gestures, preview updates, and editing performance.": "スライダーの操作、プレビューの更新、編集パフォーマンスを改善しました。"
+  "SilverphaseApp|Refined ruler gestures, preview updates, and editing performance.": "スライダーの操作、プレビューの更新、編集パフォーマンスを改善しました。",
+  "ColourMixer|Reset tint": "色合いをリセット",
+  "MobileDevelopment|The camera preview colour buffer could not be allocated": "カメラプレビューのカラーバッファを確保できませんでした",
+  "MobileDevelopment|The working-space preview shader is missing": "作業用色空間のプレビューシェーダが見つかりません",
+  "MobileSettings|Off by default. Turn on to use the system’s local contrast enhancement for supported RAW files.": "デフォルトではオフです。オンにすると、対応するRAWファイルにシステムのローカルコントラスト補正を適用します。",
+  "MobileSettings|RAW local contrast": "RAWのローカルコントラスト"
 }

@@ -214,9 +214,7 @@
   "MobileEngine|The 8-bit image could not be written": "No se ha podido escribir la imagen de 8 bits.",
   "MobileEngine|The Digital Intermediate could not be created": "No se ha podido crear el intermedio digital.",
   "MobileEngine|The Digital Intermediate view LUT is missing": "Falta la LUT de visualización del intermedio digital.",
-  "MobileEngine|The RAW original preview could not be created": "No se ha podido crear la vista previa del original RAW.",
   "MobileEngine|The TIFF preview page could not be written": "No se ha podido escribir la página de vista previa del TIFF.",
-  "MobileEngine|The colour resources are missing": "Faltan los recursos de color.",
   "MobileEngine|The colour-managed image could not be created": "No se ha podido crear la imagen con gestión de color.",
   "MobileEngine|The development session is not prepared": "La sesión de revelado aún no está lista.",
   "MobileEngine|The export file could not be created": "No se ha podido crear el archivo de exportación.",
@@ -229,10 +227,8 @@
   "MobileEngine|The original could not be read": "No se ha podido leer el original.",
   "MobileEngine|The original detail could not be created": "No se ha podido generar la vista de detalle del original.",
   "MobileEngine|The original detail could not be read": "No se ha podido leer el detalle original.",
-  "MobileEngine|The original produced no output": "No se ha generado ninguna imagen a partir del original.",
   "MobileEngine|The output size could not be scaled": "No se ha podido ajustar el tamaño de salida.",
   "MobileEngine|The scene placement is outside the usable range": "La exposición de la escena queda fuera del intervalo utilizable.",
-  "MobileEngine|The system cannot decode this RAW": "El sistema no puede decodificar este RAW.",
   "MobileEngine|There is not enough memory for this simulation size. Restore the original simulation size from the Film stage menu.": "No hay memoria suficiente para este tamaño de simulación. Restablece el tamaño original desde el menú Película.",
   "MobileEngine|There is not enough memory to export at this size safely. Lower the pixel limit or the output long edge.": "No hay memoria suficiente para exportar con seguridad a este tamaño. Reduce el límite de píxeles o la longitud del lado mayor.",
   "MobileEngine|This image is larger than the memory budget on this phone allows": "La imagen supera la memoria disponible en este teléfono.",
@@ -1019,5 +1015,10 @@
   "SilverphaseApp|Fine-tune colour with the eight-band HSL mixer, three-way colour wheels, and global vibrance and saturation.": "Ajusta el color con el mezclador HSL de ocho gamas, las ruedas de color de tres vías y la intensidad y saturación globales.",
   "SilverphaseApp|Save reusable editing presets and choose which adjustments to apply.": "Guarda ajustes preestablecidos de edición reutilizables y elige qué ajustes aplicar.",
   "SilverphaseApp|On iOS and iPadOS 27, supported RAW files can use Apple RAW 9, with automatic fallback when needed.": "En iOS y iPadOS 27, los RAW compatibles pueden usar Apple RAW 9 y recurrir automáticamente a un decodificador anterior cuando sea necesario.",
-  "SilverphaseApp|Refined ruler gestures, preview updates, and editing performance.": "Mejoras en los gestos de los controles, las actualizaciones de vista previa y el rendimiento de edición."
+  "SilverphaseApp|Refined ruler gestures, preview updates, and editing performance.": "Mejoras en los gestos de los controles, las actualizaciones de vista previa y el rendimiento de edición.",
+  "ColourMixer|Reset tint": "Restablecer matiz",
+  "MobileDevelopment|The camera preview colour buffer could not be allocated": "No se pudo reservar el búfer de color para la vista previa de la cámara",
+  "MobileDevelopment|The working-space preview shader is missing": "Falta el sombreador de vista previa del espacio de trabajo",
+  "MobileSettings|Off by default. Turn on to use the system’s local contrast enhancement for supported RAW files.": "Desactivado de forma predeterminada. Actívalo para usar la mejora de contraste local del sistema en los archivos RAW compatibles.",
+  "MobileSettings|RAW local contrast": "Contraste local RAW"
 }

@@ -212,9 +212,7 @@
   "MobileEngine|The 8-bit image could not be written": "8비트 이미지를 저장할 수 없습니다.",
   "MobileEngine|The Digital Intermediate could not be created": "디지털 인터미디엇을 만들 수 없습니다.",
   "MobileEngine|The Digital Intermediate view LUT is missing": "디지털 인터미디엇 보기용 LUT가 없습니다.",
-  "MobileEngine|The RAW original preview could not be created": "RAW 원본 미리보기를 만들 수 없습니다.",
   "MobileEngine|The TIFF preview page could not be written": "TIFF 미리보기 페이지를 기록할 수 없습니다.",
-  "MobileEngine|The colour resources are missing": "색상 리소스가 없습니다.",
   "MobileEngine|The colour-managed image could not be created": "색상 관리가 적용된 이미지를 만들 수 없습니다.",
   "MobileEngine|The development session is not prepared": "현상 세션이 준비되지 않았습니다.",
   "MobileEngine|The export file could not be created": "내보내기 파일을 만들 수 없습니다.",
@@ -227,10 +225,8 @@
   "MobileEngine|The original could not be read": "원본을 읽을 수 없습니다.",
   "MobileEngine|The original detail could not be created": "원본 세부 정보를 만들 수 없습니다.",
   "MobileEngine|The original detail could not be read": "원본 세부 정보를 읽을 수 없습니다.",
-  "MobileEngine|The original produced no output": "원본에서 결과 이미지를 만들지 못했습니다.",
   "MobileEngine|The output size could not be scaled": "출력 크기를 조절할 수 없습니다.",
   "MobileEngine|The scene placement is outside the usable range": "장면 배치가 사용 가능한 범위를 벗어납니다.",
-  "MobileEngine|The system cannot decode this RAW": "시스템에서 이 RAW 파일을 디코딩할 수 없습니다.",
   "MobileEngine|There is not enough memory for this simulation size. Restore the original simulation size from the Film stage menu.": "이 크기로 시뮬레이션할 메모리가 부족합니다. ‘필름’ 단계 메뉴에서 원래 시뮬레이션 크기로 복원해 주세요.",
   "MobileEngine|There is not enough memory to export at this size safely. Lower the pixel limit or the output long edge.": "이 크기로 내보낼 메모리가 부족합니다. 최대 화소 수나 출력 이미지의 긴 변을 줄여 주세요.",
   "MobileEngine|This image is larger than the memory budget on this phone allows": "이미지가 너무 커서 이 기기에서 사용할 수 있는 메모리를 초과합니다.",
@@ -1005,5 +1001,10 @@
   "SilverphaseApp|Fine-tune colour with the eight-band HSL mixer, three-way colour wheels, and global vibrance and saturation.": "8개 색상 범위의 HSL 믹서, 3방향 컬러 휠, 전체 생동감 및 채도로 색을 세밀하게 조정하세요.",
   "SilverphaseApp|Save reusable editing presets and choose which adjustments to apply.": "재사용 가능한 편집 프리셋을 저장하고 적용할 조정 항목을 선택하세요.",
   "SilverphaseApp|On iOS and iPadOS 27, supported RAW files can use Apple RAW 9, with automatic fallback when needed.": "iOS 및 iPadOS 27에서 지원하는 RAW 파일은 Apple RAW 9를 사용하며 필요 시 이전 디코더로 자동 전환됩니다.",
-  "SilverphaseApp|Refined ruler gestures, preview updates, and editing performance.": "슬라이더 동작, 미리보기 업데이트 및 편집 성능을 개선했습니다."
+  "SilverphaseApp|Refined ruler gestures, preview updates, and editing performance.": "슬라이더 동작, 미리보기 업데이트 및 편집 성능을 개선했습니다.",
+  "ColourMixer|Reset tint": "색조 재설정",
+  "MobileDevelopment|The camera preview colour buffer could not be allocated": "카메라 미리보기용 색상 버퍼를 할당할 수 없습니다",
+  "MobileDevelopment|The working-space preview shader is missing": "작업 색 공간의 미리보기 셰이더가 없습니다",
+  "MobileSettings|Off by default. Turn on to use the system’s local contrast enhancement for supported RAW files.": "기본값은 꺼짐입니다. 켜면 지원되는 RAW 파일에 시스템의 로컬 대비 향상을 적용합니다.",
+  "MobileSettings|RAW local contrast": "RAW 로컬 대비"
 }
