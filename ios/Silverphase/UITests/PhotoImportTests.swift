@@ -649,6 +649,49 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(app.buttons["photo-detail.edit"].waitForExistence(timeout: 5))
     }
 
+    @MainActor func testPhotoDetailFilmstripRepeatedLongScrubsSettleAndStayResponsive() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "--gallery-raw-badge-fixture", "--gallery-tile-audit", "--photo-detail-strip-audit",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let first = app.buttons["library.photo.Frame 000"]
+        XCTAssertTrue(first.waitForExistence(timeout: 25)); first.tap()
+        let photo = app.images["photo-detail.image"]
+        let strip = app.descendants(matching: .any).matching(identifier: "photo-detail.filmstrip").firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 8))
+        XCTAssertTrue(strip.waitForExistence(timeout: 5))
+        func frameNumber() -> Int { Int(photo.label.split(separator: " ").last ?? "") ?? -1 }
+        // Real UIKit pan/deceleration gestures across cold and warm thumbnail
+        // windows, then reverse; not programmatic selection of a single item.
+        for direction in [true, false, true, false] {
+            let before = frameNumber()
+            for _ in 0..<5 {
+                if direction { strip.swipeLeft(velocity: .fast) }
+                else { strip.swipeRight(velocity: .fast) }
+            }
+            XCTAssertTrue(photo.exists)
+            let after = frameNumber()
+            XCTAssertGreaterThanOrEqual(after, 0)
+            if direction { XCTAssertGreaterThan(after, before + 10) }
+            else { XCTAssertLessThan(after, before - 10) }
+            let chosen = strip.descendants(matching: .any).matching(NSPredicate(format: "label == %@", photo.label)).firstMatch
+            let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "36pt"), object: chosen)
+            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 8), .completed)
+            XCTAssertEqual(photo.label, chosen.label)
+        }
+        // Returning and reopening checks that the scene and UI are not stuck.
+        app.buttons["photo-detail.back"].tap()
+        XCTAssertTrue(photo.waitForNonExistence(timeout: 8))
+        let grid = app.collectionViews["library.native-grid"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 8))
+        let target = grid.buttons.allElementsBoundByIndex.first { $0.isHittable }
+        XCTAssertNotNil(target)
+        target?.tap()
+        XCTAssertTrue(photo.waitForExistence(timeout: 8))
+    }
+
     @MainActor func testPhotoDetailFilmstripDragUpdatesCanvas() {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--documentation-captures",

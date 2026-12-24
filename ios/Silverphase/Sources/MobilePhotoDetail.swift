@@ -171,7 +171,16 @@ struct MobilePhotoDetail: View {
             }
         }
         .background(MobileStyle.canvas.ignoresSafeArea())
-        .task(id: PreviewRequest(source: photo.map { document.libraryRenderRequestKey($0) }, scrubbing: stripScrubbing, edge: fitEdge, zoomed: zoomedDemand)) {
+        .task(id: PreviewRequest(source: stripScrubbing ? nil : photo.map { document.libraryRenderRequestKey($0) },
+                                 scrubbing: stripScrubbing, edge: stripScrubbing ? nil : fitEdge,
+                                 zoomed: !stripScrubbing && zoomedDemand)) {
+            // During momentum scrolling the cell supplies the only preview.
+            // Do not open the source, probe neighbors, or fit film for photos
+            // which the user merely passes through.
+            guard !stripScrubbing, !Task.isCancelled else { return }
+#if DEBUG
+            GalleryTileAudit.record("settled preview request")
+#endif
             if previewID != photoID {
                 // Deleting the current photo can select a neighbor without a pan.
                 preview = neighbors.values.first(where: { $0.id == photoID })?.image
@@ -305,10 +314,18 @@ struct MobilePhotoDetail: View {
             if originalHoldID != photoID { originalHoldID = nil }
             if originalProxy?.id != photoID { originalProxy = nil }
             originalTile = nil; originalUnavailable = false; filmUnavailable = false
+        }
+        .task(id: stripScrubbing ? nil : photoID) {
+            guard !Task.isCancelled else { return }
+            guard !stripScrubbing else {
+                neighbors = [:]
+                return
+            }
             let url = photo.map { document.url(for: $0) }
             await galleryDetailRenderer.discardGallerySource(except: url)
+            guard !Task.isCancelled else { return }
+            await prepareNeighbors()
         }
-        .task(id: photoID) { await prepareNeighbors() }
         .task(id: photoIDs) {
             pageIndexes = photoIDs.enumerated().reduce(into: [:]) { $0[$1.element] = $1.offset }
         }
@@ -645,23 +662,7 @@ struct MobilePhotoDetail: View {
     }
 
     private static nonisolated func loadPreview(_ url: URL, limit: Int, forceThumbnail: Bool = false) async -> CGImage? {
-        let key = "\(url.absoluteString)#\(limit)#\(forceThumbnail)" as NSString
-        if let image = DetailQuickPreviewCache.images.object(forKey: key) { return image }
-        let task = Task.detached(priority: .userInitiated) {
-            guard !Task.isCancelled,
-                  let source = CGImageSourceCreateWithURL(url as CFURL,
-                    [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil as CGImage? }
-            let sourcePolicy = forceThumbnail ? kCGImageSourceCreateThumbnailFromImageAlways : kCGImageSourceCreateThumbnailFromImageIfAbsent
-            let options: [CFString: Any] = [sourcePolicy: true, kCGImageSourceShouldCacheImmediately: true,
-                                          kCGImageSourceCreateThumbnailWithTransform: true,
-                                          kCGImageSourceThumbnailMaxPixelSize: limit]
-            let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-            if let image, !Task.isCancelled {
-                DetailQuickPreviewCache.images.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
-            }
-            return image
-        }
-        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        await DetailQuickPreviewCache.loader.load(url, limit: limit, forceThumbnail: forceThumbnail)
     }
 
     private func more(_ photo: MobilePhoto) -> some View {
@@ -1021,8 +1022,18 @@ struct MobilePhotoDetail: View {
                                         sourceURL: document.url(for: photo), version: document.libraryPreviewVersions[id, default: 0])
         }, selection: photoID, reduceMotion: reduceMotion, onScrubbing: { active in
             stripScrubbing = active && showsControls
+#if DEBUG
+            GalleryTileAudit.record(stripScrubbing ? "strip motion began" : "strip motion ended")
+#endif
+        }, onScrubPreview: { id, image in
+            guard stripScrubbing, photoID == id,
+                  previewID != id || preview == nil || stripProxyID == id else { return }
+            preview = image; previewID = id; stripProxyID = id
         }) { id, image in
             guard photoID != id else { return }
+            developedPreview = false
+            displayedFilmKey = nil
+            previewLoading = true
             if let adjacent = neighbors.values.first(where: { $0.id == id })?.image {
                 preview = adjacent; previewID = id; stripProxyID = nil
             } else if let image {
@@ -1292,7 +1303,31 @@ private struct DetailNoScrollMask: ViewModifier {
     }
 }
 
+// A cancellation-aware serial lane. ImageIO may finish a decode already
+// inside the native call, but a queued cancelled job must not open the file.
+private actor DetailQuickPreviewLoader {
+    func load(_ url: URL, limit: Int, forceThumbnail: Bool) -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        let key = "\(url.absoluteString)#\(limit)#\(forceThumbnail)" as NSString
+        if let image = DetailQuickPreviewCache.images.object(forKey: key) { return image }
+        let image = autoreleasepool { () -> CGImage? in
+            guard !Task.isCancelled,
+                  let source = CGImageSourceCreateWithURL(url as CFURL,
+                    [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+            let sourcePolicy = forceThumbnail ? kCGImageSourceCreateThumbnailFromImageAlways : kCGImageSourceCreateThumbnailFromImageIfAbsent
+            let options: [CFString: Any] = [sourcePolicy: true, kCGImageSourceShouldCacheImmediately: true,
+                                          kCGImageSourceCreateThumbnailWithTransform: true,
+                                          kCGImageSourceThumbnailMaxPixelSize: limit]
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        }
+        guard !Task.isCancelled else { return nil }
+        if let image { DetailQuickPreviewCache.images.setObject(image, forKey: key, cost: image.bytesPerRow * image.height) }
+        return image
+    }
+}
+
 private enum DetailQuickPreviewCache {
+    static let loader = DetailQuickPreviewLoader()
     // NSCache serializes its own access. The singleton never changes identity.
     nonisolated(unsafe) static let images: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()

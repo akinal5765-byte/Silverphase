@@ -88,7 +88,7 @@ actor MobileDetailRenderer {
         await engine.close()
     }
     func discardGallerySource(except url: URL?) async {
-        guard sourceURL != url else { return }
+        guard !Task.isCancelled, sourceURL != url else { return }
         await clear()
     }
 

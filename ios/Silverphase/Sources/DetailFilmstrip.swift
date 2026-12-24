@@ -31,6 +31,7 @@ struct DetailFilmstrip: UIViewRepresentable {
     let selection: UUID
     let reduceMotion: Bool
     let onScrubbing: (Bool) -> Void
+    let onScrubPreview: (UUID, CGImage) -> Void
     let onSelect: (UUID, CGImage?) -> Void
 
     private static let itemWidth: CGFloat = 26
@@ -78,7 +79,11 @@ struct DetailFilmstrip: UIViewRepresentable {
     func updateUIView(_ view: UICollectionView, context: Context) {
         context.coordinator.update(photoIDs: photoIDs, contentRevision: contentRevision, thumbnails: thumbnails, item: item,
                                    selection: selection, reduceMotion: reduceMotion,
-                                   onScrubbing: onScrubbing, onSelect: onSelect)
+                                   onScrubbing: onScrubbing, onScrubPreview: onScrubPreview, onSelect: onSelect)
+    }
+
+    static func dismantleUIView(_ view: UICollectionView, coordinator: Coordinator) {
+        coordinator.stopLoading()
     }
 
     final class Coordinator: NSObject, UICollectionViewDataSource, UICollectionViewDelegate {
@@ -93,6 +98,7 @@ struct DetailFilmstrip: UIViewRepresentable {
         private var itemIndexes: [UUID: Int] = [:]
         private var selected: UUID?
         private var onSelect: ((UUID, CGImage?) -> Void)?
+        private var onScrubPreview: ((UUID, CGImage) -> Void)?
         private var onScrubbing: ((Bool) -> Void)?
         private var isScrubbing = false
         private var lastBinding: UUID?
@@ -103,7 +109,8 @@ struct DetailFilmstrip: UIViewRepresentable {
         func update(photoIDs newIDs: [UUID], contentRevision: ContentRevision, thumbnails: LibraryThumbnailCache,
                     item: @escaping (UUID) -> Item?,
                     selection: UUID, reduceMotion: Bool,
-                    onScrubbing: @escaping (Bool) -> Void, onSelect: @escaping (UUID, CGImage?) -> Void) {
+                    onScrubbing: @escaping (Bool) -> Void, onScrubPreview: @escaping (UUID, CGImage) -> Void,
+                    onSelect: @escaping (UUID, CGImage?) -> Void) {
             guard let view else { return }
             let contentChanged = self.contentRevision != contentRevision || self.thumbnails !== thumbnails
             self.thumbnails = thumbnails
@@ -111,6 +118,7 @@ struct DetailFilmstrip: UIViewRepresentable {
             self.contentRevision = contentRevision
             self.onSelect = onSelect
             self.onScrubbing = onScrubbing
+            self.onScrubPreview = onScrubPreview
             self.item = item
             view.alwaysBounceHorizontal = newIDs.count > 1
             self.reduceMotion = reduceMotion
@@ -226,13 +234,40 @@ struct DetailFilmstrip: UIViewRepresentable {
         private func configure(_ cell: ThumbnailCell?, at indexPath: IndexPath) {
             guard let cell, photoIDs.indices.contains(indexPath.item), let item = item?(photoIDs[indexPath.item]) else { return }
             guard let thumbnails else { return }
+            cell.previewChanged = { [weak self] id, image in
+                // Never mutate SwiftUI state inside updateUIView. Revalidate
+                // the center selection when the deferred callback runs.
+                guard let self, self.isScrubbing, self.selected == id else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.isScrubbing, self.selected == id else { return }
+                    self.onScrubPreview?(id, image)
+                }
+            }
             cell.configure(item, thumbnails: thumbnails)
             cell.activate = { [weak self] in self?.choose(item.id) }
             applyEffects(to: cell, at: indexPath)
         }
 
+        func stopLoading() {
+            warming?.cancel()
+            warming = nil
+            warmAnchor = nil
+            for case let cell as ThumbnailCell in view?.visibleCells ?? [] { cell.cancelLoading() }
+        }
+
+        func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+            configure(cell as? ThumbnailCell, at: indexPath)
+        }
+
+        func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+            guard let cell = cell as? ThumbnailCell else { return }
+            // A late callback for an old index must not cancel a reused cell.
+            if let current = collectionView.indexPath(for: cell), current != indexPath { return }
+            cell.cancelLoading()
+        }
+
         private func warmNearby() {
-            guard let view, view.bounds.width > 0, let selected, let center = itemIndexes[selected],
+            guard !isScrubbing, let view, view.bounds.width > 0, let selected, let center = itemIndexes[selected],
                   let item, let thumbnails else { return }
             // First warm the onscreen window, then enough on either side to
             // stay ahead of normal scrolling. Coalesce center changes during
@@ -269,6 +304,9 @@ struct DetailFilmstrip: UIViewRepresentable {
             programmatic = false
             if !isScrubbing {
                 isScrubbing = true
+                warming?.cancel()
+                warming = nil
+                warmAnchor = nil
                 onScrubbing?(true)
             }
             updateVisibleEffects(animated: true)
@@ -317,6 +355,7 @@ struct DetailFilmstrip: UIViewRepresentable {
             if isScrubbing {
                 isScrubbing = false
                 onScrubbing?(false)
+                warmNearby()
             }
             updateVisibleEffects(animated: true)
         }
@@ -386,11 +425,13 @@ struct DetailFilmstrip: UIViewRepresentable {
         private var displayEntry: LibraryThumbnailEntry?
         private var load: Task<Void, Never>?
         var activate: (() -> Void)?
+        var previewChanged: ((UUID, CGImage) -> Void)?
         var preview: CGImage? { imageView.image?.cgImage }
 
         private func show(_ image: CGImage?) {
             guard preview !== image else { return }
             imageView.image = image.map { UIImage(cgImage: $0) }
+            if let item, let image { previewChanged?(item.id, image) }
         }
 
         override init(frame: CGRect) {
@@ -413,6 +454,8 @@ struct DetailFilmstrip: UIViewRepresentable {
 
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+        deinit { load?.cancel() }
+
         override func layoutSubviews() {
             super.layoutSubviews()
             layoutArtwork()
@@ -428,12 +471,12 @@ struct DetailFilmstrip: UIViewRepresentable {
 
         override func prepareForReuse() {
             super.prepareForReuse()
-            load?.cancel()
-            load = nil
+            cancelLoading()
             item = nil
             thumbnails = nil
             displayEntry = nil
             activate = nil
+            previewChanged = nil
             imageView.image = nil
             artwork.layer.removeAllAnimations()
             imageView.layer.removeAllAnimations()
@@ -448,16 +491,28 @@ struct DetailFilmstrip: UIViewRepresentable {
             accessibilityIdentifier = "photo-detail.thumb.\(item.id)"
             let prepared = thumbnails.preparedRequest(matching: item.request)
             let entry = thumbnails.entry(for: prepared ?? item.request)
-            guard item != self.item || self.thumbnails !== thumbnails || displayEntry !== entry else { return }
+            guard item != self.item || self.thumbnails !== thumbnails || displayEntry !== entry else {
+                startLoading()
+                return
+            }
             let samePhoto = item.id == self.item?.id
             self.item = item
             self.thumbnails = thumbnails
             displayEntry = entry
-            load?.cancel()
-            load = nil
+            cancelLoading()
             if !samePhoto, entry.image == nil { show(nil) }
             observe(entry)
-            guard prepared == nil, !entry.hasResult else { return }
+            if prepared == nil { startLoading() }
+        }
+
+        func cancelLoading() {
+            load?.cancel()
+            load = nil
+        }
+
+        private func startLoading() {
+            guard load == nil, let item, let thumbnails, let entry = displayEntry,
+                  !entry.hasResult, thumbnails.preparedRequest(matching: item.request) == nil else { return }
             load = Task(priority: .userInitiated) {
                 await thumbnails.loadVisible(item.request, entry: entry)
             }

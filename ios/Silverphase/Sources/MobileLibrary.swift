@@ -1240,8 +1240,10 @@ struct LibraryThumbnailRequest: Hashable, Sendable {
 private actor LibraryThumbnailDecoder {
     func decode(_ request: LibraryThumbnailRequest) -> CGImage? {
         autoreleasepool {
-            Self.decode(request.preview, edge: request.pixelEdge, embeddedFirst: false)
-                ?? Self.decode(request.original, edge: request.pixelEdge, embeddedFirst: true)
+            guard !Task.isCancelled else { return nil }
+            if let preview = Self.decode(request.preview, edge: request.pixelEdge, embeddedFirst: false) { return preview }
+            guard !Task.isCancelled else { return nil }
+            return Self.decode(request.original, edge: request.pixelEdge, embeddedFirst: true)
         }
     }
 
@@ -1283,7 +1285,16 @@ private actor LibraryThumbnailDecoder {
     private let prepared = NSCache<NSURL, PreparedRequest>()
     private let qualityAttempts = NSCache<NSString, NSNumber>()
     private let decoders = [LibraryThumbnailDecoder(), LibraryThumbnailDecoder()]
-    private var pending: [LibraryThumbnailRequest: Task<Void, Never>] = [:]
+#if DEBUG
+    private var testDecode: (@Sendable (LibraryThumbnailRequest) async -> CGImage?)?
+#endif
+    private final class PendingLoad {
+        let token: UUID
+        let task: Task<Void, Never>
+        var waiters: Set<UUID> = []
+        init(token: UUID, task: Task<Void, Never>) { self.token = token; self.task = task }
+    }
+    private var pending: [LibraryThumbnailRequest: PendingLoad] = [:]
     private var nextLane = 0
     private var scrolling = false
     private struct Refinement {
@@ -1337,6 +1348,77 @@ private actor LibraryThumbnailDecoder {
     }
 
     #if DEBUG
+    // Hold completions independently of machine speed, then release them
+    // after cancellation. This exercises exactly the production pending-map
+    // and waiter code (only ImageIO itself is replaced by a controlled fixture).
+    private actor CancellationProbe {
+        private var blocked = true
+        private var continuations: [CheckedContinuation<Void, Never>] = []
+        private var finished: Set<Int> = []
+
+        func decode(_ request: LibraryThumbnailRequest) async -> CGImage? {
+            if blocked { await withCheckedContinuation { continuations.append($0) } }
+            guard !Task.isCancelled else { return nil }
+            finished.insert(request.version)
+            return CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+                             space: CGColorSpaceCreateDeviceRGB(),
+                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+        }
+
+        func release() {
+            blocked = false
+            let ready = continuations; continuations.removeAll()
+            for continuation in ready { continuation.resume() }
+        }
+
+        func completed() -> Set<Int> { finished }
+    }
+
+    static func cancellationCheck() async -> Bool {
+        let probe = CancellationProbe(), cache = LibraryThumbnailCache()
+        cache.testDecode = { await probe.decode($0) }
+        func request(_ index: Int) -> LibraryThumbnailRequest {
+            let url = URL.temporaryDirectory.appendingPathComponent("thumbnail-cancel-\(index)")
+            return LibraryThumbnailRequest(original: url, preview: url, version: index)
+        }
+        func waitFor(_ ready: () -> Bool) async -> Bool {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while !ready(), ContinuousClock.now < deadline { await Task.yield() }
+            return ready()
+        }
+        // Two subscribers share one decode. Abandoning one cannot evict the
+        // thumbnail still needed by its onscreen cell.
+        var all: [Task<Void, Never>] = []
+        let source = request(0)
+        let first = Task { await cache.load(source) }
+        let second = Task { await cache.load(source) }
+        all += [first, second]
+        var valid = await waitFor { cache.pending[source]?.waiters.count == 2 }
+        first.cancel()
+        if valid { valid = await waitFor { cache.pending[source]?.waiters.count == 1 } }
+        // Twenty windows discarded before completion; pending work is bounded
+        // by the current window instead of accumulating with distance.
+        for window in 0..<20 where valid {
+            let requests = (1...12).map { request(window * 12 + $0) }
+            let jobs = requests.map { item in Task { await cache.load(item) } }
+            all += jobs
+            valid = await waitFor { cache.pending.count == 13 }
+            jobs.forEach { $0.cancel() }
+            if valid { valid = await waitFor { cache.pending.count == 1 } }
+        }
+        let latest = request(241)
+        let final = Task { await cache.load(latest) }; all.append(final)
+        if valid { valid = await waitFor { cache.pending.count == 2 } }
+        // Discard 240 obsolete requests. Only the surviving shared request
+        // and the destination may publish when the decoder is unblocked.
+        await probe.release()
+        for job in all { await job.value }
+        let completed = await probe.completed()
+        return valid && cache.pending.isEmpty && completed == [0, 241]
+            && cache.entry(for: source).image != nil && cache.entry(for: latest).image != nil
+            && (1...240).allSatisfy { cache.entry(for: request($0)).image == nil }
+    }
+
     static func scrollingHandoffCheck() -> Bool {
         func raster(_ width: Int, _ height: Int) -> CGImage? {
             CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -1414,24 +1496,56 @@ private actor LibraryThumbnailDecoder {
         guard !Task.isCancelled else { return }
         let entry = entry(for: request)
         guard !entry.hasResult else { return }
-        if let task = pending[request] {
-            await task.value
-            return
-        }
-        let lane = decoders[nextLane]
-        nextLane = (nextLane + 1) % decoders.count
-        let task = Task(priority: .userInitiated) { [weak self] in
-            let raster = await lane.decode(request)
-            guard let self else { return }
-            defer { pending[request] = nil }
-            if let raster {
+        let job: PendingLoad
+        if let current = pending[request] {
+            job = current
+        } else {
+            let lane = decoders[nextLane]
+            nextLane = (nextLane + 1) % decoders.count
+            let token = UUID()
+#if DEBUG
+            let testDecode = self.testDecode
+#endif
+            let task = Task(priority: .userInitiated) { [weak self] in
+                let raster: CGImage?
+#if DEBUG
+                if let testDecode { raster = await testDecode(request) }
+                else { raster = await lane.decode(request) }
+#else
+                raster = await lane.decode(request)
+#endif
+                guard let self, pending[request]?.token == token else { return }
+                defer { pending[request] = nil }
+                guard !Task.isCancelled, let raster else { return }
                 entry.hasResult = true
                 accept(Refinement(request: request, entry: entry, raster: raster))
             }
+            job = PendingLoad(token: token, task: task)
+            pending[request] = job
+            latest.setObject(request.cacheKey, forKey: request.original as NSURL)
         }
-        pending[request] = task
-        latest.setObject(request.cacheKey, forKey: request.original as NSURL)
-        await task.value
+        let waiter = UUID()
+        job.waiters.insert(waiter)
+        let token = job.token
+        let task = job.task
+        // Visible cells and prefetch can share a decode. Cancel only when
+        // *all* have abandoned it, so reused cells cannot leave thousands
+        // of obsolete requests waiting ahead of the current viewport.
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.releaseWaiter(waiter, request: request, token: token) }
+        }
+        releaseWaiter(waiter, request: request, token: token)
+    }
+
+    private func releaseWaiter(_ waiter: UUID, request: LibraryThumbnailRequest, token: UUID) {
+        guard let job = pending[request], job.token == token else { return }
+        job.waiters.remove(waiter)
+        if job.waiters.isEmpty {
+            pending[request] = nil
+            job.task.cancel()
+        }
     }
 
     private let latest = NSCache<NSURL, NSString>()

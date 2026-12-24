@@ -5,6 +5,19 @@ import ImageIO
 import UniformTypeIdentifiers
 
 @MainActor enum MobileLibraryChecks {
+    static func thumbnailCancellation() async {
+        let report = URL.documentsDirectory.appendingPathComponent("thumbnail-cancellation-report.json")
+        let passed = await LibraryThumbnailCache.cancellationCheck()
+        let result: [String: Any] = ["passed": passed, "obsoleteRequests": 240, "checks": [
+            "two subscribers share an active decode; canceling one retains the other",
+            "twenty abandoned windows never retain more pending requests than current demand",
+            "obsolete completions do not publish; only surviving and latest requests receive rasters"
+        ]]
+        if let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: report, options: .atomic)
+        }
+    }
+
     static func neutralPickerLifecycle() {
         let report = URL.documentsDirectory.appendingPathComponent("neutral-close-report.json")
         let directory = URL.temporaryDirectory.appendingPathComponent("Neutral-Close-" + UUID().uuidString)
