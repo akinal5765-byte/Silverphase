@@ -17,7 +17,7 @@
 
 Silverphase is an **open-source, on-device darkroom** for **macOS, iPhone and iPad**.
 
-**1.5.0 is available for macOS; the iOS/iPadOS build has been uploaded, pending submission for review.** Print the same simulated negative on different papers, or scan it to a positive without paper. Then use the eight-band HSL mixer and three-way color wheels to grade the result. Save the edits as a local preset to reuse them on your next photo. [What's changing in 1.5.0](docs/development/RELEASE-1.5.0.md#english)
+**1.5.0 is available for macOS; iOS/iPadOS build 29 has been submitted for review.** Print the same simulated negative on different papers, or scan it to a positive without paper. Then use the eight-band HSL mixer and three-way color wheels to grade the result. Save the edits as a local preset to reuse them on your next photo. [What's changing in 1.5.0](docs/development/RELEASE-1.5.0.md#english)
 
 ### Same negative, two papers
 

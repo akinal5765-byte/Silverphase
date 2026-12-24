@@ -7,7 +7,7 @@ Silverphase is available on the [App Store](https://apps.apple.com/app/id6829987
 <a id="ios-150-build-29"></a>
 ## 1.5.0 (29) · 2026-12-24
 
-Xcode confirmed upload to App Store Connect; Apple is processing it. This build supersedes build 27 with bug fixes and stability improvements. The developer retested on iPhone 17 Pro and iPhone Duo without reproducing the reported issue. The app and both camera extensions are 1.5.0 (29), from source [`bb0eec7f`](https://github.com/akinal5765-byte/Silverphase/commit/bb0eec7fcef9efee84dcf67bc352f3b837c89314). English and Simplified Chinese release notes are saved; the build has not yet been associated with the version or submitted for review.
+Xcode confirmed upload to App Store Connect; Apple is processing it. This build supersedes build 27 with bug fixes and stability improvements. The developer retested on iPhone 17 Pro and iPhone Duo without reproducing the reported issue. The app and both camera extensions are 1.5.0 (29), from source [`bb0eec7f`](https://github.com/akinal5765-byte/Silverphase/commit/bb0eec7fcef9efee84dcf67bc352f3b837c89314). English and Simplified Chinese release notes are saved; at 12:00 China time the developer confirmed build 29 had been associated and submitted to App Review. Approval and storefront availability are not yet confirmed.
 
 <a id="ios-150-build-27"></a>
 ## 1.5.0 (27) · 2026-12-24
