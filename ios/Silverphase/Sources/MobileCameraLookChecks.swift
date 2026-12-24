@@ -112,6 +112,79 @@ enum MobileCameraLookChecks {
             defer { try? FileManager.default.removeItem(at: processedFile.deletingLastPathComponent()) }
             try require(document.captureBrightnessFitAttempts == 2 && document.current?.recipe["auto_exposure"]?.boolValue == false,
                         "Processed still was fitted or exposed a second time")
+            // A legacy fit and a failure from a different decoder each need one
+            // new fit. Re-export with the same decoder must reuse that fit.
+            var old = try await importShot(source, recipe: selected)
+            guard let index = document.photos.firstIndex(where: { $0.id == old.id }) else {
+                throw MobileFailure.message("Missing RAW migration fixture")
+            }
+            old.recipe[MobileCameraPrep.exposure] = .double(2.75)
+            old.recipe[MobileCameraPrep.baseline] = .double(-2)
+            document.photos[index] = old
+            let migrated = try await document.developCameraPhoto(old, animate: false).photo
+            try require(document.captureBrightnessFitAttempts == 3 &&
+                        migrated.recipe[MobileCameraPrep.decodeStamp] != nil &&
+                        migrated.recipe[MobileCameraPrep.exposure] == .double(2.75),
+                        "Legacy RAW fit was reused or manual EV was changed")
+            var failed = migrated
+            failed.recipe[MobileCameraPrep.baseline] = nil
+            failed.recipe[MobileCameraPrep.failure] = .string(CameraBrightnessFit.Failure.range.rawValue)
+            failed.recipe[MobileCameraPrep.decodeStamp] = .string("previous-decoder")
+            document.photos[index] = failed
+            let retried = try await document.developCameraPhoto(failed, animate: false).photo
+            try require(document.captureBrightnessFitAttempts == 4 &&
+                        retried.recipe[MobileCameraPrep.failure] == nil &&
+                        retried.recipe[MobileCameraPrep.baseline] != nil &&
+                        retried.recipe[MobileCameraPrep.exposure] == .double(2.75),
+                        "Stale RAW failure blocked recalibration")
+            let reused = try await document.renderFinishedCameraPhoto(retried)
+            defer { try? FileManager.default.removeItem(at: reused.deletingLastPathComponent()) }
+            try require(document.captureBrightnessFitAttempts == 4, "Unchanged RAW export fitted twice")
+
+            // Reproduce a stationary zoom where the original silently switches
+            // decoder or the film tile throws. Neither old request may publish.
+            for film in [false, true] {
+                var zoom = try await importShot(source, recipe: selected)
+                let url = document.url(for: zoom)
+                let version = "synthetic-preview"
+                RAWDecoder.seedPreviewVersionForTesting(version, for: url)
+                let preferences = document.preferences.values
+                zoom.recipe[MobileCameraPrep.decodeStamp] = .string(RAWDecoder.cacheStamp(version: version,
+                    useSystemLocalContrast: preferences.rawDecodeLocalContrast, sharpening: preferences.rawDecodeSharpening))
+                zoom.recipe[MobileCameraPrep.baseline] = .double(-2)
+                zoom.recipe[MobileCameraPrep.exposure] = .double(0.25)
+                guard let slot = document.photos.firstIndex(where: { $0.id == zoom.id }) else {
+                    throw MobileFailure.message("Missing detail fixture")
+                }
+                document.photos[slot] = zoom
+                let request = document.libraryRenderRequestKey(zoom)
+                let revision = document.libraryPreviewVersions[zoom.id, default: 0]
+                let attempts = document.captureBrightnessFitAttempts
+                let tile = MobileDetailTile(image: matched.image, rect: CGRect(x: 0, y: 0, width: 1, height: 1))
+                do {
+                    _ = try await document.checkedDetail(zoom) { settings in
+                        try require(settings[MobileInputColor.rawVersionKey] == .string(version), "Missing zoom version")
+                        let actual = RAWDecoder.decode(url) { $0.decoderVersion }
+                        guard actual != nil else {
+                            throw MobileFailure.message("Synthetic DNG could not be decoded")
+                        }
+                        if film { throw MobileInputColor.DecoderChanged() }
+                        return tile
+                    }
+                    throw MobileFailure.message("Published a stale native tile")
+                } catch is MobileInputColor.DecoderChanged {}
+                try require(document.libraryPreviewVersions[zoom.id, default: 0] > revision &&
+                            document.libraryRenderRequestKey(zoom) != request && document.needsCameraBrightnessMatch(zoom),
+                            "Zoom fallback did not refresh the preview request")
+                let refreshed = try await document.renderLibraryDetail(zoom, fitEdge: 384, using: MobileEngine())
+                guard let ready = document.libraryPhoto(withID: zoom.id) else { throw MobileFailure.message("Missing zoom edit") }
+                try require(document.captureBrightnessFitAttempts == attempts + 1 &&
+                            ready.recipe[MobileCameraPrep.exposure] == .double(0.25) &&
+                            ready.recipe[MobileCameraPrep.baseline] != nil &&
+                            !document.needsCameraBrightnessMatch(ready) && document.libraryPreviewURL(ready) == refreshed.cacheKey,
+                            "Zoom fallback did not rebuild the fit once with manual EV intact")
+                _ = try await document.checkedDetail(ready) { _ in tile }
+            }
             evidence["passed"] = true
         } catch {
             evidence["passed"] = false

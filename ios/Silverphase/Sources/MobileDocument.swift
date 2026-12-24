@@ -223,6 +223,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
     private var fitPreviewEdge = 1920
     private var lastFinalRequestedEdge = 0
     private var lastCompletedPreviewRevision = -1
+    private var previewDecoder: (id: UUID, version: String)?
     private var detailRetryAfter = 0.0
     private var lastMemoryWarning = -Double.infinity
     private var memoryWarningBurst = 0
@@ -373,16 +374,22 @@ final class MobileOriginalExport: Identifiable, Sendable {
         let cropRemapsEffects: Bool
         let diBlueCompensation: Bool
         let rawDecodeSharpening: Bool
+        let rawDecodeLocalContrast: Bool
+        let decoderVersion: String
         let url: URL
 
-        init(photo: MobilePhoto, cropRemapsEffects: Bool, diBlueCompensation: Bool, rawDecodeSharpening: Bool) {
+        init(photo: MobilePhoto, cropRemapsEffects: Bool, diBlueCompensation: Bool,
+             rawDecodeSharpening: Bool, rawDecodeLocalContrast: Bool, decoderVersion: String) {
+            self.decoderVersion = decoderVersion
             recipe = photo.recipe
             geometry = photo.geometry
             self.cropRemapsEffects = cropRemapsEffects
             self.diBlueCompensation = diBlueCompensation
             self.rawDecodeSharpening = rawDecodeSharpening
+            self.rawDecodeLocalContrast = rawDecodeLocalContrast
             url = MobileLibraryPreview.url(photo: photo, cropRemapsEffects: cropRemapsEffects, diBlueCompensation: diBlueCompensation,
-                                           rawDecodeSharpening: rawDecodeSharpening)
+                                           rawDecodeSharpening: rawDecodeSharpening, rawDecodeLocalContrast: rawDecodeLocalContrast,
+                                           decoderVersion: decoderVersion)
         }
     }
 
@@ -408,27 +415,63 @@ final class MobileOriginalExport: Identifiable, Sendable {
         let cropRemapsEffects: Bool
         let diBlueCompensation: Bool
         let rawDecodeSharpening: Bool
+        let rawDecodeLocalContrast: Bool
     }
 
     var libraryPreviewRendering: LibraryPreviewRendering {
         let values = preferences.values
         return LibraryPreviewRendering(cropRemapsEffects: values.cropRemapsEffects,
                                        diBlueCompensation: values.diBlueCompensation,
-                                       rawDecodeSharpening: values.rawDecodeSharpening)
+                                       rawDecodeSharpening: values.rawDecodeSharpening,
+                                       rawDecodeLocalContrast: values.rawDecodeLocalContrast)
+    }
+
+    // Scrolling a cold gallery must not open CIRAWFilter on the main thread.
+    private static let probeQueue = DispatchQueue(label: "Silverphase.RAWVersion", qos: .utility)
+    @ObservationIgnored private var probedSources: Set<URL> = []
+
+    private func previewVersion(_ photo: MobilePhoto) -> String {
+        guard photo.isRAWSource else { return "" }
+        let source = url(for: photo)
+        if let version = RAWDecoder.knownVersion(for: source) { return version }
+        if probedSources.insert(source).inserted {
+            let id = photo.id
+            Self.probeQueue.async { [weak self] in
+                _ = RAWDecoder.version(for: source)
+                Task { @MainActor [weak self] in self?.libraryPreviewDidWrite(id) }
+            }
+        }
+        return "unavailable"
+    }
+
+    private func decodeStamp(_ version: String) -> String {
+        RAWDecoder.cacheStamp(version: version, useSystemLocalContrast: preferences.values.rawDecodeLocalContrast,
+                              sharpening: preferences.values.rawDecodeSharpening)
+    }
+
+    func needsCameraBrightnessMatch(_ photo: MobilePhoto) -> Bool {
+        guard photo.isRAWSource, MobileCameraPrep.enabled(photo.recipe) else { return false }
+        var candidate = photo
+        MobileCameraPrep.invalidateDecode(decodeStamp(previewVersion(photo)), in: &candidate.recipe)
+        return candidate.needsCameraBrightnessMatch
     }
 
     func libraryPreviewURL(_ photo: MobilePhoto) -> URL {
+        let version = previewVersion(photo)
         let rendering = libraryPreviewRendering
         let crop = rendering.cropRemapsEffects
         let blue = rendering.diBlueCompensation
         let sharp = photo.isRAWSource && rendering.rawDecodeSharpening
+        let contrast = photo.isRAWSource && rendering.rawDecodeLocalContrast
         let key = photo.id as NSUUID
         if let cached = libraryPreviewKeys.object(forKey: key), cached.cropRemapsEffects == crop,
            cached.diBlueCompensation == blue, cached.rawDecodeSharpening == sharp,
+           cached.rawDecodeLocalContrast == contrast, cached.decoderVersion == version,
            cached.recipe == photo.recipe, cached.geometry == photo.geometry {
             return cached.url
         }
-        let entry = LibraryPreviewKeyEntry(photo: photo, cropRemapsEffects: crop, diBlueCompensation: blue, rawDecodeSharpening: sharp)
+        let entry = LibraryPreviewKeyEntry(photo: photo, cropRemapsEffects: crop, diBlueCompensation: blue,
+                                           rawDecodeSharpening: sharp, rawDecodeLocalContrast: contrast, decoderVersion: version)
         libraryPreviewKeys.countLimit = 256
         libraryPreviewKeys.setObject(entry, forKey: key)
         return entry.url
@@ -437,31 +480,42 @@ final class MobileOriginalExport: Identifiable, Sendable {
         var input = photo
         // Camera matching writes result metadata during the same fit job.
         // That is not a new user edit. Cache files still use the full recipe.
-        for field in [MobileCameraPrep.baseline, MobileCameraPrep.limited, MobileCameraPrep.failure] {
+        for field in MobileCameraPrep.resultKeys {
             input.recipe[field] = nil
         }
-        if input.recipe == photo.recipe { return libraryPreviewURL(photo) }
+        // A late fallback changes the fit backing a zoomed tile. Observe the
+        // notification, but keep ordinary writes of the same version idempotent.
+        if photo.isRAWSource { _ = libraryPreviewVersions[photo.id] }
         return MobileLibraryPreview.url(photo: input, cropRemapsEffects: preferences.values.cropRemapsEffects,
                                         diBlueCompensation: preferences.values.diBlueCompensation,
-                                        rawDecodeSharpening: preferences.values.rawDecodeSharpening)
+                                        rawDecodeSharpening: preferences.values.rawDecodeSharpening,
+                                        rawDecodeLocalContrast: preferences.values.rawDecodeLocalContrast,
+                                        decoderVersion: previewVersion(photo))
     }
     private func cameraRenderRecipe(_ photo: MobilePhoto) -> [String: WireValue] {
         var recipe = photo.recipe
         recipe["_diBlue"] = .bool(preferences.values.diBlueCompensation)
         recipe["_cropRecalc"] = .bool(preferences.values.cropRemapsEffects)
-        if photo.isRAWSource { recipe[MobileInputColor.rawDecodeSharpeningKey] = .bool(preferences.values.rawDecodeSharpening) }
+        if photo.isRAWSource {
+            let version = RAWDecoder.knownVersion(for: url(for: photo))
+            MobileCameraPrep.invalidateDecode(decodeStamp(version ?? "unavailable"), in: &recipe)
+            recipe[MobileInputColor.rawVersionKey] = version.map { .string($0) }
+            recipe[MobileInputColor.rawDecodeSharpeningKey] = .bool(preferences.values.rawDecodeSharpening)
+            recipe[MobileInputColor.rawDecodeLocalContrastKey] = .bool(preferences.values.rawDecodeLocalContrast)
+        }
         return recipe
     }
 
     func developCameraPhoto(_ captured: MobilePhoto, animate: Bool) async throws
         -> (photo: MobilePhoto, presentation: MobileCameraDevelopment) {
-        let photo = try await resolveCapturedBrightness(captured, using: cameraEngine)
-        let key = libraryPreviewURL(photo)
-        let preview = try await cameraEngine.cameraDevelopment(url: url(for: photo), recipe: cameraRenderRecipe(photo),
-                                                              geometry: photo.geometry, animate: animate)
-        if key == libraryPreviewURL(photo) { cacheLibraryPreview(preview.libraryImage, photo: photo, key: key) }
-        if preview.animation != nil { photosOfferedDevelopment.insert(photo.id) }
-        return (photo, preview)
+        return try await withPreparedPhoto(captured, using: cameraEngine, captured: true) { photo in
+            let key = libraryPreviewURL(photo)
+            let preview = try await cameraEngine.cameraDevelopment(url: url(for: photo), recipe: cameraRenderRecipe(photo),
+                                                                  geometry: photo.geometry, animate: animate)
+            if key == libraryPreviewURL(photo) { cacheLibraryPreview(preview.libraryImage, photo: photo, key: key) }
+            if preview.animation != nil { photosOfferedDevelopment.insert(photo.id) }
+            return (photo, preview)
+        }
     }
 
     /// Render the current edit independently of the editor's Metal session.
@@ -470,45 +524,46 @@ final class MobileOriginalExport: Identifiable, Sendable {
     func renderLibraryDetail(_ photo: MobilePhoto, fitEdge: Int, using renderer: MobileEngine) async throws -> (image: CGImage, cacheKey: URL) {
         let trace = GalleryRenderTrace("fit")
         trace.mark("brightness calibration start; baseline=\(photo.recipe[MobileCameraPrep.baseline] != nil)")
-        let resolvedPhoto = try await resolveCameraBrightness(photo, using: renderer)
-        trace.mark("brightness calibration end; recipe updated=\(resolvedPhoto.recipe != photo.recipe)")
-        let edge = preferences.values.lowerPreviewInLowPower && ProcessInfo.processInfo.isLowPowerModeEnabled
-            ? min(1600, fitEdge) : fitEdge
-        let aspect = photo.sourceAspect.isFinite && photo.sourceAspect > 0 ? photo.sourceAspect : 1
-        let sourceMP = photo.sourceMegapixels > 0 ? photo.sourceMegapixels : MobilePreviewPolicy.megapixels(edge: edge, aspect: aspect)
-        let height = sqrt(sourceMP * 1_000_000 / aspect)
-        let source = CGSize(width: height * aspect, height: height)
-        let simulation = simulationWorkingSize(resolvedPhoto)
-        let input = simulation ?? source
-        let output = galleryPictureSize(resolvedPhoto, input: input)
-        let requested = MobilePreviewPolicy.fitInputMegapixels(edge: edge, sourceAspect: aspect,
-            sourceMP: sourceMP, outputLongEdge: max(output.width, output.height), simulationSize: simulation,
-            simulationEdge: MobileSimulationSize.edge(in: resolvedPhoto.recipe))
-        let target = GalleryPreviewSizing.fitMP(requested: requested, inputSize: input, pictureSize: output,
-                                                availableBytes: Double(os_proc_available_memory()))
-        try Task.checkCancellation()
-        let key = libraryPreviewURL(resolvedPhoto)
-        let image = try await renderer.renderGalleryFrame(url: url(for: resolvedPhoto), recipe: cameraRenderRecipe(resolvedPhoto),
-                                                          geometry: resolvedPhoto.geometry, megapixels: target, trace: trace)
-        try Task.checkCancellation()
-        // A preference change while rendering invalidates both the raster
-        // write and the measured canvas for this cache identity.
-        if key == libraryPreviewURL(resolvedPhoto) {
-            if resolvedPhoto.recipe["overscan_active"]?.boolValue == true {
-                let native = GalleryPreviewSizing.nativeCanvas(fit: CGSize(width: image.width, height: image.height),
-                    inputMP: target, nativeMP: simulation.map(MobileSimulationSize.megapixels) ?? sourceMP)
-                galleryBorderSizes.countLimit = 64
-                galleryBorderSizes.setObject(NSValue(cgSize: native), forKey: key as NSURL)
+        return try await withPreparedPhoto(photo, using: renderer) { resolvedPhoto in
+            trace.mark("brightness calibration end; recipe updated=\(resolvedPhoto.recipe != photo.recipe)")
+            let edge = preferences.values.lowerPreviewInLowPower && ProcessInfo.processInfo.isLowPowerModeEnabled
+                ? min(1600, fitEdge) : fitEdge
+            let aspect = photo.sourceAspect.isFinite && photo.sourceAspect > 0 ? photo.sourceAspect : 1
+            let sourceMP = photo.sourceMegapixels > 0 ? photo.sourceMegapixels : MobilePreviewPolicy.megapixels(edge: edge, aspect: aspect)
+            let height = sqrt(sourceMP * 1_000_000 / aspect)
+            let source = CGSize(width: height * aspect, height: height)
+            let simulation = simulationWorkingSize(resolvedPhoto)
+            let input = simulation ?? source
+            let output = galleryPictureSize(resolvedPhoto, input: input)
+            let requested = MobilePreviewPolicy.fitInputMegapixels(edge: edge, sourceAspect: aspect,
+                sourceMP: sourceMP, outputLongEdge: max(output.width, output.height), simulationSize: simulation,
+                simulationEdge: MobileSimulationSize.edge(in: resolvedPhoto.recipe))
+            let target = GalleryPreviewSizing.fitMP(requested: requested, inputSize: input, pictureSize: output,
+                                                    availableBytes: Double(os_proc_available_memory()))
+            try Task.checkCancellation()
+            let key = libraryPreviewURL(resolvedPhoto)
+            let image = try await renderer.renderGalleryFrame(url: url(for: resolvedPhoto), recipe: cameraRenderRecipe(resolvedPhoto),
+                                                              geometry: resolvedPhoto.geometry, megapixels: target, trace: trace)
+            try Task.checkCancellation()
+            // A preference change while rendering invalidates both the raster
+            // write and the measured canvas for this cache identity.
+            if key == libraryPreviewURL(resolvedPhoto) {
+                if resolvedPhoto.recipe["overscan_active"]?.boolValue == true {
+                    let native = GalleryPreviewSizing.nativeCanvas(fit: CGSize(width: image.width, height: image.height),
+                        inputMP: target, nativeMP: simulation.map(MobileSimulationSize.megapixels) ?? sourceMP)
+                    galleryBorderSizes.countLimit = 64
+                    galleryBorderSizes.setObject(NSValue(cgSize: native), forKey: key as NSURL)
+                }
+                cacheLibraryPreview(image, photo: resolvedPhoto, key: key, longerEdgeOnly: true)
             }
-            cacheLibraryPreview(image, photo: resolvedPhoto, key: key, longerEdgeOnly: true)
+            return (image, key)
         }
-        return (image, key)
     }
 
     /// Upgrade an existing edited thumbnail, not its source or its recipe.
     /// The grid calls this only when idle, with a dedicated cancellable renderer.
     func sharpenCachedLibraryThumbnail(_ photo: MobilePhoto, to edge: Int, using renderer: MobileEngine) async {
-        guard !isInteractionLocked, !editorVisible, !Task.isCancelled else { return }
+        guard !isInteractionLocked, !editorVisible, !Task.isCancelled, !needsCameraBrightnessMatch(photo) else { return }
         let key = libraryPreviewURL(photo)
         let original = url(for: photo)
         let old = await Task.detached(priority: .utility) { MobileLibraryPreview.pixelEdge(at: key) }.value
@@ -564,20 +619,47 @@ final class MobileOriginalExport: Identifiable, Sendable {
         return galleryPictureSize(photo, input: original ? source : simulationWorkingSize(photo) ?? source)
     }
 
+    // A native tile can be the first request that rejects RAW 9. The original
+    // path uses displayRAW directly and can switch without throwing. Never
+    // publish either kind of tile on top of a different decoder's preview.
+    func checkedDetail(_ photo: MobilePhoto,
+                       render: @MainActor ([String: WireValue]) async throws -> MobileDetailTile) async throws -> MobileDetailTile {
+        let settings = cameraRenderRecipe(photo)
+        guard photo.isRAWSource else { return try await render(settings) }
+        let source = url(for: photo)
+        let requested = settings[MobileInputColor.rawVersionKey]?.stringValue
+        let result: Result<MobileDetailTile, Error>
+        do { result = .success(try await render(settings)) }
+        catch { result = .failure(error) }
+        // Even a cancelled comparison may have pinned the stock decoder.
+        if RAWDecoder.knownVersion(for: source) != requested {
+            libraryPreviewDidWrite(photo.id)
+            if editorVisible, selection == photo.id { queueDetailReconciliation() }
+            try Task.checkCancellation()
+            throw MobileInputColor.DecoderChanged()
+        }
+        try Task.checkCancellation()
+        return try result.get()
+    }
+
     func renderLibraryOriginalTile(_ photo: MobilePhoto, viewport: MobileViewport,
                                    using renderer: MobileEngine) async throws -> MobileDetailTile {
-        try await renderer.originalDetail(url: url(for: photo), recipe: cameraRenderRecipe(photo),
-                                           geometry: photo.geometry, viewport: viewport.rect,
-                                           pixelLongEdge: viewport.pixelLongEdge, gallery: true)
+        try await checkedDetail(photo) { recipe in
+            try await renderer.originalDetail(url: url(for: photo), recipe: recipe,
+                                              geometry: photo.geometry, viewport: viewport.rect,
+                                              pixelLongEdge: viewport.pixelLongEdge, gallery: true)
+        }
     }
 
     func renderLibraryTile(_ photo: MobilePhoto, viewport: MobileViewport,
                            using renderer: MobileDetailRenderer) async throws -> MobileDetailTile {
         let native = galleryNativeOutput(photo, original: false)
-        return try await renderer.tile(url: url(for: photo), recipe: cameraRenderRecipe(photo),
-                                geometry: photo.geometry, viewport: viewport.rect, pixelLongEdge: viewport.pixelLongEdge,
-                                galleryFitEdge: viewport.previewLongEdge,
-                                galleryNativeEdge: max(native.width, native.height), trace: GalleryRenderTrace("detail"))
+        return try await checkedDetail(photo) { recipe in
+            try await renderer.tile(url: url(for: photo), recipe: recipe,
+                                    geometry: photo.geometry, viewport: viewport.rect, pixelLongEdge: viewport.pixelLongEdge,
+                                    galleryFitEdge: viewport.previewLongEdge,
+                                    galleryNativeEdge: max(native.width, native.height), trace: GalleryRenderTrace("detail"))
+        }
     }
 
 #if DEBUG
@@ -692,24 +774,25 @@ final class MobileOriginalExport: Identifiable, Sendable {
     /// may not have produced any film preview before the Photos write.
     func renderFinishedCameraPhoto(_ captured: MobilePhoto) async throws -> URL {
         let renderer = exportEngine
-        let photo = try await resolveCapturedBrightness(captured, using: renderer)
-        let stem = URL(fileURLWithPath: photo.name).deletingPathExtension().lastPathComponent
-        var options = MobileExportRecipe()
-        options.sizeMode = "original"
-        if preferences.values.cameraUsesHEIF {
-            options.format = .heif
-            // ImageIO's HEIF and JPEG quality scales behave differently.
-            options.quality = 0.85
+        return try await withPreparedPhoto(captured, using: renderer, captured: true) { photo in
+            let stem = URL(fileURLWithPath: photo.name).deletingPathExtension().lastPathComponent
+            var options = MobileExportRecipe()
+            options.sizeMode = "original"
+            if preferences.values.cameraUsesHEIF {
+                options.format = .heif
+                // ImageIO's HEIF and JPEG quality scales behave differently.
+                options.quality = 0.85
+            }
+            let files = try await renderer.exportFiles(url: url(for: photo), recipe: cameraRenderRecipe(photo),
+                                                       geometry: photo.geometry, options: options, stem: stem, rating: photo.rating)
+            guard let finished = files.first else { throw MobileFailure.message(T("No finished photo was produced", "未生成成片", "未生成成片")) }
+            return finished
         }
-        let files = try await renderer.exportFiles(url: url(for: photo), recipe: cameraRenderRecipe(photo),
-                                                   geometry: photo.geometry, options: options, stem: stem, rating: photo.rating)
-        guard let finished = files.first else { throw MobileFailure.message(T("No finished photo was produced", "未生成成片", "未生成成片")) }
-        return finished
     }
 
     private func resolveCapturedBrightness(_ captured: MobilePhoto, using renderer: MobileEngine) async throws -> MobilePhoto {
-        guard MobileCameraPrep.enabled(captured.recipe), captured.recipe[MobileCameraPrep.baseline] == nil,
-              captured.recipe[MobileCameraPrep.failure] == nil else { return captured }
+        guard MobileCameraPrep.enabled(captured.recipe) else { return captured }
+        if !needsCameraBrightnessMatch(captured) { return captured }
         // The shutter retains its original MobilePhoto through development
         // and background save retry. Adopt ONLY the fit from the library if
         // it is for that same intent; never silently substitute later edits.
@@ -867,7 +950,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         let generation = revision
         renderTask?.cancel(); engine.workGate.cancel(); busy = true
         let url = url(for: photo)
-        var sampling = photo.recipe
+        var sampling = cameraRenderRecipe(photo)
         sampling["_wideEnabled"] = .bool(false)
         sampling["overscan_active"] = .bool(false); sampling["date_imprint_active"] = .bool(false)
         renderTask = Task {
@@ -884,7 +967,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         let url = url(for: photo)
         renderTask = Task {
             do {
-                let pair = try await engine.neutralPoint(url: url, point: point)
+                let pair = try await engine.neutralPoint(url: url, point: point, useSystemLocalContrast: preferences.values.rawDecodeLocalContrast)
                 guard selection == photo.id, pickingNeutral else { return }
                 pickingNeutral = false; neutralPreview = nil
                 setValues(["_temperature": .double(pair.0), "_tint": .double(pair.1), "_whiteBalancePreset": .string("custom")])
@@ -924,29 +1007,63 @@ final class MobileOriginalExport: Identifiable, Sendable {
 
     // Await the result before preview or export. The caller's cancellation and
     // the original recipe guard keep late results from overwriting edits.
+    /// A filter can advertise RAW 9 yet fail to produce pixels. Retry once after
+    /// RAWDecoder records the successful stock version, including for exports.
+    private func withPreparedPhoto<T>(_ input: MobilePhoto, using renderer: MobileEngine, captured: Bool = false,
+                                      _ operation: @MainActor (MobilePhoto) async throws -> T) async throws -> T {
+        var photo = input
+        if photo.isRAWSource {
+            let source = url(for: photo)
+            if RAWDecoder.knownVersion(for: source) == nil {
+                _ = await Task.detached(priority: .userInitiated) { RAWDecoder.version(for: source) }.value
+            }
+        }
+        for attempt in 0...1 {
+            try Task.checkCancellation()
+            do {
+                if captured {
+                    photo = try await resolveCapturedBrightness(photo, using: renderer)
+                } else {
+                    photo = try await resolveCameraBrightness(photo, using: renderer)
+                }
+                return try await operation(photo)
+            } catch is MobileInputColor.DecoderChanged where attempt == 0 {
+                libraryPreviewDidWrite(photo.id)
+            }
+        }
+        throw MobileInputColor.DecoderChanged()
+    }
+
     private func resolveCameraBrightness(_ photo: MobilePhoto, using renderer: MobileEngine) async throws -> MobilePhoto {
-        guard photo.needsCameraBrightnessMatch else { return photo }
+        guard MobileCameraPrep.enabled(photo.recipe),
+              photo.isRAWSource || (photo.id == selection && resolved["_raw"]?.boolValue == true) else { return photo }
         let source = url(for: photo)
-        let type = photo.sourceTypeIdentifier.flatMap(UTType.init) ?? UTType(filenameExtension: source.pathExtension)
-        guard type?.conforms(to: .rawImage) == true || (photo.id == selection && resolved["_raw"]?.boolValue == true)
-        else { return photo }
+        let version = RAWDecoder.knownVersion(for: source) ?? "unavailable"
+        let stamp = decodeStamp(version)
         var matched = photo
+        MobileCameraPrep.invalidateDecode(stamp, in: &matched.recipe)
+        guard matched.needsCameraBrightnessMatch else { return matched }
 #if DEBUG
         captureBrightnessFitAttempts += 1
 #endif
         do {
-            let fit = try await renderer.matchCameraBrightness(url: source, recipe: cameraRenderRecipe(photo))
+            let fit = try await renderer.matchCameraBrightness(url: source, recipe: cameraRenderRecipe(matched))
             matched.recipe[MobileCameraPrep.baseline] = .double(fit.exposure)
             matched.recipe[MobileCameraPrep.limited] = fit.highlightLimited ? .bool(true) : nil
-            if let offset = matched.recipe[MobileCameraPrep.exposure]?.doubleValue {
-                matched.recipe[MobileCameraPrep.exposure] = .double(offset.clamped(to: (-3 - fit.exposure)...(3 - fit.exposure)))
-            }
         } catch is CancellationError {
             throw CancellationError()
+        } catch is MobileInputColor.DecoderChanged {
+            throw MobileInputColor.DecoderChanged()
         } catch {
             matched.recipe[MobileCameraPrep.failure] = .string((error as? CameraBrightnessFit.Failure ?? .render).rawValue)
         }
         try Task.checkCancellation()
+        guard stamp == decodeStamp(version) else { throw CancellationError() }
+        guard version == (RAWDecoder.knownVersion(for: source) ?? "unavailable") else {
+            throw MobileInputColor.DecoderChanged()
+        }
+        // Only the rendered sum is clamped. Keep the manual EV exactly as saved.
+        matched.recipe[MobileCameraPrep.decodeStamp] = .string(stamp)
         if let index = photos.firstIndex(where: { $0.id == photo.id }), photos[index].recipe == photo.recipe {
             photos[index].recipe = matched.recipe
             save()
@@ -1639,8 +1756,10 @@ final class MobileOriginalExport: Identifiable, Sendable {
             do {
                 try Task.checkCancellation()
                 while let requested = originalViewport, showOriginal {
-                    let tile = try await originalDetailEngine.originalDetail(url: url(for: photo), recipe: cameraRenderRecipe(photo),
-                        geometry: photo.geometry, viewport: requested.rect, pixelLongEdge: requested.pixelLongEdge)
+                    let tile = try await checkedDetail(photo) { recipe in
+                        try await originalDetailEngine.originalDetail(url: url(for: photo), recipe: recipe,
+                            geometry: photo.geometry, viewport: requested.rect, pixelLongEdge: requested.pixelLongEdge)
+                    }
                     try Task.checkCancellation()
                     guard token == originalDetailGeneration, selection == photo.id, showOriginal else { return }
                     if let latest = originalViewport, originalSatisfies(tile, latest) {
@@ -1649,6 +1768,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
                     }
                 }
             } catch is CancellationError { }
+            catch is MobileInputColor.DecoderChanged {
+                if token == originalDetailGeneration { refreshDetailPreviewIfNeeded(photo) }
+            }
             catch { if token == originalDetailGeneration { previewStatus = T("Original detail is unavailable", "原图细节暂不可用", "原圖細節暫不可用") } }
         }
     }
@@ -1680,8 +1802,27 @@ final class MobileOriginalExport: Identifiable, Sendable {
             reconcileDetail()
         }
     }
+    // Invalidate the base, not just the failed tile. scheduleRender runs
+    // brightness matching again and reconciles the latest stationary viewport.
+    @discardableResult
+    private func refreshDetailPreviewIfNeeded(_ photo: MobilePhoto) -> Bool {
+        guard active, editorVisible, selection == photo.id, !busy, !isInteractionLocked, interactionStart == nil,
+              let previewDecoder, previewDecoder.id == photo.id,
+              let actual = RAWDecoder.knownVersion(for: url(for: photo)), actual != previewDecoder.version else { return false }
+        let held = showOriginal ? originalViewport : nil
+        // Consume this mismatch once. A failed refresh must not schedule itself.
+        self.previewDecoder = nil
+        cropSourceImage = nil
+        scheduleRender()
+        if let held { requestOriginalDetail(held) }
+        return true
+    }
+
     private func reconcileDetail() {
-        guard !showOriginal, development == nil, let request = currentDetailDemand else { return }
+        guard !showOriginal, development == nil else { return }
+        // A comparison can be released while its decoder is falling back.
+        if let photo = current, refreshDetailPreviewIfNeeded(photo) { return }
+        guard let request = currentDetailDemand else { return }
         guard ProcessInfo.processInfo.systemUptime >= detailRetryAfter else { return }
         if request.zoom <= 1.05, lastFinalRequestedEdge < finalPreviewEdge, !busy, !isInteractionLocked, interactionStart == nil {
             schedule(); return
@@ -1717,9 +1858,10 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 var failures = 0
                 while let requested = currentDetailDemand, requested.needsDetail {
                     do {
-                        let settings = cameraRenderRecipe(photo)
-                        let tile = try await detailRenderer.tile(url: url(for: photo), recipe: settings, geometry: photo.geometry,
-                                                               viewport: requested.rect, pixelLongEdge: requested.pixelLongEdge)
+                        let tile = try await checkedDetail(photo) { recipe in
+                            try await detailRenderer.tile(url: url(for: photo), recipe: recipe, geometry: photo.geometry,
+                                                          viewport: requested.rect, pixelLongEdge: requested.pixelLongEdge)
+                        }
                         try Task.checkCancellation()
                         guard active, token == detailGeneration, selection == photo.id else { return }
                         // Zoom/pan may have changed while the GPU was running.
@@ -1729,6 +1871,11 @@ final class MobileOriginalExport: Identifiable, Sendable {
                             if let native = tile.nativeSize { nativeCanvasSize = native; nativeCanvasSizeIsExact = true }
                             break
                         }
+                    } catch is MobileInputColor.DecoderChanged {
+                        guard !Task.isCancelled, token == detailGeneration else { return }
+                        reconcileOnCompletion = false
+                        refreshDetailPreviewIfNeeded(photo)
+                        return
                     } catch {
                         guard !Task.isCancelled, active, token == detailGeneration, failures < 2 else { throw error }
                         failures += 1
@@ -1744,7 +1891,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
         }
     }
     func settingsDidChange(from old: MobilePreferences.Values) {
-        if old.rawDecodeSharpening != preferences.values.rawDecodeSharpening, current?.isRAWSource == true {
+        if current?.isRAWSource == true,
+           old.rawDecodeSharpening != preferences.values.rawDecodeSharpening ||
+           old.rawDecodeLocalContrast != preferences.values.rawDecodeLocalContrast {
             cancelOriginalDetail(clear: true)
             showOriginal = false
             cropSourceImage = nil
@@ -1783,10 +1932,12 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 await cleanup?.value
                 await previewCleanup?.value
                 try Task.checkCancellation()
-                let photo = try await resolveCameraBrightness(photo, using: engine)
-                let settings = cameraRenderRecipe(photo)
-                let previewKey = libraryPreviewURL(photo)
-                let result = try await engine.render(url: url, recipe: settings, megapixels: targetMP, geometry: photo.geometry)
+                let (photo, settings, previewKey, result) = try await withPreparedPhoto(photo, using: engine) { ready in
+                    let settings = cameraRenderRecipe(ready)
+                    let key = libraryPreviewURL(ready)
+                    let result = try await engine.render(url: url, recipe: settings, megapixels: targetMP, geometry: ready.geometry)
+                    return (ready, settings, key, result)
+                }
                 guard !Task.isCancelled, generation == revision, active else { return }
                 let working = try await engine.presentationImage(result, recipe: photo.recipe, geometry: photo.geometry)
                 let before = try MobileFilmGate.presents(photo.recipe) ? result.original : photo.geometry.apply(to: result.original)
@@ -1820,6 +1971,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 }
                 lastFinalRequestedEdge = targetEdge
                 lastFinalSourceMP = targetMP
+                previewDecoder = settings[MobileInputColor.rawVersionKey]?.stringValue.map { (id: photo.id, version: $0) }
                 lastCompletedPreviewRevision = generation
                 resolved = result.resolved
                 pendingDefaultValues = [:]
@@ -2033,12 +2185,13 @@ final class MobileOriginalExport: Identifiable, Sendable {
                         }
                     }
                     exportStatus = T("Exporting \(index + 1) / \(targets.count) · \(photo.name)", "正在导出 \(index + 1) / \(targets.count) · \(photo.name)", "正在匯出 \(index + 1) / \(targets.count) · \(photo.name)")
-                    let photo = try await resolveCameraBrightness(photo, using: exportEngine)
-                    let recipe = cameraRenderRecipe(photo)
-                    let film = recipe["film_stock"]?.stringValue ?? MobileProcessContract.defaults["film_stock"]?.stringValue ?? "film"
-                    let paper = recipe["print_stock"]?.stringValue ?? MobileProcessContract.defaults["print_stock"]?.stringValue ?? "paper"
-                    let stem = options.stem(original: photo.name, film: film, paper: paper, counter: index + 1)
-                    let files = try await exportEngine.exportFiles(url: url(for: photo), recipe: recipe, geometry: photo.geometry, options: options, stem: stem, rating: photo.rating)
+                    let files = try await withPreparedPhoto(photo, using: exportEngine) { photo in
+                        let recipe = cameraRenderRecipe(photo)
+                        let film = recipe["film_stock"]?.stringValue ?? MobileProcessContract.defaults["film_stock"]?.stringValue ?? "film"
+                        let paper = recipe["print_stock"]?.stringValue ?? MobileProcessContract.defaults["print_stock"]?.stringValue ?? "paper"
+                        let stem = options.stem(original: photo.name, film: film, paper: paper, counter: index + 1)
+                        return try await exportEngine.exportFiles(url: url(for: photo), recipe: recipe, geometry: photo.geometry, options: options, stem: stem, rating: photo.rating)
+                    }
                     files.forEach { folders.insert($0.deletingLastPathComponent()) }
                     if destination == .photos {
                         operation?.stage = .photos

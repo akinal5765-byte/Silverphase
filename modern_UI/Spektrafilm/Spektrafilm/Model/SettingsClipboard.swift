@@ -90,6 +90,7 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
     /// Stored fields no group owns, and why.
     static let notCopied: [String: String] = {
         var paths: [String: String] = [
+            "params.cameraTone.matchedCameraDecode": "fit decoder belongs to the target photograph",
             "params.cameraTone.matchedCameraExposure": "fit belongs to the target photograph",
             "params.cameraTone.cameraBrightnessMatchFailed": "fit status belongs to the target photograph",
             "params.cameraTone.matchedCameraHighlightLimited": "fit status belongs to the target photograph",

@@ -6,6 +6,13 @@ struct DecodeKey: Hashable, Sendable {
     let url: URL
     let settings: DecodeSettings
     var useSystemRAWSharpening: Bool = false
+    var useSystemRAWLocalContrast: Bool = false
+    var decoderVersion: String? = nil
+
+    var decoderStamp: String {
+        ImageDecoder.decoderStamp(for: url, useSystemRAWLocalContrast: useSystemRAWLocalContrast,
+                                  sharpening: useSystemRAWSharpening, version: decoderVersion)
+    }
 }
 
 /// A one-shot handoff for work that may be queued behind another job. The

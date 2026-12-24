@@ -184,7 +184,13 @@ enum MobileCameraPrep {
     static let baseline = "_matchedCameraExposure"
     static let limited = "_matchedCameraHighlightLimited"
     static let failure = "_cameraBrightnessMatchFailure"
-    static let resultKeys = [baseline, limited, failure]
+    static let decodeStamp = "_matchedCameraDecode"
+    static let resultKeys = [baseline, limited, failure, decodeStamp]
+
+    static func invalidateDecode(_ stamp: String, in recipe: inout [String: WireValue]) {
+        guard enabled(recipe), recipe[decodeStamp]?.stringValue != stamp else { return }
+        for key in resultKeys { recipe[key] = nil }
+    }
     static let range = -CameraBrightnessFit.limit...CameraBrightnessFit.limit
 
     static func enabled(_ recipe: [String: WireValue]) -> Bool { recipe[match]?.boolValue == true }

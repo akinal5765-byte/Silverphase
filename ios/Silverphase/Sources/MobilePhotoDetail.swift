@@ -129,7 +129,8 @@ struct MobilePhotoDetail: View {
 
     private var originalTileRequest: TileRequest? {
         guard !stripScrubbing, let photo, originalHoldID == photo.id,
-              originalProxy?.id == photo.id, let demand = canvasDemand, demand.photoID == photo.id,
+              originalProxy?.id == photo.id, originalProxy?.key == document.libraryPreviewURL(photo),
+              let demand = canvasDemand, demand.photoID == photo.id,
               let viewport = demand.originalViewport, (demand.nativeZoom || viewport.needsDetail) else { return nil }
         return TileRequest(key: document.libraryPreviewURL(photo), viewport: viewport, memoryDrop: memoryDrop,
                            wantsNative: demand.nativeZoom)
@@ -188,7 +189,7 @@ struct MobilePhotoDetail: View {
             }
             guard let photo else { return }
             let cached = document.libraryPreviewURL(photo)
-            let awaitingMatch = photo.needsCameraBrightnessMatch && photo.isRAWSource
+            let awaitingMatch = document.needsCameraBrightnessMatch(photo)
             let started = ProcessInfo.processInfo.systemUptime
             let edge = fitEdge ?? 1600
             if !awaitingMatch, let ready = recentRenditions.first(where: { $0.key == cached && $0.edge >= edge }) {
@@ -254,7 +255,7 @@ struct MobilePhotoDetail: View {
 #endif
             } catch { /* Keep the best already available rendition. */ }
         }
-        .task(id: originalHoldID) {
+        .task(id: originalHoldID == photoID ? photo.map { document.libraryPreviewURL($0) } : nil) {
             guard let id = originalHoldID, let photo, photo.id == id else { return }
             let url = document.url(for: photo)
             let geometry = photo.geometry
@@ -809,6 +810,9 @@ struct MobilePhotoDetail: View {
 #if DEBUG
             GalleryTileAudit.record("visible \(result.rect) \(result.image.width)x\(result.image.height), equivalent long edge \(Int(actual)) px")
 #endif
+        } catch is MobileInputColor.DecoderChanged {
+            // The updated preview request will reissue this viewport after the fit.
+            return
         } catch {
             if !Task.isCancelled, !(error is CancellationError), tileRequest?.key == request.key { filmUnavailable = true }
 #if DEBUG
@@ -843,6 +847,8 @@ struct MobilePhotoDetail: View {
 #if DEBUG
             GalleryTileAudit.record("original viewport \(Int(actual)) px; native=\(result.nativeSize != nil)")
 #endif
+        } catch is MobileInputColor.DecoderChanged {
+            return
         } catch {
             if !Task.isCancelled, originalTileRequest == request { originalUnavailable = true }
         }
@@ -1007,7 +1013,8 @@ struct MobilePhotoDetail: View {
         let preferences = document.preferences.values
         let revision = DetailFilmstrip.ContentRevision(records: document.libraryPhotosRevision,
             previews: document.libraryPreviewRevision, cropRemapsEffects: preferences.cropRemapsEffects,
-            diBlueCompensation: preferences.diBlueCompensation, rawDecodeSharpening: preferences.rawDecodeSharpening)
+            diBlueCompensation: preferences.diBlueCompensation, rawDecodeSharpening: preferences.rawDecodeSharpening,
+            rawDecodeLocalContrast: preferences.rawDecodeLocalContrast)
         return DetailFilmstrip(photoIDs: photoIDs, contentRevision: revision, thumbnails: thumbnails ?? fallbackStripThumbnails, item: { id in
             guard let photo = document.libraryPhoto(withID: id) else { return nil }
             return DetailFilmstrip.Item(id: id, name: photo.name, previewURL: document.libraryPreviewURL(photo),

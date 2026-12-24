@@ -17,13 +17,15 @@ enum MobileLibraryPreview {
         let geometry: MobileGeometry
         let cropRemapsEffects: Bool
         let diBlueCompensation: Bool
-        let rawSharpeningOmitted: Bool?
+        let rawDecoder: String?
     }
     static func url(photo: MobilePhoto, cropRemapsEffects: Bool, diBlueCompensation: Bool,
-                    rawDecodeSharpening: Bool = false, rasterVersion: Int = MobileLibraryPreview.rasterVersion) -> URL {
+                    rawDecodeSharpening: Bool = false, rawDecodeLocalContrast: Bool = false,
+                    decoderVersion: String = "unavailable", rasterVersion: Int = MobileLibraryPreview.rasterVersion) -> URL {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let key = Key(rasterVersion: rasterVersion, recipe: photo.recipe, geometry: photo.geometry, cropRemapsEffects: cropRemapsEffects, diBlueCompensation: diBlueCompensation,
-                      rawSharpeningOmitted: photo.isRAWSource && !rawDecodeSharpening ? true : nil)
+                      rawDecoder: photo.isRAWSource ? RAWDecoder.cacheStamp(version: decoderVersion, useSystemLocalContrast: rawDecodeLocalContrast,
+                                                                          sharpening: rawDecodeSharpening) : nil)
         let digest = SHA256.hash(data: (try? encoder.encode(key)) ?? Data()).map { String(format: "%02x", $0) }.joined()
         return URL.cachesDirectory.appendingPathComponent("Silverphase-Previews", isDirectory: true)
             .appendingPathComponent(photo.id.uuidString + "-" + digest + ".jpg")

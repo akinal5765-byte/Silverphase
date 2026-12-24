@@ -31,9 +31,14 @@ final class MobileDesktopContractTests: XCTestCase {
         let source = URL(fileURLWithPath: "/tmp/silverphase-device-color-audit.ARW")
         guard FileManager.default.fileExists(atPath: source.path) else { throw XCTSkip("Provide an explicitly authorized temporary RAW for device colour audit") }
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
-        let raw = try ImageDecoder.rawFilter(source, look: .linear, settings: DecodeSettings()).filter
-        raw.scaleFactor = Float(min(1, sqrt(2_000_000 / (raw.nativeSize.width * raw.nativeSize.height))))
-        let frame = try ImageDecoder.engineFrame(from: XCTUnwrap(raw.outputImage), device: device)
+        let input = RAWDecoder.decode(source) { filter -> (CIRAWFilter, CIImage)? in
+            let raw = ImageDecoder.rawFilter(filter, look: .linear, settings: DecodeSettings()).filter
+            raw.scaleFactor = Float(min(1, sqrt(2_000_000 / (raw.nativeSize.width * raw.nativeSize.height))))
+            guard let image = raw.outputImage else { return nil }
+            return (raw, image)
+        }
+        let (raw, linearImage) = try XCTUnwrap(input)
+        let frame = try ImageDecoder.engineFrame(from: linearImage, device: device)
         let resources = EngineClient.defaultResources()
         let engine = try XCTUnwrap(spk_engine_create(resources.path, Unmanaged.passUnretained(device as AnyObject).toOpaque()))
         defer { spk_engine_destroy(engine) }
@@ -70,7 +75,7 @@ final class MobileDesktopContractTests: XCTestCase {
         if let reply { spk_string_free(reply) }
         let body: [String: Any] = ["width": Int(result.width), "height": Int(result.height), "samples": samples,
                                  "inputSamples": inputSamples, "params": paramsObject ?? [:], "temperature": raw.neutralTemperature, "tint": raw.neutralTint,
-                                 "decoderVersion": raw.decoderVersion]
+                                 "decoderVersion": raw.decoderVersion.rawValue]
         try JSONSerialization.data(withJSONObject: body, options: [.prettyPrinted, .sortedKeys])
             .write(to: URL(fileURLWithPath: "/tmp/silverphase-desktop-color-reference.json"), options: .atomic)
     }

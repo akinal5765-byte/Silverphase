@@ -13,9 +13,54 @@ final class SessionDisplayCacheTests: XCTestCase {
                                                 previewLongEdge: 2048, engineVersion: "test")
             let printOn = Session.printCacheKey(url: url, params: .default, decode: settings, tier: .live,
                                                previewLongEdge: 2048, engineVersion: "test", useSystemRAWSharpening: true)
+            let displayContrast = Session.displayCacheKey(url: url, settings: settings, previewLongEdge: 2048,
+                                                          engineVersion: "test", useSystemRAWLocalContrast: true)
+            let printContrast = Session.printCacheKey(url: url, params: .default, decode: settings, tier: .live,
+                                                      previewLongEdge: 2048, engineVersion: "test", useSystemRAWLocalContrast: true)
+            XCTAssertEqual(displayOff == displayContrast, ext == "jpeg", ext)
+            XCTAssertEqual(printOff == printContrast, ext == "jpeg", ext)
+            XCTAssertEqual(displayOn == displayContrast, ext == "jpeg", ext)
+            XCTAssertEqual(printOn == printContrast, ext == "jpeg", ext)
+            let versions = ext == "spektrapair" ? ["8/8", "9/8", "8/9DNG"] : ["8", "9", "9DNG"]
+            let display = versions.map { version in
+                Session.displayCacheKey(url: url, settings: settings, previewLongEdge: 2048,
+                                        engineVersion: "test", decoderVersion: version).configuration
+            }
+            let prints = versions.map { version in
+                Session.printCacheKey(url: url, params: .default, decode: settings, tier: .live,
+                                      previewLongEdge: 2048, engineVersion: "test", decoderVersion: version).configuration
+            }
+            XCTAssertEqual(Set(display).count, ext == "jpeg" ? 1 : 3, ext)
+            XCTAssertEqual(Set(prints).count, ext == "jpeg" ? 1 : 3, ext)
             XCTAssertEqual(displayOff == displayOn, ext == "jpeg", ext)
             XCTAssertEqual(printOff == printOn, ext == "jpeg", ext)
         }
+    }
+
+    func testDecodeChangeReplacesOnlyAutomaticCameraExposure() {
+        var tone = CameraTone()
+        tone.matchesCameraBrightness = true
+        tone.prepExposure = 2.5
+        tone.matchedCameraExposure = 1
+        tone.matchedCameraHighlightLimited = true
+        let current = RAWDecoder.cacheStamp(version: "9", useSystemLocalContrast: false, sharpening: false)
+        tone.invalidateCameraMatch(for: current)
+        XCTAssertTrue(tone.needsCameraBrightnessMatch, "legacy fit must be recomputed")
+        XCTAssertNil(tone.matchedCameraHighlightLimited)
+        tone.matchedCameraDecode = current
+        tone.matchedCameraExposure = 1
+        tone.invalidateCameraMatch(for: current)
+        XCTAssertEqual(tone.effectivePrepExposure, 3)
+        XCTAssertEqual(tone.prepExposure, 2.5)
+        tone.invalidateCameraMatch(for: RAWDecoder.cacheStamp(version: "8", useSystemLocalContrast: false, sharpening: false))
+        XCTAssertTrue(tone.needsCameraBrightnessMatch)
+        tone.cameraBrightnessMatchFailed = true
+        tone.matchedCameraDecode = current
+        tone.invalidateCameraMatch(for: current)
+        XCTAssertFalse(tone.needsCameraBrightnessMatch)
+        tone.invalidateCameraMatch(for: RAWDecoder.cacheStamp(version: "9", useSystemLocalContrast: true, sharpening: false))
+        XCTAssertTrue(tone.needsCameraBrightnessMatch)
+        XCTAssertEqual(tone.prepExposure, 2.5)
     }
 
     private func smokeFrame() throws -> URL {

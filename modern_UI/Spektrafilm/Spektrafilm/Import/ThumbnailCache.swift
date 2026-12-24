@@ -5,8 +5,23 @@
 import AppKit
 import ImageIO
 
-private struct ThumbnailKey: Hashable, Sendable {
+/// Bind each thumbnail request to the RAW setting in effect when it started.
+struct ThumbnailSource: Hashable, Sendable {
     let url: URL
+    let localContrast: Bool
+    let sharpening: Bool
+    var decoderVersion: String?
+
+    init(_ url: URL, localContrast: Bool, sharpening: Bool = false) {
+        self.sharpening = sharpening && ImageDecoder.usesRAWDecoder(url)
+        self.url = url
+        self.localContrast = localContrast && ImageDecoder.usesRAWDecoder(url)
+    }
+}
+
+private struct ThumbnailKey: Hashable, Sendable {
+    let source: ThumbnailSource
+    var url: URL { source.url }
     let maxPixel: Int
 }
 
@@ -28,9 +43,9 @@ private final class ThumbnailStorage: @unchecked Sendable {
     private let arena: MemoryArena
     private let byteLimit: Int
     private var entries: [ThumbnailKey: Entry] = [:]
-    /// A rendered thumbnail replaces every embedded-preview size for that URL,
-    /// which is the behavior the old URL-only cache had.
-    private var processed: [URL: ThumbnailKey] = [:]
+    /// A new edit supersedes all sizes and prior settings for that URL.
+    /// Only reuse it when its RAW setting matches the current request.
+    private var processed: [ThumbnailSource: ThumbnailKey] = [:]
     private var total = 0
     private var clock = 0.0
 
@@ -42,7 +57,7 @@ private final class ThumbnailStorage: @unchecked Sendable {
     func image(for key: ThumbnailKey) -> CGImage? {
         lock.lock()
         defer { lock.unlock() }
-        let lookup = processed[key.url] ?? key
+        let lookup = processed[key.source] ?? key
         guard var entry = entries[lookup] else { return nil }
         entry.value.hit(at: Date().timeIntervalSinceReferenceDate)
         entries[lookup] = entry
@@ -56,11 +71,11 @@ private final class ThumbnailStorage: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
-        if !replacingURL, processed[key.url] != nil { return true }
+        if !replacingURL, processed[key.source] != nil { return true }
         if replacingURL {
             let old = entries.keys.filter { $0.url == key.url }
             for oldKey in old { removeLocked(oldKey, releaseArena: true) }
-            processed[key.url] = nil
+            processed[key.source] = nil
         } else {
             removeLocked(key, releaseArena: true)
         }
@@ -78,7 +93,7 @@ private final class ThumbnailStorage: @unchecked Sendable {
                                                lastUsed: Date().timeIntervalSinceReferenceDate),
                              slot: slot)
         total += bytes
-        if replacingURL { processed[key.url] = key }
+        if replacingURL { processed[key.source] = key }
         trimLocked()
         return true
     }
@@ -121,7 +136,7 @@ private final class ThumbnailStorage: @unchecked Sendable {
         guard let entry = entries.removeValue(forKey: key) else { return }
         if releaseArena, let handle = entry.slot.handle { arena.release(handle) }
         total -= entry.bytes
-        if processed[key.url] == key { processed[key.url] = nil }
+        if processed[key.source] == key { processed[key.source] = nil }
     }
 }
 
@@ -158,21 +173,33 @@ final class ThumbnailCache: @unchecked Sendable {
     }
 
     func thumbnail(for url: URL, maxPixel: Int = 320) async -> CGImage? {
-        let key = ThumbnailKey(url: url, maxPixel: max(1, maxPixel))
+        await thumbnail(for: ThumbnailSource(url, localContrast: false), maxPixel: maxPixel)
+    }
+
+    func thumbnail(for source: ThumbnailSource, maxPixel: Int = 320) async -> CGImage? {
+        var source = source
+        let url = source.url
+        let edited = FileManager.default.fileExists(atPath: Sidecar.url(for: url).path)
+        // An unedited filmstrip cell only needs the embedded JPEG.
+        if edited {
+            source.decoderVersion = ImageDecoder.expectedVersion(for: url)
+        } else if ImageDecoder.rawExtensions.contains(url.pathExtension.lowercased()) {
+            source.decoderVersion = RAWDecoder.knownVersion(for: url) ?? "unavailable"
+        }
+        let key = ThumbnailKey(source: source, maxPixel: max(1, maxPixel))
         if let cached = storage.image(for: key) { return cached }
 
         // Most filmstrip frames are unedited. Avoid a sidecar identity scan
         // and SQLite lookup until there is an edit record for this path.
-        if FileManager.default.fileExists(atPath: Sidecar.url(for: url).path),
-           let diskCache = lock.withLock({ diskCache }),
-           let cacheKey = Self.cacheKey(for: url, edit: Sidecar.load(for: url)) {
+        if edited, let diskCache = lock.withLock({ diskCache }),
+           let cacheKey = Self.cacheKey(for: source, edit: Sidecar.load(for: url)) {
             let diskRevision = lock.withLock { revision[url] ?? 0 }
             let disk = try? await diskCache.load(cacheKey)
             let image = disk.flatMap { Self.image(from: $0) }
             if let image {
                 let stillCurrent = lock.withLock { (revision[url] ?? 0) == diskRevision }
                 if stillCurrent {
-                    storage.put(image, key: ThumbnailKey(url: url, maxPixel: max(image.width, image.height)),
+                    storage.put(image, key: ThumbnailKey(source: source, maxPixel: max(image.width, image.height)),
                                 costMs: 0, replacingURL: true)
                     return image
                 }
@@ -225,7 +252,10 @@ final class ThumbnailCache: @unchecked Sendable {
         }
     }
 
-    func store(_ image: CGImage, for url: URL, edit: Sidecar? = nil, ticket: Int? = nil) {
+    func store(_ image: CGImage, for url: URL, edit: Sidecar? = nil, ticket: Int? = nil,
+               useSystemRAWLocalContrast: Bool = false, sharpening: Bool = false, decoderVersion: String? = nil) {
+        var source = ThumbnailSource(url, localContrast: useSystemRAWLocalContrast, sharpening: sharpening)
+        source.decoderVersion = decoderVersion ?? ImageDecoder.expectedVersion(for: url)
         let result: (accepted: Bool, stale: [Task<Decoded?, Never>]) = lock.withLock {
             if let ticket, ticket != revision[url, default: 0] { return (false, []) }
             revision[url, default: 0] += 1
@@ -235,9 +265,9 @@ final class ThumbnailCache: @unchecked Sendable {
         }
         guard result.accepted else { return }
         result.stale.forEach { $0.cancel() }
-        let key = ThumbnailKey(url: url, maxPixel: max(1, image.width, image.height))
+        let key = ThumbnailKey(source: source, maxPixel: max(1, image.width, image.height))
         storage.put(image, key: key, costMs: 0, replacingURL: true)
-        if let edit, let cacheKey = Self.cacheKey(for: url, edit: edit),
+        if let edit, let cacheKey = Self.cacheKey(for: source, edit: edit),
            let diskCache = lock.withLock({ diskCache }) {
             lock.withLock {
                 let previous = diskWriteTask
@@ -298,14 +328,17 @@ final class ThumbnailCache: @unchecked Sendable {
         let masks: [EditMask]
     }
 
-    private static func cacheKey(for url: URL, edit: Sidecar?) -> CacheKey? {
+    private static func cacheKey(for source: ThumbnailSource, edit: Sidecar?) -> CacheKey? {
+        let url = source.url
         guard let edit else { return nil }
         let state = EditFingerprint(decode: edit.decode, params: edit.params,
                                     adjustments: edit.adjustments, geometry: edit.geometry,
                                     masks: edit.masks)
         return CacheKey(kind: .thumbnail,
                         sourceIdentity: CacheKey.sourceIdentity(for: url),
-                        configuration: CacheKey.encodedConfiguration(state),
+                        configuration: CacheKey.encodedConfiguration(state)
+                            + ImageDecoder.decoderStamp(for: url, useSystemRAWLocalContrast: source.localContrast,
+                                                        sharpening: source.sharpening, version: source.decoderVersion),
                         engineVersion: "developed-thumbnail-v3")
     }
 

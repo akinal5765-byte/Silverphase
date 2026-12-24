@@ -1982,6 +1982,11 @@ private struct ExportStripCell: View {
     /// Unread by this cell; kept as the guard test's construction seam.
     let state: FrameState
     var cropGeometry = Geometry()
+    @AppStorage(RAWDecoder.localContrastKey) private var localContrast = false
+    @AppStorage(RAWDecodeSharpening.preferenceKey) private var rawSharpening = false
+    private var thumbnailSource: ThumbnailSource {
+        ThumbnailSource(frame.id, localContrast: localContrast, sharpening: rawSharpening)
+    }
     @State private var rawImage: CGImage?
     @State private var shownImage: CGImage?
     private var image: CGImage? { shownImage ?? rawImage }
@@ -2031,12 +2036,18 @@ private struct ExportStripCell: View {
         .task(id: CropMask.Key(image: rawImage.map(ObjectIdentifier.init), geometry: cropGeometry)) {
             shownImage = rawImage.map { CropMask.masked($0, by: cropGeometry) }
         }
-        .task(id: frame.id) {
-            rawImage = await ThumbnailCache.shared.thumbnail(for: frame.id, maxPixel: 1024)
+        .task(id: thumbnailSource) {
+            let source = thumbnailSource
+            let image = await ThumbnailCache.shared.thumbnail(for: source, maxPixel: 1024)
+            if !Task.isCancelled, source == thumbnailSource { rawImage = image }
         }
         .onReceive(NotificationCenter.default.publisher(for: .thumbnailUpdated)) { n in
             guard (n.object as? URL) == frame.id else { return }
-            Task { rawImage = await ThumbnailCache.shared.thumbnail(for: frame.id, maxPixel: 1024) }
+            let source = thumbnailSource
+            Task {
+                let image = await ThumbnailCache.shared.thumbnail(for: source, maxPixel: 1024)
+                if source == thumbnailSource { rawImage = image }
+            }
         }
     }
 }
@@ -2066,6 +2077,11 @@ private struct ExportGridCell: View {
     /// The column's thumbnail width, from the card's width and the slider.
     let width: CGFloat
     var cropGeometry = Geometry()
+    @AppStorage(RAWDecoder.localContrastKey) private var localContrast = false
+    @AppStorage(RAWDecodeSharpening.preferenceKey) private var rawSharpening = false
+    private var thumbnailSource: ThumbnailSource {
+        ThumbnailSource(frame.id, localContrast: localContrast, sharpening: rawSharpening)
+    }
     @State private var rawImage: CGImage?
     @State private var shownImage: CGImage?
     private var image: CGImage? { shownImage ?? rawImage }
@@ -2121,12 +2137,18 @@ private struct ExportGridCell: View {
         .task(id: CropMask.Key(image: rawImage.map(ObjectIdentifier.init), geometry: cropGeometry)) {
             shownImage = rawImage.map { CropMask.masked($0, by: cropGeometry) }
         }
-        .task(id: frame.id) {
-            rawImage = await ThumbnailCache.shared.thumbnail(for: frame.id, maxPixel: 1024)
+        .task(id: thumbnailSource) {
+            let source = thumbnailSource
+            let image = await ThumbnailCache.shared.thumbnail(for: source, maxPixel: 1024)
+            if !Task.isCancelled, source == thumbnailSource { rawImage = image }
         }
         .onReceive(NotificationCenter.default.publisher(for: .thumbnailUpdated)) { n in
             guard (n.object as? URL) == frame.id else { return }
-            Task { rawImage = await ThumbnailCache.shared.thumbnail(for: frame.id, maxPixel: 1024) }
+            let source = thumbnailSource
+            Task {
+                let image = await ThumbnailCache.shared.thumbnail(for: source, maxPixel: 1024)
+                if source == thumbnailSource { rawImage = image }
+            }
         }
     }
 }

@@ -18,6 +18,92 @@ import XCTest
 @MainActor
 final class DecodeSeparationTests: XCTestCase {
 
+    func testRAWDecoderOnlySelectsAdvertisedVersions() {
+        XCTAssertNil(RAWDecoder.preferred(in: []))
+        XCTAssertNil(RAWDecoder.preferred(in: [.version8, .version8DNG]))
+        if #available(macOS 27, *) {
+            XCTAssertEqual(RAWDecoder.preferred(in: [.version8, .version9]), .version9)
+            XCTAssertEqual(RAWDecoder.preferred(in: [.version9DNG, .version8DNG]), .version9DNG)
+            XCTAssertEqual(RAWDecoder.preferred(in: [.version9DNG, .version9]), .version9)
+        }
+    }
+
+    func testRejectedRAWAttemptUsesFreshStockFilterOnlyAfterOptIn() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".nef")
+        try FileManager.default.copyItem(at: nef(), to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let stock = try XCTUnwrap(CIRAWFilter(imageURL: url))
+        let preferred = RAWDecoder.preferred(in: stock.supportedDecoderVersions)
+        let shouldRetry = preferred != nil && preferred != stock.decoderVersion
+        var attempts: [CIRAWFilter] = []
+        let result = RAWDecoder.decode(url) { raw -> CIRAWDecoderVersion? in
+            if raw.isContrastSupported { XCTAssertEqual(raw.contrastAmount, 0) }
+            attempts.append(raw)
+            return attempts.count == 1 ? nil : raw.decoderVersion
+        }
+        XCTAssertEqual(attempts.count, shouldRetry ? 2 : 1)
+        XCTAssertEqual(attempts.first?.decoderVersion, preferred ?? stock.decoderVersion)
+        if shouldRetry {
+            XCTAssertFalse(attempts.first === attempts.last)
+            XCTAssertEqual(result, stock.decoderVersion)
+            XCTAssertEqual(RAWDecoder.version(for: url), stock.decoderVersion.rawValue)
+            XCTAssertEqual(RAWDecoder.decode(url) { $0.decoderVersion }, stock.decoderVersion)
+            let changed = Date(timeIntervalSinceNow: -3600)
+            try FileManager.default.setAttributes([.modificationDate: changed], ofItemAtPath: url.path)
+            XCTAssertNil(RAWDecoder.knownVersion(for: url))
+            XCTAssertEqual(RAWDecoder.decode(url) { $0.decoderVersion }, preferred,
+                           "Editing in place must release the stock pin")
+        } else {
+            XCTAssertNil(result)
+        }
+    }
+
+    func testDecoderRecordDoesNotFollowReplacementWithSameSizeAndDate() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".nef")
+        let data = try Data(contentsOf: nef())
+        defer { try? FileManager.default.removeItem(at: url) }
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        func replace() throws {
+            try data.write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        }
+        try replace()
+        let version = RAWDecoder.version(for: url)
+        XCTAssertEqual(RAWDecoder.knownVersion(for: url), version)
+        try replace()
+        XCTAssertNil(RAWDecoder.knownVersion(for: url))
+        XCTAssertEqual(RAWDecoder.version(for: url), version)
+    }
+
+    func testRAWLocalContrastStaysOffWithSystemSharpening() throws {
+        let url = try nef()
+        let filter = try XCTUnwrap(CIRAWFilter(imageURL: url))
+        if let version = RAWDecoder.preferred(in: filter.supportedDecoderVersions) { filter.decoderVersion = version }
+        try XCTSkipUnless(filter.isContrastSupported, "fixture has no local contrast control")
+        filter.contrastAmount = 1
+        let enabled = try XCTUnwrap(RAWDecoder.decode(useSystemLocalContrast: true, make: { filter }) { $0 })
+        XCTAssertEqual(enabled.contrastAmount, 1, "Enabling must leave the supplied value untouched")
+        let selected = try XCTUnwrap(RAWDecoder.decode(make: { filter }) { $0 })
+        let sharpness = selected.sharpnessAmount
+        RAWDecodeSharpening.apply(to: selected, useSystemDefault: true)
+        XCTAssertEqual(selected.contrastAmount, 0)
+        XCTAssertEqual(selected.sharpnessAmount, sharpness)
+    }
+
+    func testCancelledRAWAttemptDoesNotRetry() throws {
+        let url = try nef()
+        var attempts = 0
+        XCTAssertThrowsError(try RAWDecoder.decode(url) { _ -> CIImage? in
+            attempts += 1
+            throw CancellationError()
+        }) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertEqual(attempts, 1)
+    }
+
+    private func selectedFilter(_ url: URL) throws -> CIRAWFilter {
+        try XCTUnwrap(RAWDecoder.decode(url) { $0 })
+    }
+
     private func device() throws -> MTLDevice {
         try XCTUnwrap(MTLCreateSystemDefaultDevice(), "no Metal device")
     }
@@ -181,7 +267,7 @@ final class DecodeSeparationTests: XCTestCase {
     /// the engine needs off.
     func testBothRAWDecodesShareOneGeometryAndOneWhiteBalance() throws {
         let url = try nef()
-        let stock = try XCTUnwrap(CIRAWFilter(imageURL: url))
+        let stock = try selectedFilter(url)
         XCTAssertTrue(stock.isLensCorrectionSupported && stock.isLensCorrectionEnabled,
                       "precondition: Apple's default corrects this lens, which is what makes this frame the test")
 
@@ -189,8 +275,14 @@ final class DecodeSeparationTests: XCTestCase {
         settings.whiteBalance = .custom
         settings.temperature = 6100
         settings.tint = 12
-        let linear = try ImageDecoder.rawFilter(url, look: .linear, settings: settings).filter
-        let display = try ImageDecoder.rawFilter(url, look: .display, settings: settings).filter
+        let linear = ImageDecoder.rawFilter(try selectedFilter(url), look: .linear, settings: settings).filter
+        let companion = try XCTUnwrap(RAWDecoder.companion(url, matching: linear))
+        let display = ImageDecoder.rawFilter(companion, look: .display, settings: settings).filter
+        XCTAssertEqual(linear.decoderVersion, display.decoderVersion)
+        XCTAssertEqual(linear.decoderVersion, stock.decoderVersion)
+        for filter in [linear, display] where filter.isContrastSupported {
+            XCTAssertEqual(filter.contrastAmount, 0)
+        }
 
         XCTAssertFalse(linear.isLensCorrectionEnabled)
         XCTAssertFalse(display.isLensCorrectionEnabled, "the original would be misregistered against the print")
@@ -221,7 +313,7 @@ final class DecodeSeparationTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appending(path: source.lastPathComponent)
         try FileManager.default.copyItem(at: source, to: url)
-        let probe = try XCTUnwrap(CIRAWFilter(imageURL: url))
+        let probe = try selectedFilter(url)
         let expectedTemperature = Double(probe.neutralTemperature)
         let expectedTint = Double(probe.neutralTint)
 

@@ -180,6 +180,11 @@ struct SettingsWindow: View {
                     caption(T("Off by default. Turn on to use the system’s sharpening for supported RAW files. Scan sharpening is separate.",
                               "默认关闭。开启后，系统会在解码受支持的 RAW 文件时应用锐化，不影响扫描锐化设置。",
                               "預設關閉。開啟後，系統會在解碼支援的 RAW 檔案時套用銳化，不影響掃描銳化設定。"))
+                    ToggleRow(label: T("RAW local contrast", "RAW 局部对比度", "RAW 局部對比度"),
+                              isOn: $session.useSystemRAWLocalContrast)
+                    caption(T("Off by default. Turn on to use the system’s local contrast enhancement for supported RAW files.",
+                              "默认关闭。开启后，系统会按每张 RAW 的默认强度增强边缘对比度。",
+                              "預設關閉。開啟後，系統會按每張 RAW 的預設強度增強邊緣對比度。"))
                     ToggleRow(label: L(.setCropRemaps),
                               isOn: Binding(get: { Session.recalculateEffectsAfterCrop },
                                             set: { Session.recalculateEffectsAfterCrop = $0
