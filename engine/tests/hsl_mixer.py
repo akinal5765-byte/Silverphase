@@ -115,7 +115,12 @@ def check_grading(engine, options):
                                           grade_highlights_lightness=100 * direction, grade_blending=-100))
             grey = session.render("full", reprint=True)[0][16, :, :3].astype(int)
             assert np.diff(grey, axis=0).min() >= -2
-            assert np.ptp(grey, axis=1).max() < 5
+            # The preceding pipeline can leave small channel differences even
+            # for neutral input. A lightness-only edit must not introduce a
+            # chromatic shift: compare the per-pixel RGB deltas to the clean
+            # render, retaining the same 16-bit tolerance on their spread.
+            delta = grey - clean[16, :, :3].astype(int)
+            assert np.ptp(delta, axis=1).max() < 5
         session.set_params(zero)
         np.testing.assert_array_equal(clean, session.render("full", reprint=True)[0])
     patches = np.array([[.32, .19, .14], [.19, .21, .33], [.18, .18, .18]], np.float32)
