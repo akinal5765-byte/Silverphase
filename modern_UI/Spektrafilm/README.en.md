@@ -19,7 +19,9 @@ This directory contains Silverphase’s SwiftUI/AppKit app. The Xcode target and
 
 The app has one layout: a top toolbar, a floating process panel, and bottom film and photo navigation controls. The Metal canvas keeps its window size; Fit and zoom use the unobstructed area. The bottom strip can stay pinned or hide automatically. Tab hides or shows the editing panels.
 
-A newly opened photo starts in **Prep**, where you can adjust input tone, exposure, detail, and color before film exposure. Camera-preview brightness matching for supported RAW files is a Prep option. The main process is **Prep → Film → Development → Color Enlargement (Print) → Scan / Output**; Crop and Film Edge are separate tools. Metering and film exposure are in **Film**.
+Use **Capture** for metering, exposure and RAW white balance; choose stock and format in **Film**. In **Darkroom → Imaging Process**, select a paper for Optical Print, choose Digital Scan (Beta), or keep film polarity with Direct Film Scan. Reversal stocks always use direct scanning. **Film Appearance** and **Crop** are separate tools.
+
+Use **Presets…** to save the current edit locally and apply it to one photo or a selection. Export recipes are managed separately.
 
 **Grading** has three tools with independent bypass and copy settings. **HSL** adjusts hue, saturation and lightness in eight colour bands. In **Colour Wheels**, select shadows, midtones or highlights. Drag around the wheel to choose a hue and outwards to add colour, or use the rulers for fine control. Double-click the wheel handle to reset only its hue and saturation, keeping lightness and the other wheels. Increase Balance to extend the highlights and Blending to soften transitions. In **Global Colour**, Vibrance favours muted colours and Saturation affects the whole image. Bypass keeps your values. Grading acts on the finished ProPhoto image and skips Cineon DI. See the [current UI specification](../design/UI-SPEC.md).
 
@@ -48,7 +50,7 @@ The app build does not require a Python environment. Project and catalog generat
 
 ## Images and output
 
-macOS decodes RAW files. The engine receives scene-linear input, whereas original comparison uses a display decode. Different RAW decoders may apply different camera profiles, tone, or lens processing. Do not rewrite measured film or paper profiles to compensate for different inputs.
+macOS decodes RAW files. On macOS 27 and later, Silverphase prefers Apple RAW 9 when offered for the file and uses the system default if unavailable or the attempt fails. RAW local contrast is independent of sharpening and is off by default. The engine receives scene-linear input, whereas original comparison uses a display decode. Different RAW decoders may apply different camera profiles, tone, or lens processing. Do not rewrite measured film or paper profiles to compensate for different inputs.
 
 For JPEG, encoded TIFF, and other RGB files, the transfer function is decoded at the input boundary. An externally rendered file may already contain tone adjustments; it does not establish that original scene radiance was recovered. Validation keeps RAW decoding separate from encoded RGB input and does not use a processed TIFF as a RAW reference.
 

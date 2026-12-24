@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · **English**
 
-Silverphase is an independent derivative of Hanze Qiu’s SpektraLab and Andrea Volpato’s spektrafilm. Current source and platform guides define behavior. The process is **Prep → Film → Development → Color Enlargement (Print) → Scan**. Crop and Film Edge are separate tools.
+Silverphase is an independent derivative of Hanze Qiu’s SpektraLab and Andrea Volpato’s spektrafilm. The current editor separates Capture and Film from Darkroom (print or scan), Grading, Film Appearance and Crop. Start with the platform guides below for the controls on your device.
 
 ## Downloads and use
 
@@ -10,8 +10,8 @@ Silverphase is an independent derivative of Hanze Qiu’s SpektraLab and Andrea 
 |---|---|
 | Product and basic builds | [English README](../README.en.md) |
 | macOS downloads, signing, App Store and TestFlight | [Downloads and distribution](BINARY-RELEASES.md) |
-| Latest versions, builds, and verification | [macOS 1.4.5 (build 8)](../modern_UI/Spektrafilm/releases/1.4.5.md#english) · [iOS/iPadOS 1.4.5 (build 13)](../ios/releases/1.4.5.md#english) |
-| Next source version (not released) | [Silverphase 1.4.6 preparation](development/RELEASE-1.4.6.md#english) |
+| macOS installer and mobile distribution records | [macOS 1.4.6 (build 9)](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) · [iOS/iPadOS distribution history](../ios/APP-STORE.md) |
+| Next source version | [Silverphase 1.5.0 release preview](development/RELEASE-1.5.0.md#english) |
 | App Store upload, review, and beta records | [Distribution record](../ios/APP-STORE.md) |
 | Upgrade, support, and privacy | [macOS migration](MACOS-IDENTITY-UPGRADE.md) · [Support](SUPPORT.md#english) · [Privacy](PRIVACY.md#english) |
 | Lightroom Classic external editing | [Illustrated guide](LIGHTROOM-CLASSIC.en.md) |

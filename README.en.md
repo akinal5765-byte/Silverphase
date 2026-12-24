@@ -17,6 +17,8 @@
 
 Silverphase is an **open-source, on-device darkroom** for **macOS, iPhone and iPad**.
 
+**1.5.0 is in preparation.** Print the same simulated negative on different papers, or scan it to a positive without paper. Then use the eight-band HSL mixer and three-way color wheels to grade the result. Save the edits as a local preset to reuse them on your next photo. [What's changing in 1.5.0](docs/development/RELEASE-1.5.0.md#english)
+
 ### Same negative, two papers
 
 One Portra 400 negative, two simulated prints: **Portra Endura** and **Supra Endura**. The paper changes; the negative and print exposure setting stay fixed. The left column is Apple’s RAW preview with no film simulation; the bottom row shows the same detail in each version.
@@ -118,15 +120,15 @@ Eight covers from the redesigned Silverphase stock library, from daylight and tu
 
 Open a rendered image or an original RAW file supported by the Apple system decoder. On iPhone and iPad you can also import from Photos or use the in-app camera.
 
-| Stage | Where to start |
+| Editing tool | What it does |
 |---|---|
-| **Prep** | Adjust the input tone, exposure, detail and color before exposing the film. Supported RAW files can optionally match camera preview brightness here; preview matching is not a separate stage. |
-| **Film** | Choose a stock and physical format, then set metering and manual film exposure. |
-| **Development** | Shape the negative’s contrast and development. The simulation accounts for material effects such as grain and halation. |
-| **Color Enlargement (Print)** | Choose a paper and adjust print exposure and filtration. Ilford Multigrade IV RC supports grades 00–5. |
-| **Scan** | See the scanned output. Slide film and direct-scan recipes bypass paper. |
+| **Capture** | Set metering and exposure. With supported RAW files, you can also match camera-preview brightness and adjust white balance. |
+| **Film** | Choose a stock, film format and simulation strength, and adjust how the negative develops. |
+| **Darkroom** | Use **Optical Print** for paper and filtration. **Digital Scan (Beta)** converts a negative to a positive without paper. **Direct Film Scan** preserves polarity: a negative stays negative. Reversal stocks always use direct scanning. |
+| **Grading** | Adjust the finished image with eight-band HSL, shadow/midtone/highlight wheels, Vibrance and Saturation. Cineon DI bypasses this step. |
+| **Film Appearance / Crop** | Set the film edge or crop the composition; cropping is not a scan stage. |
 
-Crop (Geometry on Mac) and Film Edge are separate tools, not part of Scan. Export a JPEG, 8-bit PNG or 16-bit TIFF, or save a Cineon DI package with a 16-bit log TIFF and ProPhoto RGB / Rec.709 viewing LUTs. Exact controls and output limits depend on platform. [Export and DI guide](modern_UI/Spektrafilm/README.md#图像与输出边界)
+Export a JPEG, 8-bit PNG or 16-bit TIFF. For grading elsewhere, a Cineon DI package contains a 16-bit log TIFF plus ProPhoto RGB and Rec.709 viewing LUTs. [Export and DI guide](modern_UI/Spektrafilm/README.en.md#images-and-output)
 
 The public catalog includes 25 standard film profiles, 9 papers and 29 experimental film profiles. [Material catalog](modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json) · [Experimental profile provenance and scope](license/DATA-SOURCES.md#experimental-fotufilm-profiles) · [Cover prompts and provenance](modern_UI/design/film-artwork/README.md)
 
@@ -146,7 +148,7 @@ Import from Photos or Files, or use the in-app camera. The editor has a local li
 
 ## Release notes
 
-macOS 1.4.6 is available. iOS and iPadOS are distributed separately. See the [development and distribution notes](docs/development/RELEASE-1.4.6.md).
+The [1.5.0 release preview](docs/development/RELEASE-1.5.0.md#english) covers the darkroom, grading, edit presets, Apple RAW 9 requirements and mobile changes. The table below lists earlier versions; see [Download](#download) for available builds.
 
 | Version | Platform | Build | Highlights | Details |
 |---|---|---:|---|---|

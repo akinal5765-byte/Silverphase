@@ -296,14 +296,7 @@ and a right inspector. Phones start with horizontal process navigation and use t
 
 ### 7.2 Process controls and compatibility
 
-The exposed workflow is **Prep → Film → Development → Color Enlargement
-(Print) → Scan**. Crop (Geometry on macOS) and Film Edge are separate tools;
-macOS labels the last stage Scan / Output. Matching camera preview brightness
-for supported RAW files is an option within Prep, not a stage. Historical
-identifiers such as `camera` are not the current interface labels.
-There is no separate general grading rail. Legacy adjustment/sidecar structures
-may remain for compatibility. A source file's existence is not a promise of an
-exposed feature. Local-mask interaction is not currently a shipped editing flow.
+Both editors group controls under **Capture, Film, Darkroom, Grading, Film Appearance and Crop**. Capture owns metering, including per-photo camera-preview brightness matching for supported RAW files. Darkroom selects how developed film becomes an image: Optical Print uses paper; Digital Scan (Beta) converts the negative without paper; Direct Film Scan preserves polarity. Reversal stocks use the direct route. Grading operates on the finished ProPhoto image and is bypassed for Cineon DI. These tools do not reinstate the historical second editing rail or expose local-mask editing. See the [macOS](modern_UI/Spektrafilm/README.en.md) and [iOS/iPadOS](ios/README.md) guides.
 
 ### 7.3 Resolution
 

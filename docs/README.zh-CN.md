@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.md)
 
-Silverphase 是 Hanze Qiu 的 SpektraLab 与 Andrea Volpato 的 spektrafilm 的独立衍生项目。现行功能以源码和平台指南为准。工艺顺序：**预处理 → 胶片 → 显影 → 彩色放大（印相）→ 扫描**。裁切与片边是独立工具。
+Silverphase 是 Hanze Qiu 的 SpektraLab 与 Andrea Volpato 的 spektrafilm 的独立衍生项目。当前编辑器将拍摄、胶片、暗房（印放或扫描）、调色、胶片外观与构图区分为六项工具。具体操作请按设备查看下方平台指南。
 
 ## 下载与使用
 
@@ -10,8 +10,8 @@ Silverphase 是 Hanze Qiu 的 SpektraLab 与 Andrea Volpato 的 spektrafilm 的�
 |---|---|
 | 产品介绍和基本构建 | [中文 README](../README.md) |
 | macOS 下载、签名、App Store、TestFlight | [下载与发布渠道](BINARY-RELEASES.zh-CN.md) |
-| 最新版本、构建号和验证 | [macOS 1.4.5（构建 8）](../modern_UI/Spektrafilm/releases/1.4.5.md) · [iOS／iPadOS 1.4.5（构建 13）](../ios/releases/1.4.5.md) |
-| 下一版本源码（未发布） | [Silverphase 1.4.6 版本准备](development/RELEASE-1.4.6.md) |
+| macOS 安装包与移动端分发记录 | [macOS 1.4.6（构建 9）](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) · [iOS／iPadOS 分发历史](../ios/APP-STORE.zh-CN.md) |
+| 下一版本源码 | [Silverphase 1.5.0 发版准备](development/RELEASE-1.5.0.md#简体中文) |
 | App Store 上传、送审和测试 | [分发记录](../ios/APP-STORE.zh-CN.md) |
 | 升级、使用帮助和隐私 | [macOS 迁移](MACOS-IDENTITY-UPGRADE.md#macos-新版如何保留旧编辑) · [支持](SUPPORT.md) · [隐私政策](PRIVACY.md) |
 | Lightroom Classic 外部编辑 | [图文教程](LIGHTROOM-CLASSIC.md) |
