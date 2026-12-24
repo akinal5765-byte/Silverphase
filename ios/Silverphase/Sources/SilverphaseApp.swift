@@ -1360,6 +1360,23 @@ struct MobileAbout: View {
     // New versions belong at the top. Keep earlier release notes as history.
     private var releaseHistory: [ReleaseEntry] {
         [
+            ReleaseEntry(version: "1.5.0", notes: [
+                T("Choose Optical Print, experimental Digital Scan, or Direct Film Scan in the darkroom.",
+                  "暗房支持光学印放、实验性数字冲扫和胶片直扫。",
+                  "暗房支援光學印放、實驗性數位沖掃與底片直掃。"),
+                T("Fine-tune colour with the eight-band HSL mixer, three-way colour wheels, and global vibrance and saturation.",
+                  "新增八色带 HSL 色彩混合器、三向色轮以及全局自然饱和度和饱和度。",
+                  "新增八色帶 HSL 色彩混合器、三向色輪以及全域自然飽和度與飽和度。"),
+                T("Save reusable editing presets and choose which adjustments to apply.",
+                  "保存可重复使用的编辑预设，并选择要应用的调整项目。",
+                  "儲存可重複使用的編輯預設，並選擇要套用的調整項目。"),
+                T("On iOS and iPadOS 27, supported RAW files can use Apple RAW 9, with automatic fallback when needed.",
+                  "iOS 和 iPadOS 27 支持的 RAW 文件优先使用 Apple RAW 9，必要时自动回退。",
+                  "iOS 與 iPadOS 27 支援的 RAW 檔案優先使用 Apple RAW 9，必要時自動回退。"),
+                T("Refined ruler gestures, preview updates, and editing performance.",
+                  "改进滑尺操作、预览更新及编辑性能。",
+                  "改進滑尺操作、預覽更新及編輯效能。"),
+            ]),
             ReleaseEntry(version: "1.4.6", notes: [
                 T("Browse the library with square thumbnails or each photo’s original aspect ratio.",
                   "图库可在正方形和原始比例缩略图之间切换。",

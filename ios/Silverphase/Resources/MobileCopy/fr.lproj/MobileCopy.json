@@ -1014,5 +1014,10 @@
   "ColourMixer|Reset Mixer": "Réinitialiser le mélangeur",
   "SilverphaseApp|Grading": "Couleur",
   "MobileSettingsClipboard|Colour Mixer": "Mélangeur de couleurs",
-  "ProcessControls|HSL Colour Mixer": "Mélangeur TSL"
+  "ProcessControls|HSL Colour Mixer": "Mélangeur TSL",
+  "SilverphaseApp|Choose Optical Print, experimental Digital Scan, or Direct Film Scan in the darkroom.": "Choisissez le tirage optique, la numérisation numérique expérimentale ou la numérisation directe du film dans la chambre noire.",
+  "SilverphaseApp|Fine-tune colour with the eight-band HSL mixer, three-way colour wheels, and global vibrance and saturation.": "Affinez les couleurs avec le mélangeur HSL à huit plages, les trois roues chromatiques, la vibrance et la saturation globales.",
+  "SilverphaseApp|Save reusable editing presets and choose which adjustments to apply.": "Enregistrez des préréglages de retouche réutilisables et choisissez les réglages à appliquer.",
+  "SilverphaseApp|On iOS and iPadOS 27, supported RAW files can use Apple RAW 9, with automatic fallback when needed.": "Sous iOS et iPadOS 27, les fichiers RAW compatibles peuvent utiliser Apple RAW 9, avec retour automatique à un décodeur antérieur si nécessaire.",
+  "SilverphaseApp|Refined ruler gestures, preview updates, and editing performance.": "Gestes des curseurs, mise à jour des aperçus et performances de retouche améliorés."
 }
