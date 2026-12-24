@@ -16,6 +16,7 @@ struct ToolTickRuler: View {
     var orientation: Orientation = .horizontal
     var height: CGFloat = 44
     var step: Double? = nil
+    var scalesToWidth = false
     var resolution = 0.01
     var referenceValue: Double? = nil
     var commitsWhileDragging = false
@@ -25,7 +26,7 @@ struct ToolTickRuler: View {
     var onReset: () -> Void
 
     var body: some View {
-        AnimatedToolRuler(value: $value, range: range, anchor: anchor, marksBounds: marksBounds, keyMarks: keyMarks, orientation: orientation, height: height, commitsWhileDragging: commitsWhileDragging, tickStep: step, resolution: resolution, referenceValue: referenceValue,
+        AnimatedToolRuler(value: $value, range: range, anchor: anchor, marksBounds: marksBounds, keyMarks: keyMarks, orientation: orientation, height: height, commitsWhileDragging: commitsWhileDragging, tickStep: step, scalesToWidth: scalesToWidth, resolution: resolution, referenceValue: referenceValue,
                           onPreview: onPreview, onDragging: onDragging, onEnd: onEnd, onReset: onReset)
     }
 }
@@ -41,6 +42,7 @@ private struct AnimatedToolRuler: View {
     var height: CGFloat = 44
     let commitsWhileDragging: Bool
     var tickStep: Double? = nil
+    var scalesToWidth = false
     var resolution = 0.01
     var referenceValue: Double? = nil
     var onPreview: (Double) -> Void = { _ in }
@@ -58,7 +60,11 @@ private struct AnimatedToolRuler: View {
     @State private var lastStep: Int?
     @State private var lastFeedback = -Double.infinity
     @State private var feedback: UIImpactFeedbackGenerator?
-    private let spacing = ToolRulerScale.spacing
+    @State private var rulerWidth = 0.0
+    private var spacing: Double {
+        guard scalesToWidth, rulerWidth > 0 else { return ToolRulerScale.spacing }
+        return ToolRulerScale.fittedSpacing(width: rulerWidth, step: unitsPerTick, range: range)
+    }
     private var unitsPerTick: Double { tickStep ?? ToolRulerScale.step(in: range) }
 
     var body: some View {
@@ -87,6 +93,9 @@ private struct AnimatedToolRuler: View {
                 }
                 haptics().impactOccurred(intensity: 0.4)
             })
+            .onGeometryChange(for: Double.self) { proxy in
+                scalesToWidth ? Double(proxy.size.width) : 0
+            } action: { rulerWidth = $0 }
             .onChange(of: range) { _, _ in resetInteraction() }
             .onChange(of: anchor) { _, _ in resetInteraction() }
             .onDisappear { resetInteraction() }
@@ -112,17 +121,15 @@ private struct AnimatedToolRuler: View {
         let displacement = orientation == .horizontal ? translation.width : translation.height
         let proposed = (dragStart ?? value) - Double(displacement) / spacing * unitsPerTick
         // Move continuously even when a whole 12 pt tick is one numeric step.
-        // Only motion outside the bounds should feel rubber-banded.
-        let bounded = min(range.upperBound, max(range.lowerBound, proposed))
-        let excess = proposed - bounded
-        let position = bounded + excess / (1 + abs(excess) / (unitsPerTick * 2)) * 0.2
+        // Stop the marks at the same endpoint as the parameter, not past it.
+        let position = min(range.upperBound, max(range.lowerBound, proposed))
         let previous = dragPosition ?? displayedValue
         if abs(position - previous) > 0.0001 {
             highlightDirection = position > previous ? 1 : -1
             highlightStrength = 1
         }
         dragPosition = position
-        let clamped = ToolRulerScale.quantized(bounded, in: range, resolution: resolution)
+        let clamped = ToolRulerScale.quantized(position, in: range, resolution: resolution)
         guard clamped != interactionValue else { return }
         interactionValue = clamped
         if commitsWhileDragging { value = clamped }
@@ -147,18 +154,26 @@ private struct AnimatedToolRuler: View {
         let target = displayedValue
         dragStart = nil
         let completedMotion = motionID
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+        // Commit directly. Animating the change from the transient drawn
+        // position to the committed value can apply a second displacement
+        // on the release frame, then visibly snap the marks back.
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
             if !commitsWhileDragging { value = target }
             interactionValue = nil
             dragPosition = nil
-        } completion: {
+            onDragging(false)
+            onEnd()
+        }
+        // Preserve the independent trail fade, not a positional release.
+        Task { @MainActor in
+            if !reduceMotion { try? await Task.sleep(for: .milliseconds(140)) }
             guard motionID == completedMotion, dragStart == nil else { return }
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                 highlightStrength = 0
             }
         }
-        onDragging(false)
-        onEnd()
         feedback?.impactOccurred(intensity: 0.4)
         lastStep = nil
     }

@@ -47,7 +47,7 @@ import AVFoundation
                 let original = PhotoLibraryWriter.location(in: file)
                 try require(original != nil && abs(original!.coordinate.latitude - fix.latitude) < 0.000001 && abs(original!.coordinate.longitude - fix.longitude) < 0.000001, "Photos location parser lost original GPS")
                 let developed = try await renderer.render(url: file, recipe: ["grain_active": .bool(false), "glare_active": .bool(false)], megapixels: 0.01)
-                let display = try await renderer.canvasImage(developed.image)
+                let display = try await renderer.cameraDisplayP3(developed.image)
                 for (metadata, location) in [(true, true), (true, false), (false, true)] {
                     var options = MobileExportRecipe()
                     options.format = .jpeg; options.metadata = metadata; options.location = location

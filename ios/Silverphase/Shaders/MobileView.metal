@@ -33,6 +33,13 @@ fragment float4 lockedCameraDevelopFragment(MobileDevelopVertex in [[stage_in]],
                   dot(linear, float3(-0.008570, -0.153287, 1.161857)), 1);
 }
 #endif
+// The normal editing canvas, including its reveal, uses the system's
+// display transform on tagged ProPhoto values, not the P3 export transform.
+kernel void mobilePresentWorking(texture2d<float, access::read> src [[texture(0)]],
+                                 texture2d<float, access::write> dst [[texture(1)]],
+                                 uint2 p [[thread_position_in_grid]]) {
+    if (p.x < dst.get_width() && p.y < dst.get_height()) dst.write(src.read(p), p);
+}
 // Same texel-centred Cineon lookup as desktop Shaders.metal's layer2.
 kernel void mobileCineonView(texture2d<float, access::read> src [[texture(0)]],
                              texture2d<float, access::write> dst [[texture(1)]],

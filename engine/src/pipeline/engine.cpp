@@ -1148,9 +1148,12 @@ bool materialise(spk_session* session, const Image& rgb, spk_result* out, std::s
     // This is the first common buffer after the neutral/film blend. Never
     // grade density exports, calibration probes or intermediate LUTs.
     const auto& params = session->params;
-    if (ok && gate && !gate->digital_intermediate_active() &&
-        params.io.output_color_space == "ProPhoto RGB" && params.io.output_cctf_encoding &&
-        std::any_of(params.hsl.begin(), params.hsl.end(), [](double v) { return v != 0; })) {
+    const auto& g = params.grade;
+    const bool mixer = std::any_of(params.hsl.begin(), params.hsl.end(), [](double v) { return v != 0; });
+    // Hue and mask controls alone must be a bit-exact no-op.
+    const bool grade = g[1] || g[2] || g[4] || g[5] || g[7] || g[8] || g[11] || g[12];
+    if (ok && gate && !gate->digital_intermediate_active() && (mixer || grade) &&
+        params.io.output_color_space == "ProPhoto RGB" && params.io.output_cctf_encoding) {
         float controls[24];
         std::transform(params.hsl.begin(), params.hsl.end(), controls,
                        [](double value) { return float(value * 0.01); });
@@ -1159,7 +1162,7 @@ bool materialise(spk_session* session, const Image& rgb, spk_result* out, std::s
         // estimates both follow the physical grain size, bounded on mobile.
         const auto& grain = params.film_render.grain;
         uint32_t step = 0;
-        if (grain.active && grain.amount > 0 && !params.debug.deactivate_stochastic_effects) {
+        if (mixer && grain.active && grain.amount > 0 && !params.debug.deactivate_stochastic_effects) {
             // Use the same sampling pitch as the grain model, including
             // overscan. Cap the longest guide edge on large-format images.
             const double pitch = gate->pixel_size_um();
@@ -1169,7 +1172,16 @@ bool materialise(spk_session* session, const Image& rgb, spk_result* out, std::s
         }
         const uint32_t cols = step ? (rgb.w + step - 1) / step : 0;
         const uint32_t rows = step ? (rgb.h + step - 1) / step : 0;
-        const uint32_t layout[] = {meta[0], rgb.w, stride, step, cols};
+        const uint32_t layout[] = {meta[0], rgb.w, stride, step, cols, uint32_t(mixer), uint32_t(grade)};
+        float grading[13];
+        // Each wheel uses OKLab hue degrees. Resolve angles once per frame.
+        for (int i = 0; i < 9; i += 3) {
+            const double angle = std::fmod(g[i], 360.0) * (3.141592653589793 / 180.0);
+            grading[i] = float(std::cos(angle) * g[i + 1] * .0012);
+            grading[i+1] = float(std::sin(angle) * g[i + 1] * .0012);
+            grading[i+2] = float(g[i+2] * .01);
+        }
+        for (int i = 9; i < 13; ++i) grading[i] = float(g[i] * .01);
         gpu::BufferRef guide;
         if (step) {
             guide = gpu->alloc(size_t(cols) * rows * 3 * sizeof(float), error);
@@ -1180,8 +1192,9 @@ bool materialise(spk_session* session, const Image& rgb, spk_result* out, std::s
         if (ok) {
             // Metal still requires a valid read-only binding with the guide off.
             const auto& reference = step ? guide : rgb.buf;
-            ok = gpu->dispatch("spk_hsl_mixer", {gpu::Arg::buf(buffer), gpu::Arg::inline_bytes(layout, 5),
-                               gpu::Arg::inline_bytes(controls, 24), gpu::Arg::buf(reference)},
+            ok = gpu->dispatch("spk_hsl_mixer", {gpu::Arg::buf(buffer), gpu::Arg::inline_bytes(layout, 7),
+                               gpu::Arg::inline_bytes(controls, 24), gpu::Arg::buf(reference),
+                               gpu::Arg::inline_bytes(grading, 13)},
                                rgb.pixels(), error) && gpu->flush(error);
         }
     }

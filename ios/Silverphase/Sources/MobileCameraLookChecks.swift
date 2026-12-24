@@ -315,7 +315,7 @@ enum MobileCameraLookChecks {
                     let live = try await preview.render(small, angle: 0, mirrored: false, recipe: recipe, longEdge: 640)
                     let intent = try MobileCameraLookEngine.intent(recipe)
                     let developed = try await reference.render(url: source, recipe: intent, megapixels: 0.01)
-                    let expected = try await reference.canvasImage(developed.image)
+                    let expected = try await reference.cameraDisplayP3(developed.image)
                     try require(live.image.width == expected.width && live.image.height == expected.height, "Video/file dimensions differ")
                     let difference = maxDifference(live.image, expected)
                     maximumReferenceDifference = max(maximumReferenceDifference, difference)
@@ -339,7 +339,7 @@ enum MobileCameraLookChecks {
                 for (frame, file) in [(small, source), (changed, changedSource), (small, source)] {
                     let live = try await preview.render(frame, angle: 0, mirrored: false, recipe: recipe, longEdge: 640)
                     let developed = try await reference.render(url: file, recipe: MobileCameraLookEngine.intent(recipe), megapixels: 0.01)
-                    let expected = try await reference.canvasImage(developed.image)
+                    let expected = try await reference.cameraDisplayP3(developed.image)
                     let difference = maxDifference(live.image, expected)
                     maximumReferenceDifference = max(maximumReferenceDifference, difference)
                     try require(difference <= 1, "Stream replacement retained old pixels/meter for \(meter.rawValue): \(difference)")

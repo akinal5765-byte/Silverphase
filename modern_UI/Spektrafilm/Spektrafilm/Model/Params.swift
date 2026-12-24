@@ -412,6 +412,7 @@ struct FilmParams: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case basicTone
         case filmStock, printStock, exposureCompensationEV, autoExposureMethod, autoExposure, cameraTone
+        case wheels, wheelsEnabled, globalColour, globalColourEnabled
         case hsl, hslEnabled, filmConcentration, filmStrength, filmColourActive, filmFormatMM, filmFrame, filmSide, sideLengthMM, grainActive, grainSizeScale, halationActive
         case filmImageLongEdge
         case grainSoftness
@@ -491,6 +492,10 @@ struct FilmParams: Codable, Equatable, Sendable {
     var sideLengthMM: Double = 24
     var hsl: [String: Double] = [:]
     var hslEnabled = true
+    var wheels: [String: Double] = [:]
+    var wheelsEnabled = true
+    var globalColour: [String: Double] = [:]
+    var globalColourEnabled = true
     var filmStrength: Double = 100
     var filmConcentration: Double = 100
     var filmColourActive: Bool = true
@@ -747,6 +752,12 @@ struct FilmParams: Codable, Equatable, Sendable {
         hsl = stored.filter { MixerBand.allKeys.contains($0.key) && $0.value != 0 }
             .mapValues { $0.clamped(to: -100...100) }
         hslEnabled = try c.decodeIfPresent(Bool.self, forKey: .hslEnabled) ?? true
+        wheels = GradeControl.cleaned(try c.decodeIfPresent([String: Double].self, forKey: .wheels) ?? [:],
+                                      keys: GradeControl.wheelKeys)
+        wheelsEnabled = try c.decodeIfPresent(Bool.self, forKey: .wheelsEnabled) ?? true
+        globalColour = GradeControl.cleaned(try c.decodeIfPresent([String: Double].self, forKey: .globalColour) ?? [:],
+                                            keys: GradeControl.globalKeys)
+        globalColourEnabled = try c.decodeIfPresent(Bool.self, forKey: .globalColourEnabled) ?? true
         filmStrength = (try c.decodeIfPresent(Double.self, forKey: .filmStrength) ?? 100).clamped(to: 0...100)
         filmConcentration = (try c.decodeIfPresent(Double.self, forKey: .filmConcentration) ?? 100).clamped(to: 0...150)
         filmColourActive = try c.decodeIfPresent(Bool.self, forKey: .filmColourActive) ?? true
@@ -928,6 +939,12 @@ struct FilmParams: Codable, Equatable, Sendable {
             let amount = hslEnabled ? hsl[key, default: 0].clamped(to: -100...100) : 0
             fields.append((key, .double(amount), .print))
         }
+        for key in GradeControl.allKeys {
+            let value = GradeControl.globalKeys.contains(key)
+                ? (globalColourEnabled ? globalColour[key] : nil)
+                : (wheelsEnabled ? wheels[key] : nil)
+            fields.append((key, .double((value ?? 0).clamped(to: GradeControl.range(key))), .print))
+        }
         fields += filmEdge.wire
         fields += dateBack.wire(filmEdge: filmEdge, scale: dateScale)
         return fields
@@ -972,5 +989,5 @@ struct FilmParams: Codable, Equatable, Sendable {
     /// (`schema.LIVE_MUTABLE`). Informational — the client sends the same
     /// delta either way — but the scheduler uses it to pick the tighter
     /// debounce.
-    static let liveMutable: Set<String> = Set(MixerBand.allKeys).union(["print_exposure", "m_filter_shift", "y_filter_shift", "preflash_exposure"])
+    static let liveMutable: Set<String> = Set(MixerBand.allKeys + GradeControl.allKeys).union(["print_exposure", "m_filter_shift", "y_filter_shift", "preflash_exposure"])
 }

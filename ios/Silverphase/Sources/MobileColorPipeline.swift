@@ -99,8 +99,8 @@ final class MobileColorPipeline {
         }
         return setup
     }
-    func developmentAssets(print: CGImage, scan: CGImage, engine: OpaquePointer?, scanStyle: Bool) throws -> MobileDevelopmentAssets {
-        let setup = try outputSetup(engine: engine, target: .p3)
+    func developmentAssets(print: CGImage, scan: CGImage, engine: OpaquePointer?, scanStyle: Bool, cameraP3: Bool) throws -> MobileDevelopmentAssets {
+        let setup = cameraP3 ? try outputSetup(engine: engine, target: .p3) : nil
         return try MobileDevelopmentAssets(device: device, print: texture(print), scan: texture(scan),
                                            transform: transform, setup: setup, scanStyle: scanStyle)
     }

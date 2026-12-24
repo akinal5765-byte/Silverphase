@@ -2,6 +2,50 @@ import CoreGraphics
 import XCTest
 
 final class ParamsTests: XCTestCase {
+    func testWheelsAndGlobalColourRoundTripAndBypassIndependently() throws {
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(FilmParams.default)) as? [String: Any])
+        for key in ["wheels", "wheelsEnabled", "globalColour", "globalColourEnabled"] { legacy[key] = nil }
+        let original = try JSONDecoder().decode(FilmParams.self, from: JSONSerialization.data(withJSONObject: legacy))
+        XCTAssertEqual(original, .default)
+        var edited = original
+        edited.wheels = ["grade_shadows_hue": 211, "grade_shadows_saturation": 20, "grade_balance": -18]
+        edited.globalColour = ["grade_vibrance": 40, "grade_saturation": -9]
+        let delta = edited.delta(from: original)
+        XCTAssertEqual(delta.layers, [.print])
+        XCTAssertEqual(delta.delta["grade_shadows_hue"], .double(211))
+        XCTAssertEqual(delta.delta.count, 5)
+        XCTAssertTrue(Set(GradeControl.allKeys).isSubset(of: FilmParams.liveMutable))
+        edited.wheelsEnabled = false
+        XCTAssertEqual(Set(edited.delta(from: original).delta.keys), Set(GradeControl.globalKeys))
+        edited.globalColourEnabled = false
+        XCTAssertEqual(edited.fullDelta, original.fullDelta)
+        let restored = try JSONDecoder().decode(FilmParams.self, from: JSONEncoder().encode(edited))
+        XCTAssertEqual(restored, edited)
+    }
+
+    func testResetWheelTintPreservesLightnessOtherZonesAndGlobalColour() {
+        var mixed = FilmParams.default
+        mixed.wheels = ["grade_midtones_hue": 210, "grade_midtones_saturation": 70, "grade_midtones_lightness": 17,
+                        "grade_shadows_hue": 42, "grade_shadows_saturation": 70, "grade_balance": -11, "grade_blending": 32]
+        mixed.globalColour = ["grade_vibrance": 55]
+        var expected = mixed
+        expected.wheels["grade_midtones_hue"] = nil
+        expected.wheels["grade_midtones_saturation"] = nil
+        let reset = mixed.resettingWheelTint(.midtones)
+        XCTAssertEqual(expected, reset)
+        XCTAssertEqual(reset.resettingWheelTint(.midtones), reset)
+        XCTAssertEqual(Set(reset.delta(from: mixed).delta.keys), Set(GradeZone.midtones.tintKeys))
+    }
+
+    @MainActor func testWheelCoordinatesClampAndRetainHueAtCentre() {
+        let edge = GradeWheel.coordinates(CGPoint(x: 75, y: -40), radius: 75, previousHue: 19)
+        XCTAssertEqual(edge.0, 270)
+        XCTAssertEqual(edge.1, 100)
+        let centre = GradeWheel.coordinates(CGPoint(x: 75, y: 75), radius: 75, previousHue: 19)
+        XCTAssertEqual(centre.0, 19)
+        XCTAssertEqual(centre.1, 0)
+    }
+
     func testMixerIsPrintOnlyAndBypassPreservesTheRecipe() throws {
         let encoded = try JSONEncoder().encode(FilmParams.default)
         var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
@@ -704,7 +748,7 @@ final class ParamsTests: XCTestCase {
                                   // sent until the 2026-09-17 rework, which is
                                   // why `Custom` needed no new field.
                                   "auto_exposure"]
-        XCTAssertEqual(Set(FilmParams.default.wire.map(\.name)), known.union(MixerBand.allKeys))
+        XCTAssertEqual(Set(FilmParams.default.wire.map(\.name)), known.union(MixerBand.allKeys).union(GradeControl.allKeys))
     }
 
     /// `Custom` is `auto_exposure = false` and nothing else, and the four
