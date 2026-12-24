@@ -337,16 +337,14 @@ enum ImageDecoder {
             _ = rawFilter(raw, look: .linear, settings: settings, useSystemRAWSharpening: useSystemRAWSharpening)
             let nativeEdge = max(raw.nativeSize.width, raw.nativeSize.height)
             let scale = rawPreviewEdge.map { min(1, CGFloat($0) / max(nativeEdge, 1)) } ?? 1
-            raw.scaleFactor = Float(scale)
             try checkpoint()
-            guard let linearSmall = raw.outputImage else { return nil }
+            guard let linearSmall = RAWDecoder.output(raw, scale: scale) else { return nil }
             try checkpoint()
             guard let other = RAWDecoder.companion(url, matching: raw, useSystemLocalContrast: useSystemRAWLocalContrast) else { return nil }
             let displayResult = rawFilter(other, look: .display, settings: settings,
                                           useSystemRAWSharpening: useSystemRAWSharpening)
-            other.scaleFactor = Float(scale)
             try checkpoint()
-            guard let displaySmall = other.outputImage else { return nil }
+            guard let displaySmall = RAWDecoder.output(other, scale: scale) else { return nil }
             // Keep source/geometry coordinates native. The affine lift is lazy;
             // engineFrame and the display preview evaluate at the requested edge.
             var logical = raw.nativeSize

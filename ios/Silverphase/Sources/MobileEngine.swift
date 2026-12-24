@@ -85,12 +85,12 @@ enum MobileInputColor {
         RAWDecoder.decode(url, useSystemLocalContrast: recipe[rawDecodeLocalContrastKey]?.boolValue == true) { raw in
             applyRAWDecodeSharpening(raw, recipe: recipe)
             let edge = max(1, max(raw.nativeSize.width, raw.nativeSize.height))
-            raw.scaleFactor = Float(maxEdge.map { min(1, $0 / edge) } ?? 1)
+            let scale = maxEdge.map { min(1, $0 / edge) } ?? 1
             raw.isDraftModeEnabled = false
             raw.isLensCorrectionEnabled = recipe["_lens"]?.boolValue ?? false
             if let t = recipe["_temperature"]?.doubleValue { raw.neutralTemperature = Float(t) }
             if let t = recipe["_tint"]?.doubleValue { raw.neutralTint = Float(t) }
-            return raw.outputImage
+            return RAWDecoder.output(raw, scale: scale)
         }
     }
     static func prepareSceneLinearRAW(_ raw: CIRAWFilter) {
@@ -974,7 +974,7 @@ actor MobileEngine {
                 galleryTrace?.mark("RAW filter open end decoder=\(raw.decoderVersion.rawValue)")
                 var comparison: CIImage?
                 MobileInputColor.applyRAWDecodeSharpening(raw, recipe: recipe)
-                raw.scaleFactor = Float(min(1, sqrt(inputMP * 1_000_000 / (raw.nativeSize.width * raw.nativeSize.height))))
+                let scale = min(1, sqrt(inputMP * 1_000_000 / (raw.nativeSize.width * raw.nativeSize.height)))
                 let useFilm = MobileProcessContract.rendersFilmColour(recipe)
                 raw.isDraftModeEnabled = useFilm && recipe["_interactivePreview"]?.boolValue == true
                 let info: [String: WireValue] = [
@@ -992,18 +992,17 @@ actor MobileEngine {
                     && recipe["_galleryPreview"]?.boolValue != true {
                     guard let display = RAWDecoder.companion(url, matching: raw, useSystemLocalContrast: localContrast) else { return nil }
                     MobileInputColor.applyRAWDecodeSharpening(display, recipe: recipe)
-                    display.scaleFactor = raw.scaleFactor
                     display.isDraftModeEnabled = false
                     display.isLensCorrectionEnabled = raw.isLensCorrectionEnabled
                     if let temperature = recipe["_temperature"]?.doubleValue { display.neutralTemperature = Float(temperature) }
                     if let tint = recipe["_tint"]?.doubleValue { display.neutralTint = Float(tint) }
-                    guard let base = display.outputImage else { return nil }
-                    comparison = preview && raw.scaleFactor < 1 ? Self.stabilizeScaledRAWPreview(base) : base
+                    guard let base = RAWDecoder.output(display, scale: scale) else { return nil }
+                    comparison = preview && scale < 1 ? Self.stabilizeScaledRAWPreview(base) : base
                 }
                 if useFilm { MobileInputColor.prepareSceneLinearRAW(raw) }
-                guard let output = raw.outputImage else { return nil }
+                guard let output = RAWDecoder.output(raw, scale: scale) else { return nil }
                 // Repair scaled preview edges only, never touch export.
-                let image = preview && raw.scaleFactor < 1 ? Self.stabilizeScaledRAWPreview(output) : output
+                let image = preview && scale < 1 ? Self.stabilizeScaledRAWPreview(output) : output
                 return (image, comparison, info)
             }
             guard let decoded else {

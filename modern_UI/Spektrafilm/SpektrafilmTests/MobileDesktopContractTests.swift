@@ -33,8 +33,8 @@ final class MobileDesktopContractTests: XCTestCase {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let input = RAWDecoder.decode(source) { filter -> (CIRAWFilter, CIImage)? in
             let raw = ImageDecoder.rawFilter(filter, look: .linear, settings: DecodeSettings()).filter
-            raw.scaleFactor = Float(min(1, sqrt(2_000_000 / (raw.nativeSize.width * raw.nativeSize.height))))
-            guard let image = raw.outputImage else { return nil }
+            let scale = min(1, sqrt(2_000_000 / (raw.nativeSize.width * raw.nativeSize.height)))
+            guard let image = RAWDecoder.output(raw, scale: scale) else { return nil }
             return (raw, image)
         }
         let (raw, linearImage) = try XCTUnwrap(input)

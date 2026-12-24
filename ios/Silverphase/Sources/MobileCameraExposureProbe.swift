@@ -98,10 +98,10 @@ enum MobileCameraExposureProbe {
                 let input = RAWDecoder.decode(useSystemLocalContrast: useSystemLocalContrast, make: {
                     CIRAWFilter(imageData: rawData, identifierHint: CGImageSourceGetType(source) as String?)
                 }) { raw -> (CIRAWFilter, CIImage)? in
-                    raw.scaleFactor = Float(min(1, 256 / max(raw.nativeSize.width, raw.nativeSize.height)))
+                    let scale = min(1, 256 / max(raw.nativeSize.width, raw.nativeSize.height))
                     raw.isDraftModeEnabled = false; raw.isLensCorrectionEnabled = false
                     MobileInputColor.prepareSceneLinearRAW(raw)
-                    guard let image = raw.outputImage else { return nil }
+                    guard let image = RAWDecoder.output(raw, scale: scale) else { return nil }
                     return (raw, image)
                 }
                 guard let (raw, image) = input else {
