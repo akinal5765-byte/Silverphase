@@ -141,7 +141,7 @@ enum ClipboardGroup: String, CaseIterable, Codable, Sendable, Identifiable {
         case .film: T("Film stock, strength, emulsion, film size, grain and halation.", "胶片型号、模拟强度、乳剂特性、胶片尺寸、颗粒与光晕。", "膠片型號、模擬強度、乳劑特性、膠片尺寸、顆粒與光暈。")
         case .development: L(.developmentContrast)
         case .print: T("Paper/output mode, print exposure, filter pack, preflash and enlarger diffusion.", "相纸与输出模式、印相曝光、滤色、预闪及柔光放大。", "相紙與輸出模式、印相曝光、濾色、預閃及柔光放大。")
-        case .grading: T("Hue, saturation and lightness by colour.", "各颜色的色相、饱和度和明度。", "各顏色的色相、飽和度和明度。")
+        case .grading: GradeTool.summary
         case .output: T("Scan sharpening, print glare and highlight expansion.", "扫描锐化、印相眩光与高光层次保留。", "掃描銳化、印相眩光與高光層次保留。")
 #if SILVERPHASE_FILM_DAMAGE_LAB
         case .filmDamage:
@@ -196,7 +196,7 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
     case scenePlacement
     case filmStock
     case filmColour
-    case hsl
+    case hsl, wheels, globalColour
     case filmMetering
     case filmExposure
     case wideLeak
@@ -242,7 +242,7 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
 #if SILVERPHASE_FILM_DAMAGE_LAB
         case .damageDust, .damageCleanliness, .damageScratches, .damageAdvance: .filmDamage
 #endif
-        case .hsl: .grading
+        case .hsl, .wheels, .globalColour: .grading
         case .wideLeak, .filmEdge, .dateBack: .filmEdge
         case .cropRatio: .crop
         case .masks: .masks
@@ -275,6 +275,8 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .scenePlacement: ["params.sceneLatitude", "placementNeedsFit"]
         case .filmStock: ["params.filmStock"]
         case .hsl: ["params.hsl", "params.hslEnabled"]
+        case .wheels: ["params.wheels", "params.wheelsEnabled"]
+        case .globalColour: ["params.globalColour", "params.globalColourEnabled"]
         case .filmColour: ["params.filmConcentration", "params.filmStrength", "params.filmColourActive"]
         case .filmMetering: ["params.autoExposure", "params.autoExposureMethod"]
         case .wideLeak: ["params.filmEdge.wideEnabled", "params.filmEdge.wideLight", "params.filmEdge.wideAngle", "params.filmEdge.wideDepth", "params.filmEdge.wideSoft", "params.filmEdge.wideSeed"]
@@ -343,6 +345,8 @@ enum ClipboardItem: String, CaseIterable, Identifiable, Sendable {
         case .scenePlacement: CameraSection.Copy.scenePlacement
         case .filmStock: T("Film Stock", "胶片型号", "底片型號")
         case .hsl: T("Colour Mixer", "色彩混合器", "色彩混合器")
+        case .wheels: GradeTool.wheels.title
+        case .globalColour: GradeTool.global.title
         case .filmColour: FilmSection.Copy.filmColour
         case .filmMetering: L(.cameraMetering)
         case .wideLeak: T("Full-frame Leak", "全片漏光", "全片漏光")
@@ -489,6 +493,14 @@ struct SettingsClip: Equatable, Sendable {
             out.params.filmStock = s.params.filmStock
             out.params.applyStockPolarity(wasPositive: StockCatalog.shared.stock(target.params.filmStock)?.isPositive == true,
                                           isPositive: StockCatalog.shared.stock(s.params.filmStock)?.isPositive == true)
+        }
+        if items.contains(.wheels) {
+            out.params.wheels = s.params.wheels
+            out.params.wheelsEnabled = s.params.wheelsEnabled
+        }
+        if items.contains(.globalColour) {
+            out.params.globalColour = s.params.globalColour
+            out.params.globalColourEnabled = s.params.globalColourEnabled
         }
         if items.contains(.hsl) {
             out.params.hsl = s.params.hsl

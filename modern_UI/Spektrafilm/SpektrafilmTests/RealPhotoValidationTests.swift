@@ -91,6 +91,38 @@ final class RealPhotoValidationTests: XCTestCase {
         }
         return values
     }
+    /// Pair with the iOS simulator's --grading-regression --grading-pixel-audit.
+    /// Supply its Synthetic.tif and GradingPixelAudit folder, on the same Mac GPU.
+    func testGradingMatchesMobileWorkingCanvas() async throws {
+        guard let root = ProcessInfo.processInfo.environment["SILVERPHASE_GRADING_AUDIT"] else {
+            throw XCTSkip("Set SILVERPHASE_GRADING_AUDIT to the simulator’s synthetic fixture directory")
+        }
+        let source = URL(fileURLWithPath: root).appending(path: "Synthetic.tif")
+        let audit = source.deletingLastPathComponent().appending(path: "GradingPixelAudit")
+        let session = Session()
+        let decoded = try ImageDecoder.decode(source, settings: DecodeSettings())
+        let frame = try ImageDecoder.engineFrame(from: decoded, device: session.renderer.device)
+        for name in ["original", "blue commit", "wheel", "vibrance", "saturation"] {
+            let json = try Data(contentsOf: audit.appending(path: name + ".json"))
+            var wire = try JSONDecoder().decode([String: ParamValue].self, from: json)
+            wire["input_color_space"] = .string("ProPhoto RGB")
+            wire["input_cctf_decoding"] = .bool(false)
+            wire["output_color_space"] = .string("ProPhoto RGB")
+            wire["output_cctf_encoding"] = .bool(true)
+            wire["product_defaults"] = .bool(true)
+            let opened = try await session.client.open(frame, paramsDelta: wire)
+            let result = try await session.client.render(.reprint, RenderRequest(sessionID: opened.sessionID, tier: "full"))
+            let mac = try pixels(XCTUnwrap(result.texture), session: session)
+            let raw = try Data(contentsOf: audit.appending(path: name + ".rgba16"))
+            let mobile = raw.withUnsafeBytes { Array($0.bindMemory(to: UInt16.self)) }
+            guard mac.count == mobile.count else { return XCTFail("Different canvas sizes for " + name) }
+            let diffs = mac.indices.filter { $0 % 4 != 3 }.map { abs(Int(mac[$0]) - Int(mobile[$0])) }.sorted()
+            let maxError = try XCTUnwrap(diffs.last)
+            print("grading parity [\(name)] RGB16 count=\(diffs.count) mean=\(Double(diffs.reduce(0,+))/Double(diffs.count)) p99=\(diffs[diffs.count*99/100]) max=\(maxError)")
+            XCTAssertLessThanOrEqual(maxError, 2, name + ": same-host 16-bit working canvas")
+        }
+    }
+
     private func export(_ session: Session, source: URL, format: ExportFormat) async throws -> URL {
         var recipe = ExportRecipe()
         recipe.format = format

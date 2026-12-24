@@ -3,6 +3,14 @@ import Foundation
 enum ToolRulerScale {
     static let spacing = 12.0
 
+    /// Match the desktop parameter bar: a drag across the width spans
+    /// the parameter range, regardless of the distance between minor ticks.
+    static func fittedSpacing(width: Double, step: Double, range: ClosedRange<Double>) -> Double {
+        let span = range.upperBound - range.lowerBound
+        guard span > 0, width > 0, step > 0 else { return spacing }
+        return width * step / span
+    }
+
     static func step(in range: ClosedRange<Double>) -> Double {
         let raw = max(0.0001, (range.upperBound - range.lowerBound) / 40)
         let scale = pow(10, floor(log10(raw)))

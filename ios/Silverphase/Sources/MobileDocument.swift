@@ -459,7 +459,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         let key = libraryPreviewURL(photo)
         let preview = try await cameraEngine.cameraDevelopment(url: url(for: photo), recipe: cameraRenderRecipe(photo),
                                                               geometry: photo.geometry, animate: animate)
-        if key == libraryPreviewURL(photo) { cacheLibraryPreview(preview.image, photo: photo, key: key) }
+        if key == libraryPreviewURL(photo) { cacheLibraryPreview(preview.libraryImage, photo: photo, key: key) }
         if preview.animation != nil { photosOfferedDevelopment.insert(photo.id) }
         return (photo, preview)
     }
@@ -659,10 +659,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 if mode == "editor-reference" {
                     let result = try await engine.render(url: url, recipe: recipe, megapixels: mp,
                                                          geometry: photo.geometry, galleryTrace: trace)
-                    let working = try await engine.presentationImage(result, recipe: recipe, geometry: photo.geometry)
-                    let before = try MobileFilmGate.presents(recipe) ? result.original : photo.geometry.apply(to: result.original)
-                    image = try await engine.canvasImage(working)
-                    _ = try await engine.canvasImage(before)
+                    image = try await engine.presentationImage(result, recipe: recipe, geometry: photo.geometry)
                 } else {
                     var settings = recipe
                     if mode == "previous-gallery" { settings["_galleryLegacyJPEG"] = .bool(true) }
@@ -968,7 +965,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
 
     func value(_ key: String) -> WireValue? {
         func raw(_ key: String) -> WireValue? { current?.recipe[key] ?? pendingDefaultValues[key] ?? resolved[key] ?? MobileProcessContract.clientDefaults[key] ?? MobileProcessContract.defaults[key] }
-        if key.hasPrefix("hsl_") {
+        if key.hasPrefix("hsl_") || key.hasPrefix("grade_") {
             return current?.recipe[key] ?? MobileProcessContract.defaults[key]
         }
         if key == "film_colour_active" || key == "film_strength" {
@@ -1178,7 +1175,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
             if route == "digital" { keys = scan + DigitalScan.keys }
             else if route == "paper" { keys = scan + ["glare_active", "glare_amount", "extended_dynamic_range", "_printBrightnessStops", "print_exposure", "print_contrast", "_paperGrade", "y_filter_shift", "m_filter_shift", "preflash_exposure", "_printEffects", "enlarger_diffusion_active", "enlarger_diffusion_family", "enlarger_diffusion_strength", "enlarger_diffusion_range"]
             } else { keys = scan }
-        case .grading: keys = MixerBand.allKeys + ["_hslEnabled"]
+        case .grading: keys = MobileProcessContract.gradingKeys
         case .filmEdge:
             keys = MobileProcessContract.clientDefaults.keys.filter {
                 $0.hasPrefix("overscan_")
@@ -1227,6 +1224,10 @@ final class MobileOriginalExport: Identifiable, Sendable {
         guard !isInteractionLocked, let before = current else { return }
         var after = before
         change(&after)
+        // A latched original comparison otherwise hides even a completed edit.
+        if showOriginal, MobileProcessContract.gradingKeys.contains(where: { before.recipe[$0] != after.recipe[$0] }) {
+            showOriginal = false
+        }
         if pickingNeutral { pickingNeutral = false }
         if neutralPreview != nil { neutralPreview = nil }
         if interactionStart?.id == before.id {
@@ -1479,6 +1480,12 @@ final class MobileOriginalExport: Identifiable, Sendable {
             if keys.contains("_temperature") || keys.contains("_tint"), photo.recipe["_temperature"] == nil, photo.recipe["_tint"] == nil { photo.recipe["_whiteBalancePreset"] = .string("asShot") }
         }
     }
+    func setWheel(_ zone: GradeZone, hue: Double, saturation: Double) {
+        edit { photo in
+            photo.recipe[zone.key(.hue)] = .double(hue)
+            photo.recipe[zone.key(.saturation)] = .double(saturation)
+        }
+    }
     func setValues(_ values: [String: WireValue]) { endParameterInteraction(); edit { $0.recipe.merge(values) { _, new in new } } }
     func beginParameterInteraction() {
         guard !isInteractionLocked, interactionStart == nil, let photo = current else { return }
@@ -1552,11 +1559,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
                     try Task.checkCancellation()
                     let working = try await engine.presentationImage(result, recipe: photo.recipe, geometry: photo.geometry)
                     try Task.checkCancellation()
-                    let display = try await engine.canvasImage(working)
-                    try Task.checkCancellation()
                     guard active, token == interactionGeneration, selection == photo.id else { return }
                     displayedInteractionEdit = MobileEditSnapshot(photo)
-                    image = display; resolved = result.resolved
+                    image = working; resolved = result.resolved
                     if let latitude = result.latitude { self.latitude = latitude }
                     let elapsed = began.duration(to: .now)
                     let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
@@ -1785,14 +1790,12 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 guard !Task.isCancelled, generation == revision, active else { return }
                 let working = try await engine.presentationImage(result, recipe: photo.recipe, geometry: photo.geometry)
                 let before = try MobileFilmGate.presents(photo.recipe) ? result.original : photo.geometry.apply(to: result.original)
-                let display = try await engine.canvasImage(working)
-                let displayOriginal = try await engine.canvasImage(before)
                 let cropDisplay: CGImage?
                 if !cropEditing { cropDisplay = nil }
                 else if MobileFilmGate.presents(photo.recipe) {
                     if let source = cropSourceImage { cropDisplay = source }
                     else { cropDisplay = try await engine.cropCanvasImage(url: url, recipe: settings, megapixels: targetMP) }
-                } else { cropDisplay = photo.geometry.value.isIdentity ? display : try await engine.canvasImage(result.image) }
+                } else { cropDisplay = photo.geometry.value.isIdentity ? working : result.image }
                 guard !Task.isCancelled, generation == revision, active else { return }
                 let alreadyOffered = preferences.values.printAnimationFrequency == .perPhoto
                     ? photosOfferedDevelopment.contains(photo.id) : !photosOfferedDevelopment.isEmpty
@@ -1801,8 +1804,8 @@ final class MobileOriginalExport: Identifiable, Sendable {
                     framed: MobileFilmGate.presents(photo.recipe), scanStyle: result.resolved["digital_intermediate"]?.boolValue == true || result.resolved["digital_scan"]?.boolValue == true) : nil
                 guard !Task.isCancelled, generation == revision, active else { return }
                 if developmentAssets != nil { photosOfferedDevelopment.insert(photo.id) }
-                image = display; original = displayOriginal; cropSourceImage = cropDisplay
-                if previewKey == libraryPreviewURL(photo) { cacheLibraryPreview(display, photo: photo, key: previewKey) }
+                image = working; original = before; cropSourceImage = cropDisplay
+                if previewKey == libraryPreviewURL(photo) { cacheLibraryPreview(working, photo: photo, key: previewKey) }
                 development = developmentAssets; developmentRunning = false
                 if let size = simulationWorkingSize(photo) {
                     let nativeMP = MobileSimulationSize.megapixels(size)

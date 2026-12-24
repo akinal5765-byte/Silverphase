@@ -68,6 +68,46 @@ final class LayoutTests: XCTestCase {
         XCTAssertTrue(session.params.hsl.isEmpty)
     }
 
+    func testDoubleClickOnWheelHandleRecentersTintInActualMacView() async throws {
+        let session = Session()
+        var seed = FilmParams.default
+        seed.wheels["grade_shadows_lightness"] = 17
+        seed.wheels["grade_midtones_saturation"] = 12
+        session.params = seed
+        let host = NSHostingView(rootView: GradeWheel(zone: .constant(.shadows),
+            value: { session.params.wheels[$0, default: 0] },
+            update: { hue, saturation in
+                var p = session.params
+                p.wheels["grade_shadows_hue"] = hue; p.wheels["grade_shadows_saturation"] = saturation
+                session.params = p
+            }, interaction: session.parameterInteraction, reset: { XCTFail("Range reset fired") },
+            resetTint: { session.params = session.params.resettingWheelTint(.shadows) }).frame(width: 300, height: 240))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 240),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        func click(_ count: Int) throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: 185, y: 113),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                    clickCount: count, pressure: type == .leftMouseDown ? 1 : 0))
+                window.sendEvent(event)
+            }
+        }
+        try click(1) // place the thumb away from neutral
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertGreaterThan(session.params.wheels["grade_shadows_saturation", default: 0], 0)
+        try click(1)
+        try await Task.sleep(for: .milliseconds(45))
+        try click(2)
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(session.params.wheels, seed.wheels, "Double-click only the handle, not the entire grading zone")
+    }
+
     static let sizes: [(String, CGSize)] = [
         ("macbook-pro-14", CGSize(width: 1512, height: 982)),
         ("16x9", CGSize(width: 1920, height: 1080)),

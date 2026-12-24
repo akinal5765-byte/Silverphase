@@ -75,7 +75,7 @@ struct RightPanel: View {
                                 .font(.callout).foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                    case .grading: ColourMixerSection(session: session)
+                    case .grading: GradingSection(session: session)
                     case .filmEdge: FilmEdgeSection(session: session)
                     case .geometry:
                         if session.halfFramePair == nil { CropSection(session: session) } else { HalfFramePairSection(session: session) }

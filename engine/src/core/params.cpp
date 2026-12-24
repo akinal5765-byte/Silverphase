@@ -24,7 +24,7 @@ void apply_halation_preset(Params& p);
 // these three specifically; everything else gets a rebuild, which measured
 // 18.8 ms against a 190 ms reprint, so the conservative default is nearly free.
 bool is_live(const char* name) {
-    if (std::strncmp(name, "hsl_", 4) == 0) return true;
+    if (std::strncmp(name, "hsl_", 4) == 0 || std::strncmp(name, "grade_", 6) == 0) return true;
     // RFC-020 §4's three execution fields, and they belong here for the same
     // reason the others do: a change that cannot move a pixel must not cost a
     // pipeline rebuild. This is also what `parity_render`'s strip axis leans
@@ -44,6 +44,16 @@ bool is_live(const char* name) {
     {"hsl_" #name "_hue", "hsl." #name ".hue", F, PRINT, true, -100, 100, true}, \
     {"hsl_" #name "_saturation", "hsl." #name ".saturation", F, PRINT, true, -100, 100, true}, \
     {"hsl_" #name "_lightness", "hsl." #name ".lightness", F, PRINT, true, -100, 100, true},
+
+// Indexes are also the uniform layout prepared by materialise().
+#define GRADE_CONTROLS(X) \
+    X(shadows_hue, 0, 0, 360) X(shadows_saturation, 1, 0, 100) X(shadows_lightness, 2, -100, 100) \
+    X(midtones_hue, 3, 0, 360) X(midtones_saturation, 4, 0, 100) X(midtones_lightness, 5, -100, 100) \
+    X(highlights_hue, 6, 0, 360) X(highlights_saturation, 7, 0, 100) X(highlights_lightness, 8, -100, 100) \
+    X(balance, 9, -100, 100) X(blending, 10, -100, 100) \
+    X(vibrance, 11, -100, 100) X(saturation, 12, -100, 100)
+#define GRADE_FIELD(name, index, low, high) \
+    {"grade_" #name, "grade." #name, F, PRINT, true, low, high, true},
 
 const SchemaField kFields[] = {
     {"film_stock",               "film.info.stock",                       S, SHOOT, false, 0, 0, false},
@@ -244,6 +254,8 @@ const SchemaField kFields[] = {
     // tier's state when this changes.
     {"preview_long_edge",        "io.preview_long_edge",                  I, PRINT, true, 800.0, 8192.0, false},
     HSL_CHANNELS(HSL_FIELDS)
+    GRADE_CONTROLS(GRADE_FIELD)
+#undef GRADE_FIELD
 };
 #undef HSL_FIELDS
 
@@ -259,6 +271,12 @@ const SchemaField* find_field(const std::string& name) {
 // error here and a test failure there, never a silently ignored slider.
 
 double* float_slot(Params& p, const std::string& path) {
+    if (path.starts_with("grade.")) {
+#define GRADE_SLOT(name, index, low, high) if (path == "grade." #name) return &p.grade[index];
+        GRADE_CONTROLS(GRADE_SLOT)
+#undef GRADE_SLOT
+#undef GRADE_CONTROLS
+    }
     if (path.starts_with("hsl.")) {
 #define HSL_SLOT(name, index) \
         if (path == "hsl." #name ".hue") return &p.hsl[3 * index]; \

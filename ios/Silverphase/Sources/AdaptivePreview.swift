@@ -151,7 +151,7 @@ actor MobileDetailRenderer {
             var settings = recipe
             settings["_exporting"] = .bool(true) // bounded bands; no full-size before image
             if galleryFitEdge != nil { settings["_galleryPreview"] = .bool(true) }
-            settings["_exportTargetSpace"] = .string(MobileOutputSpace.p3.rawValue)
+            settings["_exportTargetSpace"] = .string(MobileOutputSpace.prophoto.rawValue)
 #if DEBUG
             inFlight += 1
             defer { inFlight -= 1 }
@@ -170,12 +170,11 @@ actor MobileDetailRenderer {
         let pixels = CGRect(x: expanded.minX * Double(source.width), y: expanded.minY * Double(source.height),
                             width: expanded.width * Double(source.width), height: expanded.height * Double(source.height)).integral
             .intersection(CGRect(x: 0, y: 0, width: source.width, height: source.height))
-        trace?.mark("crop and convert tile start")
+        trace?.mark("crop working-space tile")
         let tile = try Self.copy(source, rect: pixels)
-        let display = try await engine.canvasImage(tile)
-        trace?.mark("crop and convert tile end \(display.width)x\(display.height)")
+        trace?.mark("working-space tile ready \(tile.width)x\(tile.height)")
         try Task.checkCancellation()
-        return MobileDetailTile(image: display, rect: CGRect(x: pixels.minX / Double(source.width), y: pixels.minY / Double(source.height), width: pixels.width / Double(source.width), height: pixels.height / Double(source.height)), nativeSize: sourceMP >= nativeMP * 0.999 ? CGSize(width: source.width, height: source.height) : nil)
+        return MobileDetailTile(image: tile, rect: CGRect(x: pixels.minX / Double(source.width), y: pixels.minY / Double(source.height), width: pixels.width / Double(source.width), height: pixels.height / Double(source.height)), nativeSize: sourceMP >= nativeMP * 0.999 ? CGSize(width: source.width, height: source.height) : nil)
     }
     // Copy the exact pixels into a packed tile. No resampling, CI colour
     // round-trip, or borrowed provider offset hidden behind CGImage.cropping.

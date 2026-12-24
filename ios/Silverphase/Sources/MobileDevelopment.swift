@@ -12,7 +12,7 @@ final class MobileDevelopmentAssets: @unchecked Sendable {
     let scan: MTLTexture
     let scanStyle: Bool
     let transform: MTLComputePipelineState
-    let setup: (Data, MTLBuffer)
+    let setup: (Data, MTLBuffer)?
 #endif
 #if DEBUG
     private let auditLock = NSLock()
@@ -31,11 +31,16 @@ final class MobileDevelopmentAssets: @unchecked Sendable {
     static let scanSeconds = 0.35
     var duration: Double { scanStyle ? Self.scanSeconds : Self.paperSeconds }
     init(device: MTLDevice, print: MTLTexture, scan: MTLTexture, transform: MTLComputePipelineState,
-         setup: (Data, MTLBuffer), scanStyle: Bool) throws {
+         setup: (Data, MTLBuffer)?, scanStyle: Bool) throws {
         self.device = device; self.print = print; self.scan = scan
-        self.transform = transform; self.setup = setup; self.scanStyle = scanStyle
+        self.setup = setup; self.scanStyle = scanStyle
         guard let url = Bundle.main.url(forResource: "SilverphaseUI", withExtension: "metallib", subdirectory: StockCatalog.resourceDirectory) else { throw MobileFailure.message(TDetached("The development animation shader is missing", "缺少显影动画着色器", "缺少顯影動畫著色器")) }
         let library = try device.makeLibrary(URL: url)
+        if setup != nil { self.transform = transform }
+        else {
+            guard let copy = library.makeFunction(name: "mobilePresentWorking") else { throw MobileFailure.message(TDetached("The working-space preview shader is missing", "缺少工作色域预览着色器", "缺少工作色域預覽著色器")) }
+            self.transform = try device.makeComputePipelineState(function: copy)
+        }
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = library.makeFunction(name: "mobileDevelopVertex")
         descriptor.fragmentFunction = library.makeFunction(name: "mobileDevelopFragment")
@@ -93,13 +98,17 @@ final class MobileDevelopmentAssets: @unchecked Sendable {
         render.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         render.endEncoding()
 #if SILVERPHASE_APP
-        guard let stats = device.makeBuffer(length: 16, options: .storageModeShared),
-              let encoder = command.makeComputeCommandEncoder() else { throw MobileFailure.message(TDetached("The development animation colour could not be converted", "无法转换显影动画色彩", "無法轉換顯影動畫色彩")) }
-        memset(stats.contents(), 0, 16)
+        guard let encoder = command.makeComputeCommandEncoder() else { throw MobileFailure.message(TDetached("The development animation colour could not be converted", "无法转换显影动画色彩", "無法轉換顯影動畫色彩")) }
         encoder.setComputePipelineState(transform)
         encoder.setTexture(working, index: 0); encoder.setTexture(output, index: 1)
-        setup.0.withUnsafeBytes { encoder.setBytes($0.baseAddress!, length: $0.count, index: 0) }
-        encoder.setBuffer(setup.1, offset: 0, index: 1); encoder.setBuffer(stats, offset: 0, index: 2)
+        if let setup {
+            guard let stats = device.makeBuffer(length: 16, options: .storageModeShared) else {
+                encoder.endEncoding(); throw MobileFailure.message(TDetached("The camera preview colour buffer could not be allocated", "无法分配相机预览色彩缓冲区", "無法分配相機預覽色彩緩衝區"))
+            }
+            memset(stats.contents(), 0, 16)
+            setup.0.withUnsafeBytes { encoder.setBytes($0.baseAddress!, length: $0.count, index: 0) }
+            encoder.setBuffer(setup.1, offset: 0, index: 1); encoder.setBuffer(stats, offset: 0, index: 2)
+        }
         let width = transform.threadExecutionWidth
         encoder.dispatchThreads(MTLSize(width: output.width, height: output.height, depth: 1),
             threadsPerThreadgroup: MTLSize(width: width, height: min(8, transform.maxTotalThreadsPerThreadgroup / width), depth: 1))
@@ -134,7 +143,7 @@ struct MobileDevelopmentView: UIViewRepresentable {
         let view = MTKView(frame: .zero, device: assets.device)
         view.colorPixelFormat = .rgba16Float
 #if SILVERPHASE_APP
-        (view.layer as? CAMetalLayer)?.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
+        (view.layer as? CAMetalLayer)?.colorspace = CGColorSpace(name: assets.setup == nil ? CGColorSpace.rommrgb : CGColorSpace.displayP3)
 #else
         (view.layer as? CAMetalLayer)?.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
 #endif

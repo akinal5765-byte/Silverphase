@@ -9,7 +9,8 @@ import UniformTypeIdentifiers
 
 #if SILVERPHASE_APP
 struct MobileCameraDevelopment: Sendable {
-    let image: CGImage
+    let image: CGImage // camera reveal matches its P3 export
+    let libraryImage: CGImage // use the ordinary editor’s unproofed working rendition
     let animation: MobileDevelopmentAssets?
 }
 
