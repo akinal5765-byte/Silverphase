@@ -10,7 +10,7 @@ Silverphase is an independent derivative of Hanze Qiu’s SpektraLab and Andrea 
 |---|---|
 | Product and basic builds | [English README](../README.en.md) |
 | macOS downloads, signing, App Store and TestFlight | [Downloads and distribution](BINARY-RELEASES.md) |
-| macOS installer and mobile distribution records | [macOS 1.5.0 (build 10)](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) · [iOS/iPadOS distribution history](../ios/APP-STORE.md) |
+| macOS installer and mobile distribution records | [macOS 1.5.0 (build 11)](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) · [iOS/iPadOS distribution history](../ios/APP-STORE.md) |
 | Current source version | [Silverphase 1.5.0 release notes](development/RELEASE-1.5.0.md#english) |
 | App Store upload, review, and beta records | [Distribution record](../ios/APP-STORE.md) |
 | Upgrade, support, and privacy | [macOS migration](MACOS-IDENTITY-UPGRADE.md) · [Support](SUPPORT.md#english) · [Privacy](PRIVACY.md#english) |

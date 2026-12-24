@@ -29,7 +29,7 @@ Silverphase 是一间在设备上运行的**开源数字暗房**，适用于 **m
 
 | 平台 | 下载入口 | 系统要求 |
 |---|---|---|
-| macOS | [1.5.0（构建 10）](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) · Apple Silicon DMG | macOS 15 或更高 |
+| macOS | [1.5.0（构建 11）](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) · Apple Silicon DMG | macOS 15 或更高 |
 | iPhone／iPad | [App Store](https://apps.apple.com/app/id6829987567) · [TestFlight 测试版](https://testflight.apple.com/join/uwY3ZYJp) | iOS／iPadOS 18 或更高 |
 
 macOS 可在「设置 → 软件更新」检查新版。GitHub DMG 使用 ad-hoc 签名，未经 Apple 公证。[安装与校验指南](docs/BINARY-RELEASES.zh-CN.md)
@@ -152,7 +152,7 @@ CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素*
 
 | 版本 | 平台 | 构建 | 主要改动 | 说明 |
 |---|---|---:|---|---|
-| 1.5.0 | macOS | 10 | 三种暗房方式、HSL、三向色轮、编辑预设、受支持的 Apple RAW 9。 | [发布说明](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) |
+| 1.5.0 | macOS | 11 | 三种暗房方式、HSL、三向色轮、编辑预设、受支持的 Apple RAW 9；修复 DNG 缩放时错误裁切。 | [发布说明](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) |
 | 1.5.0 | iOS / iPadOS | 27 | 同步暗房与调色、RAW 9、具名预设、硬件可变光圈。 | [源码记录](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.0) · [商店状态](ios/APP-STORE.zh-CN.md#ios-150-build-27) |
 | 1.4.6 | macOS | 9 | 实验性胶片瑕疵：可独立添加灰尘与毛发、过片划痕。 | [发布说明](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) |
 | 1.4.5 | macOS | 8 | 八语界面、按项目复制编辑、可关闭胶片色彩。 | [发布说明](modern_UI/Spektrafilm/releases/1.4.5.md) |
