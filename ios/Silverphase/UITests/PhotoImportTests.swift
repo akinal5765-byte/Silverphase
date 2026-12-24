@@ -2698,7 +2698,9 @@ final class PhotoImportTests: XCTestCase {
         let app = XCUIApplication()
         let fixture = ["--library-ui-regression", "--edit-preset-material-fixture", "-mobile.language", "zh-Hans"]
         app.launchArguments = fixture + ["--reset-library-fixture"]
-        XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+        let isDuoSimulator = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4"
+        XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad || isDuoSimulator
+            ? .landscapeLeft : .portrait
         defer { app.terminate(); XCUIDevice.shared.orientation = .portrait }
         app.launch()
         let source = app.buttons["library.photo.来源"]
@@ -2730,6 +2732,14 @@ final class PhotoImportTests: XCTestCase {
         openPresets()
         XCTAssertTrue(app.staticTexts["保存一张照片上的可复用编辑，之后就能应用到其他照片。"].waitForExistence(timeout: 5),
                       "The fixture preset domain starts empty")
+        let manage = app.buttons["presets.manage"]
+        let applyButton = app.buttons["presets.apply"]
+        XCTAssertFalse(manage.isEnabled, "No presets to manage")
+        XCTAssertFalse(applyButton.isEnabled, "No preset to apply")
+        let emptyPanel = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        emptyPanel.name = "Edit Presets — Empty (disabled actions)"
+        emptyPanel.lifetime = .keepAlways
+        add(emptyPanel)
         create.tap()
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
@@ -2748,6 +2758,15 @@ final class PhotoImportTests: XCTestCase {
                           "Completion and management use the same trailing edge")
         XCTAssertFalse(app.buttons["presets.scope"].exists)
         XCTAssertFalse(app.buttons["clipboard.expand.film"].exists)
+        XCTAssertTrue(manage.isEnabled)
+        let activePanel = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        activePanel.name = "Edit Presets — Available (enabled actions)"
+        activePanel.lifetime = .keepAlways
+        add(activePanel)
+        manage.tap()
+        XCTAssertFalse(applyButton.isEnabled, "Cannot apply while managing")
+        manage.tap()
+        XCTAssertTrue(applyButton.isEnabled)
 
         app.terminate()
         app.launchArguments = fixture // Do not reset the isolated store on restart.

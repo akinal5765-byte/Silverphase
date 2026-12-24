@@ -130,6 +130,9 @@ struct EditPresetPanel: View {
     let apply: (EditPreset) -> EditPresetResult
 
     @Environment(\.dismiss) private var dismiss
+#if os(iOS)
+    @Environment(\.colorScheme) private var colorScheme
+#endif
     @State private var selected: UUID?
     @State private var query = ""
     @FocusState private var searchFocused: Bool
@@ -164,6 +167,11 @@ struct EditPresetPanel: View {
                                                           reporting: report != nil))
 #else
         contents
+            // The panel must be opaque on both the adapted sheet and the
+            // regular popover; do not let the photograph behind it tint text.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(EditPresetMobileAppearance.panel(colorScheme))
+            .presentationBackground(EditPresetMobileAppearance.panel(colorScheme))
             .presentationCompactAdaptation(.sheet)
             .presentationDetents([.medium, .large])
 #endif
@@ -255,10 +263,7 @@ struct EditPresetPanel: View {
 #if os(macOS)
         .buttonStyle(.surface)
 #else
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
-        .tint(.primary)
-        .controlSize(.regular)
+        .buttonStyle(EditPresetMobileButtonStyle())
 #endif
         .accessibilityIdentifier(identifier)
     }
@@ -299,7 +304,11 @@ struct EditPresetPanel: View {
             }
             .padding(.horizontal, 10)
             .frame(minHeight: 32)
+#if os(macOS)
             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8))
+#else
+            .background(EditPresetMobileAppearance.surface(colorScheme), in: RoundedRectangle(cornerRadius: 8))
+#endif
 
             secondaryAction(identifier: "presets.manage", title: managing
                 ? T("Finish Managing", "完成管理", "完成管理") : T("Manage", "管理", "管理")) {
@@ -391,7 +400,7 @@ struct EditPresetPanel: View {
                     .buttonStyle(.primarySurface)
                     .keyboardShortcut(.defaultAction)
 #else
-                applyButton.buttonStyle(.borderedProminent)
+                applyButton.buttonStyle(EditPresetMobileButtonStyle(prominent: true))
 #endif
             }
         }
@@ -407,7 +416,7 @@ struct EditPresetPanel: View {
 #if os(macOS)
             Text(applyTitle)
 #else
-            Text(applyTitle).foregroundStyle(.black)
+            Text(applyTitle).lineLimit(1).minimumScaleFactor(0.75)
 #endif
         }
         .disabled(preset?.fields.isEmpty != false || targetCount == 0 || managing)
@@ -420,3 +429,48 @@ struct EditPresetPanel: View {
         searchFocused = false
     }
 }
+
+#if os(iOS)
+/// Opaque surfaces for this panel only; the rest of the camera and editor
+/// can keep their own system/material chrome.
+private enum EditPresetMobileAppearance {
+    static func panel(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? MobileStyle.canvas : Color(uiColor: .systemBackground)
+    }
+
+    static func surface(_ scheme: ColorScheme) -> Color {
+        Color(.sRGB, white: Double(scheme == .dark ? 0x32 : 0xE9) / 255, opacity: 1)
+    }
+
+    static func disabledText(_ scheme: ColorScheme) -> Color {
+        Color(.sRGB, white: Double(scheme == .dark ? 0xB8 : 0x65) / 255, opacity: 1)
+    }
+}
+
+private struct EditPresetMobileButtonStyle: ButtonStyle {
+    var prominent = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let activePrimary = prominent && isEnabled
+        let fill = activePrimary ? MobileStyle.accent : EditPresetMobileAppearance.surface(colorScheme)
+        // Use real foreground/background colors, not tint-derived glass or a
+        // system disabled opacity that can erase otherwise legible labels.
+        let ink: Color = isEnabled ? (activePrimary ? .black : .primary)
+                                   : EditPresetMobileAppearance.disabledText(colorScheme)
+        configuration.label
+            .font(.body.weight(.medium))
+            .foregroundStyle(ink)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(minHeight: 32)
+            .background(fill, in: Capsule())
+            .overlay {
+                Capsule().fill(Color.black.opacity(configuration.isPressed && isEnabled ? 0.12 : 0))
+                    .allowsHitTesting(false)
+            }
+            .contentShape(Capsule())
+    }
+}
+#endif
