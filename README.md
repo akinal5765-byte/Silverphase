@@ -153,7 +153,7 @@ CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素*
 | 版本 | 平台 | 构建 | 主要改动 | 说明 |
 |---|---|---:|---|---|
 | 1.5.0 | macOS | 11 | 三种暗房方式、HSL、三向色轮、编辑预设、受支持的 Apple RAW 9；修复 DNG 缩放时错误裁切。 | [发布说明](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) |
-| 1.5.0 | iOS / iPadOS | 27 | 同步暗房与调色、RAW 9、具名预设、硬件可变光圈。 | [源码记录](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.0) · [商店状态](ios/APP-STORE.zh-CN.md#ios-150-build-27) |
+| 1.5.0 | iOS / iPadOS | 29 | 同步暗房与调色、RAW 9、具名预设、硬件可变光圈、稳定性修复。 | [源码记录](https://github.com/akinal5765-byte/Silverphase/commit/bb0eec7fcef9efee84dcf67bc352f3b837c89314) · [商店状态](ios/APP-STORE.zh-CN.md#ios-150-build-29) |
 | 1.4.6 | macOS | 9 | 实验性胶片瑕疵：可独立添加灰尘与毛发、过片划痕。 | [发布说明](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) |
 | 1.4.5 | macOS | 8 | 八语界面、按项目复制编辑、可关闭胶片色彩。 | [发布说明](modern_UI/Spektrafilm/releases/1.4.5.md) |
 | 1.4.5 | iOS / iPadOS | 13 | 八语界面、按项目复制编辑、常规 iPhone 可横滑切换胶片和相纸。 | [版本说明](ios/releases/1.4.5.md) · [商店状态](ios/APP-STORE.zh-CN.md#ios-145-build-13) |

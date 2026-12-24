@@ -153,7 +153,7 @@ The [1.5.0 release notes](docs/development/RELEASE-1.5.0.md#english) covers the 
 | Version | Platform | Build | Highlights | Details |
 |---|---|---:|---|---|
 | 1.5.0 | macOS | 11 | Three darkroom methods, HSL, three-way color grading, edit presets, supported Apple RAW 9; corrected DNG downsampling. | [Release notes](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) |
-| 1.5.0 | iOS / iPadOS | 27 | Shared darkroom and grading, RAW 9, named presets, hardware variable aperture. | [Source milestone](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.0) · [Store status](ios/APP-STORE.md#ios-150-build-27) |
+| 1.5.0 | iOS / iPadOS | 29 | Shared darkroom and grading, RAW 9, named presets, hardware variable aperture, bug fixes and stability improvements. | [Source milestone](https://github.com/akinal5765-byte/Silverphase/commit/bb0eec7fcef9efee84dcf67bc352f3b837c89314) · [Store status](ios/APP-STORE.md#ios-150-build-29) |
 | 1.4.6 | macOS | 9 | Experimental film damage, with separate controls for dust and fibers and for film-transport scratches. | [Release notes](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) |
 | 1.4.5 | macOS | 8 | Eight interface languages, selective copying of edits, and optional film color. | [Notes](modern_UI/Spektrafilm/releases/1.4.5.md) |
 | 1.4.5 | iOS / iPadOS | 13 | Eight interface languages, selective copying of edits, and swipe-to-switch film and paper on standard iPhones. | [Notes](ios/releases/1.4.5.md) · [Store status](ios/APP-STORE.md#ios-145-build-13) |

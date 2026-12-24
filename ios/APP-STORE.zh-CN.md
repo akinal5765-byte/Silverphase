@@ -6,6 +6,11 @@
 
 Silverphase 已在 [App Store](https://apps.apple.com/app/id6829987567) 提供（包括中国大陆），测试渠道为 [TestFlight](https://testflight.apple.com/join/uwY3ZYJp)。当前可安装版本以商店页面为准；GitHub 标签对应源码节点，并不等于商店上架。2026-11-20 的查验记录：美国、日本和香港当时显示 **1.2.5**，中国大陆尚未查到；开发者于 2026-11-25 确认中国大陆已上架。
 
+<a id="ios-150-build-29"></a>
+## 1.5.0（29）· 2026-12-24
+
+Xcode 确认已上传至 App Store Connect，Apple 正在处理。此次构建替代此前的 27，修复已知问题并提升稳定性；开发者在 iPhone 17 Pro 与 iPhone Duo 复测未再复现。主 App 及两个相机扩展均为 1.5.0（29），源码提交 [`bb0eec7f`](https://github.com/akinal5765-byte/Silverphase/commit/bb0eec7fcef9efee84dcf67bc352f3b837c89314)。中英文更新说明已保存，尚未关联构建或提交审核。
+
 <a id="ios-150-build-27"></a>
 ## 1.5.0（27）· 2026-12-24
 

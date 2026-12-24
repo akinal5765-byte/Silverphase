@@ -4,6 +4,11 @@
 
 Silverphase is available on the [App Store](https://apps.apple.com/app/id6829987567), including China mainland. [TestFlight](https://testflight.apple.com/join/uwY3ZYJp) is the beta channel. Check the storefront for the currently installable version; the GitHub release tag is a source milestone. In the 2026-11-20 check, the US, Japan and Hong Kong storefronts listed **1.2.5** and the mainland China lookup returned no listing. The developer confirmed that the mainland China listing was live on 2026-11-25.
 
+<a id="ios-150-build-29"></a>
+## 1.5.0 (29) · 2026-12-24
+
+Xcode confirmed upload to App Store Connect; Apple is processing it. This build supersedes build 27 with bug fixes and stability improvements. The developer retested on iPhone 17 Pro and iPhone Duo without reproducing the reported issue. The app and both camera extensions are 1.5.0 (29), from source [`bb0eec7f`](https://github.com/akinal5765-byte/Silverphase/commit/bb0eec7fcef9efee84dcf67bc352f3b837c89314). English and Simplified Chinese release notes are saved; the build has not yet been associated with the version or submitted for review.
+
 <a id="ios-150-build-27"></a>
 ## 1.5.0 (27) · 2026-12-24
 
