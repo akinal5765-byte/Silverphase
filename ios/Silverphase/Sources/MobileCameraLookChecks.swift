@@ -19,6 +19,20 @@ enum MobileCameraLookChecks {
             func require(_ condition: @autoclosure () -> Bool, _ reason: String) throws {
                 guard condition() else { throw MobileFailure.message(reason) }
             }
+            let writes = CameraWriteQueue()
+            var order: [Int] = []
+            let first = writes.enqueue {
+                order.append(1)
+                await Task.yield()
+                order.append(2)
+            }
+            try require(writes.hasCapacity && writes.count == 1, "The first write must leave room for another shutter")
+            let second = writes.enqueue { order.append(3) }
+            try require(!writes.hasCapacity && writes.count == 2, "Both camera write slots must be occupied")
+            await second.value
+            await first.value
+            try require(order == [1, 2, 3] && writes.count == 0 && writes.hasCapacity, "Camera writes overlapped or never drained")
+            evidence["cameraWriteOrder"] = order
             try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
             let source = temp.appendingPathComponent("synthetic-capture.dng")
             let rawBytes = syntheticBayerDNG()
@@ -46,7 +60,7 @@ enum MobileCameraLookChecks {
                 return try midpoint(image)
             }
 
-            let shutterSnapshot = try await importShot(source, recipe: selected)
+            let shutterSnapshot = try await document.importCameraPhoto(rawBytes, format: .bayer, film: nil, recipe: selected)
             try require(shutterSnapshot.isRAWSource && MobileCameraPrep.enabled(shutterSnapshot.recipe), "Actual captured-file classification must arm RAW matching")
             try require(shutterSnapshot.recipe[MobileCameraPrep.baseline] == nil, "Preparation was not deferred like a real shutter")
             let before = try await MobileEngine().cameraDevelopment(url: document.url(for: shutterSnapshot), recipe: shutterSnapshot.recipe,
@@ -105,11 +119,21 @@ enum MobileCameraLookChecks {
 
             // Simulate a processed camera capture, which has no independent
             // RAW rendering to fit. Reuse a disposable processed still.
-            let processed = try await importShot(saved, recipe: selected)
+            var panoramic = selected
+            panoramic.outputAspect = .xpan
+            let processed = try await document.importCameraPhoto(Data(contentsOf: saved), format: .jpeg, film: nil, recipe: panoramic)
             try require(!processed.isRAWSource && !MobileCameraPrep.enabled(processed.recipe), "Processed capture should keep its input exposure")
-            _ = try await document.developCameraPhoto(processed, animate: false)
+            let framed = try await document.developCameraPhoto(processed, animate: false).presentation
             let processedFile = try await document.renderFinishedCameraPhoto(processed)
             defer { try? FileManager.default.removeItem(at: processedFile.deletingLastPathComponent()) }
+            let encoded = MobileImageMetadata.read(processedFile)
+            let previewRatio = Double(framed.image.width) / Double(framed.image.height)
+            try require(abs(encoded.aspect - 65.0 / 24) < 0.02 && abs(previewRatio - encoded.aspect) < 0.02,
+                        "The camera preview and finished file must share the XPan crop")
+            let originalBytes = try Data(contentsOf: document.url(for: processed))
+            let inputBytes = try Data(contentsOf: saved)
+            try require(originalBytes == inputBytes, "Output crop rewrote the camera original")
+            evidence["xpanAspect"] = encoded.aspect
             try require(document.captureBrightnessFitAttempts == 2 && document.current?.recipe["auto_exposure"]?.boolValue == false,
                         "Processed still was fitted or exposed a second time")
             // A legacy fit and a failure from a different decoder each need one

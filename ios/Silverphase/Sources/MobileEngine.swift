@@ -125,6 +125,7 @@ actor MobileEngine {
     private var openedMP = 0.0
     private var decodeInfo: [String: WireValue] = [:]
     private var appliedGeometry = MobileGeometry()
+    private var appliedPurpose = RenderPurpose.standard
     private var appliedRecipe: [String: WireValue] = [:]
     private var appliedWire: [String: WireValue] = [:]
     private let device = MTLCreateSystemDefaultDevice()
@@ -194,16 +195,21 @@ actor MobileEngine {
         return try await CameraBrightnessFit.fit(reference) { ev in
             var trial = settings
             trial[MobileCameraPrep.exposure] = .double(ev)
-            let result = try self.render(url: url, recipe: trial, megapixels: mp, inputMetadata: metadata, brightnessProbe: true)
+            let result = try self.render(url: url, recipe: trial, megapixels: mp, inputMetadata: metadata, purpose: .brightnessProbe)
             return try CameraBrightnessFit.Sample(result.image, space: space)
         }
     }
 
-    func render(url: URL, recipe: [String: WireValue], megapixels: Double = 2, geometry: MobileGeometry = MobileGeometry(), inputMetadata: MobileImageMetadata? = nil, brightnessProbe: Bool = false,
+    // These consumers never display a before/after comparison. Do not use
+    // the gallery or draft paths: they also change how source pixels decode.
+    enum RenderPurpose { case standard, brightnessProbe, cameraPreview }
+
+    func render(url: URL, recipe: [String: WireValue], megapixels: Double = 2, geometry: MobileGeometry = MobileGeometry(), inputMetadata: MobileImageMetadata? = nil, purpose: RenderPurpose = .standard,
                 galleryTrace: GalleryRenderTrace? = nil) throws -> MobileRender {
         try autoreleasepool {
             try Task.checkCancellation()
             try workGate.check()
+            let brightnessProbe = purpose == .brightnessProbe
             var suppliedMetadata = inputMetadata
 #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--audit-export-legacy-work") { suppliedMetadata = nil }
@@ -239,13 +245,19 @@ actor MobileEngine {
             if recipe["overscan_active"]?.boolValue == true {
                 delta["film_format_mm"] = .double(MobileFilmGate.size(recipe["overscan_format"]?.stringValue ?? "135").0)
             }
-            if captureURL != url { captureCache = [:]; captureURL = url }
-            let order = recipe["_dateOrder"]?.stringValue ?? "japan"
-            let capture = captureCache[order] ?? MobileCaptureText.read(url, order: order)
-            captureCache[order] = capture
+            // A normal camera print and its brightness probes have no
+            // rebate or date back. Avoid reopening the original for EXIF.
+            func captureText() -> (date: String, data: String, aperture: Double) {
+                if captureURL != url { captureCache = [:]; captureURL = url }
+                let order = recipe["_dateOrder"]?.stringValue ?? "japan"
+                if let cached = captureCache[order] { return cached }
+                let capture = MobileCaptureText.read(url, order: order)
+                captureCache[order] = capture
+                return capture
+            }
             if delta["overscan_active"]?.boolValue == true {
                 delta["overscan_edge_text"] = .string(StockCatalog.shared.stock(delta["film_stock"]?.stringValue ?? "")?.name ?? "")
-                delta["overscan_f_number"] = .double(capture.aperture)
+                delta["overscan_f_number"] = .double(captureText().aperture)
             }
             if recipe["date_imprint_active"]?.boolValue == true {
                 let format = delta["overscan_format"]?.stringValue ?? "135"
@@ -255,8 +267,8 @@ actor MobileEngine {
                 let needsEdge = format.hasPrefix("120_") || face == "data" || delta["date_imprint_placement"]?.stringValue == "rebate"
                 delta["date_imprint_active"] = .bool(!panoramic && (!needsEdge || edge))
                 let custom = recipe["date_imprint_text"]?.stringValue ?? ""
-                delta["date_imprint_text"] = .string(custom.isEmpty ? (face == "data" ? capture.data : capture.date) : custom)
-                delta["date_imprint_data_text"] = .string(edge && face != "data" && recipe["_dateWithData"]?.boolValue == true ? capture.data : "")
+                delta["date_imprint_text"] = .string(custom.isEmpty ? (face == "data" ? captureText().data : captureText().date) : custom)
+                delta["date_imprint_data_text"] = .string(edge && face != "data" && recipe["_dateWithData"]?.boolValue == true ? captureText().data : "")
                 if format == "135_half", face == "data" { delta["date_imprint_size"] = .double(min(1, delta["date_imprint_size"]?.doubleValue ?? 1)) }
             }
             // Decoding is done once at the input boundary, including encoded RGB.
@@ -277,10 +289,11 @@ actor MobileEngine {
             }
             let filmChanged = appliedRecipe["film_stock"] != recipe["film_stock"]
             let decodeChanged = MobileProcessContract.mixesFilm(appliedRecipe) != MobileProcessContract.mixesFilm(recipe) || MobileProcessContract.rendersFilmColour(appliedRecipe) != MobileProcessContract.rendersFilmColour(recipe) || [MobileInputColor.rawVersionKey, MobileInputColor.rawDecodeSharpeningKey, MobileInputColor.rawDecodeLocalContrastKey, "_temperature", "_tint", "_lens", "overscan_active", "overscan_format", "date_imprint_active", "date_imprint_style", "date_imprint_placement", MobileSimulationSize.key].contains { appliedRecipe[$0] != recipe[$0] } || (decodeInfo["_draft"]?.boolValue == true && recipe["_interactivePreview"]?.boolValue != true)
-            if sourceURL != url || openedMP != megapixels || session == nil || removedOverride || filmChanged || decodeChanged || ((presentation || recipe[MobileSimulationSize.key] != nil) && appliedGeometry != geometry) {
-                // Gallery discards each decoded photo/session, not the
-                // independent engine's Metal pipelines and material cache.
-                let keepKernels = (recipe["_galleryPreview"]?.boolValue == true && engine != nil)
+            if appliedPurpose != purpose || sourceURL != url || openedMP != megapixels || session == nil || removedOverride || filmChanged || decodeChanged || ((presentation || recipe[MobileSimulationSize.key] != nil) && appliedGeometry != geometry) {
+                // Like gallery renders, a camera print can reuse the Metal
+                // pipelines after releasing the same shot's brightness probe.
+                let fromProbe = purpose == .cameraPreview && appliedPurpose == .brightnessProbe && sourceURL == url
+                let keepKernels = fromProbe || (recipe["_galleryPreview"]?.boolValue == true && engine != nil)
                     || (recipe["_interactivePreview"]?.boolValue == true && sourceURL == url
                         && openedMP == megapixels && megapixels <= Self.liveReopenLimitMP)
                 if keepKernels { releaseSession() } else { close() }
@@ -298,7 +311,7 @@ actor MobileEngine {
                 traceExport("before-decode")
                 galleryTrace?.mark("decode start")
                 let decoded = try decode(url: url, megapixels: megapixels, device: device, recipe: recipe,
-                                         geometry: geometry, metadata: metadata, galleryTrace: galleryTrace)
+                                         geometry: geometry, metadata: metadata, purpose: purpose, galleryTrace: galleryTrace)
                 galleryTrace?.mark("decode end \(decoded.width)x\(decoded.height)")
                 traceExport("decoded")
                 try Task.checkCancellation()
@@ -344,6 +357,7 @@ actor MobileEngine {
             appliedRecipe = recipe
             appliedWire = delta
             appliedGeometry = geometry
+            appliedPurpose = purpose
             traceExport("session-ready")
             try workGate.check()
             try Task.checkCancellation()
@@ -351,7 +365,7 @@ actor MobileEngine {
             var latitudeReply: UnsafeMutablePointer<CChar>?
             let h = recipe["_placementHighlight"]?.doubleValue ?? 0
             let sh = recipe["_placementShadow"]?.doubleValue ?? 0
-            var needsLatitude = (!brightnessProbe && recipe["_exporting"]?.boolValue != true
+            var needsLatitude = (purpose == .standard && recipe["_exporting"]?.boolValue != true
                 && recipe["_interactivePreview"]?.boolValue != true && recipe["_galleryPreview"]?.boolValue != true) || h > 0 || sh > 0
 #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--audit-export-legacy-work") { needsLatitude = true }
@@ -552,7 +566,8 @@ actor MobileEngine {
         defer { close() }
         var settings = recipe
         settings["_repairPhotoPreviewEdges"] = .bool(true)
-        let result = try render(url: url, recipe: settings, megapixels: megapixels, geometry: geometry)
+        let result = try render(url: url, recipe: settings, megapixels: megapixels, geometry: geometry,
+                                purpose: .cameraPreview)
         let framed = MobileFilmGate.presents(recipe)
         let print = try presentationImage(result, recipe: settings, geometry: geometry)
         let display = try cameraDisplayP3(print)
@@ -946,7 +961,7 @@ actor MobileEngine {
         return image
     }
 
-    private func decode(url: URL, megapixels: Double, device: MTLDevice, recipe: [String: WireValue], geometry: MobileGeometry, metadata: MobileImageMetadata? = nil, galleryTrace: GalleryRenderTrace? = nil) throws -> (buffer: MTLBuffer, width: Int, height: Int, original: CGImage, neutral: MTLBuffer?) {
+    private func decode(url: URL, megapixels: Double, device: MTLDevice, recipe: [String: WireValue], geometry: MobileGeometry, metadata: MobileImageMetadata? = nil, purpose: RenderPurpose = .standard, galleryTrace: GalleryRenderTrace? = nil) throws -> (buffer: MTLBuffer, width: Int, height: Int, original: CGImage, neutral: MTLBuffer?) {
         try autoreleasepool {
         var image: CIImage
         var comparison: CIImage?
@@ -960,7 +975,7 @@ actor MobileEngine {
         let isRaw = inputMetadata.isRaw
         let gallery = recipe["_galleryPreview"]?.boolValue == true
         let liveRAW = isRaw && !gallery && recipe["_interactivePreview"]?.boolValue == true
-        let skipComparison = gallery || liveRAW
+        let skipComparison = gallery || liveRAW || purpose != .standard
         let preview = gallery || recipe["_repairPhotoPreviewEdges"]?.boolValue == true
         let type = inputMetadata.typeIdentifier.flatMap(UTType.init)
         let opaquePhoto = isRaw || type?.conforms(to: .jpeg) == true
@@ -988,8 +1003,7 @@ actor MobileEngine {
                 raw.isLensCorrectionEnabled = recipe["_lens"]?.boolValue ?? false
                 if let temperature = recipe["_temperature"]?.doubleValue { raw.neutralTemperature = Float(temperature) }
                 if let tint = recipe["_tint"]?.doubleValue { raw.neutralTint = Float(tint) }
-                if MobileProcessContract.mixesFilm(recipe) || useFilm && recipe["_exporting"]?.boolValue != true && recipe["_interactivePreview"]?.boolValue != true
-                    && recipe["_galleryPreview"]?.boolValue != true {
+                if MobileProcessContract.mixesFilm(recipe) || useFilm && !skipComparison && recipe["_exporting"]?.boolValue != true && recipe["_interactivePreview"]?.boolValue != true {
                     guard let display = RAWDecoder.companion(url, matching: raw, useSystemLocalContrast: localContrast) else { return nil }
                     MobileInputColor.applyRAWDecodeSharpening(display, recipe: recipe)
                     display.isDraftModeEnabled = false

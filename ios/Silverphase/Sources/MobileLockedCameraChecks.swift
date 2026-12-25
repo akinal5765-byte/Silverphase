@@ -647,14 +647,200 @@ enum MobileLockedCameraChecks {
                         "Non-folded composition guides retain their previous rotation")
             checks.append("folded Duo level follows the finder; signed tilt is stable across window/quarter-turn changes")
 
+            // Simulate the layer's aspect-fill projection on the same 4:3
+            // portrait sensor. The UI consumes the returned layer point rather
+            // than reusing the original tap percentage or pinning an off-frame
+            // subject to the nearest edge. Actual conversion is AVFoundation's.
+            let bounds = CGSize(width: 393, height: 524)
+            let cinema = MobileCameraViewfinderGeometry.imageSize(in: bounds, aspect: 0.75,
+                                                                  fillsPanel: false, outputAspect: .cinema)
+            let panorama = MobileCameraViewfinderGeometry.imageSize(in: bounds, aspect: 0.75,
+                                                                    fillsPanel: false, outputAspect: .xpan)
+            let tapX = bounds.width * 0.25
+            let cinemaX = tapX - (bounds.width - cinema.width) / 2
+            let panoramaX = tapX - (bounds.width - panorama.width) / 2
+            let y = bounds.height / 2
+            let projected = MobileCameraFocusProjection.visiblePoint(CGPoint(x: cinemaX, y: y),
+                                                                      in: CGRect(origin: .zero, size: cinema))
+            try require(projected != nil && abs(projected!.x * cinema.width - cinemaX) < 0.0001 && cinemaX < 20,
+                        "Cinema focus marker must move to the actual subject near the edge")
+            try require(MobileCameraFocusProjection.visiblePoint(CGPoint(x: panoramaX, y: y),
+                        in: CGRect(origin: .zero, size: panorama)) == nil,
+                        "Panorama must hide an off-frame focus point rather than clamp it")
+            for viewport in [CGSize(width: 393, height: 524), CGSize(width: 524, height: 393)] {
+                let rect = CGRect(origin: CGPoint(x: 5, y: 7), size: viewport)
+                for uv in [CGPoint(x: 0.25, y: 0.75), CGPoint(x: 0.75, y: 0.25),
+                           CGPoint(x: 0.125, y: 0.875), CGPoint(x: 0.875, y: 0.125)] {
+                    let zoomed = CGPoint(x: rect.minX + uv.x * viewport.width, y: rect.minY + uv.y * viewport.height)
+                    let mapped = MobileCameraFocusProjection.visiblePoint(zoomed, in: rect)
+                    try require(mapped != nil && abs(mapped!.x - uv.x) < 0.0001 && abs(mapped!.y - uv.y) < 0.0001,
+                                "Projected orientation, mirror and zoom positions must use the current bounds")
+                }
+                try require(MobileCameraFocusProjection.visiblePoint(CGPoint(x: rect.maxX + 1, y: rect.midY), in: rect) == nil &&
+                            MobileCameraFocusProjection.visiblePoint(CGPoint(x: CGFloat.nan, y: rect.midY), in: rect) == nil,
+                            "Off-frame/invalid projected coordinates must not show an indicator")
+            }
+            checks.append("camera focus follows projected layer coordinates through aspect/rotation/zoom and hides outside crop")
+
+            var thumbnail = CameraThumbnailPresentation<String>()
+            let firstShot = UUID(), firstPhoto = UUID(), secondShot = UUID(), secondPhoto = UUID(), failedShot = UUID()
+            thumbnail.begin(firstShot)
+            thumbnail.land("first finder", captureID: firstShot)
+            try require(thumbnail.landedPreview == "first finder" && thumbnail.latestPhotoID == nil,
+                        "A landing before import must stay provisional, without a fake photo ID")
+            thumbnail.imported(firstPhoto, captureID: firstShot, snapshot: "first finder")
+            try require(thumbnail.landedPreview == nil && thumbnail.latestPreview == "first finder" &&
+                        thumbnail.latestPhotoID == firstPhoto, "Import must hand off the same image without blanking")
+            thumbnail.developed("first print", photoID: firstPhoto)
+            thumbnail.begin(secondShot)
+            thumbnail.land("late first frame", captureID: firstShot)
+            thumbnail.land("second finder", captureID: secondShot)
+            thumbnail.developed("first re-render", photoID: firstPhoto)
+            try require(thumbnail.landedPreview == "second finder" && thumbnail.latestPhotoID == firstPhoto,
+                        "Previous work must not overwrite the next capture's landed frame")
+            thumbnail.imported(secondPhoto, captureID: secondShot, snapshot: nil)
+            thumbnail.developed("stale first print", photoID: firstPhoto)
+            thumbnail.captureFailed(firstShot)
+            try require(thumbnail.latestPhotoID == secondPhoto && thumbnail.latestPreview == "second finder",
+                        "Only the current photo may replace its provisional image")
+            thumbnail.developed("second print", photoID: secondPhoto)
+            thumbnail.begin(failedShot)
+            thumbnail.land("failed finder", captureID: failedShot)
+            thumbnail.captureFailed(failedShot)
+            thumbnail.land("late failed finder", captureID: failedShot)
+            try require(thumbnail.landedPreview == nil && thumbnail.latestPreview == "second print" &&
+                        thumbnail.latestPhotoID == secondPhoto, "Failed import must withdraw its provisional thumbnail")
+            thumbnail.developed(nil, photoID: secondPhoto)
+            try require(thumbnail.latestPreview == nil && thumbnail.latestPhotoID == secondPhoto,
+                        "Failed development clears the provisional image but keeps the imported original")
+            let thirdShot = UUID(), thirdPhoto = UUID()
+            thumbnail.begin(thirdShot)
+            thumbnail.imported(thirdPhoto, captureID: thirdShot, snapshot: "third finder")
+            thumbnail.developed("third print", photoID: thirdPhoto)
+            thumbnail.land("late landing", captureID: thirdShot)
+            try require(thumbnail.landedPreview == nil && thumbnail.latestPreview == "third print",
+                        "A finished import/development must not be overwritten by a late animation completion")
+            checks.append("camera thumbnail: delayed import/preview, successive shots, stale callbacks, capture/development failure")
+
+            // Exercise the exact presentation token used by the root task,
+            // fallback renderer and delayed freeze completion. File identity
+            // stays in its independent thumbnail import/commit lifecycle.
+            for interruptedAfterFrame in [false, true] {
+                var lifetime = CameraRevealLifetime()
+                var display = CameraThumbnailPresentation<String>()
+                let shot = UUID(), photo = UUID(), following = UUID()
+                lifetime.begin(shot, animated: true)
+                display.begin(shot)
+                if interruptedAfterFrame {
+                    try require(lifetime.permits(shot), "Current finder was not allowed to start")
+                    display.land("finder", captureID: shot)
+                }
+                try require(lifetime.end(shot), "Runtime error/interruption must end the current animation")
+                try require(!lifetime.permits(shot) && lifetime.captureID == nil && !lifetime.end(shot),
+                            "Late freeze/fly completion or fallback must not revive an interrupted animation")
+                try require(display.pendingCaptureID == shot, "Cancelling presentation must not cancel original import")
+                display.imported(photo, captureID: shot, snapshot: "original finder")
+                display.developed("developed photo", photoID: photo)
+                try require(display.latestPhotoID == photo && display.latestPreview == "developed photo",
+                            "Successful file work must complete after losing the preview")
+                lifetime.begin(following, animated: true)
+                try require(!lifetime.end(shot) && lifetime.permits(following),
+                            "A stale disappearance/animation completion must not stop the next shutter")
+                try require(lifetime.end(following), "The next shutter must independently finish")
+                lifetime.begin(UUID(), animated: false)
+                try require(lifetime.captureID == nil, "Reduced motion must not authorize a delayed reveal")
+            }
+            checks.append("camera reveal lifetime: interruption before/after freeze, late callbacks, unaffected save and next shutter")
+
+            do {
+                // An asymmetric real bitmap with edge stripes and interior landmarks.
+                // Compare the display-only CGImage crop against the actual still
+                // geometry after all EXIF directions and mirrors; sample pixels in
+                // the center square (the round thumbnail's content).
+                let testW = 400, testH = 300
+                var pixels = [UInt8](repeating: 255, count: testW * testH * 4)
+                for row in 0..<testH {
+                    for col in 0..<testW {
+                        let edge = row < 20 || col < 20 || row >= testH - 20 || col >= testW - 20
+                        let marker = edge || ((row / 37 + col / 53) % 2 == 0)
+                        let offset = (row * testW + col) * 4
+                        pixels[offset] = marker ? 255 : 0
+                        pixels[offset + 1] = 0
+                        pixels[offset + 2] = marker ? 0 : 255
+                    }
+                }
+                guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+                      let bitmap = CGImage(width: testW, height: testH, bitsPerComponent: 8, bitsPerPixel: 32,
+                        bytesPerRow: testW * 4, space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+                else { throw MobileFailure.message("Cannot construct finder test image") }
+                let cropContext = CIContext(options: [.cacheIntermediates: false])
+                for orientation in 1...8 {
+                    let ci = CIImage(cgImage: bitmap).oriented(forExifOrientation: Int32(orientation))
+                    guard let orientedImage = cropContext.createCGImage(ci, from: ci.extent) else {
+                        throw MobileFailure.message("Cannot orient finder test image")
+                    }
+                    let ratio = CGFloat(orientedImage.width) / CGFloat(orientedImage.height)
+                    for preset in [MobileCameraAspect.original, .square, .cinema, .xpan] {
+                        guard let temporary = CameraFinderSnapshot.cropped(orientedImage, aspect: preset, finderAspect: ratio) else {
+                            throw MobileFailure.message("Cannot crop finder snapshot")
+                        }
+                        let stillGeometry = MobileCameraRecipe(outputAspect: preset).captureGeometry(sourceAspect: ratio)
+                        let expected = try stillGeometry.apply(to: orientedImage)
+                        try require(temporary.width == expected.width && temporary.height == expected.height,
+                                    "The landed snapshot aperture must match the selected still aperture")
+                        let side = min(temporary.width, temporary.height)
+                        for dx in [-0.29, 0.0, 0.29] {
+                            for dy in [-0.29, 0.0, 0.29] {
+                                let point = CGPoint(x: (Double(temporary.width) / 2 + Double(side) * dx).rounded(.down),
+                                                    y: (Double(temporary.height) / 2 + Double(side) * dy).rounded(.down))
+                                let a = try red(at: point, in: temporary), b = try red(at: point, in: expected)
+                                try require(a == b, "The square thumbnail landmark must not jump between finder and print")
+                            }
+                        }
+                    }
+                }
+                try require(CameraFinderSnapshot.cropped(bitmap, aspect: .original, finderAspect: 4.0 / 3) === bitmap,
+                            "Original-ratio animation must keep the same image")
+                checks.append("camera landed snapshot uses selected aperture and matches still landmarks for all 8 EXIF directions/mirrors")
+            }
+
             let legacy = try JSONDecoder().decode(MobileCameraRecipe.self,
                 from: Data(#"{"metering":"center_weighted","diffusion":"off"}"#.utf8))
             try require(legacy.filmID == nil, "Legacy captures must not invent a film")
-            try require(legacy.captureGeometry.value.isIdentity, "Legacy captures must remain uncropped")
+            try require(legacy.captureGeometry(sourceAspect: 4.0 / 3).value.isIdentity, "Legacy captures must remain uncropped")
             let zoomed = MobileCameraRecipe(cropZoom: 2)
             let restoredZoom = try JSONDecoder().decode(MobileCameraRecipe.self, from: JSONEncoder().encode(zoomed))
-            try require(restoredZoom.captureGeometry.value.crop == CropRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5),
+            try require(restoredZoom.captureGeometry(sourceAspect: 4.0 / 3).value.crop == CropRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5),
                         "The lock-screen handoff must preserve the centered 2× Bayer crop")
+            for aspect in MobileCameraAspect.allCases {
+                let recipe = MobileCameraRecipe(cropZoom: 2, outputAspect: aspect)
+                let restored = try JSONDecoder().decode(MobileCameraRecipe.self, from: JSONEncoder().encode(recipe))
+                for source in [4.0 / 3, 3.0 / 4, 1.0] {
+                    let rect = restored.captureGeometry(sourceAspect: source).value.crop
+                    let target = aspect.ratio(for: source)
+                    try require(abs(rect.rect.midX - 0.5) < 1e-8 && abs(rect.rect.midY - 0.5) < 1e-8 &&
+                                max(rect.width, rect.height) == 0.5 && abs(source * rect.width / rect.height - target) < 1e-8,
+                                "Camera framing lost the zoom, center or output aspect")
+                    for panel in [CGSize(width: 390, height: 844), CGSize(width: 760, height: 360),
+                                  CGSize(width: 834, height: 1194), CGSize(width: 540, height: 350)] {
+                        for fill in [false, true] {
+                            let frame = MobileCameraViewfinderGeometry.imageSize(in: panel, aspect: source,
+                                                                                 fillsPanel: fill, outputAspect: aspect)
+                            let base = MobileCameraViewfinderGeometry.imageSize(in: panel, aspect: source, fillsPanel: fill)
+                            try require(frame.width <= base.width + 1e-6 && frame.height <= base.height + 1e-6 &&
+                                        (aspect == .original ? frame == base : abs(frame.width / frame.height - target) < 1e-8),
+                                        "Output crop changed the panel bounds or lost the composed ratio")
+                        }
+                    }
+                }
+            }
+            let square = MobileCameraRecipe(outputAspect: .xpan, squareSourceSwapsAxes: true)
+            try require(square.captureGeometry(sourceAspect: 1).outputSize(for: CGSize(width: 650, height: 650)) ==
+                        CGSize(width: 240, height: 650), "Quarter-turn of a square front capture changed the XPan crop")
+            try require(MobileCameraAspect.cinema.ratio(for: 1.5) == 2.35, "Cinema must use 2.35:1")
+            checks.append("camera output ratios, centered zoom, landscape/portrait/square handoff and panel containment")
             var legacyValues: [String: WireValue] = ["film_stock": .string("kodak_portra_400")]
             try MobileDocument.applyCapturedRecipe(legacy, to: &legacyValues)
             try require(legacyValues["film_stock"]?.stringValue == "kodak_portra_400", "Legacy import changed its film")

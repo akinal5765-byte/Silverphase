@@ -147,6 +147,7 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
     private var previewBuffer: CVPixelBuffer?
     private var previewBufferRotation: CGFloat = 0
     private var previewFrameCount = 0
+    private let freezeQueue = DispatchQueue(label: "silverphase.camera.freeze", qos: .userInitiated)
     private lazy var previewContext = CIContext(options: [.cacheIntermediates: false])
     private var captureDelegate: StillCaptureDelegate?
     private var input: AVCaptureDeviceInput?
@@ -208,8 +209,12 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
 
     @MainActor func freezePreview() async -> CGImage? {
         guard let image = await snapshotPreview() else { return nil }
-        return await withCheckedContinuation { continuation in
-            queue.async {
+        return await renderFreeze(image)
+    }
+
+    func renderFreeze(_ image: CIImage) async -> CGImage? {
+        await withCheckedContinuation { continuation in
+            freezeQueue.async {
                 let scale = min(1, 1280 / max(image.extent.width, image.extent.height))
                 let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
                 continuation.resume(returning: self.previewContext.createCGImage(scaled, from: scaled.extent))
@@ -887,6 +892,8 @@ struct MobileCameraPreview: UIViewRepresentable {
     let canAdjustExposure: Bool
     let exposureRotation: Double
     let rearSelfieChanged: (Bool) -> Void
+    let focusDevicePoint: CGPoint?
+    let focusProjection: (CGPoint, CGPoint?) -> Void
     let focus: (CGPoint, CGPoint, Bool) -> Void
     let adjustExposure: (CGFloat?) -> Void
 
@@ -937,6 +944,8 @@ struct MobileCameraPreview: UIViewRepresentable {
         view.captureInteraction?.isEnabled = hardwareShutterEnabled
         view.rearSelfieChanged = rearSelfieChanged
         view.mirrored = mirrored
+        view.focusDevicePoint = focusDevicePoint
+        view.focusProjection = focusProjection
         view.updateConnectionOrientation()
         view.canAdjustExposure = canAdjustExposure
         view.exposureRotation = exposureRotation
@@ -952,6 +961,8 @@ struct MobileCameraPreview: UIViewRepresentable {
         view.previewObservation?.invalidate()
         view.captureInteraction?.isEnabled = false
         view.rotation = nil
+        view.focusDevicePoint = nil
+        view.focusProjection = nil
         view.previewLayer.session = nil
     }
 
@@ -1000,6 +1011,9 @@ struct MobileCameraPreview: UIViewRepresentable {
         }
 #endif
         private var dragRotation: Double?
+        var focusDevicePoint: CGPoint?
+        var focusProjection: ((CGPoint, CGPoint?) -> Void)?
+        private var focusProjectionScheduled = false
         var focus: ((CGPoint, CGPoint, Bool) -> Void)?
         var adjustExposure: ((CGFloat?) -> Void)?
 
@@ -1025,8 +1039,8 @@ struct MobileCameraPreview: UIViewRepresentable {
             let locks = gesture is UILongPressGestureRecognizer
             guard gesture.state == (locks ? .began : .ended), bounds.width > 0, bounds.height > 0 else { return }
             let point = gesture.location(in: self)
-            focus?(CGPoint(x: point.x / bounds.width, y: point.y / bounds.height),
-                   previewLayer.captureDevicePointConverted(fromLayerPoint: point), locks)
+            guard let projected = MobileCameraFocusProjection.visiblePoint(point, in: bounds) else { return }
+            focus?(projected, previewLayer.captureDevicePointConverted(fromLayerPoint: point), locks)
         }
 
         @objc private func exposureGesture(_ pan: UIPanGestureRecognizer) {
@@ -1055,8 +1069,25 @@ struct MobileCameraPreview: UIViewRepresentable {
             updateConnectionOrientation()
         }
 
+        // SwiftUI can be updating the UIView while its bounds and connection
+        // change. Read the live layer once that update is done, not a saved
+        // screen-space tap or a second independently guessed crop transform.
+        private func scheduleFocusProjection() {
+            guard focusDevicePoint != nil, !focusProjectionScheduled else { return }
+            focusProjectionScheduled = true
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.focusProjectionScheduled = false
+                guard self.previewLayer.session != nil, self.previewLayer.connection != nil,
+                      let devicePoint = self.focusDevicePoint else { return }
+                let point = self.previewLayer.layerPointConverted(fromCaptureDevicePoint: devicePoint)
+                self.focusProjection?(devicePoint, MobileCameraFocusProjection.visiblePoint(point, in: self.bounds))
+            }
+        }
+
         func updateConnectionOrientation() {
             guard let rotation, let connection = previewLayer.connection else { return }
+            defer { scheduleFocusProjection() }
             // The coordinator is attached to this layer and already accounts
             // for which Duo display hosts it. The static capture-for-pose API
             // does not use the layer coordinate system.

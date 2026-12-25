@@ -3,6 +3,51 @@ import XCTest
 final class PhotoImportTests: XCTestCase {
     private typealias LocalizedCase = (String, String, String, String, String, String)
 
+    @MainActor func testCameraOutputAspectHasItsOwnToolbarMenu() throws {
+#if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launchEnvironment["SILVERPHASE_TEST_CAMERA_PREFERENCES"] = UUID().uuidString
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--camera-layout-check",
+                               "-mobile.language", "english"]
+        app.launch()
+        defer { app.terminate() }
+        let camera = app.buttons["library.camera"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 15))
+        camera.tap()
+        let aspect = app.buttons["camera.outputAspect"]
+        let grid = app.buttons["camera.options"]
+        XCTAssertTrue(aspect.waitForExistence(timeout: 10))
+        XCTAssertTrue(aspect.isHittable && grid.isHittable)
+        XCTAssertEqual(aspect.frame.midY, grid.frame.midY, accuracy: 2)
+        XCTAssertLessThanOrEqual(aspect.frame.maxX, grid.frame.minX + 1)
+        XCTAssertEqual(aspect.value as? String, "Original ratio")
+        for (label, value) in [("2.35:1", "2.35:1"), ("XPan · 65:24", "XPan"), ("Original ratio", "Original ratio")] {
+            aspect.tap()
+            let choice = app.buttons[label].firstMatch
+            XCTAssertTrue(choice.waitForExistence(timeout: 3))
+            choice.tap()
+            let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: aspect)
+            XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 3), .completed)
+            XCTAssertTrue(aspect.isHittable && grid.isHittable)
+            XCTAssertLessThanOrEqual(aspect.frame.maxX, grid.frame.minX + 1)
+            XCTAssertGreaterThanOrEqual(aspect.frame.minX, app.buttons["camera.metering"].frame.maxX - 1)
+            if value != "Original ratio" {
+                let font = UIFont.monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .caption2).pointSize,
+                                                       weight: .semibold)
+                let textWidth = (value as NSString).size(withAttributes: [.font: font]).width
+                XCTAssertGreaterThanOrEqual(aspect.frame.width + 1, textWidth + 8,
+                                            "The hit area must contain the unscaled label and its horizontal insets")
+            }
+            let badge = XCTAttachment(screenshot: aspect.screenshot())
+            badge.name = "Camera aspect badge - " + value
+            badge.lifetime = .keepAlways
+            add(badge)
+        }
+#else
+        throw XCTSkip("This test uses simulator-only camera preference isolation.")
+#endif
+    }
+
     @MainActor func testCaptureExposureReferenceMenu() throws {
 #if targetEnvironment(simulator)
         let app = XCUIApplication()
@@ -1206,7 +1251,7 @@ final class PhotoImportTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(item.frame.minY, lower.minY - 2)
         }
         let grip = app.otherElements["camera.side-grip"].frame
-        for id in ["camera.format", "camera.flash", "camera.metering", "camera.options"] {
+        for id in ["camera.format", "camera.flash", "camera.metering", "camera.outputAspect", "camera.options"] {
             let setting = app.buttons[id]
             if setting.exists {
                 XCTAssertLessThanOrEqual(setting.frame.maxX, grip.minX - 4,

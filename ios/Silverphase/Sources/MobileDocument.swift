@@ -513,7 +513,11 @@ final class MobileOriginalExport: Identifiable, Sendable {
             let preview = try await cameraEngine.cameraDevelopment(url: url(for: photo), recipe: cameraRenderRecipe(photo),
                                                                   geometry: photo.geometry, animate: animate)
             if key == libraryPreviewURL(photo) { cacheLibraryPreview(preview.libraryImage, photo: photo, key: key) }
-            if preview.animation != nil { photosOfferedDevelopment.insert(photo.id) }
+            // The in-app shutter normally ran the reveal from its finder
+            // snapshot. Avoid replaying it when that photo opens in the editor.
+            if preview.animation != nil || (!animate && !UIAccessibility.isReduceMotionEnabled) {
+                photosOfferedDevelopment.insert(photo.id)
+            }
             return (photo, preview)
         }
     }
@@ -860,51 +864,96 @@ final class MobileOriginalExport: Identifiable, Sendable {
         importWasIdleDisabled = nil
         if resume, active, current != nil { schedule() }
     }
+    private struct ImportSource: Sendable {
+        enum Original: Sendable {
+            case file(URL)
+            case camera(Data)
+        }
+        let original: Original
+        let name: String
+        let fileExtension: String
+        let recipe: MobileCameraRecipe?
+
+        func store(at destination: URL) throws -> MobileImageMetadata {
+            switch original {
+            case .camera(let bytes):
+                // The shutter already owns the bytes. Publish once, atomically,
+                // directly at the unique library URL.
+                try bytes.write(to: destination, options: .atomic)
+            case .file(let source):
+                let scoped = source.startAccessingSecurityScopedResource()
+                defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+                var coordinationError: NSError?
+                var copyError: Error?
+                NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { readable in
+                    do { try FileManager.default.copyItem(at: readable, to: destination) }
+                    catch { copyError = error }
+                }
+                if let error = coordinationError ?? copyError as NSError? { throw error }
+            }
+            return MobileImageMetadata.read(destination)
+        }
+    }
+
+    func importCameraPhoto(_ data: Data, format: MobileCaptureFormat, film: Stock?, recipe: MobileCameraRecipe) async throws -> MobilePhoto {
+        let previous = selection
+        let stamp = Date.now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true).timeSeparator(.omitted))
+        let source = ImportSource(original: .camera(data), name: "Silverphase-" + stamp + "." + format.fileExtension,
+                                  fileExtension: format.fileExtension, recipe: recipe)
+        await importSources([source], capturedFilm: film, announceSuccess: false).value
+        guard error == nil, let photo = current, photo.id != previous else {
+            throw MobileFailure.message(error ?? T("The captured photo could not be saved", "无法保存拍摄的照片", "無法儲存拍攝的照片"))
+        }
+        return photo
+    }
+
     @discardableResult func importFiles(_ urls: [URL], displayNames: [URL: String] = [:], removeSourcesAfterImport: Bool = false,
                                         continuingPhotoSelection: Bool = false, capturedFilm: Stock? = nil,
                                         capturedRecipes: [URL: MobileCameraRecipe] = [:],
                                         announceSuccess: Bool = true) -> Task<Void, Never> {
+        let sources = urls.map { ImportSource(original: .file($0), name: displayNames[$0] ?? $0.lastPathComponent,
+                                               fileExtension: $0.pathExtension, recipe: capturedRecipes[$0]) }
+        return importSources(sources, removeSourcesAfterImport: removeSourcesAfterImport,
+                             continuingPhotoSelection: continuingPhotoSelection, capturedFilm: capturedFilm,
+                             announceSuccess: announceSuccess)
+    }
+
+    private func importSources(_ sources: [ImportSource], removeSourcesAfterImport: Bool = false,
+                               continuingPhotoSelection: Bool = false, capturedFilm: Stock?, announceSuccess: Bool) -> Task<Void, Never> {
         let adoptingPicker = continuingPhotoSelection && isImporting && operation?.stage == .receiving
         guard libraryWritable, !delivering, !isInteractionLocked || adoptingPicker else { return Task {} }
-        if !adoptingPicker { beginImport(stage: .copying, total: urls.count) }
+        if !adoptingPicker { beginImport(stage: .copying, total: sources.count) }
         guard let importID = operation?.id else { return Task {} }
         operation?.announcesImportSuccess = announceSuccess
-        operation?.stage = .copying; operation?.total = urls.count; operation?.index = 1
+        operation?.stage = .copying; operation?.total = sources.count; operation?.index = 1
         return Task {
             var imported: [MobilePhoto] = []
             var failures: [String] = []
-            for (index, source) in urls.enumerated() {
+            for (index, source) in sources.enumerated() {
                 operation?.index = index + 1
-                operation?.filename = displayNames[source] ?? source.lastPathComponent
-                var photo = MobilePhoto(name: displayNames[source] ?? source.lastPathComponent,
-                                        filename: UUID().uuidString + "." + source.pathExtension)
+                operation?.filename = source.name
+                var photo = MobilePhoto(name: source.name,
+                                        filename: UUID().uuidString + "." + source.fileExtension)
                 let destination = url(for: photo)
                 do {
                     // Validate the captured film before copying/renaming its
                     // original. An obsolete extension recipe must not leave an
                     // untracked RAW copy behind on each handoff retry.
                     if let capturedFilm { Self.applyFilm(capturedFilm, to: &photo.recipe) }
-                    if let capturedRecipe = capturedRecipes[source] {
+                    if let capturedRecipe = source.recipe {
                         try Self.applyCapturedRecipe(capturedRecipe, to: &photo.recipe)
-                        photo.geometry = capturedRecipe.captureGeometry
                     }
                     let metadata = try await Task.detached(priority: .userInitiated) {
-                        let scoped = source.startAccessingSecurityScopedResource()
-                        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-                        var coordinationError: NSError?
-                        var copyError: Error?
-                        NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { readable in
-                            do { try FileManager.default.copyItem(at: readable, to: destination) }
-                            catch { copyError = error }
-                        }
-                        if let error = coordinationError ?? copyError as NSError? { throw error }
-                        return MobileImageMetadata.read(destination)
+                        try source.store(at: destination)
                     }.value
-                    if UTType(filenameExtension: source.pathExtension)?.conforms(to: .rawImage) == true && !metadata.isRaw {
+                    if let recipe = source.recipe {
+                        photo.geometry = recipe.captureGeometry(sourceAspect: metadata.aspect)
+                    }
+                    if UTType(filenameExtension: source.fileExtension)?.conforms(to: .rawImage) == true && !metadata.isRaw {
                         throw MobileFailure.message(T("The file is marked RAW but could not be read as a RAW original.", "文件标为 RAW，但无法识别为 RAW 原片。", "檔案標為 RAW，但無法識別為 RAW 原片。"))
                     }
                     photo.sourceTypeIdentifier = metadata.typeIdentifier
-                    Self.applyOriginalBrightnessIfNeeded(raw: metadata.isRaw, capture: capturedRecipes[source],
+                    Self.applyOriginalBrightnessIfNeeded(raw: metadata.isRaw, capture: source.recipe,
                                                          legacyFilmOnly: capturedFilm != nil, to: &photo.recipe)
                     photo.exifSummary = metadata.exifSummary
                     let date = metadata.captureDate ?? metadata.captureDay.flatMap(MobileImageMetadata.date(forDay:)) ?? .now
@@ -922,9 +971,10 @@ final class MobileOriginalExport: Identifiable, Sendable {
                     try? FileManager.default.removeItem(at: destination)
                     failures.append(T("Could not import \(photo.name): \(error.localizedDescription)", "导入 \(photo.name) 失败：\(error.localizedDescription)", "導入 \(photo.name) 失敗：\(error.localizedDescription)"))
                 }
-                if removeSourcesAfterImport { try? FileManager.default.removeItem(at: source) }
+                if removeSourcesAfterImport, case .file(let url) = source.original { try? FileManager.default.removeItem(at: url) }
             }
-            photos += imported; save()
+            // Persist the new rows and selection in a single library write.
+            photos += imported
             if !failures.isEmpty { error = failures.joined(separator: "\n") }
             if let first = imported.first {
                 // Keep the same operation through the first usable preview.
