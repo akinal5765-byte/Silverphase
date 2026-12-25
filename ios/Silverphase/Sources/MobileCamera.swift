@@ -100,6 +100,38 @@ struct CameraThumbnailPresentation<Preview> {
     }
 }
 
+/// Presentation permission is deliberately independent of the capture and
+/// writer. Closing the camera or losing the finder must not cancel a file
+/// already being captured/imported, or allow a late frame to reopen the UI.
+struct CameraRevealLifetime {
+    private(set) var captureID: UUID?
+    mutating func begin(_ id: UUID, animated: Bool) { captureID = animated ? id : nil }
+    func permits(_ id: UUID) -> Bool { captureID == id }
+    @discardableResult mutating func end(_ id: UUID) -> Bool {
+        guard permits(id) else { return false }
+        captureID = nil
+        return true
+    }
+}
+
+/// The display buffer is already oriented, mirrored and zoomed by the finder.
+/// Match its selected optical aperture without touching the captured original
+/// or running the still-image processing pipeline on the shutter path.
+enum CameraFinderSnapshot {
+    static func cropped(_ image: CGImage, aspect: MobileCameraAspect, finderAspect: CGFloat) -> CGImage? {
+        guard aspect != .original else { return image }
+        let source = CGSize(width: image.width, height: image.height)
+        let target = aspect.ratio(for: finderAspect)
+        let fitted = MobileCameraViewfinderGeometry.aspectSize(in: source, aspect: target, cover: false)
+        guard fitted.width > 0, fitted.height > 0 else { return nil }
+        let width = max(1, fitted.width.rounded()), height = max(1, fitted.height.rounded())
+        let rect = CGRect(x: ((source.width - width) / 2).rounded(.down),
+                          y: ((source.height - height) / 2).rounded(.down),
+                          width: width, height: height)
+        return image.cropping(to: rect)
+    }
+}
+
 private struct CameraPhotoBounds: PreferenceKey {
     enum Role: Hashable { case preview, fullPreview, thumbnail }
     static let defaultValue: [Role: Anchor<CGRect>] = [:]
@@ -272,7 +304,7 @@ struct MobileCameraView: View {
     @State private var shutterStartedAt: TimeInterval = 0
 #endif
     @State private var thumbnail = CameraThumbnailPresentation<CGImage>()
-    @State private var revealCaptureID: UUID?
+    @State private var revealLifetime = CameraRevealLifetime()
     @State private var finderPrint: CGImage?
     @State private var finderProgress = 0.0
     @State private var reveal: MobileCameraDevelopment?
@@ -898,18 +930,32 @@ struct MobileCameraView: View {
             controlRotation += (target - controlRotation).remainder(dividingBy: 360)
         }
 #if SILVERPHASE_APP
-        .task(id: landingPhoto) {
-            guard landingPhoto else { return }
+        // Drive the cheap finder reveal from the camera lifetime rather
+        // than a replaceable viewfinder subtree (which can disappear mid-shot).
+        .task(id: finderPrint == nil ? nil : revealLifetime.captureID) {
+            guard finderPrint != nil, !landingPhoto, let captureID = revealLifetime.captureID else { return }
+#if DEBUG
+            let elapsed = ProcessInfo.processInfo.systemUptime - shutterStartedAt
+            Logger(subsystem: "com.silverphase.editor", category: "CameraLatency")
+                .debug("Shutter to finder animation start \(elapsed, format: .fixed(precision: 3)) s")
+#endif
+            withAnimation(.easeOut(duration: 0.68)) { finderProgress = 1 }
+            do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+            guard !Task.isCancelled else { return }
+            landReveal(captureID)
+        }
+        .task(id: landingPhoto ? revealLifetime.captureID : nil) {
+            guard landingPhoto, let captureID = revealLifetime.captureID else { return }
             // Allow the flying image to appear at the preview anchor before moving it.
             do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
-            guard !Task.isCancelled, let captureID = revealCaptureID,
+            guard !Task.isCancelled, revealLifetime.permits(captureID),
                   let print = finderPrint ?? reveal?.image else { return }
             withAnimation(.easeInOut(duration: 0.28), completionCriteria: .logicallyComplete) {
                 photoAtThumbnail = true
             } completion: {
-                guard photoAtThumbnail, revealCaptureID == captureID else { return }
+                guard photoAtThumbnail, revealLifetime.permits(captureID) else { return }
                 thumbnail.land(print, captureID: captureID)
-                finishReveal()
+                finishReveal(captureID)
             }
         }
 #endif
@@ -935,13 +981,17 @@ struct MobileCameraView: View {
             }
         }
 #if SILVERPHASE_APP
-        .onChange(of: reduceMotion) { _, reduced in if reduced { finishReveal() } }
+        .onChange(of: reduceMotion) { _, reduced in if reduced { cancelReveal() } }
+        .onChange(of: previewing) { _, visible in if !visible { cancelReveal() } }
         .onChange(of: isReviewingPhoto) { _, reviewing in
             if reviewing { stopCamera() }
             else { retry += 1 }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { measuredCapturePose = nil }
+            if phase != .active {
+                measuredCapturePose = nil
+                cancelReveal()
+            }
             if phase == .active {
                 if !followsInterface || nativeScenePausedCapture || configuration == nil || !camera.session.isRunning {
                     nativeScenePausedCapture = false
@@ -950,7 +1000,6 @@ struct MobileCameraView: View {
                     previewing = camera.hasLivePreview
                 }
             } else if phase == .background {
-                finishReveal()
                 // Pause the capture graph, but keep the preview layer bound.
                 // Reattaching a new layer to a running graph on a scene
                 // update blocked UIKit during the outer→inner handoff.
@@ -962,6 +1011,7 @@ struct MobileCameraView: View {
         .onDisappear { stopCamera() }
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureSession.wasInterruptedNotification, object: camera.session).receive(on: DispatchQueue.main)) { notification in
 #if SILVERPHASE_APP
+            cancelReveal()
             if followsInterface {
                 nativeSceneInterrupted = true
             } else {
@@ -1000,6 +1050,7 @@ struct MobileCameraView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureSession.runtimeErrorNotification, object: camera.session).receive(on: DispatchQueue.main)) { notification in
 #if SILVERPHASE_APP
+            cancelReveal()
             camera.detachPreview()
 #else
             let error = notification.userInfo?[AVCaptureSessionErrorKey] as? NSError
@@ -1665,7 +1716,8 @@ struct MobileCameraView: View {
     // Animate the already oriented, display-referred finder. This surface
     // never enters the document, the RAW brightness fit or the Photos writer.
     private func finderDevelopment(_ frame: CGImage, size: CGSize, full: Bool) -> some View {
-        Image(decorative: frame, scale: 1).resizable().scaledToFill()
+        let captureID = revealLifetime.captureID
+        return Image(decorative: frame, scale: 1).resizable().scaledToFill()
             .frame(width: size.width, height: size.height)
             .clipped()
             .saturation(finderProgress)
@@ -1677,17 +1729,8 @@ struct MobileCameraView: View {
             }
             .allowsHitTesting(false)
             .accessibilityLabel(T("Development preview", "显影预览", "顯影預覽"))
-            .task {
-                guard !landingPhoto else { return }
-#if DEBUG
-                let elapsed = ProcessInfo.processInfo.systemUptime - shutterStartedAt
-                Logger(subsystem: "com.silverphase.editor", category: "CameraLatency")
-                    .debug("Shutter to finder animation start \(elapsed, format: .fixed(precision: 3)) s")
-#endif
-                withAnimation(.easeOut(duration: 0.68)) { finderProgress = 1 }
-                do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
-                guard !Task.isCancelled, finderPrint === frame else { return }
-                landReveal()
+            .onDisappear {
+                if let captureID { finishReveal(captureID) }
             }
     }
 
@@ -1696,12 +1739,15 @@ struct MobileCameraView: View {
     private func developedPrint(_ reveal: MobileCameraDevelopment, in envelope: CGSize, sharedAperture: Bool,
                                 cover: Bool, squareCorners: Bool, fullPreviewAnchor: Bool) -> some View {
         let ratio = CGFloat(reveal.image.width) / CGFloat(reveal.image.height)
+        let captureID = revealLifetime.captureID
         return MobileCameraPrintSurface(envelope: envelope, aspect: ratio, rotation: revealRotation,
                                       sharedAperture: sharedAperture, cover: cover, squareCorners: squareCorners) {
             if landingPhoto {
                 Color.clear
             } else if let animation = reveal.animation {
-                MobileDevelopmentView(assets: animation, running: true, playbackRate: 2.4, finished: landReveal)
+                MobileDevelopmentView(assets: animation, running: true, playbackRate: 2.4) {
+                    if let captureID { landReveal(captureID) }
+                }
                     .padding(-1 / max(1, displayScale))
             } else {
                 Image(decorative: reveal.image, scale: 1).resizable()
@@ -1710,9 +1756,12 @@ struct MobileCameraView: View {
                     .task {
                         withAnimation(.easeOut(duration: 0.15)) { revealOpacity = 1 }
                         do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
-                        landReveal()
+                        if let captureID { landReveal(captureID) }
                     }
             }
+        }
+        .onDisappear {
+            if let captureID { finishReveal(captureID) }
         }
         .anchorPreference(key: CameraPhotoBounds.self, value: .bounds) {
             [fullPreviewAnchor ? .fullPreview : .preview: $0]
@@ -2354,6 +2403,7 @@ struct MobileCameraView: View {
     private func stopCamera(keepingPreview: Bool = false) {
         measuredCapturePose = nil
 #if SILVERPHASE_APP
+        cancelReveal()
         if !isLayoutCheck { MobileCameraLocation.shared.setCameraActive(false, enabled: recordsLocation) }
         lookEngine.workGate.setActive(false)
         lookFrame = nil
@@ -2378,9 +2428,9 @@ struct MobileCameraView: View {
     }
 
 #if SILVERPHASE_APP
-    private func landReveal() {
-        guard finderPrint != nil || reveal != nil, !landingPhoto else { return }
-        if reduceMotion { finishReveal() }
+    private func landReveal(_ captureID: UUID) {
+        guard revealLifetime.permits(captureID), finderPrint != nil || reveal != nil, !landingPhoto else { return }
+        if reduceMotion { finishReveal(captureID) }
         else { landingPhoto = true }
     }
 
@@ -2416,7 +2466,7 @@ struct MobileCameraView: View {
         let timing = Logger(subsystem: "com.silverphase.editor", category: "CameraLatency")
 #endif
         do {
-            let developed = try await developPhoto(photo, fallback && !reduceMotion)
+            let developed = try await developPhoto(photo, fallback && revealLifetime.permits(captureID) && !reduceMotion)
             // Retain the solved capture snapshot for the encoder and
             // any post-background retry, even if library state changes.
             photo = developed.photo
@@ -2426,15 +2476,18 @@ struct MobileCameraView: View {
             let previewAt = ProcessInfo.processInfo.systemUptime
             timing.debug("Shutter to print ready \(previewAt - shutterUptime, format: .fixed(precision: 3)) s, queue + development \(previewAt - importedAt, format: .fixed(precision: 3)) s")
 #endif
-            if fallback, !reduceMotion, UIApplication.shared.applicationState == .active {
-                revealCaptureID = captureID
+            if fallback, revealLifetime.permits(captureID), !reduceMotion,
+               UIApplication.shared.applicationState == .active {
                 revealOpacity = 0
                 reveal = result
+            } else if fallback {
+                finishReveal(captureID)
             }
         } catch {
             // No developed result: do not present a live finder frame as a
             // completed print. The saved original remains in the library.
             thumbnail.developed(nil, photoID: captured.id)
+            if fallback { finishReveal(captureID) }
             warnings.append(T("The development preview failed: \(error.localizedDescription)", "显影预览生成失败：\(error.localizedDescription)", "顯影預覽生成失敗：\(error.localizedDescription)"))
         }
         do {
@@ -2457,8 +2510,12 @@ struct MobileCameraView: View {
         }
     }
 
-    private func finishReveal() {
-        revealCaptureID = nil
+    private func cancelReveal() {
+        if let captureID = revealLifetime.captureID { finishReveal(captureID) }
+    }
+
+    private func finishReveal(_ captureID: UUID) {
+        guard revealLifetime.end(captureID) else { return }
         reveal = nil
         landingPhoto = false
         photoAtThumbnail = false
@@ -2484,9 +2541,15 @@ struct MobileCameraView: View {
 #endif
         let captureID = UUID()
         thumbnail.begin(captureID)
-        let finder = displayedLookFrame?.image
-        if let finder, !reduceMotion {
-            revealCaptureID = captureID
+        revealLifetime.begin(captureID, animated: !reduceMotion)
+        // The selection and orientation are latched before any awaits, just
+        // like the still recipe. This is a display-only crop of the finder.
+        let selectedAspect = outputAspect
+        let selectedFinderAspect = viewfinderImageAspect
+        let finder = (displayedLookFrame?.image).flatMap {
+            CameraFinderSnapshot.cropped($0, aspect: selectedAspect, finderAspect: selectedFinderAspect)
+        }
+        if let finder, revealLifetime.permits(captureID) {
             finderProgress = 0
             finderPrint = finder
         }
@@ -2532,10 +2595,13 @@ struct MobileCameraView: View {
             let frame = finder == nil ? await camera.snapshotPreview() : nil
             let freezeTask = frame.map { image in
                 Task { () -> CGImage? in
-                    let frozen = await camera.renderFreeze(image)
+                    let rendered = await camera.renderFreeze(image)
+                    let frozen = rendered.flatMap {
+                        CameraFinderSnapshot.cropped($0, aspect: selectedAspect, finderAspect: selectedFinderAspect)
+                    }
                     guard !Task.isCancelled, thumbnail.pendingCaptureID == captureID else { return nil }
-                    if !reduceMotion, UIApplication.shared.applicationState == .active, let frozen {
-                        revealCaptureID = captureID
+                    if revealLifetime.permits(captureID), !reduceMotion,
+                       UIApplication.shared.applicationState == .active, let frozen {
                         finderProgress = 0
                         finderPrint = frozen
                     }
@@ -2592,7 +2658,7 @@ struct MobileCameraView: View {
                 thumbnail.imported(photo.id, captureID: captureID, snapshot: snapshot)
                 // Serialize full-resolution work, never the finder animation.
                 // Only a missing video frame needs the still-based fallback.
-                let fallback = snapshot == nil && !reduceMotion
+                let fallback = snapshot == nil && !reduceMotion && revealLifetime.permits(captureID)
                 let writer = writes.enqueue {
                     await finishCapture(photo, captureID: captureID, fallback: fallback, warnings: warnings,
                                         shutterUptime: shutterUptime, importedAt: importedAt)
@@ -2618,7 +2684,7 @@ struct MobileCameraView: View {
                 failure = "\(action)：\(error.localizedDescription)"
 #else
                 thumbnail.captureFailed(captureID)
-                finishReveal()
+                finishReveal(captureID)
                 failure = error.localizedDescription
 #endif
             }

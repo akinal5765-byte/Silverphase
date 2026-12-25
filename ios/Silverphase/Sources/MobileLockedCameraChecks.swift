@@ -722,6 +722,90 @@ enum MobileLockedCameraChecks {
                         "A finished import/development must not be overwritten by a late animation completion")
             checks.append("camera thumbnail: delayed import/preview, successive shots, stale callbacks, capture/development failure")
 
+            // Exercise the exact presentation token used by the root task,
+            // fallback renderer and delayed freeze completion. File identity
+            // stays in its independent thumbnail import/commit lifecycle.
+            for interruptedAfterFrame in [false, true] {
+                var lifetime = CameraRevealLifetime()
+                var display = CameraThumbnailPresentation<String>()
+                let shot = UUID(), photo = UUID(), following = UUID()
+                lifetime.begin(shot, animated: true)
+                display.begin(shot)
+                if interruptedAfterFrame {
+                    try require(lifetime.permits(shot), "Current finder was not allowed to start")
+                    display.land("finder", captureID: shot)
+                }
+                try require(lifetime.end(shot), "Runtime error/interruption must end the current animation")
+                try require(!lifetime.permits(shot) && lifetime.captureID == nil && !lifetime.end(shot),
+                            "Late freeze/fly completion or fallback must not revive an interrupted animation")
+                try require(display.pendingCaptureID == shot, "Cancelling presentation must not cancel original import")
+                display.imported(photo, captureID: shot, snapshot: "original finder")
+                display.developed("developed photo", photoID: photo)
+                try require(display.latestPhotoID == photo && display.latestPreview == "developed photo",
+                            "Successful file work must complete after losing the preview")
+                lifetime.begin(following, animated: true)
+                try require(!lifetime.end(shot) && lifetime.permits(following),
+                            "A stale disappearance/animation completion must not stop the next shutter")
+                try require(lifetime.end(following), "The next shutter must independently finish")
+                lifetime.begin(UUID(), animated: false)
+                try require(lifetime.captureID == nil, "Reduced motion must not authorize a delayed reveal")
+            }
+            checks.append("camera reveal lifetime: interruption before/after freeze, late callbacks, unaffected save and next shutter")
+
+            do {
+                // An asymmetric real bitmap with edge stripes and interior landmarks.
+                // Compare the display-only CGImage crop against the actual still
+                // geometry after all EXIF directions and mirrors; sample pixels in
+                // the center square (the round thumbnail's content).
+                let testW = 400, testH = 300
+                var pixels = [UInt8](repeating: 255, count: testW * testH * 4)
+                for row in 0..<testH {
+                    for col in 0..<testW {
+                        let edge = row < 20 || col < 20 || row >= testH - 20 || col >= testW - 20
+                        let marker = edge || ((row / 37 + col / 53) % 2 == 0)
+                        let offset = (row * testW + col) * 4
+                        pixels[offset] = marker ? 255 : 0
+                        pixels[offset + 1] = 0
+                        pixels[offset + 2] = marker ? 0 : 255
+                    }
+                }
+                guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+                      let bitmap = CGImage(width: testW, height: testH, bitsPerComponent: 8, bitsPerPixel: 32,
+                        bytesPerRow: testW * 4, space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+                else { throw MobileFailure.message("Cannot construct finder test image") }
+                let cropContext = CIContext(options: [.cacheIntermediates: false])
+                for orientation in 1...8 {
+                    let ci = CIImage(cgImage: bitmap).oriented(forExifOrientation: Int32(orientation))
+                    guard let orientedImage = cropContext.createCGImage(ci, from: ci.extent) else {
+                        throw MobileFailure.message("Cannot orient finder test image")
+                    }
+                    let ratio = CGFloat(orientedImage.width) / CGFloat(orientedImage.height)
+                    for preset in [MobileCameraAspect.original, .square, .cinema, .xpan] {
+                        guard let temporary = CameraFinderSnapshot.cropped(orientedImage, aspect: preset, finderAspect: ratio) else {
+                            throw MobileFailure.message("Cannot crop finder snapshot")
+                        }
+                        let stillGeometry = MobileCameraRecipe(outputAspect: preset).captureGeometry(sourceAspect: ratio)
+                        let expected = try stillGeometry.apply(to: orientedImage)
+                        try require(temporary.width == expected.width && temporary.height == expected.height,
+                                    "The landed snapshot aperture must match the selected still aperture")
+                        let side = min(temporary.width, temporary.height)
+                        for dx in [-0.29, 0.0, 0.29] {
+                            for dy in [-0.29, 0.0, 0.29] {
+                                let point = CGPoint(x: (Double(temporary.width) / 2 + Double(side) * dx).rounded(.down),
+                                                    y: (Double(temporary.height) / 2 + Double(side) * dy).rounded(.down))
+                                let a = try red(at: point, in: temporary), b = try red(at: point, in: expected)
+                                try require(a == b, "The square thumbnail landmark must not jump between finder and print")
+                            }
+                        }
+                    }
+                }
+                try require(CameraFinderSnapshot.cropped(bitmap, aspect: .original, finderAspect: 4.0 / 3) === bitmap,
+                            "Original-ratio animation must keep the same image")
+                checks.append("camera landed snapshot uses selected aperture and matches still landmarks for all 8 EXIF directions/mirrors")
+            }
+
             let legacy = try JSONDecoder().decode(MobileCameraRecipe.self,
                 from: Data(#"{"metering":"center_weighted","diffusion":"off"}"#.utf8))
             try require(legacy.filmID == nil, "Legacy captures must not invent a film")
