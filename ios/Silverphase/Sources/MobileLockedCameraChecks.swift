@@ -806,6 +806,34 @@ enum MobileLockedCameraChecks {
                 checks.append("camera landed snapshot uses selected aperture and matches still landmarks for all 8 EXIF directions/mirrors")
             }
 
+            // The production strip must instantiate a shallow type even
+            // with every optional camera setting mounted. This checks the
+            // boundary that prevents recursive menu metadata stack overflow.
+            let sample = AnyView(Text("RAW").font(.caption2.monospaced()))
+            for compact in [false, true] {
+                for optionalControls in [false, true] {
+                    let strip = MobileCameraSettingsStrip(compact: compact,
+                        format: optionalControls ? sample : nil,
+                        aperture: optionalControls ? sample : nil,
+                        flash: sample, metering: sample,
+                        outputAspect: AnyView(Text("2.35:1").font(.caption2.monospaced())),
+                        composition: sample)
+                    let signature = String(reflecting: type(of: strip.body))
+                    try require(signature.count < 1200 && signature.contains("AnyView"),
+                                "Settings strip type must remain bounded rather than nesting each menu type")
+                    let renderer = ImageRenderer(content: strip)
+                    renderer.scale = 1
+                    guard let image = renderer.cgImage else {
+                        throw MobileFailure.message("Camera toolbar could not lay out all of its controls")
+                    }
+                    let controlCount = optionalControls ? 6 : 4
+                    let minimum = controlCount * (compact ? 36 : 44) + (controlCount - 1) * (compact ? 0 : 4)
+                    try require(image.width >= minimum,
+                                "Camera toolbar lost its per-control minimum width")
+                }
+            }
+            checks.append("camera toolbar: shallow concrete strip metadata and per-item widths in all four compact/optional configurations")
+
             let legacy = try JSONDecoder().decode(MobileCameraRecipe.self,
                 from: Data(#"{"metering":"center_weighted","diffusion":"off"}"#.utf8))
             try require(legacy.filmID == nil, "Legacy captures must not invent a film")

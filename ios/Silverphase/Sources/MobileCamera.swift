@@ -142,6 +142,35 @@ private struct CameraPhotoBounds: PreferenceKey {
 }
 
 #endif
+
+/// Keep the camera toolbar's concrete type shallow. Each menu is erased
+/// independently before constructing the tuple: erasing the completed HStack
+/// would still instantiate the deeply nested menu types on the main stack.
+struct MobileCameraSettingsStrip: View {
+    let compact: Bool
+    let format: AnyView?
+    let aperture: AnyView?
+    let flash: AnyView
+    let metering: AnyView
+    let outputAspect: AnyView
+    let composition: AnyView
+
+    var body: some View {
+        HStack(spacing: compact ? 0 : 4) {
+            Group {
+                if let format { format }
+                if let aperture { aperture }
+                flash
+                metering
+                outputAspect
+                composition
+            }
+            .frame(minWidth: compact ? 36 : 44)
+            .contentShape(Rectangle())
+        }
+    }
+}
+
 struct MobileCameraView: View {
 #if SILVERPHASE_APP
     let initialHingeClosed: Bool?
@@ -1123,21 +1152,12 @@ struct MobileCameraView: View {
         .padding(.top, 4)
     }
 
-    private func cameraSettings(compact: Bool) -> some View {
-        HStack(spacing: compact ? 0 : 4) {
-            Group {
-                if let configuration { formatMenu(configuration) }
-                if let configuration, !configuration.apertureStops.isEmpty {
-                    apertureButton(configuration)
-                }
-                flashMenu
-                meteringMenu
-                outputAspectMenu
-                compositionMenu
-            }
-            .frame(minWidth: compact ? 36 : 44)
-            .contentShape(Rectangle())
-        }
+    private func cameraSettings(compact: Bool) -> MobileCameraSettingsStrip {
+        MobileCameraSettingsStrip(compact: compact,
+            format: configuration.map { AnyView(formatMenu($0)) },
+            aperture: configuration.flatMap { $0.apertureStops.isEmpty ? nil : AnyView(apertureButton($0)) },
+            flash: AnyView(flashMenu), metering: AnyView(meteringMenu),
+            outputAspect: AnyView(outputAspectMenu), composition: AnyView(compositionMenu))
     }
 
     private func topMenu<Items: View, Label: View>(
