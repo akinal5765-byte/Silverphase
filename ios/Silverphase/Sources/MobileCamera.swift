@@ -60,7 +60,7 @@ struct MobileCameraView: View {
     let mirrorsFrontCamera: Bool
     @Binding var prefersRAW: Bool
     @Binding var prefers12MP: Bool
-    let importPhoto: (URL, Stock?, MobileCameraRecipe) async throws -> MobilePhoto
+    let importPhoto: (Data, MobileCaptureFormat, Stock?, MobileCameraRecipe) async throws -> MobilePhoto
     let developPhoto: (MobilePhoto, Bool) async throws -> (photo: MobilePhoto, presentation: MobileCameraDevelopment)
     let savePhoto: (MobilePhoto) async throws -> Void
     let reviewPhoto: (UUID) -> Void
@@ -91,6 +91,7 @@ struct MobileCameraView: View {
     @State private var filmPreviewSelection = MobileCameraFilmPreviewSelection()
     @AppStorage("mobile.camera.metering") private var metering = MobileMeteringMode.sourceBrightness
     @AppStorage("mobile.camera.diffusion") private var diffusion = MobileDiffusionFilter.off
+    @AppStorage("mobile.camera.outputAspect") private var outputAspect = MobileCameraAspect.original
     @AppStorage("mobile.camera.goldenGrid") private var showsGoldenGrid = true
     @AppStorage("mobile.camera.useGoldenRatio") private var usesGoldenRatio = false
     @AppStorage("mobile.camera.level") private var showsLevel = true
@@ -100,6 +101,7 @@ struct MobileCameraView: View {
     @State private var filmID = ""
     @State private var metering = MobileMeteringMode.sourceBrightness
     @State private var diffusion = MobileDiffusionFilter.off
+    @State private var outputAspect = MobileCameraAspect.original
     @State private var showsGoldenGrid = true
     @State private var usesGoldenRatio = false
     @State private var showsLevel = true
@@ -238,6 +240,13 @@ struct MobileCameraView: View {
         // still falls back to the same catalog entry as older builds.
         return films.first { $0.id == id } ?? StockCatalog.shared.filmsForPicker.first
     }
+    // Cropping belongs to the saved still, never to the live look's cache key.
+    private var stillRecipe: MobileCameraRecipe {
+        var recipe = captureRecipe
+        recipe.outputAspect = outputAspect == .original ? nil : outputAspect
+        return recipe
+    }
+
     private var captureRecipe: MobileCameraRecipe {
         MobileCameraRecipe(filmID: film?.id, metering: metering, diffusion: diffusion,
                            exposureCompensationEV: exposure)
@@ -245,7 +254,7 @@ struct MobileCameraView: View {
 
 #if SILVERPHASE_APP
     private var cameraContext: MobileCameraRecipe {
-        var context = captureRecipe.withoutExposureCompensation
+        var context = stillRecipe.withoutExposureCompensation
         context.prefersRAW = prefersRAW
         context.prefers12MP = prefers12MP
         return context
@@ -795,13 +804,14 @@ struct MobileCameraView: View {
 #else
         .task {
             defer { loadedCameraContext = true }
-            let initial = captureRecipe
+            let initial = stillRecipe
             do {
                 guard let saved = try await SilverphaseCameraCaptureIntent.appContext,
-                      captureRecipe == initial, !shotInProgress else { return }
+                      stillRecipe == initial, !shotInProgress else { return }
                 // Do not overwrite a choice made while context was loading.
                 if let id = saved.filmID, films.contains(where: { $0.id == id }) { filmID = id }
                 metering = saved.metering; diffusion = saved.diffusion
+                outputAspect = saved.outputAspect ?? .original
                 prefersRAW = saved.prefersRAW ?? MobileCameraRecipe.defaultPrefersRAW
                 prefers12MP = saved.prefers12MP ?? MobileCameraRecipe.defaultPrefers12MP
             } catch {
@@ -825,7 +835,7 @@ struct MobileCameraView: View {
             // Allow the flying image to appear at the preview anchor before moving it.
             do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
             guard !Task.isCancelled, reveal != nil else { return }
-            withAnimation(.easeInOut(duration: 0.34), completionCriteria: .logicallyComplete) {
+            withAnimation(.easeInOut(duration: 0.28), completionCriteria: .logicallyComplete) {
                 photoAtThumbnail = true
             } completion: {
                 if photoAtThumbnail { finishReveal() }
@@ -1093,7 +1103,18 @@ struct MobileCameraView: View {
     }
 
     private var compositionMenu: some View {
-        topMenu(T("Composition aids", "构图辅助", "構圖輔助"), id: "camera.options") {
+        let original = T("Original ratio", "原始比例", "原始比例")
+        return topMenu(T("Composition aids", "构图辅助", "構圖輔助"), id: "camera.options",
+                       value: outputAspect == .original ? original : outputAspect.rawValue) {
+            Picker(T("Output aspect ratio", "直出比例", "直出比例"), selection: $outputAspect) {
+                ForEach(MobileCameraAspect.allCases, id: \.self) { aspect in
+                    Text(aspect == .original ? original : aspect == .xpan ? "XPan · 65:24" : aspect.rawValue)
+                        .tag(aspect)
+                }
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("camera.outputAspect")
+            Divider()
             Toggle(T("Composition grid", "构图网格", "構圖網格"), isOn: $showsGoldenGrid)
             Picker(T("Grid style", "网格样式", "網格樣式"), selection: $usesGoldenRatio) {
                 Text(T("Rule of thirds", "三分网格", "三分網格")).tag(false)
@@ -1108,8 +1129,16 @@ struct MobileCameraView: View {
             }
 #endif
         } label: {
-            Image(systemName: "grid")
-                .foregroundStyle(showsGoldenGrid || showsLevel ? MobileStyle.accent : .white)
+            if outputAspect == .original {
+                Image(systemName: "grid")
+                    .foregroundStyle(showsGoldenGrid || showsLevel ? MobileStyle.accent : .white)
+            } else {
+                Text(outputAspect.rawValue)
+                    .font(.caption2.monospaced().weight(.semibold))
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(width: 42)
+                    .foregroundStyle(MobileStyle.accent)
+            }
         }
     }
 
@@ -1392,8 +1421,11 @@ struct MobileCameraView: View {
                 canvas: proxy.size, aspect: viewfinderImageAspect
             )
             let fill = fillsRightLane || ((fillsPanel || tableauFill) && configuration?.frontFraming == nil)
+            // Preserve each device's panel and control layout. Only the optical
+            // aperture changes. Aspect-fill crops the live, frozen and switch
+            // images together, including the preview layer's focus coordinates.
             let imageSize = MobileCameraViewfinderGeometry.imageSize(in: proxy.size, aspect: viewfinderImageAspect,
-                                                                     fillsPanel: fill)
+                                                                     fillsPanel: fill, outputAspect: outputAspect)
             ZStack {
 #if SILVERPHASE_APP
                 let previewDevice = preparingUltraWidePreview ?? configuration?.device
@@ -1494,7 +1526,7 @@ struct MobileCameraView: View {
                         if let development = lockedDevelopment {
                             let scale = max(width / CGFloat(development.print.width),
                                             height / CGFloat(development.print.height))
-                            MobileDevelopmentView(assets: development, running: true) {
+                            MobileDevelopmentView(assets: development, running: true, playbackRate: 1.2) {
                                 if lockedDevelopment?.id == development.id { lockedDevelopment = nil }
                             }
                             .id(development.id)
@@ -1537,9 +1569,9 @@ struct MobileCameraView: View {
                     .accessibilityIdentifier(developing ? "camera.developing" : "camera.saving")
                 }
                 if !usesFullOuterAperture, let reveal {
-                    let shared = tabletop || fillsRightLane
+                    let shared = tabletop || fillsRightLane || outputAspect != .original
                     developedPrint(reveal, in: shared ? imageSize : proxy.size, sharedAperture: shared,
-                                   cover: fillsRightLane || (tabletop ? fill : fillsPanel),
+                                   cover: outputAspect != .original || fillsRightLane || (tabletop ? fill : fillsPanel),
                                    squareCorners: fillsPanel || fillsRightLane || (tabletop && fill),
                                    fullPreviewAnchor: (tabletop && fill) || fillsRightLane)
                 }
@@ -1560,15 +1592,15 @@ struct MobileCameraView: View {
             if landingPhoto {
                 Color.clear
             } else if let animation = reveal.animation {
-                MobileDevelopmentView(assets: animation, running: true, playbackRate: 2, finished: landReveal)
+                MobileDevelopmentView(assets: animation, running: true, playbackRate: 2.4, finished: landReveal)
                     .padding(-1 / max(1, displayScale))
             } else {
                 Image(decorative: reveal.image, scale: 1).resizable()
                     .opacity(revealOpacity)
                     .background(MobileStyle.canvas)
                     .task {
-                        withAnimation(.easeOut(duration: 0.18)) { revealOpacity = 1 }
-                        do { try await Task.sleep(for: .milliseconds(380)) } catch { return }
+                        withAnimation(.easeOut(duration: 0.15)) { revealOpacity = 1 }
+                        do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
                         landReveal()
                     }
             }
@@ -2289,8 +2321,10 @@ struct MobileCameraView: View {
         let exposureFrame = camera.lookFrames.latest()
         let exposureGeometry = camera.lookGeometry()
         let shutterUptime = ProcessInfo.processInfo.systemUptime
+        let timing = Logger(subsystem: "com.silverphase.editor", category: "CameraLatency")
 #endif
-        let selectedRecipe = captureRecipe
+        let intent = stillRecipe
+        let finderAngle = previewAngle
         // For Duo, latch AVFoundation's display-aware capture angle before
         // freezing the finder. For the ordinary and locked cameras, retain
         // the pose-based path and its existing fallback.
@@ -2312,12 +2346,19 @@ struct MobileCameraView: View {
             // The secure extension stages the original and sidecar. Its
             // video snapshot cannot be a still RAW brightness reference or
             // the developed photo. Leave the real rendering to the app.
-            let finderFrame = reduceMotion || selectedRecipe.metering == .sourceBrightness ? nil : await camera.snapshotPreview()
+            let finderFrame = reduceMotion || intent.metering == .sourceBrightness ? nil : await camera.snapshotPreview()
 #else
-            // Freeze the frame the user composed before capture stops delivering
-            // preview frames; it stays on screen until the shot is developed and
-            // saved.
-            if frozenShot == nil { frozenShot = await camera.freezePreview() }
+            // Latch the pre-shutter buffer, but let Core Image rasterize it
+            // alongside AVFoundation's capture instead of delaying the shutter.
+            let frame = frozenShot == nil ? await camera.snapshotPreview() : nil
+            let freezeTask = frame.map { image in
+                Task {
+                    let frozen = await camera.renderFreeze(image)
+                    guard !Task.isCancelled, reveal == nil else { return }
+                    frozenShot = frozen
+                }
+            }
+            defer { freezeTask?.cancel() }
 #endif
             defer {
                 capturing = false
@@ -2332,6 +2373,14 @@ struct MobileCameraView: View {
                                                               mirrored: mirrored, pose: selectedPose,
                                                               displayCaptureAngle: captureAngle, location: selectedLocation)
                 let (data, format) = (shot.data, shot.format)
+                let selectedRecipe: MobileCameraRecipe = {
+                    var recipe = intent
+                    if recipe.outputAspect != nil {
+                        let delta = MobileCameraViewfinderGeometry.developmentRotation(capture: shot.angle, preview: finderAngle)
+                        recipe.squareSourceSwapsAxes = abs(delta.remainder(dividingBy: 180)) > 45
+                    }
+                    return recipe
+                }()
 #if SILVERPHASE_APP
                 shutterPresentation = MobileCameraShutterPresentation(shutterTurn: shutterTurn,
                     outerFinderAngle: outerFinder?.angle, captureAngle: shot.angle, mirrored: outerFinder?.mirrored == true)
@@ -2356,14 +2405,13 @@ struct MobileCameraView: View {
                 }
                 let imageData = portraitImage ?? data
 #if SILVERPHASE_APP
-                let url = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("Silverphase-" + UUID().uuidString)
-                    .appendingPathExtension(format.fileExtension)
-                defer { try? FileManager.default.removeItem(at: url) }
-                try await Task.detached(priority: .userInitiated) { try imageData.write(to: url, options: .atomic) }.value
                 developing = true
                 capturing = false
-                var photo = try await importPhoto(url, selectedFilm, selectedRecipe)
+                var photo = try await importPhoto(imageData, format, selectedFilm, selectedRecipe)
+#if DEBUG
+                let importedAt = ProcessInfo.processInfo.systemUptime
+                timing.debug("Shutter to library \(importedAt - shutterUptime, format: .fixed(precision: 3)) s")
+#endif
                 latestPhotoID = photo.id
                 latestPreview = nil
                 do {
@@ -2373,6 +2421,10 @@ struct MobileCameraView: View {
                     photo = developed.photo
                     let result = developed.presentation
                     latestPreview = result.image
+#if DEBUG
+                    let previewAt = ProcessInfo.processInfo.systemUptime
+                    timing.debug("Shutter to print ready \(previewAt - shutterUptime, format: .fixed(precision: 3)) s, development \(previewAt - importedAt, format: .fixed(precision: 3)) s")
+#endif
                     if !reduceMotion, scenePhase == .active {
                         revealOpacity = 0
                         reveal = result
@@ -2384,6 +2436,10 @@ struct MobileCameraView: View {
                 savingToPhotos = true
                 do {
                     try await savePhoto(photo)
+#if DEBUG
+                    let savedAt = ProcessInfo.processInfo.systemUptime
+                    timing.debug("Shutter to Photos save \(savedAt - shutterUptime, format: .fixed(precision: 3)) s")
+#endif
                 } catch is CancellationError {
                     // Backgrounding cancelled the export engine. The original is
                     // already in the local library; defer the Photos save to the

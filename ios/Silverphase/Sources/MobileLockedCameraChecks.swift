@@ -650,11 +650,38 @@ enum MobileLockedCameraChecks {
             let legacy = try JSONDecoder().decode(MobileCameraRecipe.self,
                 from: Data(#"{"metering":"center_weighted","diffusion":"off"}"#.utf8))
             try require(legacy.filmID == nil, "Legacy captures must not invent a film")
-            try require(legacy.captureGeometry.value.isIdentity, "Legacy captures must remain uncropped")
+            try require(legacy.captureGeometry(sourceAspect: 4.0 / 3).value.isIdentity, "Legacy captures must remain uncropped")
             let zoomed = MobileCameraRecipe(cropZoom: 2)
             let restoredZoom = try JSONDecoder().decode(MobileCameraRecipe.self, from: JSONEncoder().encode(zoomed))
-            try require(restoredZoom.captureGeometry.value.crop == CropRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5),
+            try require(restoredZoom.captureGeometry(sourceAspect: 4.0 / 3).value.crop == CropRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5),
                         "The lock-screen handoff must preserve the centered 2× Bayer crop")
+            for aspect in MobileCameraAspect.allCases {
+                let recipe = MobileCameraRecipe(cropZoom: 2, outputAspect: aspect)
+                let restored = try JSONDecoder().decode(MobileCameraRecipe.self, from: JSONEncoder().encode(recipe))
+                for source in [4.0 / 3, 3.0 / 4, 1.0] {
+                    let rect = restored.captureGeometry(sourceAspect: source).value.crop
+                    let target = aspect.ratio(for: source)
+                    try require(abs(rect.rect.midX - 0.5) < 1e-8 && abs(rect.rect.midY - 0.5) < 1e-8 &&
+                                max(rect.width, rect.height) == 0.5 && abs(source * rect.width / rect.height - target) < 1e-8,
+                                "Camera framing lost the zoom, center or output aspect")
+                    for panel in [CGSize(width: 390, height: 844), CGSize(width: 760, height: 360),
+                                  CGSize(width: 834, height: 1194), CGSize(width: 540, height: 350)] {
+                        for fill in [false, true] {
+                            let frame = MobileCameraViewfinderGeometry.imageSize(in: panel, aspect: source,
+                                                                                 fillsPanel: fill, outputAspect: aspect)
+                            let base = MobileCameraViewfinderGeometry.imageSize(in: panel, aspect: source, fillsPanel: fill)
+                            try require(frame.width <= base.width + 1e-6 && frame.height <= base.height + 1e-6 &&
+                                        (aspect == .original ? frame == base : abs(frame.width / frame.height - target) < 1e-8),
+                                        "Output crop changed the panel bounds or lost the composed ratio")
+                        }
+                    }
+                }
+            }
+            let square = MobileCameraRecipe(outputAspect: .xpan, squareSourceSwapsAxes: true)
+            try require(square.captureGeometry(sourceAspect: 1).outputSize(for: CGSize(width: 650, height: 650)) ==
+                        CGSize(width: 240, height: 650), "Quarter-turn of a square front capture changed the XPan crop")
+            try require(MobileCameraAspect.cinema.ratio(for: 1.5) == 2.35, "Cinema must use 2.35:1")
+            checks.append("camera output ratios, centered zoom, landscape/portrait/square handoff and panel containment")
             var legacyValues: [String: WireValue] = ["film_stock": .string("kodak_portra_400")]
             try MobileDocument.applyCapturedRecipe(legacy, to: &legacyValues)
             try require(legacyValues["film_stock"]?.stringValue == "kodak_portra_400", "Legacy import changed its film")

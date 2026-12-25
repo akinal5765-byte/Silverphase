@@ -49,6 +49,31 @@ enum MobileDiffusionFilter: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// Long-to-short side presets. The preview connection and the oriented
+/// still can have different axes, so resolve each in its own coordinates.
+enum MobileCameraAspect: String, CaseIterable, Codable, Sendable {
+    case original, square = "1:1", fiveFour = "5:4", fourThree = "4:3"
+    case sevenFive = "7:5", threeTwo = "3:2", sixteenNine = "16:9"
+    case twoOne = "2:1", cinema = "2.35:1", xpan = "XPan"
+
+    func ratio(for source: Double) -> Double {
+        let landscape: Double
+        switch self {
+        case .original: return source
+        case .square: return 1
+        case .fiveFour: landscape = 5.0 / 4
+        case .fourThree: landscape = 4.0 / 3
+        case .sevenFive: landscape = 7.0 / 5
+        case .threeTwo: landscape = 3.0 / 2
+        case .sixteenNine: landscape = 16.0 / 9
+        case .twoOne: landscape = 2
+        case .cinema: landscape = 2.35
+        case .xpan: landscape = 65.0 / 24
+        }
+        return source < 1 ? 1 / landscape : landscape
+    }
+}
+
 struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
     static let defaultPrefersRAW = true
     static let defaultPrefers12MP = true
@@ -60,6 +85,10 @@ struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
     var diffusion: MobileDiffusionFilter = .off
     var exposureCompensationEV: Double? = nil
     var cropZoom: Double? = nil
+    var outputAspect: MobileCameraAspect? = nil
+    // Square front-camera originals have no long edge to tell us which
+    // axis of the viewfinder the selected frame followed at exposure.
+    var squareSourceSwapsAxes: Bool? = nil
     var prefersRAW: Bool? = nil
     var prefers12MP: Bool? = nil
 
@@ -80,12 +109,20 @@ struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
     }
 
 #if SILVERPHASE_APP
-    var captureGeometry: MobileGeometry {
-        guard let cropZoom, cropZoom.isFinite, cropZoom > 1 else { return MobileGeometry() }
-        let side = 1 / cropZoom
-        let inset = (1 - side) / 2
+    func captureGeometry(sourceAspect: Double) -> MobileGeometry {
+        let zoom = cropZoom.flatMap { $0.isFinite && $0 > 1 ? $0 : nil } ?? 1
         var geometry = Geometry()
-        geometry.crop = CropRect(x: inset, y: inset, width: side, height: side)
+        var width = 1 / zoom, height = width
+        if let outputAspect, outputAspect != .original, sourceAspect.isFinite, sourceAspect > 0 {
+            let oriented = outputAspect.ratio(for: sourceAspect)
+            let target = sourceAspect == 1 && squareSourceSwapsAxes == true ? 1 / oriented : oriented
+            width *= min(1, target / sourceAspect)
+            height *= min(1, sourceAspect / target)
+            // Keep existing editor locks where supported. Custom panoramas
+            // remain ordinary editable rectangles in the current file format.
+            geometry.aspect = CropAspect.allCases.first { $0.fixedRatio == target } ?? .free
+        }
+        geometry.crop = CropRect(x: (1 - width) / 2, y: (1 - height) / 2, width: width, height: height)
         return MobileGeometry(value: geometry)
     }
 

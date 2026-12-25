@@ -203,10 +203,12 @@ enum MobileCameraViewfinderGeometry {
         return cover.width <= fit.width * 1.12
     }
 
-    static func imageSize(in canvas: CGSize, aspect: CGFloat, fillsPanel: Bool) -> CGSize {
+    static func imageSize(in canvas: CGSize, aspect: CGFloat, fillsPanel: Bool,
+                          outputAspect: MobileCameraAspect = .original) -> CGSize {
         guard canvas.width > 0, canvas.height > 0 else { return .zero }
-        if fillsPanel { return canvas }
-        return aspectSize(in: canvas, aspect: aspect, cover: false)
+        let panel = fillsPanel ? canvas : aspectSize(in: canvas, aspect: aspect, cover: false)
+        guard outputAspect != .original else { return panel }
+        return aspectSize(in: panel, aspect: outputAspect.ratio(for: aspect), cover: false)
     }
 }
 

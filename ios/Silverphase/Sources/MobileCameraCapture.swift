@@ -147,6 +147,7 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
     private var previewBuffer: CVPixelBuffer?
     private var previewBufferRotation: CGFloat = 0
     private var previewFrameCount = 0
+    private let freezeQueue = DispatchQueue(label: "silverphase.camera.freeze", qos: .userInitiated)
     private lazy var previewContext = CIContext(options: [.cacheIntermediates: false])
     private var captureDelegate: StillCaptureDelegate?
     private var input: AVCaptureDeviceInput?
@@ -208,8 +209,12 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
 
     @MainActor func freezePreview() async -> CGImage? {
         guard let image = await snapshotPreview() else { return nil }
-        return await withCheckedContinuation { continuation in
-            queue.async {
+        return await renderFreeze(image)
+    }
+
+    func renderFreeze(_ image: CIImage) async -> CGImage? {
+        await withCheckedContinuation { continuation in
+            freezeQueue.async {
                 let scale = min(1, 1280 / max(image.extent.width, image.extent.height))
                 let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
                 continuation.resume(returning: self.previewContext.createCGImage(scaled, from: scaled.extent))

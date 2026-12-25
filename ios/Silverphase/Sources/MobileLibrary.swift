@@ -180,15 +180,8 @@ struct MobileLibrary: View {
                                                  set: { document.preferences.values.prefersRAW = $0 }),
                              prefers12MP: Binding(get: { document.preferences.values.prefers12MP },
                                                   set: { document.preferences.values.prefers12MP = $0 }),
-                             importPhoto: { url, film, recipe in
-                let previous = document.selection
-                let stamp = Date.now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true).timeSeparator(.omitted))
-                let name = "Silverphase-" + stamp + "." + url.pathExtension
-                await document.importFiles([url], displayNames: [url: name], capturedFilm: film, capturedRecipes: [url: recipe], announceSuccess: false).value
-                guard document.error == nil, let photo = document.current, photo.id != previous else {
-                    throw MobileFailure.message(document.error ?? T("The captured photo could not be saved", "无法保存拍摄的照片", "無法儲存拍攝的照片"))
-                }
-                return photo
+                             importPhoto: { data, format, film, recipe in
+                try await document.importCameraPhoto(data, format: format, film: film, recipe: recipe)
             }, developPhoto: { photo, animate in
                 try await document.developCameraPhoto(photo, animate: animate)
             }, savePhoto: { photo in
