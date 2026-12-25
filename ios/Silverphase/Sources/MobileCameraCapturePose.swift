@@ -82,6 +82,18 @@ struct MobileCameraShutterPresentation {
     }
 }
 
+enum MobileCameraFocusProjection {
+    /// Normalize a point already projected by AVCaptureVideoPreviewLayer.
+    /// Do not clamp a subject outside the active crop onto its edge.
+    static func visiblePoint(_ point: CGPoint, in bounds: CGRect) -> CGPoint? {
+        guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0 else { return nil }
+        let x = (point.x - bounds.minX) / bounds.width
+        let y = (point.y - bounds.minY) / bounds.height
+        guard x.isFinite, y.isFinite, (0...1).contains(x), (0...1).contains(y) else { return nil }
+        return CGPoint(x: x, y: y)
+    }
+}
+
 enum MobileCameraFocusOrientation {
     // The folded shutter bank is mounted in portrait coordinates, whereas the
     // finder (and its touch layer) lives in the real window. Convert just once.

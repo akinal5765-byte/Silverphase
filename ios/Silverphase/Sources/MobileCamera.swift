@@ -61,6 +61,45 @@ struct MobileCameraPrintSurface<Content: View>: View {
     }
 }
 
+/// Display-only handoff. A landed finder frame is not an imported photo.
+/// A shot token protects the provisional frame; a photo ID protects the
+/// asynchronous developed result. Neither can change the document or export.
+struct CameraThumbnailPresentation<Preview> {
+    private(set) var pendingCaptureID: UUID?
+    private(set) var landedPreview: Preview?
+    private(set) var latestPhotoID: UUID?
+    private(set) var latestPreview: Preview?
+
+    mutating func begin(_ captureID: UUID) {
+        pendingCaptureID = captureID
+        landedPreview = nil
+    }
+
+    mutating func land(_ preview: Preview, captureID: UUID) {
+        guard pendingCaptureID == captureID else { return }
+        landedPreview = preview
+    }
+
+    mutating func imported(_ photoID: UUID, captureID: UUID, snapshot: Preview?) {
+        guard pendingCaptureID == captureID else { return }
+        latestPhotoID = photoID
+        latestPreview = snapshot ?? landedPreview
+        pendingCaptureID = nil
+        landedPreview = nil
+    }
+
+    mutating func captureFailed(_ captureID: UUID) {
+        guard pendingCaptureID == captureID else { return }
+        pendingCaptureID = nil
+        landedPreview = nil
+    }
+
+    mutating func developed(_ preview: Preview?, photoID: UUID) {
+        guard latestPhotoID == photoID else { return }
+        latestPreview = preview
+    }
+}
+
 private struct CameraPhotoBounds: PreferenceKey {
     enum Role: Hashable { case preview, fullPreview, thumbnail }
     static let defaultValue: [Role: Anchor<CGRect>] = [:]
@@ -143,6 +182,9 @@ struct MobileCameraView: View {
     @State private var switching = false
     @State private var flash = AVCaptureDevice.FlashMode.off
     @State private var exposure: Double = 0
+    // The sensor point survives an aperture/rotation change; the projected
+    // point is optional because the locked subject can leave the live crop.
+    @State private var focusDevicePoint: CGPoint?
     @State private var focusPoint: CGPoint?
     @State private var focusLocked = false
     @State private var focusFeedbackID = 0
@@ -229,8 +271,8 @@ struct MobileCameraView: View {
 #if DEBUG
     @State private var shutterStartedAt: TimeInterval = 0
 #endif
-    @State private var latestPhotoID: UUID?
-    @State private var latestPreview: CGImage?
+    @State private var thumbnail = CameraThumbnailPresentation<CGImage>()
+    @State private var revealCaptureID: UUID?
     @State private var finderPrint: CGImage?
     @State private var finderProgress = 0.0
     @State private var reveal: MobileCameraDevelopment?
@@ -860,11 +902,14 @@ struct MobileCameraView: View {
             guard landingPhoto else { return }
             // Allow the flying image to appear at the preview anchor before moving it.
             do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
-            guard !Task.isCancelled, finderPrint != nil || reveal != nil else { return }
+            guard !Task.isCancelled, let captureID = revealCaptureID,
+                  let print = finderPrint ?? reveal?.image else { return }
             withAnimation(.easeInOut(duration: 0.28), completionCriteria: .logicallyComplete) {
                 photoAtThumbnail = true
             } completion: {
-                if photoAtThumbnail { finishReveal() }
+                guard photoAtThumbnail, revealCaptureID == captureID else { return }
+                thumbnail.land(print, captureID: captureID)
+                finishReveal()
             }
         }
 #endif
@@ -1272,7 +1317,7 @@ struct MobileCameraView: View {
 
 #if SILVERPHASE_APP
     private var reviewPhotoID: UUID? {
-        if let latestPhotoID, containsPhoto(latestPhotoID) { return latestPhotoID }
+        if let latestPhotoID = thumbnail.latestPhotoID, containsPhoto(latestPhotoID) { return latestPhotoID }
         return libraryPhotoID
     }
 
@@ -1287,11 +1332,13 @@ struct MobileCameraView: View {
         .accessibilityIdentifier("camera.latest")
         .disabled(libraryBusy)
         .overlay(alignment: .bottomTrailing) {
-            if writes.count > 0 {
+            if writes.count > 0 || thumbnail.landedPreview != nil {
                 ProgressView().controlSize(.mini).tint(.white)
                     .padding(3).background(.black.opacity(0.65), in: Circle())
                     .allowsHitTesting(false)
-                    .accessibilityLabel(T("Saving to Photos…", "保存到相册…", "儲存到相簿…"))
+                    .accessibilityLabel(thumbnail.landedPreview != nil
+                        ? T("Saving the original…", "保存原片…", "儲存原片…")
+                        : T("Saving to Photos…", "保存到相册…", "儲存到相簿…"))
             }
         }
         .anchorPreference(key: CameraPhotoBounds.self, value: .bounds) { [.thumbnail: $0] }
@@ -1429,7 +1476,11 @@ struct MobileCameraView: View {
 
     private var latestThumbnail: some View {
         Group {
-            if let latestPhotoID, containsPhoto(latestPhotoID), let latestPreview {
+            if let provisional = thumbnail.landedPreview {
+                Image(decorative: provisional, scale: 1)
+                    .resizable().scaledToFill()
+            } else if let latestPhotoID = thumbnail.latestPhotoID, containsPhoto(latestPhotoID),
+                      let latestPreview = thumbnail.latestPreview {
                 Image(decorative: latestPreview, scale: 1)
                     .resizable().scaledToFill()
             } else if writes.count == 0, !capturing, let id = reviewPhotoID, let thumbnail = thumbnailForPhoto(id) {
@@ -1501,6 +1552,8 @@ struct MobileCameraView: View {
                                                 canAdjustExposure: ready && focusPoint != nil && !focusLocked,
                                                 exposureRotation: focusRotation,
                                                 rearSelfieChanged: rearSelfieChanged,
+                                                focusDevicePoint: focusDevicePoint,
+                                                focusProjection: updateFocusProjection,
                                                 focus: focus, adjustExposure: dragExposure)
                                 .id(previewDevice.uniqueID)
 #if SILVERPHASE_APP
@@ -2019,8 +2072,7 @@ struct MobileCameraView: View {
         guard ready, lens == .front, configuration?.frontFraming != framing else { return }
         frontFraming = framing
         switching = true
-        focusPoint = nil
-        focusLocked = false
+        clearFocus()
         retry += 1
     }
 
@@ -2037,8 +2089,7 @@ struct MobileCameraView: View {
         let oldGeneration = camera.lookFrames.currentGeneration()
 #endif
         switching = true
-        focusPoint = nil
-        focusLocked = false
+        clearFocus()
         Task {
             if changesInput {
 #if SILVERPHASE_APP
@@ -2090,51 +2141,58 @@ struct MobileCameraView: View {
                     if let focusPoint {
                         let insetX = min(76, size.width / 2)
                         let insetY = min(76, size.height / 2)
-                        let x = min(max(focusPoint.x * size.width, insetX), size.width - insetX)
-                        let y = min(max(focusPoint.y * size.height, insetY), size.height - insetY)
-                        // Rotate the portrait layout as one unit around the focus point.
+                        let x = focusPoint.x * size.width
+                        let y = focusPoint.y * size.height
+                        let safeX = min(max(x, insetX), size.width - insetX)
+                        let safeY = min(max(y, insetY), size.height - insetY)
+                        // The square marks the true sensor point. Only the
+                        // accessory controls are inset to stay readable.
                         ZStack {
                             RoundedRectangle(cornerRadius: 5)
                                 .strokeBorder(MobileStyle.accent, lineWidth: 1.5)
                                 .frame(width: 56, height: 56)
-                            if !focusLocked {
-                                let range = MobileCameraRecipe.exposureCompensationRange
-                                let travel = exposure >= 0 ? range.upperBound : -range.lowerBound
-                                let offset = travel > 0 ? -CGFloat(exposure / travel) * 22 : 0
-                                ZStack {
-                                    if draggingExposure {
-                                        Capsule().fill(.white.opacity(0.5)).frame(width: 1, height: 44)
+                                .modifier(orientation)
+                            ZStack {
+                                if !focusLocked {
+                                    let range = MobileCameraRecipe.exposureCompensationRange
+                                    let travel = exposure >= 0 ? range.upperBound : -range.lowerBound
+                                    let offset = travel > 0 ? -CGFloat(exposure / travel) * 22 : 0
+                                    ZStack {
+                                        if draggingExposure {
+                                            Capsule().fill(.white.opacity(0.5)).frame(width: 1, height: 44)
+                                        }
+                                        Image(systemName: "sun.max.fill")
+                                            .font(.caption)
+                                            .offset(y: offset)
                                     }
-                                    Image(systemName: "sun.max.fill")
-                                        .font(.caption)
-                                        .offset(y: offset)
+                                    .offset(x: 62)
                                 }
-                                .offset(x: 62)
+                                if focusLocked {
+                                    Label(T("AE/AF lock", "自动曝光／自动对焦锁定", "自動曝光／自動對焦鎖定"), systemImage: "lock.fill")
+                                        .font(.caption2.weight(.semibold))
+                                        .fixedSize()
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 3)
+                                        .background(.black.opacity(0.60), in: Capsule())
+                                        .offset(y: -42)
+                                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                                } else if draggingExposure {
+                                    Text(exposure.formatted(.number.sign(strategy: .always(includingZero: false))
+                                        .precision(.fractionLength(1))) + " EV")
+                                        .font(.caption2.weight(.semibold))
+                                        .modifier(AdjustmentNumberTransition(value: Double(exposure), fractionDigits: 1))
+                                        .fixedSize()
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 3)
+                                        .background(.black.opacity(0.60), in: Capsule())
+                                        .offset(y: -62)
+                                        .transition(.opacity)
+                                }
                             }
-                            if focusLocked {
-                                Label(T("AE/AF lock", "自动曝光／自动对焦锁定", "自動曝光／自動對焦鎖定"), systemImage: "lock.fill")
-                                    .font(.caption2.weight(.semibold))
-                                    .fixedSize()
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 3)
-                                    .background(.black.opacity(0.60), in: Capsule())
-                                    .offset(y: -42)
-                                    .transition(.scale(scale: 0.85).combined(with: .opacity))
-                            } else if draggingExposure {
-                                Text(exposure.formatted(.number.sign(strategy: .always(includingZero: false))
-                                    .precision(.fractionLength(1))) + " EV")
-                                    .font(.caption2.weight(.semibold))
-                                    .modifier(AdjustmentNumberTransition(value: Double(exposure), fractionDigits: 1))
-                                    .fixedSize()
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 3)
-                                    .background(.black.opacity(0.60), in: Capsule())
-                                    .offset(y: -62)
-                                    .transition(.opacity)
-                            }
+                            .modifier(orientation)
+                            .offset(x: safeX - x, y: safeY - y)
                         }
                         .foregroundStyle(MobileStyle.accent)
-                        .modifier(orientation)
                         .scaleEffect(reduceMotion ? 1 : scale)
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: focusLocked)
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: draggingExposure)
@@ -2146,12 +2204,27 @@ struct MobileCameraView: View {
                 SpringKeyframe(1, duration: 0.24)
             }
         }
+        .clipped()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
+    private func clearFocus() {
+        focusDevicePoint = nil
+        focusPoint = nil
+        focusLocked = false
+        draggingExposure = false
+    }
+
+    private func updateFocusProjection(devicePoint: CGPoint, projected: CGPoint?) {
+        guard focusDevicePoint == devicePoint, focusPoint != projected else { return }
+        focusPoint = projected
+        if projected == nil { draggingExposure = false }
+    }
+
     private func focus(at point: CGPoint, devicePoint: CGPoint, lock: Bool) {
         guard ready, !showingFilms else { return }
+        focusDevicePoint = devicePoint
         focusPoint = point
         if lock { showingAperture = false }
         focusLocked = lock
@@ -2288,8 +2361,7 @@ struct MobileCameraView: View {
         let renderer = lookEngine, fastRenderer = fastLookEngine
         Task { await renderer.close(); await fastRenderer.close() }
 #endif
-        focusPoint = nil
-        focusLocked = false
+        clearFocus()
         switchFrame = nil
 #if SILVERPHASE_APP
         nativeSceneInterrupted = false
@@ -2336,7 +2408,7 @@ struct MobileCameraView: View {
         }
     }
 
-    private func finishCapture(_ captured: MobilePhoto, fallback: Bool, warnings initialWarnings: [String],
+    private func finishCapture(_ captured: MobilePhoto, captureID: UUID, fallback: Bool, warnings initialWarnings: [String],
                                shutterUptime: TimeInterval, importedAt: TimeInterval) async {
         var photo = captured
         var warnings = initialWarnings
@@ -2349,16 +2421,20 @@ struct MobileCameraView: View {
             // any post-background retry, even if library state changes.
             photo = developed.photo
             let result = developed.presentation
-            if latestPhotoID == photo.id { latestPreview = result.image }
+            thumbnail.developed(result.image, photoID: captured.id)
 #if DEBUG
             let previewAt = ProcessInfo.processInfo.systemUptime
             timing.debug("Shutter to print ready \(previewAt - shutterUptime, format: .fixed(precision: 3)) s, queue + development \(previewAt - importedAt, format: .fixed(precision: 3)) s")
 #endif
             if fallback, !reduceMotion, UIApplication.shared.applicationState == .active {
+                revealCaptureID = captureID
                 revealOpacity = 0
                 reveal = result
             }
         } catch {
+            // No developed result: do not present a live finder frame as a
+            // completed print. The saved original remains in the library.
+            thumbnail.developed(nil, photoID: captured.id)
             warnings.append(T("The development preview failed: \(error.localizedDescription)", "显影预览生成失败：\(error.localizedDescription)", "顯影預覽生成失敗：\(error.localizedDescription)"))
         }
         do {
@@ -2382,6 +2458,7 @@ struct MobileCameraView: View {
     }
 
     private func finishReveal() {
+        revealCaptureID = nil
         reveal = nil
         landingPhoto = false
         photoAtThumbnail = false
@@ -2405,8 +2482,11 @@ struct MobileCameraView: View {
 #if DEBUG
         shutterStartedAt = shutterUptime
 #endif
+        let captureID = UUID()
+        thumbnail.begin(captureID)
         let finder = displayedLookFrame?.image
         if let finder, !reduceMotion {
+            revealCaptureID = captureID
             finderProgress = 0
             finderPrint = finder
         }
@@ -2453,8 +2533,9 @@ struct MobileCameraView: View {
             let freezeTask = frame.map { image in
                 Task { () -> CGImage? in
                     let frozen = await camera.renderFreeze(image)
-                    guard !Task.isCancelled else { return nil }
+                    guard !Task.isCancelled, thumbnail.pendingCaptureID == captureID else { return nil }
                     if !reduceMotion, UIApplication.shared.applicationState == .active, let frozen {
+                        revealCaptureID = captureID
                         finderProgress = 0
                         finderPrint = frozen
                     }
@@ -2508,13 +2589,12 @@ struct MobileCameraView: View {
                 timing.debug("Shutter to library \(importedAt - shutterUptime, format: .fixed(precision: 3)) s")
 #endif
                 let snapshot = await freezeTask?.value ?? finder
-                latestPhotoID = photo.id
-                latestPreview = snapshot
+                thumbnail.imported(photo.id, captureID: captureID, snapshot: snapshot)
                 // Serialize full-resolution work, never the finder animation.
                 // Only a missing video frame needs the still-based fallback.
                 let fallback = snapshot == nil && !reduceMotion
                 let writer = writes.enqueue {
-                    await finishCapture(photo, fallback: fallback, warnings: warnings,
+                    await finishCapture(photo, captureID: captureID, fallback: fallback, warnings: warnings,
                                         shutterUptime: shutterUptime, importedAt: importedAt)
                 }
                 if fallback { await writer.value }
@@ -2537,6 +2617,7 @@ struct MobileCameraView: View {
                 let action = writingCapture ? T("Saving the original failed", "保存原片失败", "儲存原片失敗") : T("Capture failed", "拍摄失败", "拍攝失敗")
                 failure = "\(action)：\(error.localizedDescription)"
 #else
+                thumbnail.captureFailed(captureID)
                 finishReveal()
                 failure = error.localizedDescription
 #endif
