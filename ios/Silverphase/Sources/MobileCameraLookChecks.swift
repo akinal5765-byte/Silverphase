@@ -19,6 +19,20 @@ enum MobileCameraLookChecks {
             func require(_ condition: @autoclosure () -> Bool, _ reason: String) throws {
                 guard condition() else { throw MobileFailure.message(reason) }
             }
+            let writes = CameraWriteQueue()
+            var order: [Int] = []
+            let first = writes.enqueue {
+                order.append(1)
+                await Task.yield()
+                order.append(2)
+            }
+            try require(writes.hasCapacity && writes.count == 1, "The first write must leave room for another shutter")
+            let second = writes.enqueue { order.append(3) }
+            try require(!writes.hasCapacity && writes.count == 2, "Both camera write slots must be occupied")
+            await second.value
+            await first.value
+            try require(order == [1, 2, 3] && writes.count == 0 && writes.hasCapacity, "Camera writes overlapped or never drained")
+            evidence["cameraWriteOrder"] = order
             try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
             let source = temp.appendingPathComponent("synthetic-capture.dng")
             let rawBytes = syntheticBayerDNG()

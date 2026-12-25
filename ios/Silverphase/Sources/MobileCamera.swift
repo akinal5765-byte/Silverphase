@@ -40,6 +40,27 @@ struct MobileCameraPrintSurface<Content: View>: View {
     }
 }
 
+/// A second capture can enter the library while the first is encoding.
+/// Only the small photo record waits here, never the original capture data.
+@MainActor @Observable final class CameraWriteQueue {
+    private(set) var count = 0
+    private var tail: Task<Void, Never>?
+    var hasCapacity: Bool { count < 2 }
+
+    func enqueue(_ write: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let previous = tail
+        count += 1
+        let task = Task {
+            await previous?.value
+            await write()
+            count -= 1
+            if count == 0 { tail = nil }
+        }
+        tail = task
+        return task
+    }
+}
+
 private struct CameraPhotoBounds: PreferenceKey {
     enum Role: Hashable { case preview, fullPreview, thumbnail }
     static let defaultValue: [Role: Anchor<CGRect>] = [:]
@@ -204,17 +225,19 @@ struct MobileCameraView: View {
 #endif
     @State private var capturing = false
 #if SILVERPHASE_APP
-    @State private var developing = false
-    @State private var savingToPhotos = false
+    @State private var writes = CameraWriteQueue()
+#if DEBUG
+    @State private var shutterStartedAt: TimeInterval = 0
+#endif
     @State private var latestPhotoID: UUID?
     @State private var latestPreview: CGImage?
-    @State private var frozenShot: CGImage?
+    @State private var finderPrint: CGImage?
+    @State private var finderProgress = 0.0
     @State private var reveal: MobileCameraDevelopment?
     @State private var shutterPresentation = MobileCameraShutterPresentation()
     @State private var revealOpacity = 0.0
     @State private var landingPhoto = false
     @State private var photoAtThumbnail = false
-    @State private var holdLanding = false
 #endif
     @State private var previewing = false
     @State private var changingPhysicalLens = false
@@ -291,9 +314,11 @@ struct MobileCameraView: View {
         return rendered == lookTaskRequest ? frame : nil
     }
 
-    private var shotInProgress: Bool { capturing || developing || savingToPhotos || reveal != nil }
+    private var shotInProgress: Bool { capturing || finderPrint != nil || reveal != nil }
+    private var libraryBusy: Bool { shotInProgress || writes.count > 0 }
 #else
     private var shotInProgress: Bool { capturing }
+    private var libraryBusy: Bool { capturing }
     private let showingFilms = false
 #endif
     private var isLayoutCheck: Bool {
@@ -314,7 +339,7 @@ struct MobileCameraView: View {
     private var ready: Bool { cameraAvailable && !updatingAperture }
     private var cameraAvailable: Bool {
 #if SILVERPHASE_APP
-        guard !nativeSceneInterrupted && !nativeScenePausedCapture else { return false }
+        guard writes.hasCapacity, !nativeSceneInterrupted && !nativeScenePausedCapture else { return false }
 #else
         guard !sessionInterrupted else { return false }
 #endif
@@ -335,7 +360,8 @@ struct MobileCameraView: View {
         )
     }
     private var revealRotation: Double {
-        shutterPresentation.rotation(in: interfaceQuarterTurn)
+        // Finder pixels already include the preview connection's rotation and mirror.
+        finderPrint == nil ? shutterPresentation.rotation(in: interfaceQuarterTurn) : 0
     }
     private var revealSwapsAxes: Bool { abs(revealRotation.remainder(dividingBy: 180)) == 90 }
 
@@ -625,11 +651,11 @@ struct MobileCameraView: View {
         }
         .overlayPreferenceValue(CameraPhotoBounds.self) { anchors in
             GeometryReader { geometry in
-                if let reveal, landingPhoto,
+                if let print = finderPrint ?? reveal?.image, landingPhoto,
                    let from = anchors[.fullPreview] ?? anchors[.preview], let to = anchors[.thumbnail] {
                     let rect = geometry[photoAtThumbnail ? to : from]
                     let swapsAxes = !photoAtThumbnail && revealSwapsAxes
-                    Image(decorative: reveal.image, scale: 1).resizable().scaledToFill()
+                    Image(decorative: print, scale: 1).resizable().scaledToFill()
                         .frame(width: swapsAxes ? rect.height : rect.width,
                                height: swapsAxes ? rect.width : rect.height)
                         .clipShape(.rect(cornerRadius: photoAtThumbnail ? rect.width / 2 : (anchors[.fullPreview] != nil || usesFullOuterAperture) ? 0 : 20))
@@ -643,7 +669,7 @@ struct MobileCameraView: View {
         .background(MobileStyle.canvas.ignoresSafeArea())
         .preferredColorScheme(.dark)
 #if SILVERPHASE_APP
-        .interactiveDismissDisabled(capturing || developing || savingToPhotos || showingFilms)
+        .interactiveDismissDisabled(libraryBusy || showingFilms)
         // Disable the mounted camera surface, not the modal layered above it.
         .allowsHitTesting(!showingFilms)
         .accessibilityHidden(showingFilms)
@@ -834,7 +860,7 @@ struct MobileCameraView: View {
             guard landingPhoto else { return }
             // Allow the flying image to appear at the preview anchor before moving it.
             do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
-            guard !Task.isCancelled, reveal != nil else { return }
+            guard !Task.isCancelled, finderPrint != nil || reveal != nil else { return }
             withAnimation(.easeInOut(duration: 0.28), completionCriteria: .logicallyComplete) {
                 photoAtThumbnail = true
             } completion: {
@@ -865,12 +891,6 @@ struct MobileCameraView: View {
         }
 #if SILVERPHASE_APP
         .onChange(of: reduceMotion) { _, reduced in if reduced { finishReveal() } }
-        .onChange(of: savingToPhotos) { _, saving in
-            // A held print lands as soon as the Photos write returns.
-            guard !saving, holdLanding else { return }
-            holdLanding = false
-            landReveal()
-        }
         .onChange(of: isReviewingPhoto) { _, reviewing in
             if reviewing { stopCamera() }
             else { retry += 1 }
@@ -993,16 +1013,11 @@ struct MobileCameraView: View {
                 .accessibilityLabel(T("Back to Library", "返回图库", "返回圖庫"))
                 .accessibilityIdentifier("camera.back")
                 .modifier(ChromeSurface(radius: 22, interactive: true))
-                .disabled(shotInProgress)
+                .disabled(libraryBusy)
             Spacer()
-            HStack(spacing: 4) {
-                if let configuration { formatMenu(configuration) }
-                if let configuration, !configuration.apertureStops.isEmpty {
-                    apertureButton(configuration)
-                }
-                flashMenu
-                meteringMenu
-                compositionMenu
+            ViewThatFits(in: .horizontal) {
+                cameraSettings(compact: false)
+                cameraSettings(compact: true)
             }
             .disabled(shotInProgress)
             .padding(4)
@@ -1012,6 +1027,23 @@ struct MobileCameraView: View {
         .padding(.top, 4)
     }
 
+    private func cameraSettings(compact: Bool) -> some View {
+        HStack(spacing: compact ? 0 : 4) {
+            Group {
+                if let configuration { formatMenu(configuration) }
+                if let configuration, !configuration.apertureStops.isEmpty {
+                    apertureButton(configuration)
+                }
+                flashMenu
+                meteringMenu
+                outputAspectMenu
+                compositionMenu
+            }
+            .frame(minWidth: compact ? 36 : 44)
+            .contentShape(Rectangle())
+        }
+    }
+
     private func topMenu<Items: View, Label: View>(
         _ title: String, id: String, value: String = "",
         @ViewBuilder items: () -> Items, @ViewBuilder label: () -> Label
@@ -1019,7 +1051,7 @@ struct MobileCameraView: View {
         Menu(content: items) {
             label()
                 .modifier(controlOrientation)
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: 36, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(title)
@@ -1102,19 +1134,38 @@ struct MobileCameraView: View {
         }.accessibilityAddTraits(metering == mode ? .isSelected : [])
     }
 
-    private var compositionMenu: some View {
+    private var outputAspectMenu: some View {
         let original = T("Original ratio", "原始比例", "原始比例")
-        return topMenu(T("Composition aids", "构图辅助", "構圖輔助"), id: "camera.options",
-                       value: outputAspect == .original ? original : outputAspect.rawValue) {
-            Picker(T("Output aspect ratio", "直出比例", "直出比例"), selection: $outputAspect) {
+        let title = T("Output aspect ratio", "直出比例", "直出比例")
+        let value = outputAspect == .original ? original : outputAspect.rawValue
+        return topMenu(title, id: "camera.outputAspect", value: value) {
+            Picker(title, selection: $outputAspect) {
                 ForEach(MobileCameraAspect.allCases, id: \.self) { aspect in
                     Text(aspect == .original ? original : aspect == .xpan ? "XPan · 65:24" : aspect.rawValue)
                         .tag(aspect)
                 }
             }
-            .pickerStyle(.menu)
-            .accessibilityIdentifier("camera.outputAspect")
-            Divider()
+            .pickerStyle(.inline)
+        } label: {
+            Text(outputAspect == .original ? nativeAspectLabel : outputAspect.rawValue)
+                .font(.caption2.monospaced().weight(.semibold))
+                .lineLimit(1).minimumScaleFactor(0.65)
+                .frame(width: 31, height: 21)
+                .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(lineWidth: 1.25) }
+                .foregroundStyle(outputAspect == .original ? .white : MobileStyle.accent)
+        }
+    }
+
+    private var nativeAspectLabel: String {
+        let aspect = max(viewfinderImageAspect, 1 / viewfinderImageAspect)
+        if abs(aspect - 4 / 3) < 0.01 { return "4:3" }
+        if abs(aspect - 1) < 0.01 { return "1:1" }
+        if abs(aspect - 16 / 9) < 0.01 { return "16:9" }
+        return "AUTO"
+    }
+
+    private var compositionMenu: some View {
+        topMenu(T("Composition aids", "构图辅助", "構圖輔助"), id: "camera.options") {
             Toggle(T("Composition grid", "构图网格", "構圖網格"), isOn: $showsGoldenGrid)
             Picker(T("Grid style", "网格样式", "網格樣式"), selection: $usesGoldenRatio) {
                 Text(T("Rule of thirds", "三分网格", "三分網格")).tag(false)
@@ -1129,16 +1180,8 @@ struct MobileCameraView: View {
             }
 #endif
         } label: {
-            if outputAspect == .original {
-                Image(systemName: "grid")
-                    .foregroundStyle(showsGoldenGrid || showsLevel ? MobileStyle.accent : .white)
-            } else {
-                Text(outputAspect.rawValue)
-                    .font(.caption2.monospaced().weight(.semibold))
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                    .frame(width: 42)
-                    .foregroundStyle(MobileStyle.accent)
-            }
+            Image(systemName: "grid")
+                .foregroundStyle(showsGoldenGrid || showsLevel ? MobileStyle.accent : .white)
         }
     }
 
@@ -1239,7 +1282,15 @@ struct MobileCameraView: View {
         .accessibilityLabel(reviewPhotoID == nil ? T("Back to Library", "返回图库", "返回圖庫")
                            : T("Review Photo", "查看照片", "檢視照片"))
         .accessibilityIdentifier("camera.latest")
-        .disabled(shotInProgress)
+        .disabled(libraryBusy)
+        .overlay(alignment: .bottomTrailing) {
+            if writes.count > 0 {
+                ProgressView().controlSize(.mini).tint(.white)
+                    .padding(3).background(.black.opacity(0.65), in: Circle())
+                    .allowsHitTesting(false)
+                    .accessibilityLabel(T("Saving to Photos…", "保存到相册…", "儲存到相簿…"))
+            }
+        }
         .anchorPreference(key: CameraPhotoBounds.self, value: .bounds) { [.thumbnail: $0] }
     }
 
@@ -1378,7 +1429,7 @@ struct MobileCameraView: View {
             if let latestPhotoID, containsPhoto(latestPhotoID), let latestPreview {
                 Image(decorative: latestPreview, scale: 1)
                     .resizable().scaledToFill()
-            } else if let id = reviewPhotoID, let thumbnail = thumbnailForPhoto(id) {
+            } else if writes.count == 0, !capturing, let id = reviewPhotoID, let thumbnail = thumbnailForPhoto(id) {
                 FilmstripThumbnail(url: thumbnail, fillsFrame: true)
             } else {
                 Image(systemName: "photo.on.rectangle").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1388,7 +1439,7 @@ struct MobileCameraView: View {
         .frame(width: 48, height: 48)
         .clipShape(Circle())
         .modifier(controlOrientation)
-        .opacity(reveal == nil ? 1 : 0)
+        .opacity(reveal == nil && finderPrint == nil ? 1 : 0)
     }
 
 #endif
@@ -1485,22 +1536,6 @@ struct MobileCameraView: View {
                                 .accessibilityHidden(true)
                                 .allowsHitTesting(false)
                         }
-#if SILVERPHASE_APP
-                        // Hold the shot on screen while it develops. This replaces
-                        // the old "显影中…" spinner: the frozen frame reads as the
-                        // photo the user just took, and the develop animation then
-                        // plays over it.
-                        if let frozenShot {
-                            Image(decorative: frozenShot, scale: 1).resizable().scaledToFill()
-                                .frame(width: width, height: height)
-                                // Settle back once the develop animation takes the
-                                // stage, so the print stays the subject.
-                                .opacity(reveal == nil ? 1 : 0.45)
-                                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: reveal == nil)
-                                .accessibilityHidden(true)
-                                .allowsHitTesting(false)
-                        }
-#endif
                     }
                     .clipped()
                     .overlay {
@@ -1511,7 +1546,10 @@ struct MobileCameraView: View {
                     }
 #if SILVERPHASE_APP
                     .overlay {
-                        if usesFullOuterAperture, let reveal {
+                        if let finderPrint {
+                            finderDevelopment(finderPrint, size: imageSize,
+                                              full: usesFullOuterAperture || fillsRightLane || (tabletop && fill))
+                        } else if usesFullOuterAperture, let reveal {
                             developedPrint(reveal, in: imageSize, sharedAperture: true, cover: true,
                                            squareCorners: true, fullPreviewAnchor: true)
                         }
@@ -1554,20 +1592,6 @@ struct MobileCameraView: View {
                     }
                 }
 #if SILVERPHASE_APP
-                // No spinner while developing: the frozen shot covers the wait and
-                // the develop animation takes over from it. Keep the fallback for
-                // the rare shot where no viewfinder frame could be frozen.
-                if (savingToPhotos && reveal == nil) || (developing && frozenShot == nil) {
-                    VStack(spacing: EditorDesign.gutter) {
-                        ProgressView().tint(.primary)
-                        Text(developing ? T("Developing…", "显影中…", "顯影中…") : T("Saving to Photos…", "保存到相册…", "儲存到相簿…")).font(EditorDesign.noticeTitle)
-                    }
-                    .modifier(finderToolOrientation)
-                    .frame(width: 104, height: 104)
-                    .modifier(ChromeSurface(radius: 20))
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier(developing ? "camera.developing" : "camera.saving")
-                }
                 if !usesFullOuterAperture, let reveal {
                     let shared = tabletop || fillsRightLane || outputAspect != .original
                     developedPrint(reveal, in: shared ? imageSize : proxy.size, sharedAperture: shared,
@@ -1582,6 +1606,35 @@ struct MobileCameraView: View {
     }
 
 #if SILVERPHASE_APP
+    // Animate the already oriented, display-referred finder. This surface
+    // never enters the document, the RAW brightness fit or the Photos writer.
+    private func finderDevelopment(_ frame: CGImage, size: CGSize, full: Bool) -> some View {
+        Image(decorative: frame, scale: 1).resizable().scaledToFill()
+            .frame(width: size.width, height: size.height)
+            .clipped()
+            .saturation(finderProgress)
+            .contrast(0.12 + 0.88 * finderProgress)
+            .brightness(0.41 * (1 - finderProgress))
+            .opacity(landingPhoto ? 0 : 1)
+            .anchorPreference(key: CameraPhotoBounds.self, value: .bounds) {
+                [full ? .fullPreview : .preview: $0]
+            }
+            .allowsHitTesting(false)
+            .accessibilityLabel(T("Development preview", "显影预览", "顯影預覽"))
+            .task {
+                guard !landingPhoto else { return }
+#if DEBUG
+                let elapsed = ProcessInfo.processInfo.systemUptime - shutterStartedAt
+                Logger(subsystem: "com.silverphase.editor", category: "CameraLatency")
+                    .debug("Shutter to finder animation start \(elapsed, format: .fixed(precision: 3)) s")
+#endif
+                withAnimation(.easeOut(duration: 0.68)) { finderProgress = 1 }
+                do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+                guard !Task.isCancelled, finderPrint === frame else { return }
+                landReveal()
+            }
+    }
+
     /// Pixels and the landing transition use the anchor produced here. For the
     /// outer display this is attached to the actual viewfinder, not the panel.
     private func developedPrint(_ reveal: MobileCameraDevelopment, in envelope: CGSize, sharedAperture: Bool,
@@ -1795,7 +1848,7 @@ struct MobileCameraView: View {
             }
             .foregroundStyle(showingAperture || current.aperture != nil ? MobileStyle.accent : Color.white)
             .modifier(controlOrientation)
-            .frame(width: 44, height: 44)
+            .frame(minWidth: 36, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -2251,16 +2304,9 @@ struct MobileCameraView: View {
 
 #if SILVERPHASE_APP
     private func landReveal() {
-        guard reveal != nil, !landingPhoto else { return }
+        guard finderPrint != nil || reveal != nil, !landingPhoto else { return }
         if reduceMotion { finishReveal() }
-        else if savingToPhotos {
-            // The print is developed but Photos is still writing. Hold the
-            // finished frame instead of dropping a save spinner over it; the
-            // shot lands in the strip as soon as the save returns.
-            holdLanding = true
-        } else {
-            landingPhoto = true
-        }
+        else { landingPhoto = true }
     }
 
     /// Suspends until the app is active again. Used after backgrounding
@@ -2287,11 +2333,56 @@ struct MobileCameraView: View {
         }
     }
 
+    private func finishCapture(_ captured: MobilePhoto, fallback: Bool, warnings initialWarnings: [String],
+                               shutterUptime: TimeInterval, importedAt: TimeInterval) async {
+        var photo = captured
+        var warnings = initialWarnings
+#if DEBUG
+        let timing = Logger(subsystem: "com.silverphase.editor", category: "CameraLatency")
+#endif
+        do {
+            let developed = try await developPhoto(photo, fallback && !reduceMotion)
+            // Retain the solved capture snapshot for the encoder and
+            // any post-background retry, even if library state changes.
+            photo = developed.photo
+            let result = developed.presentation
+            if latestPhotoID == photo.id { latestPreview = result.image }
+#if DEBUG
+            let previewAt = ProcessInfo.processInfo.systemUptime
+            timing.debug("Shutter to print ready \(previewAt - shutterUptime, format: .fixed(precision: 3)) s, queue + development \(previewAt - importedAt, format: .fixed(precision: 3)) s")
+#endif
+            if fallback, !reduceMotion, UIApplication.shared.applicationState == .active {
+                revealOpacity = 0
+                reveal = result
+            }
+        } catch {
+            warnings.append(T("The development preview failed: \(error.localizedDescription)", "显影预览生成失败：\(error.localizedDescription)", "顯影預覽生成失敗：\(error.localizedDescription)"))
+        }
+        do {
+            try await savePhoto(photo)
+#if DEBUG
+            let savedAt = ProcessInfo.processInfo.systemUptime
+            timing.debug("Shutter to Photos save \(savedAt - shutterUptime, format: .fixed(precision: 3)) s")
+#endif
+        } catch is CancellationError {
+            // Backgrounding cancelled the export engine. The original is
+            // already in the local library; defer the Photos save to the
+            // next foreground activation instead of losing it.
+            await waitForForeground()
+            do { try await savePhoto(photo) } catch { warnings.append(T("Could not save to Photos: \(error.localizedDescription)", "未能存到系统相册：\(error.localizedDescription)", "未能存到系統相簿：\(error.localizedDescription)")) }
+        } catch {
+            warnings.append(T("Could not save to Photos: \(error.localizedDescription)", "未能存到系统相册：\(error.localizedDescription)", "未能存到系統相簿：\(error.localizedDescription)"))
+        }
+        if !warnings.isEmpty {
+            failure = ([T("The original is saved in Silverphase.", "原片已保存在 Silverphase。", "原片已儲存在 Silverphase。")] + warnings).joined(separator: "\n")
+        }
+    }
+
     private func finishReveal() {
         reveal = nil
         landingPhoto = false
         photoAtThumbnail = false
-        holdLanding = false
+        finderPrint = nil
     }
 
 #endif
@@ -2307,8 +2398,15 @@ struct MobileCameraView: View {
         let selectedFilm = film
         let shutterTurn = followsInterface ? interfaceQuarterTurn
             : (shutterPose.map { Double($0.rawValue) } ?? deviceQuarterTurn)
-        frozenShot = showsFilmPreview && !lookUnavailable && lookFrame?.previewAngle == previewAngle
-            ? lookFrame?.snapshot(for: captureRecipe) : nil
+        let shutterUptime = ProcessInfo.processInfo.systemUptime
+#if DEBUG
+        shutterStartedAt = shutterUptime
+#endif
+        let finder = displayedLookFrame?.image
+        if let finder, !reduceMotion {
+            finderProgress = 0
+            finderPrint = finder
+        }
 #else
         lockedDevelopment = nil
 #endif
@@ -2320,8 +2418,6 @@ struct MobileCameraView: View {
 #if DEBUG && SILVERPHASE_APP
         let exposureFrame = camera.lookFrames.latest()
         let exposureGeometry = camera.lookGeometry()
-        let shutterUptime = ProcessInfo.processInfo.systemUptime
-        let timing = Logger(subsystem: "com.silverphase.editor", category: "CameraLatency")
 #endif
         let intent = stillRecipe
         let finderAngle = previewAngle
@@ -2350,24 +2446,21 @@ struct MobileCameraView: View {
 #else
             // Latch the pre-shutter buffer, but let Core Image rasterize it
             // alongside AVFoundation's capture instead of delaying the shutter.
-            let frame = frozenShot == nil ? await camera.snapshotPreview() : nil
+            let frame = finder == nil ? await camera.snapshotPreview() : nil
             let freezeTask = frame.map { image in
-                Task {
+                Task { () -> CGImage? in
                     let frozen = await camera.renderFreeze(image)
-                    guard !Task.isCancelled, reveal == nil else { return }
-                    frozenShot = frozen
+                    guard !Task.isCancelled else { return nil }
+                    if !reduceMotion, UIApplication.shared.applicationState == .active, let frozen {
+                        finderProgress = 0
+                        finderPrint = frozen
+                    }
+                    return frozen
                 }
             }
             defer { freezeTask?.cancel() }
 #endif
-            defer {
-                capturing = false
-#if SILVERPHASE_APP
-                developing = false
-                savingToPhotos = false
-                frozenShot = nil
-#endif
-            }
+            defer { capturing = false }
             do {
                 let shot = try await camera.capture(lens: selectedLens, flash: selectedFlash, portrait: usesDepth,
                                                               mirrored: mirrored, pose: selectedPose,
@@ -2405,53 +2498,23 @@ struct MobileCameraView: View {
                 }
                 let imageData = portraitImage ?? data
 #if SILVERPHASE_APP
-                developing = true
-                capturing = false
-                var photo = try await importPhoto(imageData, format, selectedFilm, selectedRecipe)
-#if DEBUG
+                let photo = try await importPhoto(imageData, format, selectedFilm, selectedRecipe)
                 let importedAt = ProcessInfo.processInfo.systemUptime
+#if DEBUG
+                let timing = Logger(subsystem: "com.silverphase.editor", category: "CameraLatency")
                 timing.debug("Shutter to library \(importedAt - shutterUptime, format: .fixed(precision: 3)) s")
 #endif
+                let snapshot = await freezeTask?.value ?? finder
                 latestPhotoID = photo.id
-                latestPreview = nil
-                do {
-                    let developed = try await developPhoto(photo, !reduceMotion)
-                    // Retain the solved capture snapshot for the encoder and
-                    // any post-background retry, even if library state changes.
-                    photo = developed.photo
-                    let result = developed.presentation
-                    latestPreview = result.image
-#if DEBUG
-                    let previewAt = ProcessInfo.processInfo.systemUptime
-                    timing.debug("Shutter to print ready \(previewAt - shutterUptime, format: .fixed(precision: 3)) s, development \(previewAt - importedAt, format: .fixed(precision: 3)) s")
-#endif
-                    if !reduceMotion, scenePhase == .active {
-                        revealOpacity = 0
-                        reveal = result
-                    }
-                } catch {
-                    warnings.append(T("The development preview failed: \(error.localizedDescription)", "显影预览生成失败：\(error.localizedDescription)", "顯影預覽生成失敗：\(error.localizedDescription)"))
+                latestPreview = snapshot
+                // Serialize full-resolution work, never the finder animation.
+                // Only a missing video frame needs the still-based fallback.
+                let fallback = snapshot == nil && !reduceMotion
+                let writer = writes.enqueue {
+                    await finishCapture(photo, fallback: fallback, warnings: warnings,
+                                        shutterUptime: shutterUptime, importedAt: importedAt)
                 }
-                developing = false
-                savingToPhotos = true
-                do {
-                    try await savePhoto(photo)
-#if DEBUG
-                    let savedAt = ProcessInfo.processInfo.systemUptime
-                    timing.debug("Shutter to Photos save \(savedAt - shutterUptime, format: .fixed(precision: 3)) s")
-#endif
-                } catch is CancellationError {
-                    // Backgrounding cancelled the export engine. The original is
-                    // already in the local library; defer the Photos save to the
-                    // next foreground activation instead of losing it.
-                    await waitForForeground()
-                    do { try await savePhoto(photo) } catch { warnings.append(T("Could not save to Photos: \(error.localizedDescription)", "未能存到系统相册：\(error.localizedDescription)", "未能存到系統相簿：\(error.localizedDescription)")) }
-                } catch {
-                    warnings.append(T("Could not save to Photos: \(error.localizedDescription)", "未能存到系统相册：\(error.localizedDescription)", "未能存到系統相簿：\(error.localizedDescription)"))
-                }
-                if !warnings.isEmpty {
-                    failure = ([T("The original is saved in Silverphase.", "原片已保存在 Silverphase。", "原片已儲存在 Silverphase。")] + warnings).joined(separator: "\n")
-                }
+                if fallback { await writer.value }
 #else
                 writingCapture = true
                 try await storeCapture(imageData, format, selectedRecipe)
@@ -2471,6 +2534,7 @@ struct MobileCameraView: View {
                 let action = writingCapture ? T("Saving the original failed", "保存原片失败", "儲存原片失敗") : T("Capture failed", "拍摄失败", "拍攝失敗")
                 failure = "\(action)：\(error.localizedDescription)"
 #else
+                finishReveal()
                 failure = error.localizedDescription
 #endif
             }

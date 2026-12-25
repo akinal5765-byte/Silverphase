@@ -513,7 +513,11 @@ final class MobileOriginalExport: Identifiable, Sendable {
             let preview = try await cameraEngine.cameraDevelopment(url: url(for: photo), recipe: cameraRenderRecipe(photo),
                                                                   geometry: photo.geometry, animate: animate)
             if key == libraryPreviewURL(photo) { cacheLibraryPreview(preview.libraryImage, photo: photo, key: key) }
-            if preview.animation != nil { photosOfferedDevelopment.insert(photo.id) }
+            // The in-app shutter normally ran the reveal from its finder
+            // snapshot. Avoid replaying it when that photo opens in the editor.
+            if preview.animation != nil || (!animate && !UIAccessibility.isReduceMotionEnabled) {
+                photosOfferedDevelopment.insert(photo.id)
+            }
             return (photo, preview)
         }
     }
