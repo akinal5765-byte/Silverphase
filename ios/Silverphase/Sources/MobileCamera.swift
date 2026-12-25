@@ -432,6 +432,12 @@ struct MobileCameraView: View {
 #endif
     }
 
+#if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
+    private var isToolbarShutterCheck: Bool {
+        isLayoutCheck && ProcessInfo.processInfo.arguments.contains("--camera-toolbar-shutter-check")
+    }
+#endif
+
     private var canRunCamera: Bool {
 #if SILVERPHASE_APP
         scenePhase == .active && !isReviewingPhoto
@@ -441,6 +447,9 @@ struct MobileCameraView: View {
     }
     private var ready: Bool { cameraAvailable && !updatingAperture }
     private var cameraAvailable: Bool {
+#if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
+        if isToolbarShutterCheck { return !shotInProgress && canRunCamera }
+#endif
 #if SILVERPHASE_APP
         guard writes.hasCapacity, !nativeSceneInterrupted && !nativeScenePausedCapture else { return false }
 #else
@@ -2545,6 +2554,18 @@ struct MobileCameraView: View {
 #endif
     private func takePhoto() {
         guard ready, !showingFilms else { return }
+#if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
+        if isToolbarShutterCheck {
+            // Exercise the exact production toolbar disable/re-enable path
+            // without requesting sensor capture or inserting a fake photo.
+            capturing = true
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                capturing = false
+            }
+            return
+        }
+#endif
 #if SILVERPHASE_APP
         // If the shutter interrupts browsing, use the last film actually
         // shown, not a detent whose colour table has not finished rendering.
