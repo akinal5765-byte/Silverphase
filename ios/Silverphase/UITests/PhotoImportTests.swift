@@ -28,6 +28,20 @@ final class PhotoImportTests: XCTestCase {
             choice.tap()
             let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: aspect)
             XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 3), .completed)
+            XCTAssertTrue(aspect.isHittable && grid.isHittable)
+            XCTAssertLessThanOrEqual(aspect.frame.maxX, grid.frame.minX + 1)
+            XCTAssertGreaterThanOrEqual(aspect.frame.minX, app.buttons["camera.metering"].frame.maxX - 1)
+            if value != "Original ratio" {
+                let font = UIFont.monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .caption2).pointSize,
+                                                       weight: .semibold)
+                let textWidth = (value as NSString).size(withAttributes: [.font: font]).width
+                XCTAssertGreaterThanOrEqual(aspect.frame.width + 1, textWidth + 8,
+                                            "The hit area must contain the unscaled label and its horizontal insets")
+            }
+            let badge = XCTAttachment(screenshot: aspect.screenshot())
+            badge.name = "Camera aspect badge - " + value
+            badge.lifetime = .keepAlways
+            add(badge)
         }
 #else
         throw XCTSkip("This test uses simulator-only camera preference isolation.")

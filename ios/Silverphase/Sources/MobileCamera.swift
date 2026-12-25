@@ -1149,8 +1149,11 @@ struct MobileCameraView: View {
         } label: {
             Text(outputAspect == .original ? nativeAspectLabel : outputAspect.rawValue)
                 .font(.caption2.monospaced().weight(.semibold))
-                .lineLimit(1).minimumScaleFactor(0.65)
-                .frame(width: 31, height: 21)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 4)
+                .padding(.vertical, 2)
+                .frame(minWidth: 31, minHeight: 21)
                 .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(lineWidth: 1.25) }
                 .foregroundStyle(outputAspect == .original ? .white : MobileStyle.accent)
         }
