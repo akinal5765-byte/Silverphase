@@ -133,6 +133,58 @@ struct MobilePageClose: ToolbarContent {
     }
 }
 
+private struct MobileIconChoice: View {
+    @State private var current = UIApplication.shared.alternateIconName
+    @State private var changing = false
+    @State private var failure: String?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(T("App icon", "应用图标", "應用程式圖像"))
+            Spacer()
+            choice(nil, label: T("Default", "默认", "預設"))
+            choice("Iris", label: T("Iris", "光圈", "光圈"))
+        }
+        .disabled(changing)
+        .alert(T("Couldn’t change app icon", "无法更换应用图标", "無法更換應用程式圖像"),
+               isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button(T("OK", "好", "好"), role: .cancel) {}
+        } message: { Text(failure ?? "") }
+    }
+
+    private func choice(_ name: String?, label: String) -> some View {
+        let icon = name ?? "Silverphase"
+        return Button {
+            guard current != name, !changing else { return }
+            changing = true
+            Task { @MainActor in
+                defer { changing = false }
+                do {
+                    try await UIApplication.shared.setAlternateIconName(name)
+                    current = UIApplication.shared.alternateIconName
+                } catch {
+                    // The system can apply the icon before its confirmation alert fails.
+                    current = UIApplication.shared.alternateIconName
+                    if current != name { failure = error.localizedDescription }
+                }
+            }
+        } label: {
+            Image(uiImage: UIImage(named: icon + "Preview.png") ?? UIImage())
+                .renderingMode(.original)
+                .resizable().frame(width: 48, height: 48)
+                .padding(4)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .stroke(current == name ? Color.accentColor : .clear, lineWidth: 2)
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(current == name ? .isSelected : [])
+        .accessibilityIdentifier("settings.icon." + icon)
+    }
+}
+
 struct MobileSettingsView: View {
     @Bindable var document: MobileDocument
     @Bindable var preferences: MobilePreferences
@@ -177,6 +229,9 @@ struct MobileSettingsView: View {
                                "膠片、相紙、相機與鏡頭名稱以及技術縮寫保持英文。切換立即生效。"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                }
+                if UIApplication.shared.supportsAlternateIcons {
+                    Section { MobileIconChoice() }
                 }
                 Section(T("Rendering", "渲染", "渲染")) {
                     VStack(alignment: .leading, spacing: 8) {
