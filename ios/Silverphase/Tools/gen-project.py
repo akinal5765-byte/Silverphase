@@ -27,6 +27,9 @@ for source in sources:
 icon_path = os.path.relpath(repo / 'modern_UI/Spektrafilm/Spektrafilm/Silverphase.icon', root)
 icon_ref = obj('app-icon', f'isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = {quote(icon_path)}; sourceTree = SOURCE_ROOT;')
 refs.append(icon_ref)
+iris_path = os.path.relpath(repo / 'modern_UI/Spektrafilm/Spektrafilm/Iris.icon', root)
+iris_ref = obj('iris-icon', f'isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = {quote(iris_path)}; sourceTree = SOURCE_ROOT;')
+refs.append(iris_ref)
 icon_build = obj('build:app-icon', f'isa = PBXBuildFile; fileRef = {icon_ref};')
 privacy_ref = obj('privacy-manifest', 'isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = SOURCE_ROOT;')
 refs.append(privacy_ref)
@@ -61,9 +64,14 @@ copy_groups = ((localized_group('MobileCopy', 'MobileCopy.json', catalog_locales
                if catalog_locales else ())
 app_shortcuts = obj('app-shortcuts-catalog', 'isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = "Resources/AppShortcuts.xcstrings"; sourceTree = SOURCE_ROOT;')
 refs.append(app_shortcuts)
+icon_previews = []
+for name in ('SilverphasePreview', 'IrisPreview'):
+    ref = obj(name, f'isa = PBXFileReference; lastKnownFileType = image.png; path = "Resources/{name}.png"; sourceTree = SOURCE_ROOT;')
+    refs.append(ref)
+    icon_previews.append(ref)
 app_localized_builds = ','.join(resource_build('app', ref)
-                                for ref in (app_permissions, system_actions, app_shortcuts) + copy_groups)
-resource_phase = obj('resources', f'isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ({icon_build},{privacy_build},{related_icon_build},{app_localized_builds}); runOnlyForDeploymentPostprocessing = 0;')
+                                for ref in (app_permissions, system_actions, app_shortcuts, *icon_previews) + copy_groups)
+resource_phase = obj('resources', f'isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ({icon_build},{resource_build("app", iris_ref)},{privacy_build},{related_icon_build},{app_localized_builds}); runOnlyForDeploymentPostprocessing = 0;')
 product = obj('product', 'isa = PBXFileReference; explicitFileType = wrapper.application; path = Silverphase.app; sourceTree = BUILT_PRODUCTS_DIR;')
 source_phase = obj('sources', f'isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ({",".join(builds)}); runOnlyForDeploymentPostprocessing = 0;')
 script_phase = obj('engine', 'isa = PBXShellScriptBuildPhase; buildActionMask = 2147483647; alwaysOutOfDate = 1; files = (); inputPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "bash \\\"$SRCROOT/Tools/build-engine.sh\\\"";')
@@ -74,6 +82,7 @@ for name in ['Debug', 'Release']:
         'PRODUCT_NAME': 'Silverphase', 'PRODUCT_BUNDLE_IDENTIFIER': bundle_prefix,
         'MARKETING_VERSION': app_info['CFBundleShortVersionString'], 'CURRENT_PROJECT_VERSION': app_info['CFBundleVersion'],
         'ASSETCATALOG_COMPILER_APPICON_NAME': 'Silverphase',
+        'ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES': 'Iris',
         'SDKROOT': 'iphoneos', 'SUPPORTED_PLATFORMS': 'iphoneos iphonesimulator', 'IPHONEOS_DEPLOYMENT_TARGET': '18.0',
         'TARGETED_DEVICE_FAMILY': '1,2', 'ARCHS': 'arm64', 'SWIFT_VERSION': '6.0',
         'SWIFT_STRICT_CONCURRENCY': 'complete', 'SWIFT_OBJC_BRIDGING_HEADER': '$(SRCROOT)/Sources/EngineBridge.h',

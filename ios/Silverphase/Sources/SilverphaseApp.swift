@@ -1362,6 +1362,11 @@ struct MobileAbout: View {
     // New versions belong at the top. Keep earlier release notes as history.
     private var releaseHistory: [ReleaseEntry] {
         [
+            ReleaseEntry(version: "1.5.1", notes: [
+                T("Choose the new Iris app icon in Settings or switch back to the default icon.",
+                  "可在设置中选择新的光圈图标，也可以随时切回默认图标。",
+                  "可在設定中選擇新的光圈圖像，也可以隨時切回預設圖像。")
+            ]),
             ReleaseEntry(version: "1.5.0", notes: [
                 T("Choose Optical Print, experimental Digital Scan, or Direct Film Scan in the darkroom.",
                   "暗房支持光学印放、实验性数字冲扫和胶片直扫。",

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs><linearGradient id="ink" x1="0" y1="0" x2="0.65" y2="1">
+    <stop offset="0" stop-color="#FFB128"/><stop offset="1" stop-color="#F3610D"/>
+  </linearGradient></defs>
+  <path fill="url(#ink)" fill-rule="evenodd" transform="translate(9 3) rotate(9 442 510)" d="M235 185 h377 a109 109 0 0 1 109 109 v432 a109 109 0 0 1 -109 109 h-377 a109 109 0 0 1 -109 -109 v-432 a109 109 0 0 1 109 -109 Z M183 284 h34 a14 14 0 0 1 14 14 v34 a14 14 0 0 1 -14 14 h-34 a14 14 0 0 1 -14 -14 v-34 a14 14 0 0 1 14 -14 Z M183 414 h34 a14 14 0 0 1 14 14 v34 a14 14 0 0 1 -14 14 h-34 a14 14 0 0 1 -14 -14 v-34 a14 14 0 0 1 14 -14 Z M183 544 h34 a14 14 0 0 1 14 14 v34 a14 14 0 0 1 -14 14 h-34 a14 14 0 0 1 -14 -14 v-34 a14 14 0 0 1 14 -14 Z M183 674 h34 a14 14 0 0 1 14 14 v34 a14 14 0 0 1 -14 14 h-34 a14 14 0 0 1 -14 -14 v-34 a14 14 0 0 1 14 -14 Z"/>
+</svg>

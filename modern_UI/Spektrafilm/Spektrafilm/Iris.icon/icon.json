@@ -1,0 +1,129 @@
+{
+  "color-space-for-untagged-svg-colors": "display-p3",
+  "features": [
+    "refractivity"
+  ],
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.98039,0.97647,0.95294,1",
+      "srgb:0.93333,0.95686,0.96078,1"
+    ]
+  },
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.98039,0.97647,0.95294,1",
+          "srgb:0.93333,0.95686,0.96078,1"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.13,0.15,0.18,1",
+          "srgb:0.055,0.07,0.095,1"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Silver iris",
+      "layers": [
+        {
+          "image-name": "Blade-1.svg",
+          "name": "Blade-1",
+          "fill": "automatic",
+          "glass": true,
+          "opacity": 0.8
+        },
+        {
+          "image-name": "Blade-2.svg",
+          "name": "Blade-2",
+          "fill": "automatic",
+          "glass": true,
+          "opacity": 0.8
+        },
+        {
+          "image-name": "Blade-3.svg",
+          "name": "Blade-3",
+          "fill": "automatic",
+          "glass": true,
+          "opacity": 0.8
+        },
+        {
+          "image-name": "Blade-4.svg",
+          "name": "Blade-4",
+          "fill": "automatic",
+          "glass": true,
+          "opacity": 0.8
+        },
+        {
+          "image-name": "Blade-5.svg",
+          "name": "Blade-5",
+          "fill": "automatic",
+          "glass": true,
+          "opacity": 0.8
+        },
+        {
+          "image-name": "Blade-6.svg",
+          "name": "Blade-6",
+          "fill": "automatic",
+          "glass": true,
+          "opacity": 0.8
+        }
+      ],
+      "lighting": "combined",
+      "specular": true,
+      "specular-highlight-placement": "outside",
+      "translucency": {
+        "enabled": true,
+        "value": 0.51
+      },
+      "blur-material": 0.145,
+      "refractivity": {
+        "enabled": true,
+        "strength": 0.28,
+        "depth": 0.09
+      },
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.24
+      }
+    },
+    {
+      "name": "01 \u00b7 Orange film",
+      "layers": [
+        {
+          "image-name": "Film.svg",
+          "name": "Film",
+          "fill": "automatic",
+          "glass": true,
+          "opacity": 1
+        }
+      ],
+      "lighting": "individual",
+      "specular": true,
+      "specular-highlight-placement": "outside",
+      "translucency": {
+        "enabled": true,
+        "value": 0.06
+      },
+      "blur-material": 0.025,
+      "refractivity": {
+        "enabled": true,
+        "strength": 0.18,
+        "depth": 0.1
+      },
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.28
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

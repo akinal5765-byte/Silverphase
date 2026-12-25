@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs><linearGradient id="ink" x1="0.53" y1="0.52" x2="0.06" y2="0.06">
+    <stop offset="0" stop-color="#E9EFF4"/><stop offset="1" stop-color="#AAB7C7"/>
+  </linearGradient></defs>
+  <path fill="url(#ink)" fill-rule="evenodd" transform="translate(599 507) rotate(0)" d="M-59.19060 -106.52112 H297.50504 A316 316 0 0 0 58.58884 -310.52109 Z"/>
+</svg>
