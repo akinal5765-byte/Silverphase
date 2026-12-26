@@ -135,6 +135,8 @@ final class MobileOriginalExport: Identifiable, Sendable {
     @ObservationIgnored private var pendingThumbnails: Set<UUID> = []
     @ObservationIgnored private var indexedRendering: LibraryPreviewRendering?
     @ObservationIgnored private var gridRenderer: MobileEngine?
+    @ObservationIgnored private var failedGridWrites: [UUID: (key: URL, edge: Int)] = [:]
+    @ObservationIgnored private var pendingGridCalibrationSave = false
     @ObservationIgnored private let thumbnailAttempts: NSCache<NSURL, NSNumber> = {
         let attempts = NSCache<NSURL, NSNumber>()
         attempts.countLimit = 1024
@@ -154,6 +156,8 @@ final class MobileOriginalExport: Identifiable, Sendable {
 
 #if DEBUG
     var pendingGridThumbnailCount: Int { pendingThumbnails.count }
+    private(set) var manifestWriteCount = 0
+    private(set) var gridWriteFailureCount = 0
 #endif
     var selection: UUID? { didSet { if oldValue != selection { canvasState.reset(); pendingDefaultValues = [:] } } }
     private var pendingDefaultValues: [String: WireValue] = [:]
@@ -680,7 +684,13 @@ final class MobileOriginalExport: Identifiable, Sendable {
         guard allowed() else { return }
         let renderer = gridRenderer ?? MobileEngine()
         gridRenderer = renderer
-        func process(_ id: UUID, edge: Int) async {
+        // Only derived fits are coalesced. User edits and scene transitions
+        // still synchronously save the current full snapshot. A killed pass
+        // can at worst need to regenerate fits, never lose a committed edit.
+        func flushFits() { if pendingGridCalibrationSave { save() } }
+        defer { flushFits() }
+        var retryIDs: [UUID] = []
+        func process(_ id: UUID, edge requested: Int) async {
             guard let photo = libraryPhoto(withID: id) else { return }
             // A warm offscreen hit needs no RAW probe. Visible requests
             // independently verify the hint before any rendering.
@@ -691,17 +701,21 @@ final class MobileOriginalExport: Identifiable, Sendable {
             } else {
                 key = gridPreviewURL(photo)
             }
+            let previousFailure = failedGridWrites[id]
+            let retryEdge = previousFailure?.key == key ? previousFailure?.edge : nil
+            let edge = max(requested, retryEdge ?? 0)
             let old = await Task.detached(priority: .utility) { MobileLibraryPreview.pixelEdge(at: key) }.value
             guard allowed() else { return }
             // Tiny originals or aggressive crops may never reach the requested tier.
             let attempted = thumbnailAttempts.object(forKey: key as NSURL)?.intValue ?? 0
-            if let old, !visible || old * 6 / 5 >= edge || attempted >= edge {
+            if let old, (!visible && retryEdge == nil) || old * 6 / 5 >= edge || attempted >= edge {
+                failedGridWrites[id] = nil
                 pendingThumbnails.remove(id)
                 return
             }
             do {
                 try await withTaskCancellationHandler {
-                    try await withPreparedPhoto(photo, using: renderer, cacheFitFailure: false) { ready in
+                    try await withPreparedPhoto(photo, using: renderer, cacheFitFailure: false, batchGridFit: true) { ready in
                         try Task.checkCancellation()
                         let url = libraryPreviewURL(ready)
                         guard allowed(), let current = libraryPhoto(withID: id), libraryPreviewURL(current) == url else {
@@ -709,7 +723,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
                         }
                         if key != url, let existing = await Task.detached(priority: .utility, operation: {
                             MobileLibraryPreview.pixelEdge(at: url)
-                        }).value, !visible || existing * 6 / 5 >= edge {
+                        }).value, (!visible && retryEdge == nil) || existing * 6 / 5 >= edge {
                             return
                         }
                         try Task.checkCancellation()
@@ -720,17 +734,28 @@ final class MobileOriginalExport: Identifiable, Sendable {
                         guard allowed(), let current = libraryPhoto(withID: id), libraryPreviewURL(current) == url else {
                             throw CancellationError()
                         }
-                        let written = await Task.detached(priority: .utility) {
-                            MobileLibraryPreview.write(image, to: url, source: source, longerEdgeOnly: true)
+                        let result = await Task.detached(priority: .utility) {
+                            MobileLibraryPreview.writeResult(image, to: url, source: source, longerEdgeOnly: true)
                         }.value
-                        guard let current = libraryPhoto(withID: id), libraryPreviewURL(current) == url else {
+                        guard allowed(), let current = libraryPhoto(withID: id), libraryPreviewURL(current) == url else {
                             throw CancellationError()
                         }
-                        if written { libraryPreviewDidWrite(id) }
+                        switch result {
+                        case .written: libraryPreviewDidWrite(id)
+                        case .alreadySufficient: break
+                        case .failed:
+#if DEBUG
+                            gridWriteFailureCount += 1
+#endif
+                            pendingThumbnails.insert(id)
+                            failedGridWrites[id] = (url, edge)
+                            retryIDs.append(id)
+                            throw GridCacheWriteFailure()
+                        }
                         thumbnailAttempts.setObject(NSNumber(value: edge), forKey: url as NSURL)
                     }
                 } onCancel: { renderer.workGate.cancel() }
-                if allowed() { pendingThumbnails.remove(id) }
+                if allowed() { pendingThumbnails.remove(id); failedGridWrites[id] = nil }
             } catch {
                 // Best effort. Keep failed or interrupted work for the next
                 // idle window, without changing the editor's error state.
@@ -754,8 +779,23 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 await Task.yield()
             }
         }
+        flushFits()
+        // Retry I/O failures, not failed decodes or cancelled edits. Cap the
+        // retries per idle window, keeping unresolved items for the next one.
+        for delay in [1, 3] {
+            guard allowed(), !retryIDs.isEmpty else { break }
+            let ids = retryIDs
+            retryIDs.removeAll(keepingCapacity: true)
+            do { try await Task.sleep(for: .seconds(delay)) } catch { break }
+            for id in ids {
+                guard allowed(), ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else { break }
+                if let failed = failedGridWrites[id] { await process(id, edge: failed.edge) }
+            }
+        }
         await renderer.close()
     }
+
+    private struct GridCacheWriteFailure: Error {}
 
     private func thumbnailMegapixels(_ photo: MobilePhoto, edge: Int) -> Double {
         let aspect = LibraryThumbnailSizePolicy.normalized(photo.sourceAspect)
@@ -1240,7 +1280,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
     /// A filter can advertise RAW 9 yet fail to produce pixels. Retry once after
     /// RAWDecoder records the successful stock version, including for exports.
     private func withPreparedPhoto<T>(_ input: MobilePhoto, using renderer: MobileEngine, captured: Bool = false,
-                                      cacheFitFailure: Bool = true,
+                                      cacheFitFailure: Bool = true, batchGridFit: Bool = false,
                                       _ operation: @MainActor (MobilePhoto) async throws -> T) async throws -> T {
         var photo = input
         if photo.isRAWSource {
@@ -1255,7 +1295,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 if captured {
                     photo = try await resolveCapturedBrightness(photo, using: renderer)
                 } else {
-                    photo = try await resolveCameraBrightness(photo, using: renderer, cacheFitFailure: cacheFitFailure)
+                    photo = try await resolveCameraBrightness(photo, using: renderer, cacheFitFailure: cacheFitFailure, batchGridFit: batchGridFit)
                 }
                 return try await operation(photo)
             } catch is MobileInputColor.DecoderChanged where attempt == 0 {
@@ -1266,7 +1306,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
     }
 
     private func resolveCameraBrightness(_ photo: MobilePhoto, using renderer: MobileEngine,
-                                         cacheFitFailure: Bool = true) async throws -> MobilePhoto {
+                                         cacheFitFailure: Bool = true, batchGridFit: Bool = false) async throws -> MobilePhoto {
         guard MobileCameraPrep.enabled(photo.recipe),
               photo.isRAWSource || (photo.id == selection && resolved["_raw"]?.boolValue == true) else { return photo }
         let source = url(for: photo)
@@ -1304,9 +1344,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
         }
         // Only the rendered sum is clamped. Keep the manual EV exactly as saved.
         matched.recipe[MobileCameraPrep.decodeStamp] = .string(stamp)
-        if let index = photos.firstIndex(where: { $0.id == photo.id }), photos[index].recipe == photo.recipe {
+        if let index = libraryIndex(for: photo.id), photos[index].recipe == photo.recipe {
             photos[index].recipe = matched.recipe
-            save()
+            if batchGridFit { pendingGridCalibrationSave = true } else { save() }
         }
         return matched
     }
@@ -1640,6 +1680,10 @@ final class MobileOriginalExport: Identifiable, Sendable {
         guard libraryWritable else { return false }
         do {
             try MobileLibraryStore(directory: directory).write(.init(photos: photos, selection: selection))
+            pendingGridCalibrationSave = false
+#if DEBUG
+            manifestWriteCount += 1
+#endif
             return true
         } catch { self.error = T("Could not save the library: \(error.localizedDescription)", "保存图库失败：\(error.localizedDescription)", "儲存圖庫失敗：\(error.localizedDescription)"); return false }
     }
@@ -1822,6 +1866,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
             do { if FileManager.default.fileExists(atPath: url(for: photo).path) { try FileManager.default.removeItem(at: url(for: photo)) } }
             catch { self.error = T("The photo left the library, but cleaning up the original failed: \(error.localizedDescription)", "照片已从图库移除，但清理原文件失败：\(error.localizedDescription)", "照片已從圖庫移除，但清理原檔案失敗：\(error.localizedDescription)") }
         }
+        for id in ids { failedGridWrites[id] = nil }
         pendingThumbnails.subtract(ids)
         for id in ids { gridDecoderHints[id] = nil }
         if let index = gridIndex {

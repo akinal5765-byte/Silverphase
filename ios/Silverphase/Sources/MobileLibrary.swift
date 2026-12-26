@@ -1267,8 +1267,10 @@ private actor LibraryThumbnailDecoder {
     }
 
     static func decode(_ url: URL, edge: Int, embeddedFirst: Bool) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL,
-                [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let source = embeddedFirst
+            ? CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+            : MobileLibraryPreview.cachedImageSource(at: url)
+        guard let source else { return nil }
         var options: [CFString: Any] = [
             kCGImageSourceThumbnailMaxPixelSize: edge,
             kCGImageSourceCreateThumbnailWithTransform: true,
