@@ -17,7 +17,7 @@
 
 Silverphase is an **open-source, on-device darkroom** for **macOS, iPhone and iPad**.
 
-**1.5.0 is available for macOS; iOS/iPadOS build 29 has been submitted for review.** Print the same simulated negative on different papers, or scan it to a positive without paper. Then use the eight-band HSL mixer and three-way color wheels to grade the result. Save the edits as a local preset to reuse them on your next photo. [What's changing in 1.5.0](docs/development/RELEASE-1.5.0.md#english)
+**macOS 1.5.0 is available and iOS/iPadOS 1.5.0 is approved for distribution; iOS 1.5.1 (build 30) is being prepared for submission.** The update improves shutter-to-development response, capture aspect selection and gallery background development, and adds the optional Iris icon. [What’s new in 1.5.1](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.1) · [1.5.0 release notes](docs/development/RELEASE-1.5.0.md#english)
 
 ### Same negative, two papers
 
@@ -152,6 +152,7 @@ The [1.5.0 release notes](docs/development/RELEASE-1.5.0.md#english) covers the 
 
 | Version | Platform | Build | Highlights | Details |
 |---|---|---:|---|---|
+| 1.5.1 | iOS / iPadOS | 30 | Optional Iris icon, capture aspect ratios, faster shutter response, background gallery development and stability fixes. | [Release notes](ios/releases/1.5.1.md) · [Store status](ios/APP-STORE.md#ios-151-build-30) |
 | 1.5.0 | macOS | 11 | Three darkroom methods, HSL, three-way color grading, edit presets, supported Apple RAW 9; corrected DNG downsampling. | [Release notes](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) |
 | 1.5.0 | iOS / iPadOS | 29 | Shared darkroom and grading, RAW 9, named presets, hardware variable aperture, bug fixes and stability improvements. | [Source milestone](https://github.com/akinal5765-byte/Silverphase/commit/bb0eec7fcef9efee84dcf67bc352f3b837c89314) · [Store status](ios/APP-STORE.md#ios-150-build-29) |
 | 1.4.6 | macOS | 9 | Experimental film damage, with separate controls for dust and fibers and for film-transport scratches. | [Release notes](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) |

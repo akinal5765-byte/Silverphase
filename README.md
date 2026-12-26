@@ -17,7 +17,7 @@
 
 Silverphase 是一间在设备上运行的**开源数字暗房**，适用于 **macOS、iPhone 和 iPad**。
 
-**1.5.0 macOS 已发布，iOS／iPadOS 构建 29 已送审。** 这一版可以把同一张模拟负片印到不同相纸上，也可以跳过相纸，直接把负片冲扫成正像。冲扫之后，再用八色 HSL 和三向色轮调整成片；想在下一张沿用同一套处理，可保存为本地编辑预设。[查看 1.5.0 的变化](docs/development/RELEASE-1.5.0.md#简体中文)
+**macOS 1.5.0 已发布，iOS／iPadOS 1.5.0 已获准分发；iOS 1.5.1（构建 30）正在准备提交。** 新版优化相机快门至显影、取景器画幅选择及图库预显影，并新增可选 Iris 图标。[查看 1.5.1 的变化](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.1) · [1.5.0 版本说明](docs/development/RELEASE-1.5.0.md#简体中文)
 
 ### 同一张底片，两种相纸
 
@@ -152,6 +152,7 @@ CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素*
 
 | 版本 | 平台 | 构建 | 主要改动 | 说明 |
 |---|---|---:|---|---|
+| 1.5.1 | iOS / iPadOS | 30 | 可选 Iris 图标、直出拍摄画幅、快门响应和图库预显影优化、稳定性修复。 | [版本说明](ios/releases/1.5.1.md) · [商店状态](ios/APP-STORE.zh-CN.md#ios-151-build-30) |
 | 1.5.0 | macOS | 11 | 三种暗房方式、HSL、三向色轮、编辑预设、受支持的 Apple RAW 9；修复 DNG 缩放时错误裁切。 | [发布说明](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) |
 | 1.5.0 | iOS / iPadOS | 29 | 同步暗房与调色、RAW 9、具名预设、硬件可变光圈、稳定性修复。 | [源码记录](https://github.com/akinal5765-byte/Silverphase/commit/bb0eec7fcef9efee84dcf67bc352f3b837c89314) · [商店状态](ios/APP-STORE.zh-CN.md#ios-150-build-29) |
 | 1.4.6 | macOS | 9 | 实验性胶片瑕疵：可独立添加灰尘与毛发、过片划痕。 | [发布说明](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6) |

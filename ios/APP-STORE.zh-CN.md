@@ -6,6 +6,11 @@
 
 Silverphase 已在 [App Store](https://apps.apple.com/app/id6829987567) 提供（包括中国大陆），测试渠道为 [TestFlight](https://testflight.apple.com/join/uwY3ZYJp)。当前可安装版本以商店页面为准；GitHub 标签对应源码节点，并不等于商店上架。2026-11-20 的查验记录：美国、日本和香港当时显示 **1.2.5**，中国大陆尚未查到；开发者于 2026-11-25 确认中国大陆已上架。
 
+<a id="ios-151-build-30"></a>
+## 1.5.1（30）· 2026-12-26
+
+使用公开素材，对应 [#132 合并后的 main 源码树](https://github.com/akinal5765-byte/Silverphase/commit/58decd6b3481600975bd0e12a56af70b7e3ccb97) 的签名正式构建已完成归档及导出。App Store Connect 中已保存中英文更新说明，上传及送审尚未完成。上一版 iOS 1.5.0（29）在 App Store Connect 显示可分发。[GitHub 源码记录](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.1)
+
 <a id="ios-150-build-29"></a>
 ## 1.5.0（29）· 2026-12-24
 
