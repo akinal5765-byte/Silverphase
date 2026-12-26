@@ -8,7 +8,7 @@ final class PhotoImportTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["SILVERPHASE_TEST_CAMERA_PREFERENCES"] = UUID().uuidString
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--camera-layout-check",
-                               "-mobile.language", "english"]
+                               "--camera-toolbar-shutter-check", "-mobile.language", "english"]
         app.launch()
         defer { app.terminate() }
         let camera = app.buttons["library.camera"]
@@ -21,6 +21,11 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertEqual(aspect.frame.midY, grid.frame.midY, accuracy: 2)
         XCTAssertLessThanOrEqual(aspect.frame.maxX, grid.frame.minX + 1)
         XCTAssertEqual(aspect.value as? String, "Original ratio")
+        let shutter = app.buttons["camera.shutter"]
+        let back = app.buttons["camera.back"]
+        let flash = app.buttons["camera.flash"]
+        let metering = app.buttons["camera.metering"]
+        XCTAssertTrue(shutter.isHittable && back.isHittable && flash.isHittable && metering.isHittable)
         for (label, value) in [("2.35:1", "2.35:1"), ("XPan · 65:24", "XPan"), ("Original ratio", "Original ratio")] {
             aspect.tap()
             let choice = app.buttons[label].firstMatch
@@ -42,7 +47,22 @@ final class PhotoImportTests: XCTestCase {
             badge.name = "Camera aspect badge - " + value
             badge.lifetime = .keepAlways
             add(badge)
+
+            // No camera hardware in the simulator: the app's fixture toggles
+            // the real capturing state, rebuilding this same production strip.
+            shutter.tap()
+            XCTAssertFalse(aspect.isEnabled, "The settings strip must disable while a shutter is in flight")
+            let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: aspect)
+            XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 6), .completed)
+            XCTAssertEqual(aspect.value as? String, value)
+            XCTAssertTrue(shutter.isHittable && back.isHittable && flash.isHittable && metering.isHittable && grid.isHittable)
         }
+        back.tap()
+        XCTAssertTrue(camera.waitForExistence(timeout: 5))
+        camera.tap()
+        XCTAssertTrue(aspect.waitForExistence(timeout: 10))
+        XCTAssertTrue(aspect.isHittable && shutter.isHittable && grid.isHittable)
+
 #else
         throw XCTSkip("This test uses simulator-only camera preference isolation.")
 #endif
