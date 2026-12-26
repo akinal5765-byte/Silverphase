@@ -50,8 +50,8 @@ struct MobilePhoto: Codable, Identifiable {
         (sourceTypeIdentifier.flatMap(UTType.init) ?? UTType(filenameExtension: URL(fileURLWithPath: filename).pathExtension))?
             .conforms(to: .rawImage) == true
     }
-    // A freshly imported RAW only carries the default metering choice. Do
-    // not develop an entire untouched library just because the app opened.
+    // Manual edits take priority offscreen. Empty recipes and RAWs with
+    // only import metering still render the default film in the viewer.
     var hasLibraryEdit: Bool {
         if !geometry.value.isIdentity { return true }
         if recipe.isEmpty { return false }
@@ -146,13 +146,15 @@ final class MobileOriginalExport: Identifiable, Sendable {
         thumbnailWorkRevision &+= 1
     }
 
-    func pendingGridThumbnails() -> Set<UUID> {
-        if indexedRendering != libraryPreviewRendering {
-            indexedRendering = libraryPreviewRendering
-            pendingThumbnails.formUnion(photos.lazy.filter(\.hasLibraryEdit).map(\.id))
-        }
-        return pendingThumbnails
+    private func indexGridThumbnails() {
+        guard indexedRendering != libraryPreviewRendering else { return }
+        indexedRendering = libraryPreviewRendering
+        pendingThumbnails.formUnion(photos.lazy.map(\.id))
     }
+
+#if DEBUG
+    var pendingGridThumbnailCount: Int { pendingThumbnails.count }
+#endif
     var selection: UUID? { didSet { if oldValue != selection { canvasState.reset(); pendingDefaultValues = [:] } } }
     private var pendingDefaultValues: [String: WireValue] = [:]
     let canvasState = MobileCanvasState()
@@ -666,7 +668,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
     // Process one item at a time, resolving the record again after every
     // suspension. A later paste, undo, preference change or deletion wins.
     func maintainGridThumbnails(visible: [(UUID, Int)]) async {
-        let backlog = pendingGridThumbnails()
+        indexGridThumbnails()
         let visibleIDs = Set(visible.map { $0.0 })
         let revision = thumbnailWorkRevision
         let rendering = libraryPreviewRendering
@@ -680,8 +682,6 @@ final class MobileOriginalExport: Identifiable, Sendable {
         gridRenderer = renderer
         func process(_ id: UUID, edge: Int) async {
             guard let photo = libraryPhoto(withID: id) else { return }
-            let dirty = pendingThumbnails.contains(id)
-            guard dirty || photo.hasLibraryEdit || edge >= 448 else { return }
             // A warm offscreen hit needs no RAW probe. Visible requests
             // independently verify the hint before any rendering.
             let visible = visibleIDs.contains(id)
@@ -699,7 +699,6 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 pendingThumbnails.remove(id)
                 return
             }
-            guard old != nil || dirty || photo.hasLibraryEdit else { return }
             do {
                 try await withTaskCancellationHandler {
                     try await withPreparedPhoto(photo, using: renderer, cacheFitFailure: false) { ready in
@@ -741,10 +740,19 @@ final class MobileOriginalExport: Identifiable, Sendable {
             guard allowed() else { break }
             await process(id, edge: edge)
         }
-        for id in backlog where !visibleIDs.contains(id) {
-            guard allowed(), ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else { break }
-            await process(id, edge: 448)
-            await Task.yield()
+        if allowed(), !pendingThumbnails.isEmpty {
+            // Snapshot only IDs. An idle brightness fit may change the record
+            // while this pass is running. Keep the default pass in library order.
+            var edited: [UUID] = [], defaults: [UUID] = []
+            for photo in photos where pendingThumbnails.contains(photo.id) && !visibleIDs.contains(photo.id) {
+                if photo.hasLibraryEdit { edited.append(photo.id) }
+                else { defaults.append(photo.id) }
+            }
+            for id in edited + defaults {
+                guard allowed(), ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else { break }
+                await process(id, edge: 448)
+                await Task.yield()
+            }
         }
         await renderer.close()
     }
@@ -1146,7 +1154,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
             }
             // Persist the new rows and selection in a single library write.
             photos += imported
-            queueThumbnails(imported.lazy.filter(\.hasLibraryEdit).map(\.id))
+            queueThumbnails(imported.lazy.map(\.id))
             if !failures.isEmpty { error = failures.joined(separator: "\n") }
             if let first = imported.first {
                 // Keep the same operation through the first usable preview.
@@ -1279,6 +1287,13 @@ final class MobileOriginalExport: Identifiable, Sendable {
         } catch is MobileInputColor.DecoderChanged {
             throw MobileInputColor.DecoderChanged()
         } catch {
+            // The viewer renders with zero baseline when the source has no
+            // usable midtones. Allow that preview without recording a failed
+            // match in the library during speculative work.
+            if !cacheFitFailure, let failure = error as? CameraBrightnessFit.Failure,
+               failure == .midtones || failure == .range {
+                return photo
+            }
             guard cacheFitFailure else { throw error }
             matched.recipe[MobileCameraPrep.failure] = .string((error as? CameraBrightnessFit.Failure ?? .render).rawValue)
         }

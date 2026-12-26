@@ -24,6 +24,7 @@ struct MobileLibrary: View {
     @State private var detailGridBackdrop: UIImage?
     private var thumbnails: LibraryThumbnailCache { document.gridThumbnails }
     @State private var gridIsMoving = false
+    @State private var thumbnailPowerRevision: UInt64 = 0
     @State private var capturedGridTiles: [UUID: CGRect] = [:]
     @State private var detailEditor: LibraryEditorRequest?
     @State private var detailCopy: MobileSettingsCopyRequest?
@@ -109,6 +110,12 @@ struct MobileLibrary: View {
                     }
             })
             .task(id: qualityWindow(snapshot)) { await improveIdleThumbnails(snapshot) }
+            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+                thumbnailPowerRevision &+= 1
+            }
+            .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+                thumbnailPowerRevision &+= 1
+            }
             .background(MobileStyle.canvas.ignoresSafeArea())
             .navigationTitle(document.isSelectingPhotos ? T("\(selected.count) selected", "已选 \(selected.count) 张", "已選 \(selected.count) 張") : "")
             .navigationBarTitleDisplayMode(.inline)
@@ -494,6 +501,7 @@ struct MobileLibrary: View {
     }
     private struct QualityWindow: Equatable {
         let generation: UInt64
+        let powerRevision: UInt64
         let rendering: MobileDocument.LibraryPreviewRendering
         let first: UUID?
         let height: CGFloat
@@ -505,11 +513,12 @@ struct MobileLibrary: View {
     }
 
     private func qualityWindow(_ snapshot: LibraryGridCache.Snapshot) -> QualityWindow? {
-        guard !gridIsMoving, scenePhase == .active, !document.isInteractionLocked,
+        guard !gridIsMoving, scenePhase == .active, document.active, !document.delivering, !document.isInteractionLocked,
               !document.editorVisible, detail == nil,
               !showingCamera, !pickingPhotos, !importing, gridViewport.width > 0,
               !ProcessInfo.processInfo.isLowPowerModeEnabled else { return nil }
-        return QualityWindow(generation: document.thumbnailWorkRevision, rendering: document.libraryPreviewRendering,
+        return QualityWindow(generation: document.thumbnailWorkRevision, powerRevision: thumbnailPowerRevision,
+            rendering: document.libraryPreviewRendering,
             first: snapshot.ids.first, height: gridViewport.height, anchor: visiblePhotoID,
             modeSquare: squareThumbnails, tier: thumbnailSize, width: gridViewport.width, scale: displayScale)
     }

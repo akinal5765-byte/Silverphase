@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
         let result: [String: Any] = ["passed": cancellation && coldGrid && automatic == "passed", "coldGrid": coldGrid,
                                      "automatic": automatic,
                                      "cancellation": cancellation, "obsoleteRequests": 240, "checks": [
-            "batch paste develops visible and offscreen edits without a viewer, survives cold restore and follows edit/undo",
+            "default film and batch edits develop without a viewer, survive cold restore and follow edit/undo",
             "cold grid seeds source and edited thumbnails separately, rejects stale edits and repairs corrupt JPEGs",
             "two subscribers share an active decode; canceling one retains the other",
             "twenty abandoned windows never retain more pending requests than current demand",
@@ -30,21 +30,23 @@ import UniformTypeIdentifiers
         doc.editorVisible = false
         let first = MobilePhoto(name: "Visible", filename: "01.jpg")
         let second = MobilePhoto(name: "Offscreen", filename: "02.jpg")
-        let untouched = MobilePhoto(name: "Unedited", filename: "03.jpg")
+        let untouched = MobilePhoto(name: "Default film", filename: "03.jpg")
+        var imported = MobilePhoto(name: "Import meter", filename: "04.jpg")
+        MobileDocument.applyOriginalBrightnessIfNeeded(raw: true, capture: nil, legacyFilmOnly: false, to: &imported.recipe)
         defer {
-            MobileLibraryPreview.remove([first.id, second.id, untouched.id])
+            MobileLibraryPreview.remove([first.id, second.id, untouched.id, imported.id])
             try? FileManager.default.removeItem(at: directory)
         }
         let rect = CGRect(x: 0, y: 0, width: 720, height: 480)
         guard let image = CIContext().createCGImage(CIImage(color: CIColor(red: 0.25, green: 0.42, blue: 0.6))
                 .cropped(to: rect), from: rect) else { return "fixture" }
-        for item in [first, second, untouched] {
+        for item in [first, second, untouched, imported] {
             guard let writer = CGImageDestinationCreateWithURL(doc.url(for: item) as CFURL,
                 UTType.jpeg.identifier as CFString, 1, nil) else { return "writer" }
             CGImageDestinationAddImage(writer, image, nil)
             guard CGImageDestinationFinalize(writer) else { return "jpeg" }
         }
-        doc.photos = [first, second, untouched]
+        doc.photos = [first, second, untouched, imported]
         doc.selection = first.id
         var source = first
         source.recipe["exposure_compensation_ev"] = .double(-1)
@@ -55,16 +57,19 @@ import UniformTypeIdentifiers
         guard doc.pasteSettings(to: [first.id, second.id]) == 2,
               doc.photos[1].recipe["exposure_compensation_ev"] == .double(-1) else { return "paste" }
         let keys = doc.photos.map { doc.libraryPreviewURL($0) }
-        await doc.maintainGridThumbnails(visible: [(first.id, 320), (untouched.id, 576)])
+        await doc.maintainGridThumbnails(visible: [(first.id, 320), (untouched.id, 224)])
         guard let before = try? Data(contentsOf: keys[0]),
               MobileLibraryPreview.pixelEdge(at: keys[1]) != nil,
-              MobileLibraryPreview.pixelEdge(at: keys[2]) == nil,
-              doc.image == nil else { return "visible/offscreen" }
+              MobileLibraryPreview.pixelEdge(at: keys[2]) != nil,
+              MobileLibraryPreview.pixelEdge(at: keys[3]) != nil,
+              doc.image == nil, doc.pendingGridThumbnailCount == 0 else { return "visible/offscreen" }
         let reopened = MobileDocument(directory: directory)
         reopened.editorVisible = false
-        guard reopened.photos.count == 3, reopened.libraryPreviewURL(reopened.photos[1]) == keys[1] else { return "restore" }
+        guard reopened.photos.map({ reopened.libraryPreviewURL($0) }) == keys else { return "restore" }
+        try? FileManager.default.removeItem(at: keys[3])
         await reopened.maintainGridThumbnails(visible: [])
-        guard reopened.pendingGridThumbnails().isEmpty else { return "unresolved" }
+        guard reopened.pendingGridThumbnailCount == 0, MobileLibraryPreview.pixelEdge(at: keys[3]) != nil,
+              reopened.libraryPreviewVersions[untouched.id] == nil else { return "unresolved" }
         reopened.setDiscrete("exposure_compensation_ev", .double(1))
         let updated = reopened.libraryPreviewURL(reopened.photos[0])
         await reopened.maintainGridThumbnails(visible: [])
