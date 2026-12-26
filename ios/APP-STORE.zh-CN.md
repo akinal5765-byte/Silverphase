@@ -9,7 +9,7 @@ Silverphase 已在 [App Store](https://apps.apple.com/app/id6829987567) 提供�
 <a id="ios-151-build-30"></a>
 ## 1.5.1（30）· 2026-12-26
 
-使用公开素材，对应 [#132 合并后的 main 源码树](https://github.com/akinal5765-byte/Silverphase/commit/58decd6b3481600975bd0e12a56af70b7e3ccb97) 的签名正式构建已完成归档及导出。App Store Connect 中已保存中英文更新说明，Xcode 于北京时间 22:05 确认上传成功；App Store Connect 显示构建 30 正在处理，尚未送审。上一版 iOS 1.5.0（29）在 App Store Connect 显示可分发。[GitHub 源码记录](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.1)
+使用公开素材，对应 [#132 合并后的 main 源码树](https://github.com/akinal5765-byte/Silverphase/commit/58decd6b3481600975bd0e12a56af70b7e3ccb97) 的签名正式构建已完成归档及导出。App Store Connect 中已保存中英文更新说明，Xcode 于北京时间 22:05 确认上传成功；22:23 App Store Connect 确认构建 30 已提交，状态为正在等待审核，审核通过后自动发布。尚未确认公开上架。上一版 iOS 1.5.0（29）在 App Store Connect 显示可分发。[GitHub 源码记录](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.1)
 
 <a id="ios-150-build-29"></a>
 ## 1.5.0（29）· 2026-12-24

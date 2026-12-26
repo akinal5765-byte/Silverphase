@@ -17,7 +17,7 @@
 
 Silverphase 是一间在设备上运行的**开源数字暗房**，适用于 **macOS、iPhone 和 iPad**。
 
-**macOS 1.5.0 已发布，iOS／iPadOS 1.5.0 已获准分发；iOS 1.5.1（构建 30）已上传，等待送审。** 新版优化相机快门至显影、取景器画幅选择及图库预显影，并新增可选 Iris 图标。[查看 1.5.1 的变化](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.1) · [1.5.0 版本说明](docs/development/RELEASE-1.5.0.md#简体中文)
+**macOS 1.5.0 已发布，iOS／iPadOS 1.5.0 已获准分发；iOS 1.5.1（构建 30）已提交审核。** 新版优化相机快门至显影、取景器画幅选择及图库预显影，并新增可选 Iris 图标。[查看 1.5.1 的变化](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.1) · [1.5.0 版本说明](docs/development/RELEASE-1.5.0.md#简体中文)
 
 ### 同一张底片，两种相纸
 

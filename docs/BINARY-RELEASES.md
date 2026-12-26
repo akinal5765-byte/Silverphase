@@ -9,7 +9,7 @@ signing state and validation scope. Release builds may have incomplete features.
 
 The platforms maintain independent versions and build numbers. GitHub Releases lists source milestones and macOS installers. The App Store and TestFlight show the iOS builds available for installation. Historical GitHub iOS packages are unsigned.
 
-The current Mac installer is 1.5.0 (build 11). iOS/iPadOS 1.5.0 (29) is approved for distribution; 1.5.1 (30) is a [source milestone](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.1) that has been uploaded and is awaiting submission; see the [distribution record](../ios/APP-STORE.md#ios-151-build-30). Check the App Store or TestFlight for each channel’s installable version.
+The current Mac installer is 1.5.0 (build 11). iOS/iPadOS 1.5.0 (29) is approved for distribution; 1.5.1 (30) is a [source milestone](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.1) that has been submitted for review; see the [distribution record](../ios/APP-STORE.md#ios-151-build-30). Check the App Store or TestFlight for each channel’s installable version.
 
 ## macOS
 

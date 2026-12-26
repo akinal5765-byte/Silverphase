@@ -17,7 +17,7 @@
 
 Silverphase is an **open-source, on-device darkroom** for **macOS, iPhone and iPad**.
 
-**macOS 1.5.0 is available and iOS/iPadOS 1.5.0 is approved for distribution; iOS 1.5.1 (build 30) has been uploaded and is awaiting submission.** The update improves shutter-to-development response, capture aspect selection and gallery background development, and adds the optional Iris icon. [What’s new in 1.5.1](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.1) · [1.5.0 release notes](docs/development/RELEASE-1.5.0.md#english)
+**macOS 1.5.0 is available and iOS/iPadOS 1.5.0 is approved for distribution; iOS 1.5.1 (build 30) has been submitted for review.** The update improves shutter-to-development response, capture aspect selection and gallery background development, and adds the optional Iris icon. [What’s new in 1.5.1](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.1) · [1.5.0 release notes](docs/development/RELEASE-1.5.0.md#english)
 
 ### Same negative, two papers
 
