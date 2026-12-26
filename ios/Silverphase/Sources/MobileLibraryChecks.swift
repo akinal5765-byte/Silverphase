@@ -23,7 +23,7 @@ import UniformTypeIdentifiers
             "obsolete completions do not publish; only surviving and latest requests receive rasters",
             "stale RAW fit with film off produces a finished grid image under the effective decoder key",
             "concurrent real film edit wins; subsequent RAW fits write one manifest and survive reopening",
-            "a blocked thumbnail destination stays pending; retries are bounded and recover without opening the photo"
+            "a blocked thumbnail destination stays pending; retries recover offscreen and a committed write publishes on cancellation but not after an edit"
         ]]
         if let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: report, options: .atomic)
@@ -100,7 +100,20 @@ import UniformTypeIdentifiers
             guard doc.gridWriteFailureCount == 3, doc.pendingGridThumbnailCount == 1,
                   MobileLibraryPreview.pixelEdge(at: key) == nil else { return "failed write acknowledged or retried without bound" }
             try FileManager.default.removeItem(at: key)
+            let priorVersion = doc.libraryPreviewVersions[shot.id, default: 0]
+            let interrupted = Task { await doc.maintainGridThumbnails(visible: []) }
+            doc.afterGridThumbnailWriteForTesting = { result in
+                if result == .written { interrupted.cancel() }
+            }
+            await interrupted.value
+            doc.afterGridThumbnailWriteForTesting = nil
+            guard interrupted.isCancelled, doc.pendingGridThumbnailCount == 1,
+                  doc.libraryPreviewVersions[shot.id, default: 0] == priorVersion + 1,
+                  MobileLibraryPreview.pixelEdge(at: key) != nil else { return "committed JPEG not published on cancellation" }
             await doc.maintainGridThumbnails(visible: [])
+            guard doc.libraryPreviewVersions[shot.id, default: 0] == priorVersion + 1 else {
+                return "cache hit republished"
+            }
             let bytes = try Data(contentsOf: key)
             guard doc.pendingGridThumbnailCount == 0, let cached = CGImageSourceCreateWithData(bytes as CFData, nil),
                   let rendered = CGImageSourceCreateImageAtIndex(cached, 0, nil) else {
@@ -114,6 +127,17 @@ import UniformTypeIdentifiers
             // Compare the actual finished raster, not the uncropped camera input.
             guard MobileLibraryPreview.writeResult(rendered, to: key, source: doc.url(for: shot),
                 longerEdgeOnly: true) == .alreadySufficient else { return "equal cached edge rewritten" }
+            try FileManager.default.removeItem(at: key)
+            // The same boundary with an actual edit must not publish the
+            // obsolete recipe's pixels to the current cell.
+            doc.afterGridThumbnailWriteForTesting = { result in
+                if result == .written { doc.setLibraryFilm(nil, for: shot.id) }
+            }
+            await doc.maintainGridThumbnails(visible: [(shot.id, 448)])
+            doc.afterGridThumbnailWriteForTesting = nil
+            guard let edited = doc.libraryPhoto(withID: shot.id), doc.libraryPreviewURL(edited) != key,
+                  doc.libraryPreviewVersions[shot.id, default: 0] == priorVersion + 1,
+                  doc.pendingGridThumbnailCount == 1 else { return "obsolete committed JPEG published" }
         } catch { return "filesystem: \(error)" }
         return "passed"
     }

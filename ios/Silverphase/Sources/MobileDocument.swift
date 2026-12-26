@@ -158,6 +158,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
     var pendingGridThumbnailCount: Int { pendingThumbnails.count }
     private(set) var manifestWriteCount = 0
     private(set) var gridWriteFailureCount = 0
+    @ObservationIgnored var afterGridThumbnailWriteForTesting: ((MobileLibraryPreview.WriteResult) -> Void)?
 #endif
     var selection: UUID? { didSet { if oldValue != selection { canvasState.reset(); pendingDefaultValues = [:] } } }
     private var pendingDefaultValues: [String: WireValue] = [:]
@@ -737,12 +738,20 @@ final class MobileOriginalExport: Identifiable, Sendable {
                         let result = await Task.detached(priority: .utility) {
                             MobileLibraryPreview.writeResult(image, to: url, source: source, longerEdgeOnly: true)
                         }.value
-                        guard allowed(), let current = libraryPhoto(withID: id), libraryPreviewURL(current) == url else {
+#if DEBUG
+                        afterGridThumbnailWriteForTesting?(result)
+#endif
+                        // The atomic file write may have completed just as a
+                        // scroll cancelled this pass. Publish that durable
+                        // raster if its identity is still current; otherwise
+                        // a later cache hit can skip notification forever.
+                        guard let current = libraryPhoto(withID: id), libraryPreviewURL(current) == url else {
                             throw CancellationError()
                         }
+                        if result == .written { libraryPreviewDidWrite(id) }
+                        guard allowed() else { throw CancellationError() }
                         switch result {
-                        case .written: libraryPreviewDidWrite(id)
-                        case .alreadySufficient: break
+                        case .written, .alreadySufficient: break
                         case .failed:
 #if DEBUG
                             gridWriteFailureCount += 1
