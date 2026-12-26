@@ -7,7 +7,7 @@ Silverphase is available on the [App Store](https://apps.apple.com/app/id6829987
 <a id="ios-151-build-30"></a>
 ## 1.5.1 (30) · 2026-12-26
 
-The signed public-material build has been archived and exported from the source tree of [#132 merged into main](https://github.com/akinal5765-byte/Silverphase/commit/58decd6b3481600975bd0e12a56af70b7e3ccb97). English and Simplified Chinese version notes are saved in App Store Connect. Upload and submission are pending. The previous iOS 1.5.0 (29) shows approved for distribution in App Store Connect. [GitHub source milestone](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.1)
+The signed public-material build has been archived and exported from the source tree of [#132 merged into main](https://github.com/akinal5765-byte/Silverphase/commit/58decd6b3481600975bd0e12a56af70b7e3ccb97). English and Simplified Chinese version notes are saved in App Store Connect. Xcode confirmed upload at 22:05 China time; App Store Connect lists build 30 as processing. Submission is pending. The previous iOS 1.5.0 (29) shows approved for distribution in App Store Connect. [GitHub source milestone](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.1)
 
 <a id="ios-150-build-29"></a>
 ## 1.5.0 (29) · 2026-12-24

@@ -8,7 +8,7 @@ iPhone 与 iPad 用户可从 [App Store](https://apps.apple.com/app/id6829987567
 
 各平台的版本号和构建号独立维护。GitHub Releases 记录源码里程碑和 macOS 安装包；App Store 与 TestFlight 分别显示其渠道中可安装的 iOS 版本。GitHub 上历史 iOS 安装包均未签名。
 
-目前的 macOS 安装包是 1.5.0（构建 11）。iOS／iPadOS 1.5.0（29）已获准分发；1.5.1（30）已发布[源码里程碑](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.1)，正在准备送审，见[分发记录](../ios/APP-STORE.zh-CN.md#ios-151-build-30)。各渠道可安装版本以 App Store 或 TestFlight 为准。
+目前的 macOS 安装包是 1.5.0（构建 11）。iOS／iPadOS 1.5.0（29）已获准分发；1.5.1（30）已发布[源码里程碑](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.1)，已上传，等待送审，见[分发记录](../ios/APP-STORE.zh-CN.md#ios-151-build-30)。各渠道可安装版本以 App Store 或 TestFlight 为准。
 
 ## macOS
 
