@@ -220,7 +220,7 @@ enum MobileCameraLookChecks {
 
     /// A 384×256 Bayer mosaic with a deliberate baseline-exposure offset.
     /// TIFF/DNG tags and samples are generated in process, not a camera file.
-    private static func syntheticBayerDNG() -> Data {
+    static func syntheticBayerDNG() -> Data {
         let width = 384, height = 256
         typealias Tag = (kind: UInt16, count: UInt32, value: Data)
         var tags: [UInt16: Tag] = [:]
