@@ -7,8 +7,11 @@ import UniformTypeIdentifiers
 @MainActor enum MobileLibraryChecks {
     static func thumbnailCancellation() async {
         let report = URL.documentsDirectory.appendingPathComponent("thumbnail-cancellation-report.json")
-        let passed = await LibraryThumbnailCache.cancellationCheck()
-        let result: [String: Any] = ["passed": passed, "obsoleteRequests": 240, "checks": [
+        let cancellation = await LibraryThumbnailCache.cancellationCheck()
+        let coldGrid = await thumbnailRestore()
+        let result: [String: Any] = ["passed": cancellation && coldGrid, "coldGrid": coldGrid,
+                                     "cancellation": cancellation, "obsoleteRequests": 240, "checks": [
+            "cold grid seeds source and edited thumbnails separately, rejects stale edits and repairs corrupt JPEGs",
             "two subscribers share an active decode; canceling one retains the other",
             "twenty abandoned windows never retain more pending requests than current demand",
             "obsolete completions do not publish; only surviving and latest requests receive rasters"
@@ -16,6 +19,53 @@ import UniformTypeIdentifiers
         if let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: report, options: .atomic)
         }
+    }
+
+    private static func thumbnailRestore() async -> Bool {
+        let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let doc = MobileDocument(directory: directory)
+        let photo = MobilePhoto(name: "Grid", filename: "sample.jpg", sourceTypeIdentifier: UTType.rawImage.identifier)
+        defer { MobileLibraryPreview.remove(photo.id) }
+        let original = doc.url(for: photo)
+        let source = MobileLibraryPreview.sourceThumbnail(photo.id)
+        let settings = doc.libraryPreviewRendering
+        func request(_ photo: MobilePhoto) -> LibraryThumbnailRequest {
+            let key = MobileLibraryPreview.url(photo: photo, cropRemapsEffects: settings.cropRemapsEffects,
+                diBlueCompensation: settings.diBlueCompensation, rawDecodeSharpening: settings.rawDecodeSharpening,
+                rawDecodeLocalContrast: settings.rawDecodeLocalContrast, decoderVersion: "8.dng")
+            return LibraryThumbnailRequest(original: original, preview: key, version: 0, rawSourceID: photo.id)
+        }
+        let initial = request(photo)
+        let index = MobileLibraryPreview.LaunchIndex(system: ProcessInfo.processInfo.operatingSystemVersionString,
+                                                   tiles: [.init(id: photo.id, decoder: "8.dng")])
+        let context = CIContext()
+        func raster(_ width: CGFloat, _ height: CGFloat) -> CGImage? {
+            let rect = CGRect(x: 0, y: 0, width: width, height: height)
+            return context.createCGImage(CIImage(color: CIColor(red: 0.4, green: 0.4, blue: 0.4)).cropped(to: rect), from: rect)
+        }
+        guard let landscape = raster(96, 48), let portrait = raster(48, 96),
+              let writer = CGImageDestinationCreateWithURL(original as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return false }
+        CGImageDestinationAddImage(writer, landscape, nil)
+        guard CGImageDestinationFinalize(writer) else { return false }
+        try? FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data("invalid".utf8).write(to: source)
+        await LibraryThumbnailCache().load(initial)
+        guard MobileLibraryPreview.pixelEdge(at: source) == 96, MobileLibraryPreview.pixelEdge(at: initial.preview) == nil else { return false }
+        let cold = LibraryThumbnailCache()
+        await cold.preheat(index, photos: [photo], settings: settings).value
+        guard let first = cold.entry(for: initial).image, first.width > first.height,
+              MobileLibraryPreview.write(portrait, to: initial.preview, source: original) else { return false }
+        let edited = LibraryThumbnailCache()
+        await edited.preheat(index, photos: [photo], settings: settings).value
+        var other = photo
+        other.recipe["exposure_compensation_ev"] = .double(1)
+        guard let next = edited.entry(for: initial).image, next.height > next.width,
+              edited.entry(for: request(other)).image == nil else { return false }
+        await edited.load(request(other))
+        guard let fallback = edited.entry(for: request(other)).image, fallback.width > fallback.height else { return false }
+        MobileLibraryPreview.remove(photo.id)
+        return !FileManager.default.fileExists(atPath: source.path) && !FileManager.default.fileExists(atPath: initial.preview.path)
     }
 
     static func neutralPickerLifecycle() {

@@ -22,7 +22,7 @@ struct MobileLibrary: View {
     @State private var detailID = UUID()
     @State private var detailIDs: [UUID] = []
     @State private var detailGridBackdrop: UIImage?
-    @State private var thumbnails = LibraryThumbnailCache()
+    private var thumbnails: LibraryThumbnailCache { document.gridThumbnails }
     @State private var gridIsMoving = false
     @State private var gridQualityRenderer: MobileEngine?
     @State private var capturedGridTiles: [UUID: CGRect] = [:]
@@ -543,7 +543,7 @@ struct MobileLibrary: View {
         let source = CGSize(width: sourceAspect * 1000, height: 1000)
         let output = photo.geometry.outputSize(for: source)
         let aspect = LibraryThumbnailSizePolicy.normalized(output.width / max(1, output.height))
-        return LibraryThumbnailRequest(original: document.url(for: photo), preview: document.libraryPreviewURL(photo),
+        return LibraryThumbnailRequest(original: document.url(for: photo), preview: document.gridPreviewURL(photo),
             version: document.libraryPreviewVersions[photo.id, default: 0],
             pixelEdge: LibraryThumbnailSizePolicy.pixelEdge(size: size, scale: displayScale, squareAspect: square ? aspect : nil))
     }
@@ -562,7 +562,7 @@ struct MobileLibrary: View {
     private func nativeGridView(_ snapshot: LibraryGridCache.Snapshot, contentBounds: CGRect) -> some View {
         NativeLibraryGrid(snapshot: snapshot, square: squareThumbnails, contentBounds: contentBounds,
             minimumWidth: thumbnailSize.minimumWidth(regular: horizontalSizeClass == .regular),
-            store: nativeGrid, thumbnails: thumbnails, previewRevision: document.libraryPreviewRevision,
+            store: nativeGrid, thumbnails: thumbnails, previewRevision: document.gridPreviewRevision,
             previewRendering: document.libraryPreviewRendering,
             selectionEnabled: document.isSelectingPhotos && !document.isInteractionLocked,
             selected: document.selectedPhotoIDs, displayScale: displayScale,
@@ -574,7 +574,18 @@ struct MobileLibrary: View {
                 if liveHeading.day != day { liveHeading.day = day }
             },
             plan: { width, minimum in masonryCache.plan(snapshot: snapshot, width: width, minimumWidth: minimum, square: squareThumbnails) },
-            request: { photo, size in thumbnailRequest(photo, size: size, square: squareThumbnails) },
+            request: { photo, size in
+                var request = thumbnailRequest(photo, size: size, square: squareThumbnails)
+                // Avoid encoding large JPEGs while scrolling the rest of the library.
+                if let index = snapshot.indexes[photo.id], index < MobileLibraryPreview.LaunchIndex.limit, photo.isRAWSource {
+                    request.rawSourceID = photo.id
+                }
+                return request
+            },
+            rememberStart: { requests in
+                guard search.isEmpty, !rawOnly, formatFilter == nil, minimumRating == 0, flagFilter == "all" else { return }
+                document.rememberGridStart(requests)
+            },
             tileContent: { photo in AnyView(photoCell(photo)) },
             tileMenu: { photo in galleryTileMenu(photo) },
             onMoving: { setGridMoving($0) },
@@ -1219,6 +1230,7 @@ struct LibraryThumbnailRequest: Hashable, Sendable {
     let preview: URL
     let version: Int
     var pixelEdge: Int = 224
+    var rawSourceID: UUID?
 
     var cacheKey: NSString { "\(original.absoluteString)\n\(preview.absoluteString)\n\(version)\n\(pixelEdge)" as NSString }
 }
@@ -1236,11 +1248,23 @@ private actor LibraryThumbnailDecoder {
             guard !Task.isCancelled else { return nil }
             if let preview = Self.decode(request.preview, edge: request.pixelEdge, embeddedFirst: false) { return preview }
             guard !Task.isCancelled else { return nil }
-            return Self.decode(request.original, edge: request.pixelEdge, embeddedFirst: true)
+            guard let id = request.rawSourceID else {
+                return Self.decode(request.original, edge: request.pixelEdge, embeddedFirst: true)
+            }
+            if let cached = Self.decode(MobileLibraryPreview.sourceThumbnail(id), edge: request.pixelEdge, embeddedFirst: false) {
+                return cached
+            }
+            // Extract once at the grid ceiling, even on a small grid. An
+            // embedded preview may itself be smaller; keep that fast path.
+            guard !Task.isCancelled,
+                  let image = Self.decode(request.original, edge: LibraryThumbnailSizePolicy.maximumEdge, embeddedFirst: true),
+                  !Task.isCancelled else { return nil }
+            MobileLibraryPreview.storeSourceThumbnail(image, id: id, original: request.original)
+            return image
         }
     }
 
-    private static func decode(_ url: URL, edge: Int, embeddedFirst: Bool) -> CGImage? {
+    static func decode(_ url: URL, edge: Int, embeddedFirst: Bool) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL,
                 [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         var options: [CFString: Any] = [
@@ -1263,6 +1287,42 @@ private actor LibraryThumbnailDecoder {
 /// work stay off the main actor. An edit keeps the same photo's last good
 /// bitmap until its new preview is ready; no other photo can supply a fallback.
 @MainActor final class LibraryThumbnailCache {
+    // Max 48 small, temporary first frames while the normal display tier
+    // decodes. Keep the first row resident even with a wide prefetch window.
+    private final class LaunchRasters: @unchecked Sendable {
+        // NSCache supports concurrent access; keys and images are immutable.
+        let images = NSCache<NSURL, CGImage>()
+        init() { images.totalCostLimit = 16 * 1024 * 1024 }
+    }
+    private let launch = LaunchRasters()
+
+    @discardableResult
+    func preheat(_ index: MobileLibraryPreview.LaunchIndex, photos: [MobilePhoto],
+                 settings: MobileDocument.LibraryPreviewRendering) -> Task<Void, Never> {
+        Task.detached(priority: .userInitiated) { [launch] in
+            guard !index.tiles.isEmpty else { return }
+            let ids = Set(index.tiles.map(\.id))
+            var records: [UUID: MobilePhoto] = [:]
+            for photo in photos where ids.contains(photo.id) {
+                records[photo.id] = photo
+                if records.count == ids.count { break }
+            }
+            for tile in index.tiles {
+                guard let photo = records[tile.id] else { continue }
+                autoreleasepool {
+                    let key = MobileLibraryPreview.url(photo: photo, cropRemapsEffects: settings.cropRemapsEffects,
+                        diBlueCompensation: settings.diBlueCompensation, rawDecodeSharpening: settings.rawDecodeSharpening,
+                        rawDecodeLocalContrast: settings.rawDecodeLocalContrast, decoderVersion: tile.decoder ?? "unavailable")
+                    let image = LibraryThumbnailDecoder.decode(key, edge: 224, embeddedFirst: false)
+                        ?? LibraryThumbnailDecoder.decode(MobileLibraryPreview.sourceThumbnail(tile.id), edge: 224, embeddedFirst: false)
+                    if let image {
+                        launch.images.setObject(image, forKey: key as NSURL, cost: image.bytesPerRow * image.height)
+                    }
+                }
+            }
+        }
+    }
+
     private let decoded = NSCache<NSString, LibraryThumbnailEntry>()
     private let previous = NSCache<NSURL, CGImage>()
     private let lastPreviewBySource = NSCache<NSURL, NSURL>()
@@ -1318,6 +1378,7 @@ private actor LibraryThumbnailDecoder {
     private func publish(_ item: Refinement) {
         let cost = item.raster.bytesPerRow * item.raster.height
         let preview = item.request.preview as NSURL
+        launch.images.removeObject(forKey: preview)
         item.entry.image = item.raster
         if latest.object(forKey: item.request.original as NSURL) == item.request.cacheKey {
             previous.setObject(item.raster, forKey: preview, cost: cost)
@@ -1464,7 +1525,8 @@ private actor LibraryThumbnailDecoder {
         let key = request.cacheKey
         if let entry = decoded.object(forKey: key) ?? liveEntries[key]?.value { return entry }
         let preview = request.preview as NSURL
-        let fallback = previous.object(forKey: preview)
+        let seed = request.version == 0 ? launch.images.object(forKey: preview) : nil
+        let fallback = previous.object(forKey: preview) ?? seed
         let entry = LibraryThumbnailEntry(fallback: fallback)
         // Cache eviction must not disconnect a visible SwiftUI tile from the
         // async decoder's completion. Keep one identity while it's observed.
@@ -1702,6 +1764,7 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
     let onVisibleDay: (MobilePhoto) -> Void
     let plan: (CGFloat, CGFloat) -> LibraryMasonryPlan
     let request: (MobilePhoto, CGSize) -> LibraryThumbnailRequest
+    let rememberStart: ([LibraryThumbnailRequest]) -> Void
     let tileContent: (MobilePhoto) -> AnyView
     let tileMenu: (MobilePhoto) -> UIMenu
     let onMoving: (Bool) -> Void
@@ -2044,6 +2107,7 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
                           parent.snapshot.photos[tile.index].id == tile.id else { return nil }
                     return parent.request(parent.snapshot.photos[tile.index], tile.frame.size)
                 } as [LibraryThumbnailRequest]
+                if band == 0 { parent.rememberStart(requests) }
                 await parent.thumbnails.prepare(requests)
             }
         }
@@ -2160,7 +2224,12 @@ private struct LibraryHeaderTitle: View {
         // layout callback that reads those margins.
         safeGeometryTask = Task { [weak self, weak host] in
             guard let self, !Task.isCancelled else { return }
-            applySafeGeometry(geometry, host: host)
+            // The Duo rail settles after the first layout. Commit the new
+            // column count here so cached cells don't fly across the grid.
+            UIView.performWithoutAnimation {
+                applySafeGeometry(geometry, host: host)
+                collection.layoutIfNeeded()
+            }
         }
     }
 

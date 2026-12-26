@@ -30,12 +30,53 @@ enum MobileLibraryPreview {
         return URL.cachesDirectory.appendingPathComponent("Silverphase-Previews", isDirectory: true)
             .appendingPathComponent(photo.id.uuidString + "-" + digest + ".jpg")
     }
+    // Only the first screen and a small scroll margin. No paths, recipes
+    // or pixels in the index. A system update invalidates decoder hints.
+    struct LaunchTile: Codable, Equatable, Sendable {
+        let id: UUID
+        let decoder: String?
+    }
+    struct LaunchIndex: Codable, Equatable, Sendable {
+        static let limit = 48
+        let system: String
+        let tiles: [LaunchTile]
+
+        static func load(from url: URL) -> Self? {
+            guard let data = try? Data(contentsOf: url),
+                  let index = try? JSONDecoder().decode(Self.self, from: data),
+                  index.system == ProcessInfo.processInfo.operatingSystemVersionString,
+                  index.tiles.count <= limit else { return nil }
+            return index
+        }
+    }
+
+    // Imported originals are immutable. Keep the grid fallback separate from
+    // finished previews: it must never satisfy a render, export or quality check.
+    static func sourceThumbnail(_ id: UUID) -> URL {
+        URL.cachesDirectory.appendingPathComponent("Silverphase-SourceThumbnails", isDirectory: true)
+            .appendingPathComponent(id.uuidString + ".jpg")
+    }
+
+    static func storeSourceThumbnail(_ image: CGImage, id: UUID, original: URL) {
+        let url = sourceThumbnail(id)
+        let data = NSMutableData()
+        guard let writer = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(writer, image, [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary)
+        guard CGImageDestinationFinalize(writer), !Task.isCancelled else { return }
+        lock.lock(); defer { lock.unlock() }
+        // Deletion removes the original before evicting its caches.
+        guard FileManager.default.fileExists(atPath: original.path) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? (data as Data).write(to: url, options: .atomic)
+    }
+
     static func remove(_ id: UUID) { remove([id]) }
 
     static func remove(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
         let prefixes = Set(ids.map { $0.uuidString + "-" })
         lock.lock(); defer { lock.unlock() }
+        for id in ids { try? FileManager.default.removeItem(at: sourceThumbnail(id)) }
         let folder = URL.cachesDirectory.appendingPathComponent("Silverphase-Previews", isDirectory: true)
         for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
             where prefixes.contains(String(file.lastPathComponent.prefix(37))) {

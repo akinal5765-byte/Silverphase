@@ -118,6 +118,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
     @ObservationIgnored private let libraryPreviewKeys = NSCache<NSUUID, LibraryPreviewKeyEntry>()
     private(set) var libraryPreviewVersions: [UUID: Int] = [:]
     private(set) var libraryPreviewRevision: UInt64 = 0
+    private(set) var gridPreviewRevision: UInt64 = 0
     var selection: UUID? { didSet { if oldValue != selection { canvasState.reset(); pendingDefaultValues = [:] } } }
     private var pendingDefaultValues: [String: WireValue] = [:]
     let canvasState = MobileCanvasState()
@@ -349,6 +350,11 @@ final class MobileOriginalExport: Identifiable, Sendable {
         do {
             let snapshot = try MobileLibraryStore(directory: self.directory).load()
             photos = snapshot.photos
+            if !photos.isEmpty, let index = MobileLibraryPreview.LaunchIndex.load(from: gridIndexURL) {
+                gridIndex = index
+                for tile in index.tiles { gridDecoderHints[tile.id] = tile.decoder }
+                gridThumbnails.preheat(index, photos: photos, settings: libraryPreviewRendering)
+            }
             selection = snapshot.selection.flatMap { id in photos.contains { $0.id == id } ? id : nil }
             libraryWritable = true
         } catch { libraryReadError = T("Could not read the library: \(error.localizedDescription)", "读取图库失败：\(error.localizedDescription)", "讀取圖庫失敗：\(error.localizedDescription)"); self.error = libraryReadError }
@@ -430,6 +436,39 @@ final class MobileOriginalExport: Identifiable, Sendable {
     private static let probeQueue = DispatchQueue(label: "Silverphase.RAWVersion", qos: .utility)
     @ObservationIgnored private var probedSources: Set<URL> = []
 
+    // Only a hint for locating a previous launch's grid JPEG. Never pin a
+    // decoder, calibrate exposure or render from it. A real probe wins.
+    @ObservationIgnored private var gridDecoderHints: [UUID: String] = [:]
+    @ObservationIgnored let gridThumbnails = LibraryThumbnailCache()
+    @ObservationIgnored private var gridIndex: MobileLibraryPreview.LaunchIndex?
+    @ObservationIgnored private var hintSave: Task<Void, Never>?
+    private var gridIndexURL: URL {
+        URL.cachesDirectory.appendingPathComponent("Grid-" + directory.lastPathComponent + ".json")
+    }
+
+    func rememberGridStart(_ requests: [LibraryThumbnailRequest]) {
+        let tiles = requests.prefix(MobileLibraryPreview.LaunchIndex.limit).compactMap { request -> MobileLibraryPreview.LaunchTile? in
+            guard let id = request.rawSourceID else { return nil }
+            return .init(id: id, decoder: RAWDecoder.knownVersion(for: request.original) ?? gridDecoderHints[id])
+        }
+        let index = MobileLibraryPreview.LaunchIndex(system: ProcessInfo.processInfo.operatingSystemVersionString, tiles: tiles)
+        guard gridIndex != index else { return }
+        gridIndex = index
+        hintSave?.cancel()
+        let url = gridIndexURL
+        hintSave = Task.detached(priority: .utility) {
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            try? JSONEncoder().encode(index).write(to: url, options: .atomic)
+        }
+    }
+
+    func gridPreviewURL(_ photo: MobilePhoto) -> URL {
+        guard photo.isRAWSource else { return libraryPreviewURL(photo) }
+        let version = previewVersion(photo)
+        let hint = version == "unavailable" ? gridDecoderHints[photo.id] : nil
+        return libraryPreviewURL(photo, version: hint ?? version)
+    }
+
     private func previewVersion(_ photo: MobilePhoto) -> String {
         guard photo.isRAWSource else { return "" }
         let source = url(for: photo)
@@ -437,8 +476,16 @@ final class MobileOriginalExport: Identifiable, Sendable {
         if probedSources.insert(source).inserted {
             let id = photo.id
             Self.probeQueue.async { [weak self] in
-                _ = RAWDecoder.version(for: source)
-                Task { @MainActor [weak self] in self?.libraryPreviewDidWrite(id) }
+                let version = RAWDecoder.version(for: source)
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    // A probe changes the URL when necessary. It never writes
+                    // pixels, so do not evict a warm cell by bumping its version.
+                    let prior = gridDecoderHints[id] ?? "unavailable"
+                    if version == "unavailable" { gridDecoderHints[id] = nil }
+                    if prior != version { gridPreviewRevision &+= 1 }
+                    if version != "unavailable" { libraryPreviewRevision &+= 1 }
+                }
             }
         }
         return "unavailable"
@@ -457,7 +504,10 @@ final class MobileOriginalExport: Identifiable, Sendable {
     }
 
     func libraryPreviewURL(_ photo: MobilePhoto) -> URL {
-        let version = previewVersion(photo)
+        libraryPreviewURL(photo, version: previewVersion(photo))
+    }
+
+    private func libraryPreviewURL(_ photo: MobilePhoto, version: String) -> URL {
         let rendering = libraryPreviewRendering
         let crop = rendering.cropRemapsEffects
         let blue = rendering.diBlueCompensation
@@ -485,7 +535,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         }
         // A late fallback changes the fit backing a zoomed tile. Observe the
         // notification, but keep ordinary writes of the same version idempotent.
-        if photo.isRAWSource { _ = libraryPreviewVersions[photo.id] }
+        if photo.isRAWSource { _ = libraryPreviewRevision }
         return MobileLibraryPreview.url(photo: input, cropRemapsEffects: preferences.values.cropRemapsEffects,
                                         diBlueCompensation: preferences.values.diBlueCompensation,
                                         rawDecodeSharpening: preferences.values.rawDecodeSharpening,
@@ -821,6 +871,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
     }
     private func libraryPreviewDidWrite(_ photoID: UUID) {
         libraryPreviewVersions[photoID, default: 0] += 1
+        gridPreviewRevision &+= 1
         libraryPreviewRevision &+= 1
     }
     func url(for photo: MobilePhoto) -> URL { directory.appendingPathComponent(photo.filename) }
@@ -1629,6 +1680,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
             do { if FileManager.default.fileExists(atPath: url(for: photo).path) { try FileManager.default.removeItem(at: url(for: photo)) } }
             catch { self.error = T("The photo left the library, but cleaning up the original failed: \(error.localizedDescription)", "照片已从图库移除，但清理原文件失败：\(error.localizedDescription)", "照片已從圖庫移除，但清理原檔案失敗：\(error.localizedDescription)") }
         }
+        for id in ids { gridDecoderHints[id] = nil }
         MobileLibraryPreview.remove(ids)
         if plan.locked > 0 {
             postNotification(T("Deleted \(removed.count) · Kept \(plan.locked) locked",
