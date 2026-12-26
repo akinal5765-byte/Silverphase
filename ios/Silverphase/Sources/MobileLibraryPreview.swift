@@ -40,6 +40,9 @@ enum MobileLibraryPreview {
         static let limit = 48
         let system: String
         let tiles: [LaunchTile]
+        // Independent of the 48 preheated bitmaps. Also locate previously
+        // developed RAW frames when scrolling beyond the launch window.
+        var decoders: [UUID: String]? = nil
 
         static func load(from url: URL) -> Self? {
             guard let data = try? Data(contentsOf: url),
@@ -57,7 +60,28 @@ enum MobileLibraryPreview {
             .appendingPathComponent(id.uuidString + ".jpg")
     }
 
-    static func storeSourceThumbnail(_ image: CGImage, id: UUID, original: URL) {
+    // Do not tie up either visible decoder with JPEG encoding. Bound the
+    // retained bitmaps during a fast flick. Skipped writes can retry on demand.
+    private static let sourceWrites = DispatchQueue(label: "Silverphase.SourceThumbnails", qos: .utility)
+    private static let writeSlots = DispatchSemaphore(value: 6)
+
+    static func enqueueSourceThumbnail(_ image: CGImage, id: UUID, original: URL) {
+        guard writeSlots.wait(timeout: .now()) == .success else { return }
+        sourceWrites.async {
+            defer { writeSlots.signal() }
+            storeSourceThumbnail(image, id: id, original: original)
+        }
+    }
+
+#if DEBUG
+    static func finishSourceWrites() async {
+        await withCheckedContinuation { continuation in
+            sourceWrites.async { continuation.resume() }
+        }
+    }
+#endif
+
+    private static func storeSourceThumbnail(_ image: CGImage, id: UUID, original: URL) {
         let url = sourceThumbnail(id)
         let data = NSMutableData()
         guard let writer = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return }

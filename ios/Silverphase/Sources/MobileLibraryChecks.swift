@@ -9,8 +9,11 @@ import UniformTypeIdentifiers
         let report = URL.documentsDirectory.appendingPathComponent("thumbnail-cancellation-report.json")
         let cancellation = await LibraryThumbnailCache.cancellationCheck()
         let coldGrid = await thumbnailRestore()
-        let result: [String: Any] = ["passed": cancellation && coldGrid, "coldGrid": coldGrid,
+        let automatic = await automaticThumbnails()
+        let result: [String: Any] = ["passed": cancellation && coldGrid && automatic == "passed", "coldGrid": coldGrid,
+                                     "automatic": automatic,
                                      "cancellation": cancellation, "obsoleteRequests": 240, "checks": [
+            "batch paste develops visible and offscreen edits without a viewer, survives cold restore and follows edit/undo",
             "cold grid seeds source and edited thumbnails separately, rejects stale edits and repairs corrupt JPEGs",
             "two subscribers share an active decode; canceling one retains the other",
             "twenty abandoned windows never retain more pending requests than current demand",
@@ -19,6 +22,59 @@ import UniformTypeIdentifiers
         if let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: report, options: .atomic)
         }
+    }
+
+    private static func automaticThumbnails() async -> String {
+        let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let doc = MobileDocument(directory: directory)
+        doc.editorVisible = false
+        let first = MobilePhoto(name: "Visible", filename: "01.jpg")
+        let second = MobilePhoto(name: "Offscreen", filename: "02.jpg")
+        let untouched = MobilePhoto(name: "Unedited", filename: "03.jpg")
+        defer {
+            MobileLibraryPreview.remove([first.id, second.id, untouched.id])
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let rect = CGRect(x: 0, y: 0, width: 720, height: 480)
+        guard let image = CIContext().createCGImage(CIImage(color: CIColor(red: 0.25, green: 0.42, blue: 0.6))
+                .cropped(to: rect), from: rect) else { return "fixture" }
+        for item in [first, second, untouched] {
+            guard let writer = CGImageDestinationCreateWithURL(doc.url(for: item) as CFURL,
+                UTType.jpeg.identifier as CFString, 1, nil) else { return "writer" }
+            CGImageDestinationAddImage(writer, image, nil)
+            guard CGImageDestinationFinalize(writer) else { return "jpeg" }
+        }
+        doc.photos = [first, second, untouched]
+        doc.selection = first.id
+        var source = first
+        source.recipe["exposure_compensation_ev"] = .double(-1)
+        source.recipe["film_stock"] = .string("kodak_gold_200")
+        source.recipe["grain_active"] = .bool(false)
+        source.recipe["glare_active"] = .bool(false)
+        doc.copySettings(source, groups: [.camera, .film, .output])
+        guard doc.pasteSettings(to: [first.id, second.id]) == 2,
+              doc.photos[1].recipe["exposure_compensation_ev"] == .double(-1) else { return "paste" }
+        let keys = doc.photos.map { doc.libraryPreviewURL($0) }
+        await doc.maintainGridThumbnails(visible: [(first.id, 320), (untouched.id, 576)])
+        guard let before = try? Data(contentsOf: keys[0]),
+              MobileLibraryPreview.pixelEdge(at: keys[1]) != nil,
+              MobileLibraryPreview.pixelEdge(at: keys[2]) == nil,
+              doc.image == nil else { return "visible/offscreen" }
+        let reopened = MobileDocument(directory: directory)
+        reopened.editorVisible = false
+        guard reopened.photos.count == 3, reopened.libraryPreviewURL(reopened.photos[1]) == keys[1] else { return "restore" }
+        await reopened.maintainGridThumbnails(visible: [])
+        guard reopened.pendingGridThumbnails().isEmpty else { return "unresolved" }
+        reopened.setDiscrete("exposure_compensation_ev", .double(1))
+        let updated = reopened.libraryPreviewURL(reopened.photos[0])
+        await reopened.maintainGridThumbnails(visible: [])
+        guard updated != keys[0], let after = try? Data(contentsOf: updated), before != after else { return "edit" }
+        reopened.undo()
+        guard reopened.libraryPreviewURL(reopened.photos[0]) == keys[0] else { return "undo" }
+        try? FileManager.default.removeItem(at: keys[0])
+        await reopened.maintainGridThumbnails(visible: [])
+        guard MobileLibraryPreview.pixelEdge(at: keys[0]) != nil else { return "regenerate" }
+        return "passed"
     }
 
     private static func thumbnailRestore() async -> Bool {
@@ -51,6 +107,7 @@ import UniformTypeIdentifiers
         try? FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? Data("invalid".utf8).write(to: source)
         await LibraryThumbnailCache().load(initial)
+        await MobileLibraryPreview.finishSourceWrites()
         guard MobileLibraryPreview.pixelEdge(at: source) == 96, MobileLibraryPreview.pixelEdge(at: initial.preview) == nil else { return false }
         let cold = LibraryThumbnailCache()
         await cold.preheat(index, photos: [photo], settings: settings).value

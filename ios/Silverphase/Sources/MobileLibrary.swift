@@ -24,7 +24,6 @@ struct MobileLibrary: View {
     @State private var detailGridBackdrop: UIImage?
     private var thumbnails: LibraryThumbnailCache { document.gridThumbnails }
     @State private var gridIsMoving = false
-    @State private var gridQualityRenderer: MobileEngine?
     @State private var capturedGridTiles: [UUID: CGRect] = [:]
     @State private var detailEditor: LibraryEditorRequest?
     @State private var detailCopy: MobileSettingsCopyRequest?
@@ -494,7 +493,10 @@ struct MobileLibrary: View {
         copyRequest = MobileSettingsCopyRequest(source: photo, items: document.copyItems)
     }
     private struct QualityWindow: Equatable {
-        let gridKey: LibraryGridCache.Key
+        let generation: UInt64
+        let rendering: MobileDocument.LibraryPreviewRendering
+        let first: UUID?
+        let height: CGFloat
         let anchor: UUID?
         let modeSquare: Bool
         let tier: LibraryThumbnailSize
@@ -504,10 +506,11 @@ struct MobileLibrary: View {
 
     private func qualityWindow(_ snapshot: LibraryGridCache.Snapshot) -> QualityWindow? {
         guard !gridIsMoving, scenePhase == .active, !document.isInteractionLocked,
-              !document.isSelectingPhotos, !document.editorVisible, detail == nil,
+              !document.editorVisible, detail == nil,
               !showingCamera, !pickingPhotos, !importing, gridViewport.width > 0,
               !ProcessInfo.processInfo.isLowPowerModeEnabled else { return nil }
-        return QualityWindow(gridKey: snapshot.key, anchor: visiblePhotoID,
+        return QualityWindow(generation: document.thumbnailWorkRevision, rendering: document.libraryPreviewRendering,
+            first: snapshot.ids.first, height: gridViewport.height, anchor: visiblePhotoID,
             modeSquare: squareThumbnails, tier: thumbnailSize, width: gridViewport.width, scale: displayScale)
     }
 
@@ -519,19 +522,12 @@ struct MobileLibrary: View {
         guard qualityWindow(gridSnapshot) == request, !Task.isCancelled else { return }
         guard let plan = nativeGrid.layout?.plan else { return }
         let range = gridViewport.top...(gridViewport.top + gridViewport.height + LibraryMasonryViewport.scrollStep)
-        let choices = plan.tiles(in: range).prefix(14).compactMap { tile -> (MobilePhoto, CGSize)? in
-            guard snapshot.photos.indices.contains(tile.index), snapshot.photos[tile.index].id == tile.id else { return nil }
-            return (snapshot.photos[tile.index], tile.frame.size)
+        let choices = plan.tiles(in: range).compactMap { tile -> (UUID, Int)? in
+            guard let photo = document.libraryPhoto(withID: tile.id) else { return nil }
+            let thumb = thumbnailRequest(photo, size: tile.frame.size, square: request.modeSquare)
+            return (tile.id, thumb.pixelEdge)
         }
-        for (photo, size) in choices {
-            guard !Task.isCancelled, qualityWindow(gridSnapshot) == request else { return }
-            let thumb = thumbnailRequest(photo, size: size, square: request.modeSquare)
-            guard thumb.pixelEdge >= 448, thumbnails.beginQualityUpgrade(thumb) else { continue }
-            let renderer = gridQualityRenderer ?? MobileEngine()
-            gridQualityRenderer = renderer
-            await document.sharpenCachedLibraryThumbnail(photo, to: thumb.pixelEdge, using: renderer)
-            if Task.isCancelled { thumbnails.retryQualityUpgrade(thumb); return }
-        }
+        await document.maintainGridThumbnails(visible: choices)
     }
 
     private func currentGridTransitionFrames() -> [UUID: CGRect] {
@@ -576,10 +572,7 @@ struct MobileLibrary: View {
             plan: { width, minimum in masonryCache.plan(snapshot: snapshot, width: width, minimumWidth: minimum, square: squareThumbnails) },
             request: { photo, size in
                 var request = thumbnailRequest(photo, size: size, square: squareThumbnails)
-                // Avoid encoding large JPEGs while scrolling the rest of the library.
-                if let index = snapshot.indexes[photo.id], index < MobileLibraryPreview.LaunchIndex.limit, photo.isRAWSource {
-                    request.rawSourceID = photo.id
-                }
+                request.rawSourceID = photo.isRAWSource ? photo.id : nil
                 return request
             },
             rememberStart: { requests in
@@ -1259,7 +1252,7 @@ private actor LibraryThumbnailDecoder {
             guard !Task.isCancelled,
                   let image = Self.decode(request.original, edge: LibraryThumbnailSizePolicy.maximumEdge, embeddedFirst: true),
                   !Task.isCancelled else { return nil }
-            MobileLibraryPreview.storeSourceThumbnail(image, id: id, original: request.original)
+            MobileLibraryPreview.enqueueSourceThumbnail(image, id: id, original: request.original)
             return image
         }
     }
@@ -1312,7 +1305,7 @@ private actor LibraryThumbnailDecoder {
                 autoreleasepool {
                     let key = MobileLibraryPreview.url(photo: photo, cropRemapsEffects: settings.cropRemapsEffects,
                         diBlueCompensation: settings.diBlueCompensation, rawDecodeSharpening: settings.rawDecodeSharpening,
-                        rawDecodeLocalContrast: settings.rawDecodeLocalContrast, decoderVersion: tile.decoder ?? "unavailable")
+                        rawDecodeLocalContrast: settings.rawDecodeLocalContrast, decoderVersion: index.decoders?[tile.id] ?? tile.decoder ?? "unavailable")
                     let image = LibraryThumbnailDecoder.decode(key, edge: 224, embeddedFirst: false)
                         ?? LibraryThumbnailDecoder.decode(MobileLibraryPreview.sourceThumbnail(tile.id), edge: 224, embeddedFirst: false)
                     if let image {
@@ -1336,7 +1329,6 @@ private actor LibraryThumbnailDecoder {
     }
     private var liveEntries: [NSString: EntryReference] = [:]
     private let prepared = NSCache<NSURL, PreparedRequest>()
-    private let qualityAttempts = NSCache<NSString, NSNumber>()
     private let decoders = [LibraryThumbnailDecoder(), LibraryThumbnailDecoder()]
 #if DEBUG
     private var testDecode: (@Sendable (LibraryThumbnailRequest) async -> CGImage?)?
@@ -1394,7 +1386,6 @@ private actor LibraryThumbnailDecoder {
     init() {
         decoded.totalCostLimit = 64 * 1024 * 1024
         decoded.countLimit = 1024
-        qualityAttempts.countLimit = 1024
         latest.countLimit = 1024
         lastPreviewBySource.countLimit = 1024
         prepared.countLimit = 1024
@@ -1493,7 +1484,7 @@ private actor LibraryThumbnailDecoder {
         cache.decoded.removeAllObjects()
         guard cache.entry(for: request) === entry else { return false }
         cache.setScrolling(false)
-        return entry.image === refined
+        return entry.image === refined && NativeLibraryGrid.rasterHandoffCheck(request, cache: cache)
     }
     #endif
 
@@ -1508,17 +1499,6 @@ private actor LibraryThumbnailDecoder {
               decoded.object(forKey: candidate.cacheKey)?.image != nil ||
                 liveEntries[candidate.cacheKey]?.value?.image != nil else { return nil }
         return candidate
-    }
-
-    func beginQualityUpgrade(_ request: LibraryThumbnailRequest) -> Bool {
-        let key = request.cacheKey
-        guard qualityAttempts.object(forKey: key) == nil else { return false }
-        qualityAttempts.setObject(true, forKey: key)
-        return true
-    }
-
-    func retryQualityUpgrade(_ request: LibraryThumbnailRequest) {
-        qualityAttempts.removeObject(forKey: request.cacheKey)
     }
 
     func entry(for request: LibraryThumbnailRequest) -> LibraryThumbnailEntry {
@@ -1808,6 +1788,24 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
         }
     }
 
+#if DEBUG
+    static func rasterHandoffCheck(_ request: LibraryThumbnailRequest, cache: LibraryThumbnailCache) -> Bool {
+        let cell = TileCell(frame: .zero)
+        cell.bindRaster(request, cache: cache, cornerRadius: 0)
+        cell.key = CellKey(request: request, selectionEnabled: false, selected: false, raw: true,
+                           rating: 0, flag: "none", locked: false, size: .zero, square: true)
+        guard let view = cell.backgroundView as? UIImageView, let initial = view.image else { return false }
+        let next = LibraryThumbnailRequest(original: request.original, preview: request.preview, version: 2)
+        cell.bindRaster(next, cache: cache, cornerRadius: 0)
+        guard view.image === initial else { return false }
+        let other = LibraryThumbnailRequest(original: request.original.appendingPathExtension("other"),
+                                            preview: request.preview.appendingPathExtension("other"), version: 0)
+        cell.bindRaster(other, cache: cache, cornerRadius: 0)
+        defer { cell.prepareForReuse() }
+        return view.image == nil
+    }
+#endif
+
     private struct CellKey: Equatable {
         let request: LibraryThumbnailRequest
         let selectionEnabled: Bool
@@ -1885,21 +1883,26 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
             rasterView.layer.cornerRadius = cornerRadius
             let entry = cache.entry(for: request)
             guard rasterEntry !== entry else { return }
+            // A decoder probe can re-key a visible photo while its new
+            // JPEG is still on disk. Never clear that view between the two
+            // rasters. A different photo must start with its own pixels.
+            let samePhoto = key?.request.original == request.original
             loadingRaster?.cancel()
             rasterEntry = entry
-            observeRaster(entry)
+            observeRaster(entry, keepDisplayed: samePhoto)
             loadingRaster = Task(priority: .userInitiated) {
                 await cache.loadVisible(request, entry: entry)
             }
         }
 
-        private func observeRaster(_ entry: LibraryThumbnailEntry) {
+        private func observeRaster(_ entry: LibraryThumbnailEntry, keepDisplayed: Bool = false) {
             let raster = withObservationTracking { entry.image } onChange: { [weak self, weak entry] in
                 Task { @MainActor in
                     guard let self, let entry, self.rasterEntry === entry else { return }
                     self.observeRaster(entry)
                 }
             }
+            if keepDisplayed && raster == nil { return }
             guard rasterView.image?.cgImage !== raster else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
