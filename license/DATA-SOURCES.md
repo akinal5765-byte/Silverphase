@@ -165,3 +165,9 @@ where applicable.
 These are calibration values for the simulated enlarger. The source film
 and paper measurements are unchanged. See `UPSTREAM.json` for the baseline
 table hash and the calibration scope.
+
+## Negs datasheet camera films (experimental)
+
+23 new colour film profiles prepared by Noah Haasis for Negs using Andrea Volpato's spektrafilm method, CC BY-SA 4.0.
+The pinned revision, input/output hashes, authorship, adaptations and engine differences are recorded in
+`engine/resources_product/UPSTREAM.json` and `engine/resources_product/NEGS-PROFILES-NOTICE.md`.

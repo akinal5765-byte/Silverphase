@@ -134,7 +134,9 @@ double DirSaturation::apply(int channel, double value) const {
 
 DirSaturation dir_saturation(const Profile& film, const DirCouplersParams& params) {
     DirSaturation saturation;
-    if (!film.info.stock.ends_with("_fotufilm") || film.info.is_monochrome()) return saturation;
+    // Negs' datasheet and Fotufilm ports were both fitted with this coupler model.
+    if ((!film.info.stock.ends_with("_fotufilm") && !film.info.stock.ends_with("_negs"))
+        || film.info.is_monochrome()) return saturation;
     saturation.active = true;
     if (!film.info.is_positive()) {
         for (int c = 0; c < 3; ++c) {

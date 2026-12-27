@@ -10,7 +10,7 @@ only into generated engine resources and `LocalMaterials/`. The public catalog
 and base/product data stay unchanged. Both macOS and iOS builds use this path.
 
 The Experimental category includes the public Fotufilm collection adapted by
-Negs and, in maintainer builds with the overlay enabled, the private films.
+Negs, the 23 separate Negs datasheet camera films and, in maintainer builds with the overlay enabled, the private films.
 The staging switch controls the private overlay only.
 
 For public source-only checkouts without the archive, ordinary builds include

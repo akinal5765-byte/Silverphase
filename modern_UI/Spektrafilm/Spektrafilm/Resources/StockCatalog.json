@@ -43,6 +43,20 @@
    "speedSource": null
   },
   {
+   "id": "agfa_portrait_xps_160_negs",
+   "name": "Agfa Portrait XPS 160 (Negs)",
+   "stage": "filming",
+   "use": "still",
+   "type": "negative",
+   "channelModel": "color",
+   "targetPrint": "kodak_portra_endura",
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 160,
+   "speedUnit": "ISO",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/agfa-pf/recipe.json"
+  },
+  {
    "id": "cinestill_400d_fotufilm",
    "name": "CineStill 400D (Fotufilm)",
    "stage": "filming",
@@ -97,6 +111,20 @@
    "nominalSpeed": null,
    "speedUnit": null,
    "speedSource": null
+  },
+  {
+   "id": "fujifilm_64t_type_ii_negs",
+   "name": "Fujifilm 64T Type II (Negs)",
+   "stage": "filming",
+   "use": "still",
+   "type": "positive",
+   "channelModel": "color",
+   "targetPrint": null,
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 64,
+   "speedUnit": "ISO",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/fujifilm-reversal/recipe.json"
   },
   {
    "id": "fujifilm_acros_100_ii_fotufilm",
@@ -155,6 +183,48 @@
    "speedSource": null
   },
   {
+   "id": "fujifilm_eterna_250_negs",
+   "name": "Fujifilm Eterna 250 (Negs)",
+   "stage": "filming",
+   "use": "cine",
+   "type": "negative",
+   "channelModel": "color",
+   "targetPrint": "kodak_2383",
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 250,
+   "speedUnit": "EI",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/fujifilm-cine/recipe.json"
+  },
+  {
+   "id": "fujifilm_eterna_250d_negs",
+   "name": "Fujifilm Eterna 250D (Negs)",
+   "stage": "filming",
+   "use": "cine",
+   "type": "negative",
+   "channelModel": "color",
+   "targetPrint": "kodak_2383",
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 250,
+   "speedUnit": "EI",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/fujifilm-cine/recipe.json"
+  },
+  {
+   "id": "fujifilm_eterna_400_negs",
+   "name": "Fujifilm Eterna 400 (Negs)",
+   "stage": "filming",
+   "use": "cine",
+   "type": "negative",
+   "channelModel": "color",
+   "targetPrint": "kodak_2383",
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 400,
+   "speedUnit": "EI",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/fujifilm-cine/recipe.json"
+  },
+  {
    "id": "fujifilm_eterna_500_fotufilm",
    "name": "Fujifilm Eterna 500 (Fotufilm)",
    "stage": "filming",
@@ -167,6 +237,34 @@
    "nominalSpeed": null,
    "speedUnit": null,
    "speedSource": null
+  },
+  {
+   "id": "fujifilm_eterna_vivid_160_negs",
+   "name": "Fujifilm Eterna Vivid 160 (Negs)",
+   "stage": "filming",
+   "use": "cine",
+   "type": "negative",
+   "channelModel": "color",
+   "targetPrint": "kodak_2383",
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 160,
+   "speedUnit": "EI",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/fujifilm-cine/recipe.json"
+  },
+  {
+   "id": "fujifilm_eterna_vivid_250d_negs",
+   "name": "Fujifilm Eterna Vivid 250D (Negs)",
+   "stage": "filming",
+   "use": "cine",
+   "type": "negative",
+   "channelModel": "color",
+   "targetPrint": "kodak_2383",
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 250,
+   "speedUnit": "EI",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/fujifilm-cine/recipe.json"
   },
   {
    "id": "fujifilm_eterna_vivid_500_fotufilm",
@@ -211,6 +309,20 @@
    "speedSource": "https://asset.fujifilm.com/www/us/files/2020-04/9cdee030ab7fc76bbcfddbcd38650038/ProfessionalFilmDataGuide.pdf"
   },
   {
+   "id": "fujifilm_pro_160c_negs",
+   "name": "Fujifilm Pro 160C (Negs)",
+   "stage": "filming",
+   "use": "still",
+   "type": "negative",
+   "channelModel": "color",
+   "targetPrint": "fujifilm_crystal_archive_typeii",
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 160,
+   "speedUnit": "ISO",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/fujifilm-pfdg/recipe.json"
+  },
+  {
    "id": "fujifilm_pro_160ns_fotufilm",
    "name": "Fujifilm Pro 160NS (Fotufilm)",
    "stage": "filming",
@@ -223,6 +335,20 @@
    "nominalSpeed": null,
    "speedUnit": null,
    "speedSource": null
+  },
+  {
+   "id": "fujifilm_pro_160s_negs",
+   "name": "Fujifilm Pro 160S (Negs)",
+   "stage": "filming",
+   "use": "still",
+   "type": "negative",
+   "channelModel": "color",
+   "targetPrint": "fujifilm_crystal_archive_typeii",
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 160,
+   "speedUnit": "ISO",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/fujifilm-pfdg/recipe.json"
   },
   {
    "id": "fujifilm_pro_400h",
@@ -239,6 +365,20 @@
    "speedSource": "https://asset.fujifilm.com/www/us/files/2020-04/9cdee030ab7fc76bbcfddbcd38650038/ProfessionalFilmDataGuide.pdf"
   },
   {
+   "id": "fujifilm_pro_800z_negs",
+   "name": "Fujifilm Pro 800Z (Negs)",
+   "stage": "filming",
+   "use": "still",
+   "type": "negative",
+   "channelModel": "color",
+   "targetPrint": "fujifilm_crystal_archive_typeii",
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 800,
+   "speedUnit": "ISO",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/fujifilm-pfdg/recipe.json"
+  },
+  {
    "id": "fujifilm_provia_100f",
    "name": "Fujifilm Provia 100F",
    "stage": "filming",
@@ -251,6 +391,34 @@
    "nominalSpeed": 100,
    "speedUnit": "ISO",
    "speedSource": "https://asset.fujifilm.com/www/us/files/2020-04/9cdee030ab7fc76bbcfddbcd38650038/ProfessionalFilmDataGuide.pdf"
+  },
+  {
+   "id": "fujifilm_provia_400f_negs",
+   "name": "Fujifilm Provia 400F (Negs)",
+   "stage": "filming",
+   "use": "still",
+   "type": "positive",
+   "channelModel": "color",
+   "targetPrint": null,
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 400,
+   "speedUnit": "ISO",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/fujifilm-reversal/recipe.json"
+  },
+  {
+   "id": "fujifilm_provia_400x_negs",
+   "name": "Fujifilm Provia 400X (Negs)",
+   "stage": "filming",
+   "use": "still",
+   "type": "positive",
+   "channelModel": "color",
+   "targetPrint": null,
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 400,
+   "speedUnit": "ISO",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/fujifilm-reversal/recipe.json"
   },
   {
    "id": "fujifilm_reala_100_fotufilm",
@@ -281,6 +449,76 @@
    "speedSource": null
   },
   {
+   "id": "fujifilm_reala_ace_negs",
+   "name": "Fujifilm Reala Ace (Negs)",
+   "stage": "filming",
+   "use": "still",
+   "type": "negative",
+   "channelModel": "color",
+   "targetPrint": "fujifilm_crystal_archive_typeii",
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 100,
+   "speedUnit": "ISO",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/fujifilm-jp/recipe.json"
+  },
+  {
+   "id": "fujifilm_sensia_100_negs",
+   "name": "Fujifilm Sensia 100 (Negs)",
+   "stage": "filming",
+   "use": "still",
+   "type": "positive",
+   "channelModel": "color",
+   "targetPrint": null,
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 100,
+   "speedUnit": "ISO",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/fujifilm-reversal/recipe.json"
+  },
+  {
+   "id": "fujifilm_sensia_200_negs",
+   "name": "Fujifilm Sensia 200 (Negs)",
+   "stage": "filming",
+   "use": "still",
+   "type": "positive",
+   "channelModel": "color",
+   "targetPrint": null,
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 200,
+   "speedUnit": "ISO",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/fujifilm-reversal/recipe.json"
+  },
+  {
+   "id": "fujifilm_sensia_400_negs",
+   "name": "Fujifilm Sensia 400 (Negs)",
+   "stage": "filming",
+   "use": "still",
+   "type": "positive",
+   "channelModel": "color",
+   "targetPrint": null,
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 400,
+   "speedUnit": "ISO",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/fujifilm-reversal/recipe.json"
+  },
+  {
+   "id": "fujifilm_superia_1600_negs",
+   "name": "Fujifilm Superia 1600 (Negs)",
+   "stage": "filming",
+   "use": "still",
+   "type": "negative",
+   "channelModel": "color",
+   "targetPrint": "fujifilm_crystal_archive_typeii",
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 1600,
+   "speedUnit": "ISO",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/fujifilm-pfdg/recipe.json"
+  },
+  {
    "id": "fujifilm_superia_200_fotufilm",
    "name": "Fujifilm Superia 200 (Fotufilm)",
    "stage": "filming",
@@ -295,6 +533,20 @@
    "speedSource": null
   },
   {
+   "id": "fujifilm_true_definition_400_negs",
+   "name": "Fujifilm True Definition 400 (Negs)",
+   "stage": "filming",
+   "use": "still",
+   "type": "negative",
+   "channelModel": "color",
+   "targetPrint": "fujifilm_crystal_archive_typeii",
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 400,
+   "speedUnit": "ISO",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/fujifilm-pfdg/recipe.json"
+  },
+  {
    "id": "fujifilm_velvia_100",
    "name": "Fujifilm Velvia 100",
    "stage": "filming",
@@ -307,6 +559,20 @@
    "nominalSpeed": 100,
    "speedUnit": "ISO",
    "speedSource": "https://asset.fujifilm.com/www/us/files/2020-04/9cdee030ab7fc76bbcfddbcd38650038/ProfessionalFilmDataGuide.pdf"
+  },
+  {
+   "id": "fujifilm_velvia_100f_negs",
+   "name": "Fujifilm Velvia 100F (Negs)",
+   "stage": "filming",
+   "use": "still",
+   "type": "positive",
+   "channelModel": "color",
+   "targetPrint": null,
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 100,
+   "speedUnit": "ISO",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/fujifilm-reversal/recipe.json"
   },
   {
    "id": "fujifilm_velvia_50_fotufilm",
@@ -533,6 +799,20 @@
    "speedSource": null
   },
   {
+   "id": "kodak_exr_100t_negs",
+   "name": "Kodak EXR 100T (Negs)",
+   "stage": "filming",
+   "use": "cine",
+   "type": "negative",
+   "channelModel": "color",
+   "targetPrint": "kodak_2383",
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 100,
+   "speedUnit": "EI",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/kodak-cine/recipe.json"
+  },
+  {
    "id": "kodak_gold_200",
    "name": "Kodak Gold 200",
    "stage": "filming",
@@ -629,6 +909,34 @@
    "nominalSpeed": 400,
    "speedUnit": "ISO",
    "speedSource": "https://www.kodakprofessional.com/en-gb/node/133"
+  },
+  {
+   "id": "kodak_portra_400nc_negs",
+   "name": "Kodak Portra 400NC (Negs)",
+   "stage": "filming",
+   "use": "still",
+   "type": "negative",
+   "channelModel": "color",
+   "targetPrint": "kodak_portra_endura",
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 400,
+   "speedUnit": "ISO",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/kodak-e190/recipe.json"
+  },
+  {
+   "id": "kodak_portra_400vc_negs",
+   "name": "Kodak Portra 400VC (Negs)",
+   "stage": "filming",
+   "use": "still",
+   "type": "negative",
+   "channelModel": "color",
+   "targetPrint": "kodak_portra_endura",
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 400,
+   "speedUnit": "ISO",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/kodak-e190/recipe.json"
   },
   {
    "id": "kodak_portra_800",
@@ -839,6 +1147,20 @@
    "nominalSpeed": 50,
    "speedUnit": "EI",
    "speedSource": "https://www.kodak.com/en/motion/products/camera-films/"
+  },
+  {
+   "id": "konica_professional_160_negs",
+   "name": "Konica Minolta Professional 160 (Negs)",
+   "stage": "filming",
+   "use": "still",
+   "type": "negative",
+   "channelModel": "color",
+   "targetPrint": "kodak_portra_endura",
+   "hasPreviewLUT": false,
+   "pairedFilm": null,
+   "nominalSpeed": 160,
+   "speedUnit": "ISO",
+   "speedSource": "https://github.com/noahhaasis/negs/blob/9a96e5cc2621554efca6f4331a9ac3638e301e2b/data/profile-sources/konica-pro160/recipe.json"
   },
   {
    "id": "lomography_color_100_fotufilm",

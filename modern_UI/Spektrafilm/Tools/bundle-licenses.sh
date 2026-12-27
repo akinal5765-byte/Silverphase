@@ -316,6 +316,7 @@ BWNOTICE
 
 cp "$root/engine/resources_product/CINESTILL_NOTICE.md" "$out/SpektraLab-CINESTILL-NOTICE.md"
 cp "$root/engine/resources_product/FOTUFILM_LICENSE.txt" "$out/FOTUFILM_LICENSE.txt"
+cp "$root/engine/resources_product/NEGS-PROFILES-NOTICE.md" "$out/NEGS-PROFILES-NOTICE.md"
 cat >> "$out/Profiles-and-LUTs-CHANGELOG.txt" <<'CINESTILL'
 
 CineStill 800T adoption, 2026-11-02

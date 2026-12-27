@@ -64,6 +64,9 @@ def main() -> None:
         if "derived_from" in doc:
             info = {**json.loads((PROFILES / f"{doc['derived_from']}.json").read_text())["info"], **info}
         sid = path.stem
+        if sid.endswith("_negs"):
+            NOMINAL_SPEEDS[sid] = doc["metadata"]["silverphase_nominal_speed"]
+            STOCK_SPEED_SOURCES[sid] = doc["metadata"]["silverphase_speed_source"]
         stocks.append({
             "id": sid,
             "name": info.get("name", sid),

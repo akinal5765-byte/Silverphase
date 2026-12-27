@@ -41,7 +41,7 @@ struct EditPresetFilmCover: View {
         .frame(width: width, height: width / EditorDesign.materialArtworkAspect)
         .background(MobileStyle.well)
         .clipShape(RoundedRectangle(cornerRadius: EditorDesign.artworkRadius, style: .continuous))
-        .fotufilmBadge(for: stock)
+        .materialSourceBadge(for: stock)
         .accessibilityHidden(true)
     }
 }

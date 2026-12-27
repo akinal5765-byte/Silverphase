@@ -355,12 +355,30 @@ final class StockListTests: XCTestCase {
         XCTAssertEqual(StockCatalog(stocks: [mono, neutral]).defaultPaper(for: mono)?.id, neutral.id)
     }
 
+    func testNegsFilmsAreSelectableOnlyInExperimentalAndKeepTheirSource() throws {
+        let catalog = StockCatalog.shared
+        let imported = catalog.films.filter(\.isNegs)
+        XCTAssertEqual(imported.count, 23)
+        XCTAssertEqual(imported.filter(\.isPositive).count, 7)
+        XCTAssertEqual(imported.filter(\.isCine).count, 6)
+        let experimental = try XCTUnwrap(catalog.filmGroups.first { $0.title == "Experimental" })
+        for film in imported {
+            XCTAssertTrue(experimental.films.contains(film))
+            XCTAssertFalse(catalog.filmGroups.filter { $0.title != "Experimental" }.flatMap(\.films).contains(film))
+            XCTAssertEqual(film.sourceBadgeTitle, "Negs")
+            XCTAssertFalse(film.displayName.hasSuffix("(Negs)"))
+            XCTAssertEqual(film.isPositive, film.targetPrint == nil)
+            if let paper = film.targetPrint { XCTAssertNotNil(catalog.stock(paper)) }
+        }
+    }
+
     func testAllMaterialPackagingArtworkDecodesFromBundle() throws {
         let catalog = StockCatalog.shared
         let publicStocks = catalog.stocks.filter { !$0.isLocalExperimental }
-        XCTAssertEqual(publicStocks.count, 63)
+        XCTAssertEqual(publicStocks.count, 86)
         var artworkURLs = Set<URL>()
         for stock in publicStocks {
+            if stock.isNegs { XCTAssertNil(stock.packagingArtworkURL, stock.id); continue }
             let url = try XCTUnwrap(stock.packagingArtworkURL, stock.id)
             artworkURLs.insert(url)
             let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil), stock.id)

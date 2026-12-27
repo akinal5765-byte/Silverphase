@@ -98,16 +98,17 @@ def verify_resources(resources, provenance):
     require(len(stock_ids) == len(set(stock_ids)), 'Duplicated catalog ID')
     require(all(re.fullmatch(r'[a-z0-9_]+', item) and not item.endswith('_experimental') for item in stock_ids),
             'Unexpected non-public ID in the built-in catalog')
+    placeholder_ids = {sid for sid in stock_ids if sid.endswith('_negs')}  # no approved packaging artwork yet
     artwork = load_json(covers / 'StockArtwork.json')
     files = artwork['files']
-    require(artwork['version'] == 1 and set(files) == set(stock_ids), 'Artwork lookup differs from built-in catalog')
+    require(artwork['version'] == 1 and set(files) == set(stock_ids) - placeholder_ids, 'Artwork lookup differs from built-in catalog')
     require(provenance['version'] == 2 and provenance['references'] is False, 'Unrecognized provenance version or input')
     items = {item['id']: item for item in provenance['items']}
     require(len(items) == len(provenance['items']), 'Duplicated source item in artwork provenance')
     aliases = provenance['aliases']
     require(set(aliases).isdisjoint(items) and set(aliases.values()) <= set(items) and
-            set(items) | set(aliases) == set(stock_ids), 'Artwork provenance/alias coverage differs from catalog')
-    require(files == {sid: aliases.get(sid, sid) + '.jpg' for sid in stock_ids}, 'Misassigned cover file')
+            set(items) | set(aliases) == set(stock_ids) - placeholder_ids, 'Artwork provenance/alias coverage differs from catalog')
+    require(files == {sid: aliases.get(sid, sid) + '.jpg' for sid in set(stock_ids) - placeholder_ids}, 'Misassigned cover file')
     expected = WORKFLOW_ART | set(files.values()) | {'StockArtwork.json'}
     candidate_files = list(covers.iterdir())
     require({path.name for path in candidate_files} == expected, 'Extra or missing cover files (legacy fallbacks must not ship)')
@@ -142,7 +143,7 @@ def prepare(plan_path, approved_masters):
     require(plan['references'] is False, 'This collection expects text-only sources')
     planned = {item['id']: item for item in plan['items']}
     require(len(planned) == len(plan['items']), 'Duplicated generation plan item')
-    catalog = {item['id']: item for item in load_json(RESOURCES / 'StockCatalog.json')['stocks']}
+    catalog = {item['id']: item for item in load_json(RESOURCES / 'StockCatalog.json')['stocks'] if not item['id'].endswith('_negs')}
     aliases = plan['aliases']
     require(set(planned).isdisjoint(aliases) and set(catalog) == set(planned) | set(aliases),
             'The generation plan does not cover the entire built-in catalog')

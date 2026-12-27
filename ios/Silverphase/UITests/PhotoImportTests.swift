@@ -550,6 +550,28 @@ final class PhotoImportTests: XCTestCase {
         paper.tap()
     }
 
+    @MainActor func testSelectNegsFilmInExperimentalPicker() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "-mobile.language", "english"]
+        app.launch(); defer { app.terminate() }
+        let source = app.buttons["library.photo.来源"]
+        XCTAssertTrue(source.waitForExistence(timeout: 18)); source.tap()
+        let film = app.buttons["photo-detail.film"]
+        XCTAssertTrue(film.waitForExistence(timeout: 8)); film.tap()
+        let filter = app.buttons["photo-detail.film-filter"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 6)); filter.tap()
+        app.buttons["photo-detail.film-filter.experimental"].tap()
+        let search = app.textFields["photo-detail.film-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 6)); search.tap(); search.typeText("Portra 400NC")
+        let imported = app.buttons["photo-detail.film-stock.kodak_portra_400nc_negs"]
+        XCTAssertTrue(imported.waitForExistence(timeout: 6))
+        XCTAssertTrue(imported.label.hasSuffix(", Negs"), imported.label)
+        XCTAssertEqual(imported.value as? String, "Negative · ISO 400")
+        imported.tap()
+        XCTAssertTrue(search.waitForNonExistence(timeout: 6))
+        XCTAssertTrue((film.value as? String)?.contains("400NC") == true)
+    }
+
     @MainActor func testPhotoDetailFilmPickerSearchAndSelection() {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "-mobile.language", "english"]

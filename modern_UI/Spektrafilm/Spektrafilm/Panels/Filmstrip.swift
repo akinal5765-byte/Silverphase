@@ -894,10 +894,10 @@ private struct MaterialBrowserCard: View {
             : choice.title + sourceName
     }
     private var cardAccessibilityLabel: String { choice.title + ", " + choice.subtitle + sourceName }
-    private var sourceName: String { choice.stock?.isFotufilm == true ? ", Fotufilm" : "" }
+    private var sourceName: String { choice.stock?.accessibilitySourceSuffix ?? "" }
 
     private var coverPlaceholder: some View {
-        MaterialBrowserCover(url: choice.artworkURL, showsSource: !compact && choice.stock?.isFotufilm == true)
+        MaterialBrowserCover(url: choice.artworkURL, source: compact ? nil : choice.stock?.sourceBadgeTitle)
     }
 
     private var labels: some View {
@@ -908,7 +908,7 @@ private struct MaterialBrowserCard: View {
             HStack(spacing: Theme.Metric.space4) {
                 Text(choice.subtitle).font(Theme.Font.caption).foregroundStyle(Theme.Ink.secondary)
                     .lineLimit(1).minimumScaleFactor(0.85).truncationMode(.middle)
-                if compact, choice.stock?.isFotufilm == true { MaterialSourceBadge() }
+                if compact, let source = choice.stock?.sourceBadgeTitle { MaterialSourceBadge(title: source) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -918,7 +918,7 @@ private struct MaterialBrowserCard: View {
 
 private struct MaterialBrowserCover: View {
     let url: URL?
-    let showsSource: Bool
+    let source: String?
 
     var body: some View {
         RoundedRectangle(cornerRadius: Theme.Metric.browserCoverRadius, style: .continuous)
@@ -934,15 +934,16 @@ private struct MaterialBrowserCover: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: Theme.Metric.browserCoverRadius, style: .continuous))
             .overlay(alignment: .bottomLeading) {
-                if showsSource { MaterialSourceBadge().padding(Theme.Metric.space4) }
+                if let source { MaterialSourceBadge(title: source).padding(Theme.Metric.space4) }
             }
             .accessibilityHidden(true)
     }
 }
 
 private struct MaterialSourceBadge: View {
+    let title: String
     var body: some View {
-        Text("Fotufilm")
+        Text(verbatim: title)
             .font(Theme.Font.caption.weight(.semibold))
             .foregroundStyle(.white)
             .padding(.horizontal, Theme.Metric.space4)
@@ -958,7 +959,7 @@ struct EditPresetFilmCover: View {
 
     var body: some View {
         let width = EditPresetDesktopLayout.coverWidth
-        MaterialBrowserCover(url: stock.packagingArtworkURL, showsSource: stock.isFotufilm)
+        MaterialBrowserCover(url: stock.packagingArtworkURL, source: stock.sourceBadgeTitle)
             .frame(width: width, height: width / Theme.Metric.browserCoverAspectRatio)
     }
 }

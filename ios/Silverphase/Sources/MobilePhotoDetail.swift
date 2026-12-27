@@ -1278,7 +1278,7 @@ struct MobileFilmPickerGrid: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(stock.displayName + (stock.isFotufilm ? ", Fotufilm" : ""))
+        .accessibilityLabel(stock.displayName + stock.accessibilitySourceSuffix)
         .accessibilityValue(subtitle)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(identifier + "-stock." + stock.id)

@@ -132,10 +132,10 @@ struct BrowserSelection: ViewModifier {
 }
 
 extension View {
-    func fotufilmBadge(for stock: Stock?) -> some View {
+    func materialSourceBadge(for stock: Stock?) -> some View {
         overlay(alignment: .bottomLeading) {
-            if stock?.isFotufilm == true {
-                Text("Fotufilm")
+            if let source = stock?.sourceBadgeTitle {
+                Text(verbatim: source)
                     .font(EditorDesign.badge)
                     .foregroundStyle(.white)
                     .padding(.horizontal, 4)
@@ -172,7 +172,7 @@ struct BrowserCard<Artwork: View>: View {
                 .frame(width: artworkWidth, height: artworkHeight)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: EditorDesign.artworkRadius, style: .continuous))
-                .fotufilmBadge(for: stock)
+                .materialSourceBadge(for: stock)
                 .padding(.bottom, 4)
             if let title {
                 Text(title).font(EditorDesign.cardTitle).foregroundStyle(.primary)
