@@ -576,6 +576,30 @@ final class PhotoImportTests: XCTestCase {
         search.tap(); search.typeText("Portra 400NC")
         XCTAssertTrue(imported.waitForExistence(timeout: 6))
         XCTAssertTrue(imported.isSelected, "Reopened picker must select the exact Negs entry. " + imported.debugDescription)
+        // The search keyboard can cover the compact picker’s close button;
+        // selecting the existing material dismisses through the normal action.
+        imported.tap()
+        XCTAssertTrue(search.waitForNonExistence(timeout: 6))
+        let edit = app.buttons["photo-detail.edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 8))
+        XCTAssertTrue(edit.wait(for: \.isHittable, toEqual: true, timeout: 6)); edit.tap()
+        let darkroom = app.processStage("print")
+        XCTAssertTrue(darkroom.waitForExistence(timeout: 14)); darkroom.tap()
+        let method = app.buttons["editor.darkroom.method"]
+        XCTAssertTrue(method.waitForExistence(timeout: 8))
+        if !method.isHittable {
+            let panel = app.descendants(matching: .any)["editor.parameters"].firstMatch
+            for _ in 0..<3 where !method.isHittable { panel.swipeUp() }
+        }
+        XCTAssertTrue(method.isHittable)
+        XCTAssertEqual(method.value as? String, "Optical Print")
+        for title in ["Digital Scan (Beta)", "Direct Film Scan", "Optical Print"] {
+            method.tap()
+            let option = app.buttons[title].firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 5), app.debugDescription)
+            option.tap()
+            XCTAssertEqual(method.value as? String, title)
+        }
     }
 
     @MainActor func testPhotoDetailFilmPickerSearchAndSelection() {
