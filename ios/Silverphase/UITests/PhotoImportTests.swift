@@ -569,7 +569,13 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertEqual(imported.value as? String, "Negative · ISO 400")
         imported.tap()
         XCTAssertTrue(search.waitForNonExistence(timeout: 6))
-        XCTAssertTrue((film.value as? String)?.contains("400NC") == true)
+        // On compact Duo the native toolbar can collapse the label to an icon.
+        // Reopen the picker to verify the saved ID rather than that toolbar’s AX text.
+        film.tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 6))
+        search.tap(); search.typeText("Portra 400NC")
+        XCTAssertTrue(imported.waitForExistence(timeout: 6))
+        XCTAssertTrue(imported.isSelected, "Reopened picker must select the exact Negs entry. " + imported.debugDescription)
     }
 
     @MainActor func testPhotoDetailFilmPickerSearchAndSelection() {
