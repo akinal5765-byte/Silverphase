@@ -124,6 +124,7 @@ struct Stock: Codable, Identifiable, Hashable, Sendable {
                         ("fujifilm_", "Fujifilm "), ("fujifilm_", "Fuji "),
                         ("ilford_", "Ilford "), ("cinestill_", "CineStill "),
                         ("agfa_", "Agfa "), ("harman_", "Harman "),
+                        ("konica_", "Konica Minolta "),
                         ("lomography_", "Lomography ")]
         let display = displayName
         for (family, prefix) in prefixes where id.hasPrefix(family) && display.hasPrefix(prefix) {

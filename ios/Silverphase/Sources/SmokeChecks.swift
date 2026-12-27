@@ -928,8 +928,8 @@ enum MobileSmokeChecks {
             var stockCovers = Set<URL>()
             for stock in publicStocks {
                 if stock.isNegs {
-                    try require(stock.packagingArtworkURL == nil && stock.sourceBadgeTitle == "Negs" && stock.isExperimental, stock.id)
-                    continue
+                    try require(stock.sourceBadgeTitle == "Negs" && stock.isExperimental &&
+                                stock.speedUnit == (stock.isCine ? "EI" : "ISO") && stock.speedSource != nil, stock.id)
                 }
                 guard let cover = stock.packagingArtworkURL,
                       let image = CGImageSourceCreateWithURL(cover as CFURL, nil),
@@ -940,8 +940,8 @@ enum MobileSmokeChecks {
                 else { throw MobileFailure.message("材料封面未打包或尺寸不是 16:9：\(stock.id)") }
                 stockCovers.insert(cover)
             }
-            try require(stockCovers.count == 57, "材料封面的公共别名不正确")
-            checks.append("63 stocks resolve to 57 exact 16:9 covers; 23 Negs films use marked placeholders")
+            try require(stockCovers.count == 80, "材料封面的公共别名不正确")
+            checks.append("86 stocks resolve to 80 exact 16:9 covers, including 23 Negs films")
             var cineRecipe = base
             cineRecipe["film_stock"] = .string("cinestill_800t")
             let cine = try await engine.render(url: source, recipe: cineRecipe)

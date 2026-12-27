@@ -10,9 +10,13 @@ Only use verified ISO or EI when the stock catalog provides one. Papers and prin
 
 ## Derivatives and checks
 
-- The app (macOS and iOS/iPadOS) bundles 57 stock illustrations as **1440 × 810** sRGB JPEGs; `FilmCovers/StockArtwork.json` maps all 63 public IDs to those images. The website uses eight **800 × 450** WebP derivatives from the same approved masters. Both are exactly 16:9. The two clean workflow-label images are separate and unchanged.
+- The app (macOS and iOS/iPadOS) bundles 80 stock illustrations as **1440 × 810** sRGB JPEGs; `FilmCovers/StockArtwork.json` maps all 86 public IDs to those images. The website uses eight **800 × 450** WebP derivatives from the same approved masters. Both are exactly 16:9. The two clean workflow-label images are separate and unchanged.
 - To update the series from separately stored, reviewed PNG masters, run `python3 tools/stock-artwork.py --prepare /path/to/batch-plan.json /path/to/approved-masters` (requires Pillow only for generation). The plan contains `generator`, `references: false`, `items` (each with `id`, `stage`, `use` and the actual `prompt`), and `aliases` (alternate catalog ID → canonical ID). Masters are named `<id>.png`. Do not commit the private source masters or reference images.
 - Verify the source and site derivatives without Pillow using `python3 tools/stock-artwork.py --web`. For the native distribution pipeline, supply the app resource directory with `--resources`. After changing derivatives, also refresh `python3 tools/inventory-release-media.py` and run `python3 tools/check-open-source.py`.
+
+## Negs additions
+
+The 23 Negs camera-film illustrations follow the same 16:9, flat typographic direction. Each was individually generated with the built-in image generator, using the text-only prompt above and the exact model and verified ISO/EI from the catalog. No packaging reference images or manufacturer logos are used; the existing source chip is drawn by the app, so the bottom left is kept clear. The per-stock manifest records the actual prompts and PNG master hashes. Use `python3 tools/stock-artwork.py --append /path/to/plan.json /path/to/approved-masters` to append newly reviewed images without changing previous illustrations or website derivatives. The append plan has the same structure as the original preparation plan (its alias map is empty when every new ID gets its own illustration).
 
 ## Earlier collections
 
