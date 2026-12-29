@@ -23,7 +23,7 @@
   "sha256": {
     "NOTICE.md": "c66d8348372bc71b03270245baa8f9c5d2ab6dc83eb7d2da57b1c6b43523e750",
     "paper_grades.json": "a6a2f689c73b104880d965519586db7c0976027aad05b6103872537f81b76ce9",
-    "neutral_print_filters.json": "f60ada6644fc18346baa63f76e68c7258fa997776294d4631dbd3a38234a79c8",
+    "neutral_print_filters.json": "cd577741eb3eaa2da52abeacec58fda671a23b4df2ea013af6c1871ee4b5f24d",
     "profiles/fujifilm_neopan_acros_100_ii.json": "4429b45664a06c7ee8d16687bcc7adf656403e534fba584f83762e160abdc4f9",
     "profiles/ilford_hp5_plus_400.json": "a09ccdb57816f220ab598e534318a743ef79e16a300f8bd2de7453d451fe8ec5",
     "profiles/ilford_multigrade_iv_rc.json": "0f776f1f26f04aca4ec438ed377dc1acf4073dc1a8ae32c51607a6cb1a02521d",
@@ -60,7 +60,31 @@
     "profiles/lomography_color_100_fotufilm.json": "70481d5059629f443496b384e473488a228d54f24ad7c7f5985f05bb666cca51",
     "profiles/lomography_lomochrome_metropolis_fotufilm.json": "e8e419873f7cc56394baf129bc392252236f9fc0956fa24a442cfb5aad667b09",
     "profiles/lomography_lomochrome_turquoise_fotufilm.json": "8774159917f6b871cfdf18bb32e6347c0622c66d3e589c573f2e09167176f47d",
-    "FOTUFILM_LICENSE.txt": "cd6ebe8e48447315f672be4f49ab5e67430c26550816dbaba77a68388acc8b0e"
+    "FOTUFILM_LICENSE.txt": "cd6ebe8e48447315f672be4f49ab5e67430c26550816dbaba77a68388acc8b0e",
+    "profiles/agfa_portrait_xps_160_negs.json": "eb68eef3b9ea12dea417d396ae352d2d0bb887de970884d97a5f4771b99b2c56",
+    "profiles/fujifilm_64t_type_ii_negs.json": "42c1ad5f7bebc842ab87a7b00d2daf3b130886ac0e5a058507229735ad5c564a",
+    "profiles/fujifilm_eterna_250_negs.json": "79b36f69eb51014f4e017ba150f8b15f162701f0c4593f01bb6b0509d78b2ec2",
+    "profiles/fujifilm_eterna_250d_negs.json": "0b2142556332181fd60631e2500459a5ecbd5dbbf06d2593dcfb1953040213ea",
+    "profiles/fujifilm_eterna_400_negs.json": "17451f0200eea67e6ab366881b50d5e6345fdbd7de2dbfe967d81ef2362a4211",
+    "profiles/fujifilm_eterna_vivid_160_negs.json": "aa3aa0c810b0c3c4815092f50a9e7ba343b1954a52530477ba04dc0c66c14ace",
+    "profiles/fujifilm_eterna_vivid_250d_negs.json": "02f4099eedeeed29116097a16eaa1f50ef3b62d8a6f4a4de0159dffd79e7d64b",
+    "profiles/fujifilm_pro_160c_negs.json": "33348c5cae171e7a22d9908ace3b9a12a656b49a5d0220e78d4672489e97069d",
+    "profiles/fujifilm_pro_160s_negs.json": "f20f5885c96c9275432cd4892afc1d98e24bd6e438a7ff2a858131301391b9aa",
+    "profiles/fujifilm_pro_800z_negs.json": "b84b8cd7072e9c8123c865fb197ebba88e723ffd5e55cb4c9d8afb5b72e42f25",
+    "profiles/fujifilm_provia_400f_negs.json": "ef19919d1b330d52dbab80ad1922e3a3d1fae094729da15f95796adc4feafe8b",
+    "profiles/fujifilm_provia_400x_negs.json": "16b0a7e7b397afb52a8e886fc8f133a9525ac61010322257087cd54a5d7e449d",
+    "profiles/fujifilm_reala_ace_negs.json": "866508ed605ee8d07f03f7edf50bebe93cb7d215a3eaec082592a0affba17af2",
+    "profiles/fujifilm_sensia_100_negs.json": "9652323d725a7b87807db80fe559094437f2190e1bba9ed360dba5b3bac0fd30",
+    "profiles/fujifilm_sensia_200_negs.json": "1fbba0c9b0f71b16ec20acf579c2990bdfd49fda73ba98ae3f45cfeefbe336c5",
+    "profiles/fujifilm_sensia_400_negs.json": "4c8cefa0076efad6fc24e25be95f64821c4a9cf89360bed0f1b9d02ffff4ef9a",
+    "profiles/fujifilm_superia_1600_negs.json": "023f699601eb45ff244c06e8747ad6e3af8fca47adf2c16f7434eeffe29295db",
+    "profiles/fujifilm_true_definition_400_negs.json": "603ef866a81dbc7ce14c20d37b094cc071b012841290fa7affc5bca15bc572f8",
+    "profiles/fujifilm_velvia_100f_negs.json": "0a163b1e47b130c52af64475d4aecfa123b1180e8fdba9840222532cef1c7849",
+    "profiles/kodak_exr_100t_negs.json": "e05f6c5ad14c0ffd72dbbbaefe3121c04b4b27d26aa87f848c14045391716e0d",
+    "profiles/kodak_portra_400nc_negs.json": "b2cacd623927263193ca565f92c739a52c0a7bb951a3efd0f7a9306e0a3dc7fc",
+    "profiles/kodak_portra_400vc_negs.json": "32e272ee8cbd0ac52ffe1b0ba23370fc9808df06bc4508acc29393d20a2ffc4f",
+    "profiles/konica_professional_160_negs.json": "9acf38f83ee01e460f9a4fd5c74bb66969a5f09d907649dba9bc9b4ae883c33c",
+    "NEGS-PROFILES-NOTICE.md": "dbdc78c09a3a26d0a8b58a0097a29864f9c72f60a1b5aaefbfe476a5a58353a6"
   },
   "code_sources": {
     "engine/src/core/camera_filters.hpp": {
@@ -291,5 +315,36 @@
     },
     "id_suffix": "_fotufilm",
     "notice": "FOTUFILM_LICENSE.txt"
+  },
+  "negs_datasheet_films": {
+    "repository": "https://github.com/noahhaasis/negs",
+    "commit": "9a96e5cc2621554efca6f4331a9ac3638e301e2b",
+    "license": "CC BY-SA 4.0",
+    "notice": "NEGS-PROFILES-NOTICE.md",
+    "upstream_profile_sha256": {
+      "profiles/agfa_portrait_xps_160_negs.json": "5aa0f27f5c73262fec0744617e734043ef8cc5178351933d357562f57c47c7de",
+      "profiles/fujifilm_64t_type_ii_negs.json": "ff4272b4a9dccc5fa3dba011ea307257e3a916e5d4c8f1bed5500ca3522ad308",
+      "profiles/fujifilm_eterna_250_negs.json": "ca1e01152297a6b8a670b97bd854bb25f4720037754dfa6e57d359e4546b5038",
+      "profiles/fujifilm_eterna_250d_negs.json": "518538a7c0f46d8f7d04972d04b740711942bd86a2561e2e7026863f15e27fa8",
+      "profiles/fujifilm_eterna_400_negs.json": "1fca0d6db724df6c067b4535662aad67286eef3d3d5f36e4c24c0bba25b45589",
+      "profiles/fujifilm_eterna_vivid_160_negs.json": "0988857eb4366b175e046e9cf18a307a011c50d647b935893232ea1c642da135",
+      "profiles/fujifilm_eterna_vivid_250d_negs.json": "b0bbef131a4bd5e005164bab27a39ba67d6b5f87f61fcd98262c688a49159451",
+      "profiles/fujifilm_pro_160c_negs.json": "d82c2481848ef67eb5368a273b9bcbf8a4c2ea21adb28855035272541ae26043",
+      "profiles/fujifilm_pro_160s_negs.json": "cd4b1c8f742b9d1706302e3b6555f5915c7430fe5373eb1241d9f24b295d99e1",
+      "profiles/fujifilm_pro_800z_negs.json": "109d7331d73cd85cc206a0e04241f9cdc5326444d45f33611990e1c0ad36b7b0",
+      "profiles/fujifilm_provia_400f_negs.json": "1eb0d135bf8f53592db146b309fa111fb9e6da8e62e782687843d49db7450687",
+      "profiles/fujifilm_provia_400x_negs.json": "aaca666a9e3513dd60866ba0e037c9876d58011026ba15e15bdd2b3ab216bf12",
+      "profiles/fujifilm_reala_ace_negs.json": "3d1c6cc7c046ce2dae6524372ebde892cd80c8d06e1c957e518a0aefc628a9a5",
+      "profiles/fujifilm_sensia_100_negs.json": "9b3aff077047b8769daabd3bb538838e2c5af0a7737eff35a632d584c3c24e9b",
+      "profiles/fujifilm_sensia_200_negs.json": "df0fc90c965bebc4ebaf5a41582c66e8ad17813ccd81442e165171094c482b91",
+      "profiles/fujifilm_sensia_400_negs.json": "9b21077edd08eda55168b549ff5108e24e98d02eef5a6ce718c014e167c6d4df",
+      "profiles/fujifilm_superia_1600_negs.json": "75de9e5a9145be0feb8f95f5129d421c2b17c454be4a1c0426a76a8feb894985",
+      "profiles/fujifilm_true_definition_400_negs.json": "9ad3c8c3d110a871abab2c67cc1f16d11c8c07a5249e010d186ecd0d41d2fd7a",
+      "profiles/fujifilm_velvia_100f_negs.json": "a343ee561f89c4b0e9e40e4bdb8fa1f2a4700b13695aa0f2f0e3ddbd4569b8cd",
+      "profiles/kodak_exr_100t_negs.json": "fe85155becbe6c4bdc5658c983e0d555eb680a45b673930a121169f35d499eea",
+      "profiles/kodak_portra_400nc_negs.json": "199b69979be701c4908e324d29d5cc39d659b8141c999ebccb6f2946ca35cce5",
+      "profiles/kodak_portra_400vc_negs.json": "b66bdac6d3c811db5ee72119a1b69d2d7d4898477f03bc267028dd7a4e55e88b",
+      "profiles/konica_professional_160_negs.json": "e1dc5c24afd562543d59023dae4da5fa2cebab1c46bf35612b6f6adb6cdea2d0"
+    }
   }
 }

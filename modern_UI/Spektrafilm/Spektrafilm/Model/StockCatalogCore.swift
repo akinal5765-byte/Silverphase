@@ -106,10 +106,14 @@ struct Stock: Codable, Identifiable, Hashable, Sendable {
     /// Stable catalog identity, independent of localized display names.
     var isLocalExperimental: Bool { isFilm && id.hasSuffix("_experimental") }
     var isFotufilm: Bool { isFilm && id.hasSuffix("_fotufilm") }
-    var isExperimental: Bool { isLocalExperimental || isFotufilm }
+    var isNegs: Bool { isFilm && id.hasSuffix("_negs") }
+    var sourceBadgeTitle: String? { isNegs ? "Negs" : isFotufilm ? "Fotufilm" : nil }
+    var accessibilitySourceSuffix: String { sourceBadgeTitle.map { ", " + $0 } ?? "" }
+    var isExperimental: Bool { isLocalExperimental || sourceBadgeTitle != nil }
     var displayName: String {
-        let suffix = " (Fotufilm)"
-        return isFotufilm && name.hasSuffix(suffix) ? String(name.dropLast(suffix.count)) : name
+        guard let sourceBadgeTitle else { return name }
+        let suffix = " (" + sourceBadgeTitle + ")"
+        return name.hasSuffix(suffix) ? String(name.dropLast(suffix.count)) : name
     }
     var brand: String { name.split(separator: " ").first.map(String.init) ?? "" }
 
@@ -120,6 +124,7 @@ struct Stock: Codable, Identifiable, Hashable, Sendable {
                         ("fujifilm_", "Fujifilm "), ("fujifilm_", "Fuji "),
                         ("ilford_", "Ilford "), ("cinestill_", "CineStill "),
                         ("agfa_", "Agfa "), ("harman_", "Harman "),
+                        ("konica_", "Konica Minolta "),
                         ("lomography_", "Lomography ")]
         let display = displayName
         for (family, prefix) in prefixes where id.hasPrefix(family) && display.hasPrefix(prefix) {

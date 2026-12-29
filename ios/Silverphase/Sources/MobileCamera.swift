@@ -2970,7 +2970,7 @@ private struct MobileWaistFilmWheel: View {
                                         .strokeBorder(MobileStyle.accent.opacity(reveal), lineWidth: 2)
                                 }
                             }
-                            .fotufilmBadge(for: stock)
+                            .materialSourceBadge(for: stock)
                             .overlay(alignment: .topLeading) {
                                 Label {
                                     Text(stock.materialCardTitle)
@@ -2991,7 +2991,7 @@ private struct MobileWaistFilmWheel: View {
                                     radius: chosen ? 8 : 4, y: chosen ? 5 : 2)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(stock.displayName + (stock.isFotufilm ? ", Fotufilm" : ""))
+                    .accessibilityLabel(stock.displayName + stock.accessibilitySourceSuffix)
                     .accessibilityAddTraits(chosen ? .isSelected : [])
                     .accessibilityIdentifier("\(accessibilityPrefix).\(slot - focused)")
                     .accessibilityHidden(card.opacity < 0.45)

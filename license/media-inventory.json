@@ -696,6 +696,13 @@
       "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
     },
     {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/agfa_portrait_xps_160_negs.jpg",
+      "sha256": "4af1a70512269a7b4f9a71720ac6914888132f1e41c4fc33c8368206e72a700d",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
       "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/cinestill_400d_fotufilm.jpg",
       "sha256": "4749d61011d7a7c1af34192c5c66fc95d87018c1fe997003daabeee658a7acf3",
       "kind": "generated-cover",
@@ -712,6 +719,13 @@
     {
       "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fotufilm_infrared_color_fotufilm.jpg",
       "sha256": "c6e8605763a2cd7aa1686726ca412c0e3d1cb8f45dcf69fbe35af54a9441f9e9",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_64t_type_ii_negs.jpg",
+      "sha256": "60358264f9ada24b748d48ffd95725ecb7c32a7e3494073ea10193ed1c7cc969",
       "kind": "generated-cover",
       "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
       "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
@@ -738,8 +752,43 @@
       "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
     },
     {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_eterna_250_negs.jpg",
+      "sha256": "85aac3d48ece4bae26784725a37ecc240f8386aacd7d4f83f0de36debf8348b5",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_eterna_250d_negs.jpg",
+      "sha256": "6eeb9cfafc17328ff857d535a1c9fa7d911a438205c2f820bde43679d34d3df7",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_eterna_400_negs.jpg",
+      "sha256": "cd8adad3ed8b31094087af6f544d0ab164dbab6190fa366d5c5c2a7be8fddaed",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
       "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_eterna_500_fotufilm.jpg",
       "sha256": "ebc7ae3cfda8fabe8c6c909bd21155dbe41d0c4add48ae62a9aa1e48eca0be6c",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_eterna_vivid_160_negs.jpg",
+      "sha256": "272d8e3b87b44e0940caa04678f11537683ef4b31039031e460a461f6c40345a",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_eterna_vivid_250d_negs.jpg",
+      "sha256": "69d066097392954d8987c50017133908662a30468d0bd893742f62e6e0d95ddb",
       "kind": "generated-cover",
       "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
       "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
@@ -766,8 +815,22 @@
       "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
     },
     {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_pro_160c_negs.jpg",
+      "sha256": "5a340ce49d833cd3beb38db8e1401ca2b5bc0517b0eaa99f694e42bb1b1fb321",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
       "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_pro_160ns_fotufilm.jpg",
       "sha256": "defaa42714ea371cf3ed0d0768b7b8c4f33f69aa8cb1823ee57a24d21971bf8d",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_pro_160s_negs.jpg",
+      "sha256": "14282596b55134f12047901c7e6f225097984e38b02fd20360b93605e1f7ebb9",
       "kind": "generated-cover",
       "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
       "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
@@ -780,8 +843,29 @@
       "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
     },
     {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_pro_800z_negs.jpg",
+      "sha256": "1f41885a87cb3317260bc02bf52555cfb6ab25bf76ffdb0e99c3765431147491",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
       "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_provia_100f.jpg",
       "sha256": "9701f737676ad42fc062eb42cb2e23f9c092e2198757eb5c4acf7a59edd1c585",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_provia_400f_negs.jpg",
+      "sha256": "12dff0bc18c97ea345be2596ad06fdef0f99b9ef4950c3627cdf592d9c90aada",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_provia_400x_negs.jpg",
+      "sha256": "272218555abff07afbcde454eab8c3e8e48d212439ed6ab89cabd7501f215fd6",
       "kind": "generated-cover",
       "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
       "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
@@ -801,6 +885,41 @@
       "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
     },
     {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_reala_ace_negs.jpg",
+      "sha256": "9b221500602d1d56359d1bcba93042f40058a1762ce1ad10547f39d5029e8b18",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_sensia_100_negs.jpg",
+      "sha256": "bb38a3268c58e7f94557f8eca2151866f204ef2d630279eb053a664108c0365d",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_sensia_200_negs.jpg",
+      "sha256": "041af252f25946a1f4a1bfce4357f662bff35d5b222a8871db5e03a1837ec828",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_sensia_400_negs.jpg",
+      "sha256": "bad0f1d9c006fe5bf788c20354ed0836660c74433bc491348256b5365b05bcbd",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_superia_1600_negs.jpg",
+      "sha256": "2eb90839971b05e494aabd54317aecfb836ff8c5d087bb2fcfa84c7539e4f323",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
       "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_superia_200_fotufilm.jpg",
       "sha256": "616b341960a8851165c7478fbff5ca7804f4c75b3569f498677a366ed78d5a21",
       "kind": "generated-cover",
@@ -808,8 +927,22 @@
       "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
     },
     {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_true_definition_400_negs.jpg",
+      "sha256": "d6875b87969713e2c496888d3115b52f0050c5aff1932f2c2e9b9f4e9484581d",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
       "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_velvia_100.jpg",
       "sha256": "3d26f786e35ae8adbe514ddeb1de728b72484469e8055ae87a90b9cc916ce813",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/fujifilm_velvia_100f_negs.jpg",
+      "sha256": "1695f1010c31f9e61ffdedb396d0dfc99d4154a05bc9987fb894e3c740d0ddf8",
       "kind": "generated-cover",
       "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
       "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
@@ -920,6 +1053,13 @@
       "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
     },
     {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/kodak_exr_100t_negs.jpg",
+      "sha256": "4f92acb4e500723b13e611575d0d2322cbdd152a4fee1c85d1584594be7f3cd5",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
       "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/kodak_gold_200.jpg",
       "sha256": "f4d6a0b905bd994fd1025084775c941ba43e56649702ab20ca0260a963723e13",
       "kind": "generated-cover",
@@ -964,6 +1104,20 @@
     {
       "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/kodak_portra_400.jpg",
       "sha256": "eee2f281c94e21029793c5299f9ce91e3b59e911fac7477bf0f63feadca669e8",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/kodak_portra_400nc_negs.jpg",
+      "sha256": "7445351b2f43ffb7e7ed8d9c77d50fee838a716a4868299748d01a999826d034",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/kodak_portra_400vc_negs.jpg",
+      "sha256": "6fed8c6a608ac227ab6340616dbb71c75f3ffc956ecc1ac4a592351d56e9a8f6",
       "kind": "generated-cover",
       "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
       "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
@@ -1048,6 +1202,13 @@
     {
       "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/kodak_vision3_50d.jpg",
       "sha256": "ebb9952674816e8f647c158edc7f9d3369af9683e61b30f66ba452047400751d",
+      "kind": "generated-cover",
+      "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
+      "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/konica_professional_160_negs.jpg",
+      "sha256": "f6e8692ff52cd644de1f061d2683103b795ceaa2c781b5d415a060ee922fda11",
       "kind": "generated-cover",
       "evidence": "modern_UI/design/film-artwork/generated-stock-covers-v2-manifest.json",
       "rights_scope": "Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded."

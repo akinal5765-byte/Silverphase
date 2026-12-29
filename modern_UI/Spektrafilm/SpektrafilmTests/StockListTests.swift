@@ -355,10 +355,38 @@ final class StockListTests: XCTestCase {
         XCTAssertEqual(StockCatalog(stocks: [mono, neutral]).defaultPaper(for: mono)?.id, neutral.id)
     }
 
+    func testNegsFilmsAreSelectableOnlyInExperimentalAndKeepTheirSource() throws {
+        let catalog = StockCatalog.shared
+        let imported = catalog.films.filter(\.isNegs)
+        XCTAssertEqual(imported.count, 23)
+        XCTAssertEqual(imported.filter(\.isPositive).count, 7)
+        XCTAssertEqual(imported.filter(\.isCine).count, 6)
+        let experimental = try XCTUnwrap(catalog.filmGroups.first { $0.title == "Experimental" })
+        for film in imported {
+            XCTAssertTrue(experimental.films.contains(film))
+            XCTAssertFalse(catalog.filmGroups.filter { $0.title != "Experimental" }.flatMap(\.films).contains(film))
+            XCTAssertEqual(film.sourceBadgeTitle, "Negs")
+            XCTAssertFalse(film.displayName.hasSuffix("(Negs)"))
+            XCTAssertEqual(film.isPositive, film.targetPrint == nil)
+            XCTAssertNotNil(film.speedSource)
+            XCTAssertNotNil(film.nominalSpeed)
+            XCTAssertEqual(film.speedUnit, film.isCine ? "EI" : "ISO")
+            XCTAssertNotNil(film.packagingArtworkURL)
+            if let paper = film.targetPrint { XCTAssertNotNil(catalog.stock(paper)) }
+        }
+        XCTAssertEqual(catalog.stock("kodak_portra_400nc_negs")?.materialCardTitle, "Portra 400NC")
+        XCTAssertEqual(catalog.stock("fujifilm_eterna_250d_negs")?.materialCardTitle, "Eterna 250D")
+        XCTAssertEqual(catalog.stock("konica_professional_160_negs")?.materialCardTitle, "Professional 160")
+        XCTAssertEqual(catalog.stock("fujifilm_64t_type_ii_negs")?.materialCardTitle, "64T Type II")
+        XCTAssertEqual(catalog.stock("fujifilm_eterna_250d_negs")?.speedLabel, "EI 250")
+        XCTAssertEqual(catalog.stock("kodak_portra_400nc_negs")?.speedLabel, "ISO 400")
+        XCTAssertEqual(catalog.stock("fujifilm_reala_ace_negs")?.speedLabel, "ISO 100")
+    }
+
     func testAllMaterialPackagingArtworkDecodesFromBundle() throws {
         let catalog = StockCatalog.shared
         let publicStocks = catalog.stocks.filter { !$0.isLocalExperimental }
-        XCTAssertEqual(publicStocks.count, 63)
+        XCTAssertEqual(publicStocks.count, 86)
         var artworkURLs = Set<URL>()
         for stock in publicStocks {
             let url = try XCTUnwrap(stock.packagingArtworkURL, stock.id)
@@ -375,7 +403,7 @@ final class StockListTests: XCTestCase {
                 kCGImageSourceThumbnailMaxPixelSize: 224,
             ] as CFDictionary), stock.id)
         }
-        XCTAssertEqual(artworkURLs.count, 57)
+        XCTAssertEqual(artworkURLs.count, 80)
         for id in [MaterialBrowserChoice.scanID, MaterialBrowserChoice.diID] {
             let choice = MaterialBrowserChoice(id: id, stock: nil)
             let url = try XCTUnwrap(choice.artworkURL, id)

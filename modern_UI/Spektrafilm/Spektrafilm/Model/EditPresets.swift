@@ -326,7 +326,7 @@ struct EditPresetPanel: View {
             // Match the clipboard sheet's actual control, including its pointer target.
             // A click selects this preset; it never toggles several presets on.
             CheckBox(isOn: Binding(get: { isSelected }, set: { _ in select(row) }))
-                .accessibilityLabel([row.name, pair.subtitle, pair.film?.isFotufilm == true ? "Fotufilm" : ""]
+                .accessibilityLabel([row.name, pair.subtitle, pair.film?.sourceBadgeTitle ?? ""]
                     .filter { !$0.isEmpty }.joined(separator: ", "))
                 .accessibilityIdentifier("presets.row")
 #endif
@@ -354,7 +354,7 @@ struct EditPresetPanel: View {
 #if os(macOS)
             .accessibilityHidden(true) // Expose the adjacent native-size checkbox only.
 #else
-            .accessibilityValue(pair.film?.isFotufilm == true ? "Fotufilm" : "")
+            .accessibilityValue(pair.film?.sourceBadgeTitle ?? "")
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityIdentifier("presets.row")
 #endif

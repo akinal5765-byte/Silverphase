@@ -924,9 +924,13 @@ enum MobileSmokeChecks {
             try require(cineStill.speedLabel == "ISO 800" && cineStill.isFilm && !cineStill.isCine,
                         "800T 的感光度或材料分类错误")
             let publicStocks = StockCatalog.shared.stocks.filter { !$0.isLocalExperimental }
-            try require(publicStocks.count == 63, "公开材料目录缺少条目")
+            try require(publicStocks.count == 86 && publicStocks.filter(\.isNegs).count == 23, "公开材料目录缺少条目")
             var stockCovers = Set<URL>()
             for stock in publicStocks {
+                if stock.isNegs {
+                    try require(stock.sourceBadgeTitle == "Negs" && stock.isExperimental &&
+                                stock.speedUnit == (stock.isCine ? "EI" : "ISO") && stock.speedSource != nil, stock.id)
+                }
                 guard let cover = stock.packagingArtworkURL,
                       let image = CGImageSourceCreateWithURL(cover as CFURL, nil),
                       let properties = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
@@ -936,8 +940,8 @@ enum MobileSmokeChecks {
                 else { throw MobileFailure.message("材料封面未打包或尺寸不是 16:9：\(stock.id)") }
                 stockCovers.insert(cover)
             }
-            try require(stockCovers.count == 57, "材料封面的公共别名不正确")
-            checks.append("all 63 bundled stock IDs resolve to 57 exact 16:9 covers")
+            try require(stockCovers.count == 80, "材料封面的公共别名不正确")
+            checks.append("86 stocks resolve to 80 exact 16:9 covers, including 23 Negs films")
             var cineRecipe = base
             cineRecipe["film_stock"] = .string("cinestill_800t")
             let cine = try await engine.render(url: source, recipe: cineRecipe)

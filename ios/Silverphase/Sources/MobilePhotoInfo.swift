@@ -279,7 +279,7 @@ struct MobilePhotoInfoPage: View {
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(film.displayName).font(.subheadline.weight(.semibold)).accessibilityIdentifier("photo-info.film")
-                        if film.isFotufilm { Text("Fotufilm").font(.caption).foregroundStyle(.secondary) }
+                        if let source = film.sourceBadgeTitle { Text(verbatim: source).font(.caption).foregroundStyle(.secondary) }
                     }
                     Spacer(minLength: 0)
                 }

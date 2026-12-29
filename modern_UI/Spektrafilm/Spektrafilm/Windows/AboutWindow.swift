@@ -71,6 +71,7 @@ struct AboutWindow: View {
         Licence(id: "Colour-BSD-3-Clause.txt", titleCopy: { "BSD 3-Clause — Colour Developers" }),
         Licence(id: "Silverphase-Artwork-CC-BY-SA-4.0.txt", titleCopy: { T("CC BY-SA 4.0 — Silverphase artwork", "CC BY-SA 4.0 · Silverphase 美术素材", "CC BY-SA 4.0 · Silverphase 美術素材") }),
         Licence(id: "Silverphase-Artwork-NOTICE.md", titleCopy: { T("Artwork sources and rights boundaries", "美术素材来源与授权范围", "美術素材來源與授權範圍") }),
+        Licence(id: "NEGS-PROFILES-NOTICE.md", titleCopy: { T("CC BY-SA 4.0 — Negs datasheet film profiles", "CC BY-SA 4.0 · Negs 胶片配置", "CC BY-SA 4.0 · Negs 膠片設定檔") }),
         Licence(id: "FOTUFILM_LICENSE.txt", titleCopy: { T("CC BY-SA 4.0 — Fotufilm profiles adapted by Negs", "CC BY-SA 4.0 · 由 Negs 移植的 Fotufilm 配置", "CC BY-SA 4.0 · 由 Negs 移植的 Fotufilm 設定檔") }),
         Licence(id: "Runtime-Data-SOURCES.md", titleCopy: { T("Runtime data sources and provenance", "运行时数据来源与出处", "執行階段資料來源與出處") }),
     ]

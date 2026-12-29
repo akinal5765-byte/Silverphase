@@ -570,6 +570,58 @@ final class PhotoImportTests: XCTestCase {
         paper.tap()
     }
 
+    @MainActor func testSelectNegsFilmInExperimentalPicker() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "-mobile.language", "english"]
+        app.launch(); defer { app.terminate() }
+        let source = app.buttons["library.photo.来源"]
+        XCTAssertTrue(source.waitForExistence(timeout: 18)); source.tap()
+        let film = app.buttons["photo-detail.film"]
+        XCTAssertTrue(film.waitForExistence(timeout: 8)); film.tap()
+        let filter = app.buttons["photo-detail.film-filter"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 6)); filter.tap()
+        app.buttons["photo-detail.film-filter.experimental"].tap()
+        let search = app.textFields["photo-detail.film-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 6)); search.tap(); search.typeText("Portra 400NC")
+        let imported = app.buttons["photo-detail.film-stock.kodak_portra_400nc_negs"]
+        XCTAssertTrue(imported.waitForExistence(timeout: 6))
+        XCTAssertTrue(imported.label.hasSuffix(", Negs"), imported.label)
+        XCTAssertEqual(imported.value as? String, "Negative · ISO 400")
+        imported.tap()
+        XCTAssertTrue(search.waitForNonExistence(timeout: 6))
+        // On compact Duo the native toolbar can collapse the label to an icon.
+        // Reopen the picker to verify the saved ID rather than that toolbar’s AX text.
+        film.tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 6))
+        search.tap(); search.typeText("Portra 400NC")
+        XCTAssertTrue(imported.waitForExistence(timeout: 6))
+        XCTAssertTrue(imported.isSelected, "Reopened picker must select the exact Negs entry. " + imported.debugDescription)
+        // The search keyboard can cover the compact picker’s close button;
+        // selecting the existing material dismisses through the normal action.
+        imported.tap()
+        XCTAssertTrue(search.waitForNonExistence(timeout: 6))
+        let edit = app.buttons["photo-detail.edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 8))
+        XCTAssertTrue(edit.wait(for: \.isHittable, toEqual: true, timeout: 6)); edit.tap()
+        let darkroom = app.processStage("print")
+        XCTAssertTrue(darkroom.waitForExistence(timeout: 14)); darkroom.tap()
+        let method = app.buttons["editor.darkroom.method"]
+        XCTAssertTrue(method.waitForExistence(timeout: 8))
+        if !method.isHittable {
+            let panel = app.descendants(matching: .any)["editor.parameters"].firstMatch
+            for _ in 0..<3 where !method.isHittable { panel.swipeUp() }
+        }
+        XCTAssertTrue(method.isHittable)
+        XCTAssertEqual(method.value as? String, "Optical Print")
+        for title in ["Digital Scan (Beta)", "Direct Film Scan", "Optical Print"] {
+            method.tap()
+            let option = app.buttons[title].firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 5), app.debugDescription)
+            option.tap()
+            XCTAssertEqual(method.value as? String, title)
+        }
+    }
+
     @MainActor func testPhotoDetailFilmPickerSearchAndSelection() {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "-mobile.language", "english"]

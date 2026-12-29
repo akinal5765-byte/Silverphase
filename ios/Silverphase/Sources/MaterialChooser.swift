@@ -206,7 +206,7 @@ struct MaterialChooser: View {
                     BrowserCard(title: stock.materialCardTitle, subtitle: stock.localizedMaterialSubtitle, width: EditorDesign.materialCardWidth, selected: isSelected(stock), kind: .material, stock: stock) { artwork(stock) }
                 }
             }.buttonStyle(.plain).id(stock.id)
-            .accessibilityLabel(stock.displayName + ", " + stock.localizedMaterialSubtitle + (stock.isFotufilm ? ", Fotufilm" : ""))
+            .accessibilityLabel(stock.displayName + ", " + stock.localizedMaterialSubtitle + stock.accessibilitySourceSuffix)
             .accessibilityIdentifier("materials.stock." + stock.id)
             .accessibilityValue(isSelected(stock) ? T("Selected", "已选中", "已選取") : T("Not selected", "未选中", "未選取"))
             .contextMenu {
@@ -234,7 +234,7 @@ struct MaterialChooser: View {
     private func materialRow<Artwork: View>(_ title: String, subtitle: String, selected: Bool, stock: Stock? = nil, @ViewBuilder artwork: () -> Artwork) -> some View {
         HStack(spacing: 12) {
             artwork().frame(width: 72, height: 72 / EditorDesign.materialArtworkAspect).clipped().clipShape(RoundedRectangle(cornerRadius: 6))
-                .fotufilmBadge(for: stock)
+                .materialSourceBadge(for: stock)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(EditorDesign.selectedValue).foregroundStyle(.primary).lineLimit(2)
                 Text(subtitle).font(EditorDesign.help).foregroundStyle(.secondary).lineLimit(1)
@@ -399,7 +399,7 @@ struct PhoneMaterialModule: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel((paper ? T("Paper, ", "相纸，", "相紙，") : T("Film, ", "胶片，", "膠片，")) + name
-                            + (!noColour && !bypassesPaper && stock?.isFotufilm == true ? ", Fotufilm" : "")
+                            + (!noColour && !bypassesPaper ? (stock?.accessibilitySourceSuffix ?? "") : "")
                             + T(", change", "，更换", "，更換"))
         .accessibilityIdentifier(entryID)
         .accessibilityHint(swipeHint)
@@ -534,7 +534,7 @@ private struct PhoneMaterialDeck: View, Animatable {
                             .foregroundStyle(.secondary)
                         }
                     }
-                    .clipped().fotufilmBadge(for: choice.material)
+                    .clipped().materialSourceBadge(for: choice.material)
                     .clipShape(RoundedRectangle(cornerRadius: 9))
                     .overlay {
                         RoundedRectangle(cornerRadius: 9)
