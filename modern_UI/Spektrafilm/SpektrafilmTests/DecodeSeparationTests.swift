@@ -21,10 +21,19 @@ final class DecodeSeparationTests: XCTestCase {
     func testRAWDecoderOnlySelectsAdvertisedVersions() {
         XCTAssertNil(RAWDecoder.preferred(in: []))
         XCTAssertNil(RAWDecoder.preferred(in: [.version8, .version8DNG]))
+        // Do not reference the unavailable SDK globals in the test executable
+        // either. Construct the advertised identifiers as the filter would.
+        let raw9 = CIRAWDecoderVersion(rawValue: "9")
+        let dng9 = CIRAWDecoderVersion(rawValue: "9.dng")
+        let unknown = CIRAWDecoderVersion(rawValue: "10")
+        XCTAssertNil(RAWDecoder.preferred(in: [unknown, .version8]))
         if #available(macOS 27, *) {
-            XCTAssertEqual(RAWDecoder.preferred(in: [.version8, .version9]), .version9)
-            XCTAssertEqual(RAWDecoder.preferred(in: [.version9DNG, .version8DNG]), .version9DNG)
-            XCTAssertEqual(RAWDecoder.preferred(in: [.version9DNG, .version9]), .version9)
+            XCTAssertEqual(RAWDecoder.preferred(in: [.version8, raw9]), raw9)
+            XCTAssertEqual(RAWDecoder.preferred(in: [dng9, .version8DNG]), dng9)
+            XCTAssertEqual(RAWDecoder.preferred(in: [dng9, raw9]), raw9)
+            XCTAssertEqual(RAWDecoder.preferred(in: [unknown, dng9]), dng9)
+        } else {
+            XCTAssertNil(RAWDecoder.preferred(in: [raw9, dng9]))
         }
     }
 

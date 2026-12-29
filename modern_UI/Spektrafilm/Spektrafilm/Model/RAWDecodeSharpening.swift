@@ -19,6 +19,14 @@ enum RAWDecodeSharpening {
 enum RAWDecoder {
     static let localContrastKey = "ui2.rawDecodeLocalContrast"
 
+    // Xcode 27.1's CoreImage headers omit availability annotations on the
+    // RAW 9 global constants. Referencing .version9 / .version9DNG, even
+    // inside #available, creates strong dyld imports absent on iOS 18.
+    // Match the SDK's version identifiers against the filter's advertised
+    // values instead. These are String identifiers, not CoreImage globals.
+    private static let raw9Identifier = "9"
+    private static let raw9DNGIdentifier = "9.dng"
+
     static func cacheStamp(version: String, useSystemLocalContrast: Bool, sharpening: Bool) -> String {
         let contrast = useSystemLocalContrast ? "system" : "off"
         // Old scaled DNG 9 pictures and brightness fits contain the wrong field
@@ -33,7 +41,7 @@ enum RAWDecoder {
     static func output(_ raw: CIRAWFilter, scale: CGFloat) -> CIImage? {
         guard scale.isFinite, scale > 0 else { return nil }
         let ratio = min(scale, 1)
-        if #available(iOS 27, macOS 27, *), raw.decoderVersion == .version9DNG, ratio < 1 {
+        if #available(iOS 27, macOS 27, *), raw.decoderVersion.rawValue == raw9DNGIdentifier, ratio < 1 {
             raw.scaleFactor = 1
             guard let full = raw.outputImage else { return nil }
             let e = full.extent
@@ -56,7 +64,7 @@ enum RAWDecoder {
 
     private static func preferStockForBudget(_ candidate: CIRAWDecoderVersion, raw: CIRAWFilter) -> Bool {
 #if os(iOS)
-        if #available(iOS 27, *), candidate == .version9DNG, raw.decoderVersion != candidate {
+        if #available(iOS 27, *), candidate.rawValue == raw9DNGIdentifier, raw.decoderVersion != candidate {
             return !fitsNativeDNGBudget(raw.nativeSize, availableBytes: Double(os_proc_available_memory()))
         }
 #endif
@@ -141,8 +149,8 @@ enum RAWDecoder {
 
     static func preferred(in versions: [CIRAWDecoderVersion]) -> CIRAWDecoderVersion? {
         if #available(iOS 27, macOS 27, *) {
-            if versions.contains(.version9) { return .version9 }
-            if versions.contains(.version9DNG) { return .version9DNG }
+            return versions.first { $0.rawValue == raw9Identifier }
+                ?? versions.first { $0.rawValue == raw9DNGIdentifier }
         }
         return nil
     }

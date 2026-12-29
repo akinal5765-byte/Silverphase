@@ -93,6 +93,7 @@ run rm -rf "$archive"
 run xcodebuild -project "$proj/Spektrafilm.xcodeproj" -scheme Spektrafilm \
     -configuration Release -destination 'generic/platform=macOS' \
     -archivePath "$archive" archive
+run python3 "$here/../../../tools/check-raw-decoder-linkage.py" "$archive/Products/Applications/Silverphase.app"
 
 # --- 3. export -------------------------------------------------------------
 say "export"
