@@ -4,6 +4,11 @@
 
 Silverphase is available on the [App Store](https://apps.apple.com/app/id6829987567), including China mainland. [TestFlight](https://testflight.apple.com/join/uwY3ZYJp) is the beta channel. Check the storefront for the currently installable version; the GitHub release tag is a source milestone. In the 2026-11-20 check, the US, Japan and Hong Kong storefronts listed **1.2.5** and the mainland China lookup returned no listing. The developer confirmed that the mainland China listing was live on 2026-11-25.
 
+<a id="ios-152-build-31"></a>
+## 1.5.2 (31) · 2026-12-29
+
+Source metadata is prepared for iOS/iPadOS 1.5.2 (31), including the main app and both camera extensions. The changes add 23 experimental Negs film stocks and fix launch and camera stability issues. No App Store upload, review submission, or public release is claimed. The current macOS release remains 1.5.0. [Release notes](releases/1.5.2.md)
+
 <a id="ios-151-build-30"></a>
 ## 1.5.1 (30) · 2026-12-26
 

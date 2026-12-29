@@ -101,6 +101,34 @@
       "rights_scope": "Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained."
     },
     {
+      "path": "design/app-icon/previews/iris-ClearLight.png",
+      "sha256": "38015802e7458a29ba7d5cb3e2dba8036022d199e79e76c00f952076af5ad965",
+      "kind": "icon-artwork",
+      "evidence": "design/app-icon/README.md and local vector generators; Git history retains authorship.",
+      "rights_scope": "Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained."
+    },
+    {
+      "path": "design/app-icon/previews/iris-Dark.png",
+      "sha256": "841fc60e147cc0207a208be6292bf09cfad69e3ab57d9e3c3e75f95b1ab17374",
+      "kind": "icon-artwork",
+      "evidence": "design/app-icon/README.md and local vector generators; Git history retains authorship.",
+      "rights_scope": "Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained."
+    },
+    {
+      "path": "design/app-icon/previews/iris-Default.png",
+      "sha256": "092b901e75bd03f1b64ead634ef125ca1b7c427bc5e600340ea1459ae835e582",
+      "kind": "icon-artwork",
+      "evidence": "design/app-icon/README.md and local vector generators; Git history retains authorship.",
+      "rights_scope": "Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained."
+    },
+    {
+      "path": "design/app-icon/previews/iris-TintedDark.png",
+      "sha256": "000a62f19ac2d3bd9e9e9d7ae3c77f06ad45f2f47bfb07bbe293b401f73fba8c",
+      "kind": "icon-artwork",
+      "evidence": "design/app-icon/README.md and local vector generators; Git history retains authorship.",
+      "rights_scope": "Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained."
+    },
+    {
       "path": "design/app-icon/previews/macos-default.png",
       "sha256": "58e2fe2b860e41d741039d850094fca22bbd644a8c1ebc1270e12bdee285c76b",
       "kind": "icon-artwork",
@@ -673,6 +701,69 @@
       "kind": "maintainer-support-art",
       "evidence": "Maintainer-provided support graphics already published on the project website; see the README Support section.",
       "rights_scope": "Project support display only. The payment identifiers and service marks are not relicensed."
+    },
+    {
+      "path": "ios/Silverphase/Resources/IrisPreview.png",
+      "sha256": "2d41a3b079080272f1951c736153134bdbf6bfccd90ce04c4d43eea4085c5e59",
+      "kind": "icon-artwork",
+      "evidence": "Optional Iris icon and native Settings previews introduced in 0ae04b41; modern_UI/Spektrafilm/Tools/make-iris.py, original Silverphase.icon and Git history.",
+      "rights_scope": "Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained."
+    },
+    {
+      "path": "ios/Silverphase/Resources/SilverphasePreview.png",
+      "sha256": "40f3e52738dcc44b954e51321664e363095114b6b2a49086cb1a282d4a783514",
+      "kind": "icon-artwork",
+      "evidence": "Optional Iris icon and native Settings previews introduced in 0ae04b41; modern_UI/Spektrafilm/Tools/make-iris.py, original Silverphase.icon and Git history.",
+      "rights_scope": "Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Iris.icon/Assets/Blade-1.svg",
+      "sha256": "a16767170872021d0d46d9825b4e0b7323fc4e93feaa002188e527f3c98b71de",
+      "kind": "icon-artwork",
+      "evidence": "Optional Iris icon and native Settings previews introduced in 0ae04b41; modern_UI/Spektrafilm/Tools/make-iris.py, original Silverphase.icon and Git history.",
+      "rights_scope": "Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Iris.icon/Assets/Blade-2.svg",
+      "sha256": "d6a2706d601cdd1300ae6ad87304cec957a7752ff71ea7f5ba9d67a8836436ce",
+      "kind": "icon-artwork",
+      "evidence": "Optional Iris icon and native Settings previews introduced in 0ae04b41; modern_UI/Spektrafilm/Tools/make-iris.py, original Silverphase.icon and Git history.",
+      "rights_scope": "Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Iris.icon/Assets/Blade-3.svg",
+      "sha256": "214a7d108ef2dee3146957863c6cc1c3ae8fdf80516de5a6c95b073294a6b77e",
+      "kind": "icon-artwork",
+      "evidence": "Optional Iris icon and native Settings previews introduced in 0ae04b41; modern_UI/Spektrafilm/Tools/make-iris.py, original Silverphase.icon and Git history.",
+      "rights_scope": "Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Iris.icon/Assets/Blade-4.svg",
+      "sha256": "c3aab5ffe0e44a40e839a008a699590760ccf79a91c5f4fb34f41bab909af989",
+      "kind": "icon-artwork",
+      "evidence": "Optional Iris icon and native Settings previews introduced in 0ae04b41; modern_UI/Spektrafilm/Tools/make-iris.py, original Silverphase.icon and Git history.",
+      "rights_scope": "Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Iris.icon/Assets/Blade-5.svg",
+      "sha256": "e4efc8166bee1f4b06b568ec9fdf17f6af540b7b1cf1a8751905ddf4bc9868a0",
+      "kind": "icon-artwork",
+      "evidence": "Optional Iris icon and native Settings previews introduced in 0ae04b41; modern_UI/Spektrafilm/Tools/make-iris.py, original Silverphase.icon and Git history.",
+      "rights_scope": "Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Iris.icon/Assets/Blade-6.svg",
+      "sha256": "e30a8cfdd2403d5e278765e8e3fdf11837a3cd539a416ec1c9bb75d21b60dfcd",
+      "kind": "icon-artwork",
+      "evidence": "Optional Iris icon and native Settings previews introduced in 0ae04b41; modern_UI/Spektrafilm/Tools/make-iris.py, original Silverphase.icon and Git history.",
+      "rights_scope": "Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained."
+    },
+    {
+      "path": "modern_UI/Spektrafilm/Spektrafilm/Iris.icon/Assets/Film.svg",
+      "sha256": "a70969ed801efd5cd2bb7dfea78d83c5ec90f9a898eafb282cddaea8846e4327",
+      "kind": "icon-artwork",
+      "evidence": "Optional Iris icon and native Settings previews introduced in 0ae04b41; modern_UI/Spektrafilm/Tools/make-iris.py, original Silverphase.icon and Git history.",
+      "rights_scope": "Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained."
     },
     {
       "path": "modern_UI/Spektrafilm/Spektrafilm/Resources/FilmCovers/agfa_agfachrome_100_fotufilm.jpg",

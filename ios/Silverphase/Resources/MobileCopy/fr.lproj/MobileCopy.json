@@ -810,6 +810,8 @@
   "RulerParameterRow|OK": "OK",
   "RulerParameterRow|Range %g to %g": "De %g à %g",
   "RulerParameterRow|Restore the default": "Rétablir la valeur par défaut",
+  "SilverphaseApp|Added 23 Negs film stocks in the Experimental category.": "23 pellicules Negs ont été ajoutées à la catégorie Expérimental.",
+  "SilverphaseApp|Fixed a launch crash on older iOS versions and improved camera stability.": "Correction d’un plantage au démarrage sur les anciennes versions d’iOS et amélioration de la stabilité de l’appareil photo.",
   "SilverphaseApp|Choose the new Iris app icon in Settings or switch back to the default icon.": "Choisissez la nouvelle icône Diaphragme dans les réglages ou rétablissez l’icône par défaut.",
   "SilverphaseApp|1:1 native pixels": "Taille réelle (1:1)",
   "SilverphaseApp|About Silverphase": "À propos de Silverphase",

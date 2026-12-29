@@ -1362,6 +1362,14 @@ struct MobileAbout: View {
     // New versions belong at the top. Keep earlier release notes as history.
     private var releaseHistory: [ReleaseEntry] {
         [
+            ReleaseEntry(version: "1.5.2", notes: [
+                T("Added 23 Negs film stocks in the Experimental category.",
+                  "实验分类新增 23 款 Negs 胶片。",
+                  "實驗分類新增 23 款 Negs 底片。"),
+                T("Fixed a launch crash on older iOS versions and improved camera stability.",
+                  "修复旧版 iOS 启动闪退，并提升相机稳定性。",
+                  "修正舊版 iOS 啟動時閃退的問題，並提升相機穩定性。")
+            ]),
             ReleaseEntry(version: "1.5.1", notes: [
                 T("Choose the new Iris app icon in Settings or switch back to the default icon.",
                   "可在设置中选择新的光圈图标，也可以随时切回默认图标。",

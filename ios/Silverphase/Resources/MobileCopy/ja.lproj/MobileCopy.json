@@ -798,6 +798,8 @@
   "RulerParameterRow|OK": "OK",
   "RulerParameterRow|Range %g to %g": "範囲：%g〜%g",
   "RulerParameterRow|Restore the default": "デフォルトに戻す",
+  "SilverphaseApp|Added 23 Negs film stocks in the Experimental category.": "実験的カテゴリーに23種類のNegsフィルムを追加しました。",
+  "SilverphaseApp|Fixed a launch crash on older iOS versions and improved camera stability.": "古いバージョンのiOSで起動時にクラッシュする問題を修正し、カメラの安定性を向上しました。",
   "SilverphaseApp|Choose the new Iris app icon in Settings or switch back to the default icon.": "設定で新しい「絞り」アイコンを選択したり、デフォルトのアイコンに戻したりできます。",
   "SilverphaseApp|1:1 native pixels": "ピクセル等倍（1:1）",
   "SilverphaseApp|About Silverphase": "Silverphaseについて",

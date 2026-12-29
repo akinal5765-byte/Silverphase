@@ -812,6 +812,8 @@
   "RulerParameterRow|OK": "OK",
   "RulerParameterRow|Range %g to %g": "Wertebereich: %g bis %g",
   "RulerParameterRow|Restore the default": "Standardwert wiederherstellen",
+  "SilverphaseApp|Added 23 Negs film stocks in the Experimental category.": "23 Negs-Filme in der Kategorie „Experimentell“ hinzugefügt.",
+  "SilverphaseApp|Fixed a launch crash on older iOS versions and improved camera stability.": "Ein Absturz beim Start unter älteren iOS-Versionen wurde behoben und die Kamerastabilität verbessert.",
   "SilverphaseApp|Choose the new Iris app icon in Settings or switch back to the default icon.": "Wähle in den Einstellungen das neue App-Symbol „Blende“ oder wechsle zurück zum Standardsymbol.",
   "SilverphaseApp|1:1 native pixels": "Originalgröße (1:1)",
   "SilverphaseApp|About Silverphase": "Über Silverphase",

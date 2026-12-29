@@ -56,6 +56,11 @@ for name in names:
     elif name.startswith((cover_root, 'modern_UI/film_covers/')):
         kind, evidence = 'legacy-cover', 'Maintainer AI-origin statement, 2026-10-31; exact historical prompt not recorded.'
         terms = 'Project-controlled portion: CC-BY-SA-4.0; third-party packaging/brand elements excluded.'
+    elif name.startswith('modern_UI/Spektrafilm/Spektrafilm/Iris.icon/Assets/') or name in {
+        'ios/Silverphase/Resources/IrisPreview.png', 'ios/Silverphase/Resources/SilverphasePreview.png',
+    }:
+        kind, evidence = 'icon-artwork', 'Optional Iris icon and native Settings previews introduced in 0ae04b41; modern_UI/Spektrafilm/Tools/make-iris.py, original Silverphase.icon and Git history.'
+        terms = 'Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained.'
     elif ('Silverphase' in name and '.icon/' in name) or name.startswith(('design/app-icon/previews/', 'screenshots/app-icon.')):
         kind, evidence = 'icon-artwork', 'design/app-icon/README.md and local vector generators; Git history retains authorship.'
         terms = 'Silverphase-controlled additions: CC-BY-SA-4.0; existing upstream rights and platform-renderer rights retained.'
