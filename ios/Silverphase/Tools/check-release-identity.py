@@ -5,6 +5,8 @@ from collections import Counter
 from pathlib import Path
 import plistlib
 import re
+import subprocess
+import sys
 
 # This is the published App Store record's contract, not a value read
 # from the generator. Keep it stable if project/signing code is refactored.
@@ -46,6 +48,10 @@ def check_archive(archive):
         if len(matches) != 1:
             raise ValueError(f"{app.name}: expected one {name}, found {len(matches)}")
         check_bundle(matches[0], identifier)
+    # A successful signature and minimum-OS plist cannot detect SDK globals
+    # bound strongly by a misannotated header. Inspect all app/extension code.
+    linkage_check = Path(__file__).resolve().parents[3] / "tools" / "check-raw-decoder-linkage.py"
+    subprocess.run([sys.executable, str(linkage_check), str(app)], check=True)
 
 
 def main():
@@ -56,7 +62,7 @@ def main():
         check_project()
         if args.archive is not None:
             check_archive(args.archive)
-    except (OSError, ValueError, plistlib.InvalidFileException) as exc:
+    except (OSError, ValueError, plistlib.InvalidFileException, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"iOS identity check failed: {exc}\n")
     print("iOS app and camera extension identities match the published bundle-ID policy.")
 
