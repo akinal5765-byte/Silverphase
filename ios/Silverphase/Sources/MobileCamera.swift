@@ -1163,8 +1163,13 @@ struct MobileCameraView: View {
             else { cancelReveal() }
         }
         .onChange(of: isReviewingPhoto) { _, reviewing in
-            if reviewing { nativeResumePending = false; stopCamera() }
-            else if canRunCamera { requestNativeResume(startImmediately: true) }
+            if reviewing {
+                nativeResumePending = false
+                nativeResumeAwaitingStart = false
+                stopCamera()
+            } else if canRunCamera {
+                requestNativeResume(startImmediately: true)
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
@@ -1173,14 +1178,19 @@ struct MobileCameraView: View {
                 nativeResumeAwaitingStart = false
                 cancelReveal()
             }
-            if phase == .active, canRunCamera {
+            if phase == .active {
                 let wasPaused = nativeScenePausedCapture
+                // Scene state is independent of the picker/full-screen photo
+                // cover. A foreground photo review must clear the pause too,
+                // without starting the sensor until the review is dismissed.
                 nativeScenePausedCapture = false
                 nativeResumeFailed = false
-                // A queued stop may not have reached AVFoundation yet. Always
-                // enqueue a new start after a real background transition.
-                if wasPaused || !settleNativeResume() {
-                    requestNativeResume(startImmediately: wasPaused || configuration == nil || !camera.session.isRunning)
+                if canRunCamera {
+                    // A queued stop may not have reached AVFoundation yet.
+                    // Enqueue a start after a real background transition.
+                    if wasPaused || !settleNativeResume() {
+                        requestNativeResume(startImmediately: wasPaused || configuration == nil || !camera.session.isRunning)
+                    }
                 }
             } else if phase == .background {
                 // Pause the capture graph, but keep the preview layer bound on
@@ -1321,8 +1331,13 @@ struct MobileCameraView: View {
     }
 
     private func cameraSettings(compact: Bool) -> MobileCameraSettingsStrip {
-        MobileCameraSettingsStrip(compact: compact,
-            format: configuration.map { AnyView(formatMenu($0)) },
+        var format = configuration?.format
+#if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
+        // Use the real format menu and bindings without requiring a sensor.
+        if isCameraResumeCheck { format = prefersRAW ? .proRAW : .jpeg }
+#endif
+        return MobileCameraSettingsStrip(compact: compact,
+            format: format.map { AnyView(formatMenu($0)) },
             aperture: configuration.flatMap { $0.apertureStops.isEmpty ? nil : AnyView(apertureButton($0)) },
             flash: AnyView(flashMenu), metering: AnyView(meteringMenu),
             outputAspect: AnyView(outputAspectMenu), composition: AnyView(compositionMenu))
@@ -1343,11 +1358,11 @@ struct MobileCameraView: View {
         .accessibilityIdentifier(id)
     }
 
-    private func formatMenu(_ configuration: MobileCameraConfiguration) -> some View {
+    private func formatMenu(_ format: MobileCaptureFormat) -> some View {
         let title = T("Capture format", "拍摄格式", "拍攝格式")
         let status = updatingCaptureMode
             ? pendingCaptureFormatStatus
-            : (updatedCaptureFormat ?? configuration.format).rawValue
+            : (updatedCaptureFormat ?? format).rawValue
         return topMenu(title, id: "camera.format", value: status) {
             Group {
                 Toggle(T("Prefer RAW capture", "优先拍摄 RAW", "優先拍攝 RAW"),
@@ -1369,11 +1384,14 @@ struct MobileCameraView: View {
                 .minimumScaleFactor(0.8)
                 .padding(.horizontal, 6)
         }
+#if SILVERPHASE_APP
+        .disabled(captureFormatChangesBlocked)
+#endif
     }
 
     private var captureFormatChangesBlocked: Bool {
 #if SILVERPHASE_APP
-        if writes.restrictOverlap { return true }
+        if writes.restrictOverlap || !recoveryHasHeadroom { return true }
 #endif
         return switching || updatingCaptureMode || portraitMode
     }
@@ -2309,16 +2327,36 @@ struct MobileCameraView: View {
         }
     }
 
+#if SILVERPHASE_APP
+    // A menu binding can outlive its enabled state. Recheck actual recovery
+    // headroom and the *requested* capture reserve before the ISP preallocation.
+    private func canChangeCaptureFormat(raw: Bool, lowResolution: Bool) -> Bool {
+        let reserve = max(overlapReserve, CameraOverlapMemory.captureReserve(megapixels: lowResolution ? 12 : 48, raw: raw)
+            + CameraOverlapMemory.liveReserve(previewMode))
+        return canRunCamera && !writes.restrictOverlap && recoveryHasHeadroom &&
+            (cameraRecoveryBudget?.permits(available: memoryHeadroom, overlap: reserve) ?? true) &&
+            recoveryAdmitsCapture(memoryHeadroom, reserve, 0)
+    }
+#endif
+
     private func updateCapturePreferences(raw: Bool, lowResolution: Bool) {
 #if SILVERPHASE_APP
-        guard !writes.restrictOverlap else { return }
+        guard canChangeCaptureFormat(raw: raw, lowResolution: lowResolution) else { return }
 #endif
-        guard !switching, !portraitMode, !updatingAperture, !updatingCaptureMode, !shotInProgress,
+        guard !captureFormatChangesBlocked, !updatingAperture, !shotInProgress,
               raw != prefersRAW || lowResolution != prefers12MP else { return }
         updatingCaptureMode = true
-        if prefersRAW != raw { prefersRAW = raw }
-        if prefers12MP != lowResolution { prefers12MP = lowResolution }
         Task {
+#if SILVERPHASE_APP
+            // A foreground recovery may have been announced since the menu
+            // action; don't commit preferences or prewarm the format if so.
+            guard canChangeCaptureFormat(raw: raw, lowResolution: lowResolution) else {
+                updatingCaptureMode = false
+                return
+            }
+#endif
+            if prefersRAW != raw { prefersRAW = raw }
+            if prefers12MP != lowResolution { prefers12MP = lowResolution }
             let updated = await camera.updateCapturePreferences(prefersRAW: raw, prefers12MP: lowResolution)
             updatedCaptureFormat = updated?.format
             updatedCaptureMegapixels = updated?.megapixels
@@ -2821,6 +2859,9 @@ struct MobileCameraView: View {
             if simulatedRecoveryBudget == nil {
                 let budget = CameraRecoveryOverlapBudget(availableAtStart: low ? 1e9 : 10e9, required: 1e9)
                 simulatedRecoveryBudget = budget
+                // A format menu opened before pressure rose may still deliver
+                // a setter. Exercise the same production action directly.
+                if low { updateCapturePreferences(raw: !prefersRAW, lowResolution: false) }
                 Task {
                     try? await Task.sleep(for: .seconds(15))
                     if simulatedRecoveryBudget?.id == budget.id { simulatedRecoveryBudget = nil }
