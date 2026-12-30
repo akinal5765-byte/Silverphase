@@ -35,8 +35,74 @@ enum MobileCameraPhotosState: String, Codable {
 
     var canSubmit: Bool { self == .pending }
     var recoveredAfterInterruption: Self {
-        switch self { case .pending: .notSaved; case .submitting: .unconfirmed; default: self }
+        switch self { case .submitting: .unconfirmed; default: self }
     }
+}
+
+/// A foreground assertion only protects finite file/Photos work. Metal and
+/// the sensor retain their existing foreground-only lifecycle gates.
+@MainActor final class CameraSaveBackgroundLease {
+    private var identifier: UIBackgroundTaskIdentifier = .invalid
+    private let endTask: (UIBackgroundTaskIdentifier) -> Void
+    private(set) var expired = false
+
+    init(begin: (@escaping @MainActor @Sendable () -> Void) -> UIBackgroundTaskIdentifier = {
+             UIApplication.shared.beginBackgroundTask(withName: "Silverphase camera save", expirationHandler: $0)
+         }, end: @escaping (UIBackgroundTaskIdentifier) -> Void = { UIApplication.shared.endBackgroundTask($0) }) {
+        endTask = end
+        identifier = begin { [weak self] in self?.expire() }
+        // Defend against a refused/synchronously expired assertion.
+        if expired { finish() }
+    }
+
+    var canContinueInBackground: Bool { !expired && identifier != .invalid }
+    private func expire() {
+        expired = true
+        finish()
+    }
+    func finish() {
+        guard identifier != .invalid else { return }
+        let old = identifier
+        identifier = .invalid
+        endTask(old)
+    }
+}
+
+/// Safe interruption before the Photos transaction starts. Leave the durable
+/// pending row alone; the app-level worker will resume it on activation.
+struct CameraSaveDeferred: Error {}
+
+struct CameraSaveSettings: Codable, Equatable {
+    let options: MobileExportRecipe
+    let pairedRAW: Bool
+    let diBlue: Bool
+    let cropRecalc: Bool
+    let rawSharpening: Bool
+    let rawLocalContrast: Bool
+}
+
+struct CameraSaveIntent: Codable {
+    let recipe: [String: WireValue]
+    let geometry: MobileGeometry
+    let settings: CameraSaveSettings
+    var portraitFallback: Bool? = nil
+    func snapshot(_ stored: MobilePhoto) -> MobilePhoto {
+        var photo = stored
+        photo.recipe = recipe
+        photo.geometry = geometry
+        return photo
+    }
+}
+
+/// Tiny write-ahead record for the gap between delivery of sensor bytes and
+/// publication of the library manifest. The original is written only once;
+/// a killed process can finish enrolling it without repeating the capture.
+struct CameraCaptureJournal: Codable {
+    var photo: MobilePhoto
+    let captureRecipe: MobileCameraRecipe
+    let settings: CameraSaveSettings
+    var portraitRequested: Bool
+    var portraitApplied: Bool? = nil
 }
 
 /// After crossing the PhotoKit boundary even CancellationError is ambiguous.
@@ -69,6 +135,7 @@ struct MobilePhoto: Codable, Identifiable {
     var libraryDay: Int?
     var libraryDate: Date?
     var cameraPhotosState: MobileCameraPhotosState?
+    var cameraSaveIntent: CameraSaveIntent?
 
     var isRAWSource: Bool {
         (sourceTypeIdentifier.flatMap(UTType.init) ?? UTType(filenameExtension: URL(fileURLWithPath: filename).pathExtension))?
@@ -221,7 +288,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         notification = nil
         error = nil
     }
-    var isInteractionLocked: Bool { operation != nil }
+    var isInteractionLocked: Bool { operation != nil || cameraRecoveryInProgress }
     var isImporting: Bool { operation?.kind == .importing }
     private var importWasIdleDisabled: Bool?
     private var importCancelledPreview = false
@@ -366,6 +433,10 @@ final class MobileOriginalExport: Identifiable, Sendable {
     private var libraryWritable = false
     private(set) var interruptedCameraSaves = 0
     private var cameraPhotosInFlight: Set<UUID> = []
+    private var cameraCaptureLeases: Set<ObjectIdentifier> = []
+    private var cameraRecoveryEnabled = false
+    private var cameraRecoveryRequested = false
+    private(set) var cameraRecoveryInProgress = false
     private(set) var libraryReadError: String?
     var editorVisible = true
     private var editorPhotoIDs: Set<UUID>?
@@ -417,24 +488,32 @@ final class MobileOriginalExport: Identifiable, Sendable {
         do {
             let snapshot = try MobileLibraryStore(directory: self.directory).load()
             photos = snapshot.photos
+            selection = snapshot.selection.flatMap { id in photos.contains { $0.id == id } ? id : nil }
+            libraryWritable = true
+            reconcileCameraCaptureJournal()
             if !photos.isEmpty, let index = MobileLibraryPreview.LaunchIndex.load(from: gridIndexURL) {
                 gridIndex = index
                 gridDecoderHints = index.decoders ?? [:]
                 for tile in index.tiles where gridDecoderHints[tile.id] == nil { gridDecoderHints[tile.id] = tile.decoder }
                 gridThumbnails.preheat(index, photos: photos, settings: libraryPreviewRendering)
             }
-            selection = snapshot.selection.flatMap { id in photos.contains { $0.id == id } ? id : nil }
-            libraryWritable = true
             // A killed process cannot know whether an in-flight PhotoKit
             // transaction committed. Surface it, never resubmit blindly.
             let interrupted = photos.filter {
-                $0.cameraPhotosState == .pending || $0.cameraPhotosState == .submitting
+                $0.cameraPhotosState == .submitting ||
+                ($0.cameraPhotosState == .pending && $0.cameraSaveIntent == nil)
             }
             if !interrupted.isEmpty {
                 interruptedCameraSaves = interrupted.count
                 var repaired = photos
                 for index in repaired.indices {
-                    repaired[index].cameraPhotosState = repaired[index].cameraPhotosState?.recoveredAfterInterruption
+                    if repaired[index].cameraPhotosState == .pending && repaired[index].cameraSaveIntent == nil {
+                        // Old builds did not freeze output preferences; don't
+                        // guess how their interrupted originals should be exported.
+                        repaired[index].cameraPhotosState = .notSaved
+                    } else {
+                        repaired[index].cameraPhotosState = repaired[index].cameraPhotosState?.recoveredAfterInterruption
+                    }
                 }
                 do {
                     try MobileLibraryStore(directory: self.directory).write(.init(photos: repaired, selection: selection))
@@ -593,9 +672,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
         return "unavailable"
     }
 
-    private func decodeStamp(_ version: String) -> String {
-        RAWDecoder.cacheStamp(version: version, useSystemLocalContrast: preferences.values.rawDecodeLocalContrast,
-                              sharpening: preferences.values.rawDecodeSharpening)
+    private func decodeStamp(_ version: String, settings: CameraSaveSettings? = nil) -> String {
+        RAWDecoder.cacheStamp(version: version, useSystemLocalContrast: settings?.rawLocalContrast ?? preferences.values.rawDecodeLocalContrast,
+                              sharpening: settings?.rawSharpening ?? preferences.values.rawDecodeSharpening)
     }
 
     func needsCameraBrightnessMatch(_ photo: MobilePhoto) -> Bool {
@@ -644,16 +723,16 @@ final class MobileOriginalExport: Identifiable, Sendable {
                                         rawDecodeLocalContrast: preferences.values.rawDecodeLocalContrast,
                                         decoderVersion: previewVersion(photo))
     }
-    private func cameraRenderRecipe(_ photo: MobilePhoto) -> [String: WireValue] {
+    private func cameraRenderRecipe(_ photo: MobilePhoto, settings: CameraSaveSettings? = nil) -> [String: WireValue] {
         var recipe = photo.recipe
-        recipe["_diBlue"] = .bool(preferences.values.diBlueCompensation)
-        recipe["_cropRecalc"] = .bool(preferences.values.cropRemapsEffects)
+        recipe["_diBlue"] = .bool(settings?.diBlue ?? preferences.values.diBlueCompensation)
+        recipe["_cropRecalc"] = .bool(settings?.cropRecalc ?? preferences.values.cropRemapsEffects)
         if photo.isRAWSource {
             let version = RAWDecoder.knownVersion(for: url(for: photo))
-            MobileCameraPrep.invalidateDecode(decodeStamp(version ?? "unavailable"), in: &recipe)
+            MobileCameraPrep.invalidateDecode(decodeStamp(version ?? "unavailable", settings: settings), in: &recipe)
             recipe[MobileInputColor.rawVersionKey] = version.map { .string($0) }
-            recipe[MobileInputColor.rawDecodeSharpeningKey] = .bool(preferences.values.rawDecodeSharpening)
-            recipe[MobileInputColor.rawDecodeLocalContrastKey] = .bool(preferences.values.rawDecodeLocalContrast)
+            recipe[MobileInputColor.rawDecodeSharpeningKey] = .bool(settings?.rawSharpening ?? preferences.values.rawDecodeSharpening)
+            recipe[MobileInputColor.rawDecodeLocalContrastKey] = .bool(settings?.rawLocalContrast ?? preferences.values.rawDecodeLocalContrast)
         }
         return recipe
     }
@@ -1034,6 +1113,68 @@ final class MobileOriginalExport: Identifiable, Sendable {
 
     private static let cameraSaveLog = Logger(subsystem: "com.silverphase.editor", category: "CameraPhotos")
 
+    private var cameraJournalDirectory: URL { directory.appendingPathComponent("CameraInbox", isDirectory: true) }
+    private func cameraJournalURL(_ id: UUID) -> URL {
+        cameraJournalDirectory.appendingPathComponent(id.uuidString + ".json")
+    }
+    private func writeCameraJournal(_ record: CameraCaptureJournal) throws {
+        try FileManager.default.createDirectory(at: cameraJournalDirectory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(record).write(to: cameraJournalURL(record.photo.id), options: .atomic)
+    }
+    private func removeCameraJournal(_ id: UUID) {
+        try? FileManager.default.removeItem(at: cameraJournalURL(id))
+    }
+    private func finishCameraJournal(_ record: CameraCaptureJournal, metadata: MobileImageMetadata) throws -> MobilePhoto {
+        var photo = record.photo
+        let ext = URL(fileURLWithPath: photo.filename).pathExtension
+        if UTType(filenameExtension: ext)?.conforms(to: .rawImage) == true && !metadata.isRaw {
+            throw MobileFailure.message(T("The file is marked RAW but could not be read as a RAW original.", "文件标为 RAW，但无法识别为 RAW 原片。", "檔案標為 RAW，但無法識別為 RAW 原片。"))
+        }
+        photo.geometry = record.captureRecipe.captureGeometry(sourceAspect: metadata.aspect)
+        photo.sourceTypeIdentifier = metadata.typeIdentifier
+        Self.applyOriginalBrightnessIfNeeded(raw: metadata.isRaw, capture: record.captureRecipe,
+                                             legacyFilmOnly: false, to: &photo.recipe)
+        photo.exifSummary = metadata.exifSummary
+        let date = metadata.captureDate ?? metadata.captureDay.flatMap(MobileImageMetadata.date(forDay:)) ?? .now
+        photo.libraryDate = date
+        photo.libraryDay = metadata.captureDay ?? MobileImageMetadata.day(containing: date)
+        photo.sourceMegapixels = metadata.megapixels
+        photo.sourceAspect = metadata.aspect
+        photo.cameraPhotosState = .pending
+        photo.cameraSaveIntent = .init(recipe: photo.recipe, geometry: photo.geometry, settings: record.settings,
+                                       portraitFallback: record.portraitRequested && record.portraitApplied != true ? true : nil)
+        return photo
+    }
+    private func reconcileCameraCaptureJournal() {
+        let entries = (try? FileManager.default.contentsOfDirectory(at: cameraJournalDirectory,
+            includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        for file in entries where file.pathExtension == "json" {
+            do {
+                let record = try JSONDecoder().decode(CameraCaptureJournal.self, from: Data(contentsOf: file))
+                guard file == cameraJournalURL(record.photo.id),
+                      record.photo.filename == URL(fileURLWithPath: record.photo.filename).lastPathComponent,
+                      !record.photo.filename.isEmpty, !record.photo.filename.contains("\\"),
+                      ![".", "..", "library.json"].contains(record.photo.filename) else { continue }
+                if photos.contains(where: { $0.id == record.photo.id }) {
+                    removeCameraJournal(record.photo.id)
+                    continue
+                }
+                let source = url(for: record.photo)
+                // A sidecar alone cannot recreate undelivered sensor bytes.
+                guard FileManager.default.fileExists(atPath: source.path) else { continue }
+                let photo = try finishCameraJournal(record, metadata: MobileImageMetadata.read(source))
+                let next = photos + [photo]
+                try MobileLibraryStore(directory: directory).write(.init(photos: next, selection: selection ?? photo.id))
+                photos = next
+                if selection == nil { selection = photo.id }
+                removeCameraJournal(photo.id)
+                Self.cameraSaveLog.notice("Recovered a camera original interrupted before library enrollment")
+            } catch {
+                Self.cameraSaveLog.error("Could not enroll a captured original: \((error as NSError).code)")
+            }
+        }
+    }
+
     private func cameraRecoveryDirectory(_ id: UUID) -> URL {
         directory.appendingPathComponent("CameraRecovery", isDirectory: true)
             .appendingPathComponent(id.uuidString, isDirectory: true)
@@ -1054,16 +1195,112 @@ final class MobileOriginalExport: Identifiable, Sendable {
         guard let index = libraryIndex(for: id), libraryWritable else { throw CocoaError(.fileNoSuchFile) }
         var next = photos
         next[index].cameraPhotosState = state
+        if state == .saved { next[index].cameraSaveIntent = nil }
         // Commit before crossing Photos. A failed manifest write must not
         // be mistaken for permission to submit or resubmit an asset.
         try MobileLibraryStore(directory: directory).write(.init(photos: next, selection: selection))
         photos[index].cameraPhotosState = state
+        if state == .saved { photos[index].cameraSaveIntent = nil }
     }
 
     func markCameraPhotosFailure(_ id: UUID) {
         guard !cameraPhotosInFlight.contains(id), libraryPhoto(withID: id)?.cameraPhotosState == .pending else { return }
         do { try setCameraPhotosState(.notSaved, for: id) }
         catch { Self.cameraSaveLog.error("Could not persist pre-write failure: \((error as NSError).code)") }
+    }
+
+    func cameraSaveSettings() -> CameraSaveSettings {
+        CameraSaveSettings(options: cameraExportOptions(),
+            pairedRAW: preferences.values.cameraSavePolicy == .rawAndFinishedPhoto,
+            diBlue: preferences.values.diBlueCompensation, cropRecalc: preferences.values.cropRemapsEffects,
+            rawSharpening: preferences.values.rawDecodeSharpening, rawLocalContrast: preferences.values.rawDecodeLocalContrast)
+    }
+
+    func beginCameraCapture() -> CameraSaveBackgroundLease {
+        let lease = CameraSaveBackgroundLease()
+        cameraCaptureLeases.insert(ObjectIdentifier(lease))
+        return lease
+    }
+    func endCameraCapture(_ lease: CameraSaveBackgroundLease) {
+        lease.finish()
+        guard cameraCaptureLeases.remove(ObjectIdentifier(lease)) != nil else { return }
+        resumeCameraSavesIfNeeded()
+    }
+
+    func enableCameraSaveRecovery() {
+        cameraRecoveryEnabled = true
+        resumeCameraSavesIfNeeded()
+    }
+
+    /// Document-owned, so returning to the library, closing the camera, or
+    /// relaunching after suspension does not strand the original task.
+    private func resumeCameraSavesIfNeeded() {
+        guard cameraRecoveryEnabled, active else { return }
+        if cameraRecoveryInProgress { cameraRecoveryRequested = true; return }
+        guard cameraCaptureLeases.isEmpty, cameraPhotosInFlight.isEmpty,
+              photos.contains(where: { $0.cameraPhotosState == .pending && $0.cameraSaveIntent != nil }) else { return }
+        cameraRecoveryInProgress = true
+        cameraRecoveryRequested = false
+        Task {
+            // Wait for an existing user operation rather than racing its export
+            // engine. No new interactions can start once recovery is announced.
+            while active && (operation != nil || delivering || !cameraPhotosInFlight.isEmpty) {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
+            }
+            defer {
+                cameraRecoveryInProgress = false
+                if active {
+                    schedule()
+                    if cameraRecoveryRequested { resumeCameraSavesIfNeeded() }
+                }
+            }
+            guard active, operation == nil, !delivering else { return }
+            // Release any editor preview allocated by activation before
+            // allocating a full-size recovered export.
+            renderTask?.cancel()
+            engine.workGate.cancel()
+            cancelDetail()
+            await queuePreviewClose().value
+            guard active else { return }
+            let lease = CameraSaveBackgroundLease()
+            defer { lease.finish() }
+            await recoverCameraSaves(lease: lease) { photo, lease in
+                try await self.saveCameraPhotoToPhotos(photo, lease: lease)
+            }
+        }
+    }
+
+    // The app and the deterministic lifecycle regression run this same ordered
+    // worker. Neither a missing result nor a failed manifest becomes a second
+    // PhotoKit transaction.
+    func recoverCameraSaves(lease: CameraSaveBackgroundLease,
+                            perform: (MobilePhoto, CameraSaveBackgroundLease) async throws -> Void) async {
+        let ids = photos.filter { $0.cameraPhotosState == .pending && $0.cameraSaveIntent != nil }.map(\.id)
+        for id in ids {
+            guard active, let photo = libraryPhoto(withID: id) else { return }
+            var budget = CameraSaveRetryBudget()
+            while true {
+                do {
+                    try await perform(photo, lease)
+                    if photo.cameraSaveIntent?.portraitFallback == true {
+                        self.error = T("Portrait blur could not be applied this time; the camera's original was kept.", "本次未能应用人像虚化，已保留相机原片。", "本次未能應用人像虛化，已保留相機原片。")
+                    }
+                    break
+                } catch is CameraSaveDeferred {
+                    return
+                } catch {
+                    if !active && !(error is MobileCameraPhotosSubmissionError) { return }
+                    if active, let delay = budget.delay(after: error) {
+                        if delay > .zero { try? await Task.sleep(for: delay) }
+                        if !active { return }
+                        continue
+                    }
+                    markCameraPhotosFailure(id)
+                    self.error = error.localizedDescription
+                    break
+                }
+            }
+        }
     }
 
     private func cameraExportOptions() -> MobileExportRecipe {
@@ -1078,19 +1315,21 @@ final class MobileOriginalExport: Identifiable, Sendable {
     }
 
     func cameraSaveMemoryRequirement(_ photo: MobilePhoto) -> Double {
-        let recipe = cameraRenderRecipe(photo)
-        let options = cameraExportOptions()
-        let simulation = try? MobileSimulationSize.workingSize(in: recipe, geometry: photo.geometry, aspect: photo.sourceAspect)
+        let snapshot = photo.cameraSaveIntent?.snapshot(photo) ?? photo
+        let settings = photo.cameraSaveIntent?.settings ?? cameraSaveSettings()
+        let recipe = cameraRenderRecipe(snapshot, settings: settings)
+        let options = settings.options
+        let simulation = try? MobileSimulationSize.workingSize(in: recipe, geometry: snapshot.geometry, aspect: snapshot.sourceAspect)
         let mp = simulation.map(MobileSimulationSize.megapixels)
-            ?? options.megapixels(sourceMP: photo.sourceMegapixels, aspect: photo.sourceAspect, geometry: photo.geometry)
+            ?? options.megapixels(sourceMP: snapshot.sourceMegapixels, aspect: snapshot.sourceAspect, geometry: snapshot.geometry)
         return MobileExportMemory.requiredBytes(megapixels: mp, format: options.format, recipe: recipe,
                                               aspect: photo.sourceAspect, isRaw: photo.isRAWSource)
     }
 
     // Test seams use the same production state transitions and recovery file;
     // real Photos remains the default and no mock path is exposed in the UI.
-    func saveCameraPhotoToPhotos(_ photo: MobilePhoto,
-                                 authorize: () async throws -> Void = { try await PhotoLibraryWriter.authorize() },
+    func saveCameraPhotoToPhotos(_ photo: MobilePhoto, lease: CameraSaveBackgroundLease? = nil,
+                                 authorize: (() async throws -> Void)? = nil,
                                  render: ((MobilePhoto) async throws -> URL)? = nil,
                                  submit: (URL, URL?) async throws -> Void = { try await PhotoLibraryWriter.saveAuthorized($0, pairedRAW: $1) }) async throws {
         guard let stored = libraryPhoto(withID: photo.id) else { throw CocoaError(.fileNoSuchFile) }
@@ -1106,24 +1345,32 @@ final class MobileOriginalExport: Identifiable, Sendable {
         if stored.cameraPhotosState != .pending { try setCameraPhotosState(.pending, for: photo.id) }
 
         let log = Self.cameraSaveLog
-        let source = url(for: photo)
-        let pairedRAW = preferences.values.cameraSavePolicy == .rawAndFinishedPhoto && photo.isRAWSource ? source : nil
-        let options = cameraExportOptions()
+        let settings = stored.cameraSaveIntent?.settings ?? cameraSaveSettings()
+        let snapshot = stored.cameraSaveIntent?.snapshot(stored) ?? photo
+        let source = url(for: snapshot)
+        let pairedRAW = settings.pairedRAW && snapshot.isRAWSource ? source : nil
+        let options = settings.options
         let memory = cameraSaveMemoryRequirement(photo)
         log.notice("Preparing automatic Photos save: MP \(photo.sourceMegapixels), raw \(photo.isRAWSource), format \(options.format.rawValue, privacy: .public), paired \(pairedRAW != nil), headroom \(os_proc_available_memory()), estimate \(memory)")
         let ready: URL
         do {
-            try await authorize()
+            // Never start a background render or show a permission prompt.
+            // Only an already-encoded file can cross Photos while inactive.
+            guard active || (lease?.canContinueInBackground == true && cameraRecoveryFile(photo.id) != nil) else {
+                throw CameraSaveDeferred()
+            }
+            if let authorize { try await authorize() }
+            else { try await PhotoLibraryWriter.authorize(allowPrompt: active) }
             try Task.checkCancellation()
-            guard active else { throw CancellationError() }
             if let existing = cameraRecoveryFile(photo.id) {
                 // A complete file was staged before a previous pre-write
                 // interruption. Its capture intent is already frozen.
                 ready = existing
             } else {
+                guard active else { throw CameraSaveDeferred() }
                 let finished: URL
-                if let render { finished = try await render(photo) }
-                else { finished = try await renderFinishedCameraPhoto(photo) }
+                if let render { finished = try await render(snapshot) }
+                else { finished = try await renderFinishedCameraPhoto(snapshot, settings: settings) }
                 defer { try? FileManager.default.removeItem(at: finished.deletingLastPathComponent()) }
                 let folder = cameraRecoveryDirectory(photo.id)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1132,9 +1379,10 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 ready = destination
             }
             try Task.checkCancellation()
-            guard active else { throw CancellationError() }
+            guard active || lease?.canContinueInBackground == true else { throw CameraSaveDeferred() }
             try setCameraPhotosState(.submitting, for: photo.id)
         } catch {
+            if !active && error is CancellationError { throw CameraSaveDeferred() }
             let errorInfo = error as NSError
             if let memoryError = error as? MobileExportMemoryError {
                 log.error("Pre-write memory check rejected: available \(memoryError.available), required \(memoryError.required)")
@@ -1163,21 +1411,24 @@ final class MobileOriginalExport: Identifiable, Sendable {
 
     /// Shared by the in-app shutter and the unlocked handoff. The handoff
     /// may not have produced any film preview before the Photos write.
-    func renderFinishedCameraPhoto(_ captured: MobilePhoto) async throws -> URL {
+    func renderFinishedCameraPhoto(_ captured: MobilePhoto, settings: CameraSaveSettings? = nil) async throws -> URL {
         let renderer = exportEngine
-        return try await withPreparedPhoto(captured, using: renderer, captured: true) { photo in
+        let settings = settings ?? captured.cameraSaveIntent?.settings ?? cameraSaveSettings()
+        return try await withPreparedPhoto(captured, using: renderer, captured: true, cameraSettings: settings) { photo in
             let stem = URL(fileURLWithPath: photo.name).deletingPathExtension().lastPathComponent
-            let options = cameraExportOptions()
-            let files = try await renderer.exportFiles(url: url(for: photo), recipe: cameraRenderRecipe(photo),
+            let options = settings.options
+            let files = try await renderer.exportFiles(url: url(for: photo), recipe: cameraRenderRecipe(photo, settings: settings),
                                                        geometry: photo.geometry, options: options, stem: stem, rating: photo.rating)
             guard let finished = files.first else { throw MobileFailure.message(T("No finished photo was produced", "未生成成片", "未生成成片")) }
             return finished
         }
     }
 
-    private func resolveCapturedBrightness(_ captured: MobilePhoto, using renderer: MobileEngine) async throws -> MobilePhoto {
+    private func resolveCapturedBrightness(_ captured: MobilePhoto, using renderer: MobileEngine, settings: CameraSaveSettings? = nil) async throws -> MobilePhoto {
         guard MobileCameraPrep.enabled(captured.recipe) else { return captured }
-        if !needsCameraBrightnessMatch(captured) { return captured }
+        var candidate = captured
+        MobileCameraPrep.invalidateDecode(decodeStamp(previewVersion(captured), settings: settings), in: &candidate.recipe)
+        if !candidate.needsCameraBrightnessMatch { return candidate }
         // The shutter retains its original MobilePhoto through development
         // and background save retry. Adopt ONLY the fit from the library if
         // it is for that same intent; never silently substitute later edits.
@@ -1186,9 +1437,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
            stored.recipe.filter({ !fitKeys.contains($0.key) }) == captured.recipe.filter({ !fitKeys.contains($0.key) }) {
             var snapshot = captured
             for key in fitKeys { snapshot.recipe[key] = stored.recipe[key] }
-            return try await resolveCameraBrightness(snapshot, using: renderer)
+            return try await resolveCameraBrightness(snapshot, using: renderer, cameraSettings: settings)
         }
-        return try await resolveCameraBrightness(captured, using: renderer)
+        return try await resolveCameraBrightness(captured, using: renderer, cameraSettings: settings)
     }
 
     private func cacheLibraryPreview(_ image: CGImage, photo: MobilePhoto, key: URL, longerEdgeOnly: Bool = false) {
@@ -1260,6 +1511,8 @@ final class MobileOriginalExport: Identifiable, Sendable {
         let name: String
         let fileExtension: String
         let recipe: MobileCameraRecipe?
+        var cameraSettings: CameraSaveSettings? = nil
+        var cameraPortrait = false
 
         func store(at destination: URL) throws -> MobileImageMetadata {
             switch original {
@@ -1282,11 +1535,12 @@ final class MobileOriginalExport: Identifiable, Sendable {
         }
     }
 
-    func importCameraPhoto(_ data: Data, format: MobileCaptureFormat, film: Stock?, recipe: MobileCameraRecipe) async throws -> MobilePhoto {
+    func importCameraPhoto(_ data: Data, format: MobileCaptureFormat, film: Stock?, recipe: MobileCameraRecipe,
+                           settings: CameraSaveSettings? = nil, portrait: Bool = false) async throws -> MobilePhoto {
         let previous = selection
         let stamp = Date.now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true).timeSeparator(.omitted))
         let source = ImportSource(original: .camera(data), name: "Silverphase-" + stamp + "." + format.fileExtension,
-                                  fileExtension: format.fileExtension, recipe: recipe)
+                                  fileExtension: format.fileExtension, recipe: recipe, cameraSettings: settings ?? cameraSaveSettings(), cameraPortrait: portrait)
         await importSources([source], capturedFilm: film, announceSuccess: false).value
         guard error == nil, let photo = current, photo.id != previous else {
             throw MobileFailure.message(error ?? T("The captured photo could not be saved", "无法保存拍摄的照片", "無法儲存拍攝的照片"))
@@ -1330,6 +1584,34 @@ final class MobileOriginalExport: Identifiable, Sendable {
                     if let capturedRecipe = source.recipe {
                         try Self.applyCapturedRecipe(capturedRecipe, to: &photo.recipe)
                     }
+                    if case .camera(let bytes) = source.original,
+                       let captureRecipe = source.recipe, let settings = source.cameraSettings {
+                        // Publish the sidecar and sensor bytes before any
+                        // optional portrait processing or metadata inspection.
+                        var record = CameraCaptureJournal(photo: photo, captureRecipe: captureRecipe,
+                            settings: settings, portraitRequested: source.cameraPortrait)
+                        try writeCameraJournal(record)
+                        try await Task.detached(priority: .userInitiated) {
+                            try bytes.write(to: destination, options: .atomic)
+                        }.value
+                        if source.cameraPortrait && active {
+                            // Portrait rendering is optional; the unmodified
+                            // original is already durable if the app suspends.
+                            let portrait = await Task.detached(priority: .userInitiated) {
+                                MobilePortraitCapture.render(bytes, format: source.fileExtension == "heic" ? .heic : .jpeg)
+                            }.value
+                            if active, let portrait {
+                                try await Task.detached(priority: .userInitiated) {
+                                    try portrait.write(to: destination, options: .atomic)
+                                }.value
+                                record.portraitApplied = true
+                                try writeCameraJournal(record)
+                            }
+                        }
+                        let metadata = await Task.detached(priority: .userInitiated) { MobileImageMetadata.read(destination) }.value
+                        imported.append(try finishCameraJournal(record, metadata: metadata))
+                        continue
+                    }
                     let metadata = try await Task.detached(priority: .userInitiated) {
                         try source.store(at: destination)
                     }.value
@@ -1346,7 +1628,6 @@ final class MobileOriginalExport: Identifiable, Sendable {
                     let date = metadata.captureDate ?? metadata.captureDay.flatMap(MobileImageMetadata.date(forDay:)) ?? .now
                     photo.libraryDate = date
                     photo.libraryDay = metadata.captureDay ?? MobileImageMetadata.day(containing: date)
-                    if case .camera = source.original { photo.cameraPhotosState = .pending }
                     photo.sourceMegapixels = metadata.megapixels
                     photo.sourceAspect = metadata.aspect
                     if let ext = metadata.fileExtension, metadata.isRaw, destination.pathExtension.lowercased() != ext.lowercased() {
@@ -1356,7 +1637,10 @@ final class MobileOriginalExport: Identifiable, Sendable {
                     }
                     imported.append(photo)
                 } catch {
-                    try? FileManager.default.removeItem(at: destination)
+                    if case .camera = source.original {
+                        // If sensor bytes reached disk, the journal is still
+                        // authoritative even if metadata/manifest enrollment fails.
+                    } else { try? FileManager.default.removeItem(at: destination) }
                     failures.append(T("Could not import \(photo.name): \(error.localizedDescription)", "导入 \(photo.name) 失败：\(error.localizedDescription)", "導入 \(photo.name) 失敗：\(error.localizedDescription)"))
                 }
                 if removeSourcesAfterImport, case .file(let url) = source.original { try? FileManager.default.removeItem(at: url) }
@@ -1367,7 +1651,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
             if !failures.isEmpty { error = failures.joined(separator: "\n") }
             if let first = imported.first {
                 // Keep the same operation through the first usable preview.
-                selection = first.id; save(); image = nil; original = nil; cropSourceImage = nil; resolved = [:]; latitude = nil
+                selection = first.id
+                if save() { for photo in imported where photo.cameraSaveIntent != nil { removeCameraJournal(photo.id) } }
+                image = nil; original = nil; cropSourceImage = nil; resolved = [:]; latitude = nil
                 nativeCanvasSize = .zero; nativeCanvasSizeIsExact = false; lastFinalRequestedEdge = 0
                 undoStack = []; redoStack = []; showOriginal = false
                 operation?.stage = .preview; operation?.filename = first.name
@@ -1449,7 +1735,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
     /// A filter can advertise RAW 9 yet fail to produce pixels. Retry once after
     /// RAWDecoder records the successful stock version, including for exports.
     private func withPreparedPhoto<T>(_ input: MobilePhoto, using renderer: MobileEngine, captured: Bool = false,
-                                      cacheFitFailure: Bool = true, batchGridFit: Bool = false,
+                                      cacheFitFailure: Bool = true, batchGridFit: Bool = false, cameraSettings: CameraSaveSettings? = nil,
                                       _ operation: @MainActor (MobilePhoto) async throws -> T) async throws -> T {
         var photo = input
         if photo.isRAWSource {
@@ -1462,7 +1748,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
             try Task.checkCancellation()
             do {
                 if captured {
-                    photo = try await resolveCapturedBrightness(photo, using: renderer)
+                    photo = try await resolveCapturedBrightness(photo, using: renderer, settings: cameraSettings)
                 } else {
                     photo = try await resolveCameraBrightness(photo, using: renderer, cacheFitFailure: cacheFitFailure, batchGridFit: batchGridFit)
                 }
@@ -1475,12 +1761,12 @@ final class MobileOriginalExport: Identifiable, Sendable {
     }
 
     private func resolveCameraBrightness(_ photo: MobilePhoto, using renderer: MobileEngine,
-                                         cacheFitFailure: Bool = true, batchGridFit: Bool = false) async throws -> MobilePhoto {
+                                         cacheFitFailure: Bool = true, batchGridFit: Bool = false, cameraSettings: CameraSaveSettings? = nil) async throws -> MobilePhoto {
         guard MobileCameraPrep.enabled(photo.recipe),
               photo.isRAWSource || (photo.id == selection && resolved["_raw"]?.boolValue == true) else { return photo }
         let source = url(for: photo)
         let version = RAWDecoder.knownVersion(for: source) ?? "unavailable"
-        let stamp = decodeStamp(version)
+        let stamp = decodeStamp(version, settings: cameraSettings)
         var matched = photo
         MobileCameraPrep.invalidateDecode(stamp, in: &matched.recipe)
         guard matched.needsCameraBrightnessMatch else { return matched }
@@ -1488,7 +1774,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         captureBrightnessFitAttempts += 1
 #endif
         do {
-            let fit = try await renderer.matchCameraBrightness(url: source, recipe: cameraRenderRecipe(matched))
+            let fit = try await renderer.matchCameraBrightness(url: source, recipe: cameraRenderRecipe(matched, settings: cameraSettings))
             matched.recipe[MobileCameraPrep.baseline] = .double(fit.exposure)
             matched.recipe[MobileCameraPrep.limited] = fit.highlightLimited ? .bool(true) : nil
         } catch is CancellationError {
@@ -1507,13 +1793,14 @@ final class MobileOriginalExport: Identifiable, Sendable {
             matched.recipe[MobileCameraPrep.failure] = .string((error as? CameraBrightnessFit.Failure ?? .render).rawValue)
         }
         try Task.checkCancellation()
-        guard stamp == decodeStamp(version) else { throw CancellationError() }
+        guard stamp == decodeStamp(version, settings: cameraSettings) else { throw CancellationError() }
         guard version == (RAWDecoder.knownVersion(for: source) ?? "unavailable") else {
             throw MobileInputColor.DecoderChanged()
         }
         // Only the rendered sum is clamped. Keep the manual EV exactly as saved.
         matched.recipe[MobileCameraPrep.decodeStamp] = .string(stamp)
-        if let index = libraryIndex(for: photo.id), photos[index].recipe == photo.recipe {
+        if (cameraSettings == nil || stamp == decodeStamp(version)),
+           let index = libraryIndex(for: photo.id), photos[index].recipe == photo.recipe {
             photos[index].recipe = matched.recipe
             if batchGridFit { pendingGridCalibrationSave = true } else { save() }
         }
@@ -2033,6 +2320,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         }
         for photo in removed {
             try? FileManager.default.removeItem(at: cameraRecoveryDirectory(photo.id))
+            removeCameraJournal(photo.id)
             do { if FileManager.default.fileExists(atPath: url(for: photo).path) { try FileManager.default.removeItem(at: url(for: photo)) } }
             catch { self.error = T("The photo left the library, but cleaning up the original failed: \(error.localizedDescription)", "照片已从图库移除，但清理原文件失败：\(error.localizedDescription)", "照片已從圖庫移除，但清理原檔案失敗：\(error.localizedDescription)") }
         }
@@ -2366,7 +2654,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
     }
     func schedule() {
         // endParameterInteraction schedules the full preview with the final edit.
-        guard editorVisible, !isImporting, interactionStart == nil else { return }
+        guard editorVisible, !isImporting, !cameraRecoveryInProgress, interactionStart == nil else { return }
         scheduleRender()
     }
     func compareCanvas(_ held: Bool) {
@@ -2533,6 +2821,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
             cameraEngine.workGate.setActive(true)
         }
         if active {
+            resumeCameraSavesIfNeeded()
             if isImporting {
                 if operation?.stage == .preview { scheduleRender(importID: operation?.id) }
             } else { schedule() }

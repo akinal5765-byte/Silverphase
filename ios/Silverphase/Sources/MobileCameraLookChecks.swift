@@ -4,6 +4,7 @@ import CoreImage
 import Metal
 import ImageIO
 import UniformTypeIdentifiers
+import UIKit
 
 /// Compare actual video-preview rendering against the independent file/develop
 /// path, rather than checking only an approximation's internal consistency.
@@ -142,18 +143,145 @@ enum MobileCameraLookChecks {
             } catch is MobileCameraPhotosSubmissionError {}
             try require(uncertainSubmissions == 1, "Ambiguous Photos callback was submitted twice")
 
+            // Real lease bookkeeping with a deterministic system assertion.
+            var expiry: (@MainActor @Sendable () -> Void)?
+            var ended: [UIBackgroundTaskIdentifier] = []
+            let token = UIBackgroundTaskIdentifier(rawValue: 41)
+            func newLease() -> CameraSaveBackgroundLease {
+                CameraSaveBackgroundLease(begin: { handler in expiry = handler; return token },
+                                          end: { ended.append($0) })
+            }
+            let firstLease = newLease()
+            try require(firstLease.canContinueInBackground, "No usable assertion after foreground begin")
+            firstLease.finish(); firstLease.finish()
+            try require(ended == [token] && !firstLease.canContinueInBackground, "Completion must end assertion exactly once")
+            let expiredLease = newLease()
+            expiry?(); expiry?(); expiredLease.finish()
+            try require(expiredLease.expired && ended == [token, token] && !expiredLease.canContinueInBackground,
+                        "Expiration must end assertion exactly once and prohibit new background work")
+            let refused = CameraSaveBackgroundLease(begin: { _ in .invalid }, end: { ended.append($0) })
+            refused.finish()
+            try require(!refused.canContinueInBackground && ended.count == 2, "Invalid assertion must not be ended")
+            checks.append("foreground assertion success, expiration and refusal; idempotent end")
+
+            // Already-delivered source must survive even if enrollment was
+            // interrupted before the main library manifest.
+            let journalSource = MobilePhoto(name: "journal-fixture.dng", filename: UUID().uuidString + ".dng")
+            let frozen = document.cameraSaveSettings()
+            let journal = CameraCaptureJournal(photo: journalSource, captureRecipe: recipe,
+                                               settings: frozen, portraitRequested: false)
+            let inbox = location.appendingPathComponent("CameraInbox")
+            try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+            try JSONEncoder().encode(journal).write(to: inbox.appendingPathComponent(journalSource.id.uuidString + ".json"), options: .atomic)
+            try original.write(to: document.url(for: journalSource), options: .atomic)
+
+            // Background before encoding: don't invoke render or PhotoKit.
             let pending = try await capture()
+            let deferredLease = newLease()
+            document.setActive(false)
+            do {
+                try await document.saveCameraPhotoToPhotos(pending, lease: deferredLease, authorize: {},
+                    render: { _ in throw MobileFailure.message("Background attempted to render") },
+                    submit: { _, _ in throw MobileFailure.message("Background attempted to submit unencoded data") })
+                throw MobileFailure.message("Expected pre-encoding deferral")
+            } catch is CameraSaveDeferred {}
+            try require(document.libraryPhoto(withID: pending.id)?.cameraPhotosState == .pending, "Deferral lost pending job")
+            deferredLease.finish()
+            document.setActive(true)
+
+            // Encoding completes at the foreground/background boundary: the
+            // already-rendered bytes can safely enter Photos during the lease.
+            let finishInBackground = try await capture()
+            let validLease = newLease()
+            var backgroundSubmissions = 0
+            try await document.saveCameraPhotoToPhotos(finishInBackground, lease: validLease, authorize: {},
+                render: { photo in
+                    let ready = try fakeRender(photo)
+                    document.setActive(false)
+                    return ready
+                }, submit: { _, _ in
+                    try require(!document.active && validLease.canContinueInBackground,
+                                "Expected finite background file/Photos work")
+                    backgroundSubmissions += 1
+                })
+            try require(backgroundSubmissions == 1 && document.libraryPhoto(withID: finishInBackground.id)?.cameraPhotosState == .saved,
+                        "Encoded background finish was not recorded")
+            validLease.finish()
+            document.setActive(true)
+
+            // Expiration after encoding but before submission leaves the
+            // exact staged output, not a guessed PhotoKit retry.
+            let staged = try await capture()
+            let finishingLease = newLease()
+            do {
+                try await document.saveCameraPhotoToPhotos(staged, lease: finishingLease, authorize: {},
+                    render: { photo in
+                        let file = try fakeRender(photo)
+                        document.setActive(false)
+                        expiry?()
+                        return file
+                    }, submit: { _, _ in throw MobileFailure.message("Expired assertion submitted to Photos") })
+                throw MobileFailure.message("Expected pre-submit expiration")
+            } catch is CameraSaveDeferred {}
+            try require(document.libraryPhoto(withID: staged.id)?.cameraPhotosState == .pending &&
+                        document.cameraRecoveryFile(staged.id) != nil, "Expired save lost its finished file")
+            document.setActive(true)
+
+            let legacyPending = try await capture()
             let interrupted = try await capture()
             var snapshot = try MobileLibraryStore(directory: location).load()
-            guard let index = snapshot.photos.firstIndex(where: { $0.id == interrupted.id }) else { throw CocoaError(.fileNoSuchFile) }
+            guard let index = snapshot.photos.firstIndex(where: { $0.id == interrupted.id }),
+                  let old = snapshot.photos.firstIndex(where: { $0.id == legacyPending.id }),
+                  let changed = snapshot.photos.firstIndex(where: { $0.id == pending.id }) else { throw CocoaError(.fileNoSuchFile) }
             snapshot.photos[index].cameraPhotosState = .submitting
+            snapshot.photos[old].cameraSaveIntent = nil
+            // A later editor edit must not replace the frozen shutter recipe.
+            snapshot.photos[changed].recipe["exposure"] = .double(2)
             try MobileLibraryStore(directory: location).write(snapshot)
             let reopened = MobileDocument(directory: location)
+            reopened.editorVisible = false
             try require(reopened.interruptedCameraSaves == 2 &&
-                        reopened.libraryPhoto(withID: pending.id)?.cameraPhotosState == .notSaved &&
+                        reopened.libraryPhoto(withID: pending.id)?.cameraPhotosState == .pending &&
+                        reopened.libraryPhoto(withID: staged.id)?.cameraPhotosState == .pending &&
+                        reopened.libraryPhoto(withID: legacyPending.id)?.cameraPhotosState == .notSaved &&
                         reopened.libraryPhoto(withID: interrupted.id)?.cameraPhotosState == .unconfirmed &&
-                        reopened.cameraRecoveryFile(unknown.id) == retained, "Restart failed to expose interrupted jobs or retain previous output")
-            checks.append("ambiguous callback never retries; original and rendered file retained; restart differentiates pending and submitted")
+                        reopened.cameraRecoveryFile(unknown.id) == retained &&
+                        reopened.libraryPhoto(withID: journalSource.id)?.cameraPhotosState == .pending,
+                        "Restart failed to reconcile original journal, pending, submitted, or legacy jobs")
+            let reopenedAgain = MobileDocument(directory: location)
+            try require(reopenedAgain.photos.filter { $0.id == journalSource.id }.count == 1,
+                        "Journal replay duplicated original")
+            checks.append("background before render defers; encoded work finishes with lease; expiration retains exact bytes; restart reconciles source journal and pending vs uncertain jobs")
+
+            // Same app-level serial recovery worker, two deferred shots +
+            // one source journal, no background work or duplicate submission.
+            let recoveryLease = newLease()
+            var recovered: [UUID] = []
+            var rendered: [UUID] = []
+            let expected = reopened.photos.filter { $0.cameraPhotosState == .pending }.map(\.id)
+            reopened.setActive(true)
+            await reopened.recoverCameraSaves(lease: recoveryLease) { photo, lease in
+                try await reopened.saveCameraPhotoToPhotos(photo, lease: lease, authorize: {}, render: { intent in
+                    if intent.id == pending.id {
+                        try require(intent.recipe == pending.recipe && intent.geometry == pending.geometry,
+                                    "Recovery used edited rather than shutter-time recipe")
+                    }
+                    rendered.append(intent.id)
+                    return try fakeRender(intent)
+                }, submit: { file, _ in
+                    let bytes = try Data(contentsOf: file)
+                    try require(bytes == encoded, "Recovery changed staged bytes")
+                    recovered.append(photo.id)
+                })
+            }
+            await reopened.recoverCameraSaves(lease: recoveryLease) { _, _ in
+                throw MobileFailure.message("Already saved recovery submitted twice")
+            }
+            recoveryLease.finish()
+            try require(recovered == expected && !rendered.contains(staged.id) &&
+                        recovered.allSatisfy { reopened.libraryPhoto(withID: $0)?.cameraPhotosState == .saved },
+                        "Foreground worker did not drain pending jobs exactly once or reused wrong data")
+            checks.append("serial relaunch recovery freezes shutter-time recipe, reuses staged output, drains all pending jobs exactly once")
             let data = try JSONSerialization.data(withJSONObject: ["passed": true, "checks": checks], options: [.prettyPrinted])
             try data.write(to: report, options: .atomic)
         } catch {

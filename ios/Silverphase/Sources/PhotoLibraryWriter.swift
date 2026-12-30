@@ -6,8 +6,9 @@ import ImageIO
 // Add-only access. The editor never needs to enumerate the user's library in
 // order to save a finished render; the system picker owns photo selection.
 enum PhotoLibraryWriter {
-    static func authorize() async throws {
+    static func authorize(allowPrompt: Bool = true) async throws {
         let current = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        if current == .notDetermined && !allowPrompt { throw CameraSaveDeferred() }
         let status = current == .notDetermined ? await PHPhotoLibrary.requestAuthorization(for: .addOnly) : current
         guard status == .authorized || status == .limited else {
             throw MobileFailure.message(TDetached("Silverphase is not allowed to add photos. Allow it to add to Photos in System Settings.", "未获准添加照片。请在系统设置中允许 Silverphase 向照片图库添加照片。", "未獲準加入照片。請在系統設定中允許 Silverphase 向照片圖庫加入照片。"))

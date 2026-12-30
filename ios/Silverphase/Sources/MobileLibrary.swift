@@ -186,12 +186,16 @@ struct MobileLibrary: View {
                                                  set: { document.preferences.values.prefersRAW = $0 }),
                              prefers12MP: Binding(get: { document.preferences.values.prefers12MP },
                                                   set: { document.preferences.values.prefers12MP = $0 }),
-                             importPhoto: { data, format, film, recipe in
-                try await document.importCameraPhoto(data, format: format, film: film, recipe: recipe)
+                             cameraRecoveryInProgress: document.cameraRecoveryInProgress,
+                             cameraSaveSettings: { document.cameraSaveSettings() },
+                             beginCapture: { document.beginCameraCapture() },
+                             endCapture: { document.endCameraCapture($0) },
+                             importPhoto: { data, format, film, recipe, settings, portrait in
+                try await document.importCameraPhoto(data, format: format, film: film, recipe: recipe, settings: settings, portrait: portrait)
             }, developPhoto: { photo, animate in
                 try await document.developCameraPhoto(photo, animate: animate)
-            }, savePhoto: { photo in
-                try await document.saveCameraPhotoToPhotos(photo)
+            }, savePhoto: { photo, lease in
+                try await document.saveCameraPhotoToPhotos(photo, lease: lease)
             }, saveMemoryRequirement: { photo in
                 document.cameraSaveMemoryRequirement(photo)
             }, saveFailed: { id in

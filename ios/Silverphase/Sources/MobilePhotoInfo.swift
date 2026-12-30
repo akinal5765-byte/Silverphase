@@ -143,7 +143,9 @@ struct MobilePhotoInfoPage: View {
                     header
                     if let state = photo.cameraPhotosState, state != .saved {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(state == .submitting || state == .unconfirmed
+                            Text(state == .pending
+                                 ? T("Saving to Photos…", "保存到相册…", "儲存到相簿…")
+                                 : state == .submitting || state == .unconfirmed
                                  ? T("Automatic Photos save not confirmed", "自动保存相册的结果未确认", "自動儲存相簿的結果未確認")
                                  : T("Automatic Photos save incomplete", "自动保存相册未完成", "自動儲存相簿未完成"))
                                 .foregroundStyle(MobileStyle.accent).font(.subheadline.weight(.semibold))

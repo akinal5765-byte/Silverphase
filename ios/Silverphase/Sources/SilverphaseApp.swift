@@ -59,6 +59,7 @@ import OSLog
             .tint(.primary)
             .task {
                 if !runsUnattended && document.interruptedCameraSaves > 0 { showsCameraSaveRecovery = true }
+                if !runsUnattended { document.enableCameraSaveRecovery() }
                 await prepareLaunch()
             }
             .alert(T("Interrupted Photos saves", "系统相册保存中断", "系統相簿儲存中斷"), isPresented: $showsCameraSaveRecovery) {
@@ -185,7 +186,7 @@ import OSLog
             do {
                 try await document.saveCameraPhotoToPhotos(photo)
                 log.notice("Lock-screen capture saved to Photos")
-            } catch is CancellationError {
+            } catch let error where error is CancellationError || error is CameraSaveDeferred {
                 // Backgrounded mid-render; retry on the next activation.
                 pendingPhotoLibrarySaves.insert(photo.id)
             } catch {

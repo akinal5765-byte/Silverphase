@@ -92,7 +92,9 @@ python3 ios/Silverphase/Tools/gen-project.py --check
 
 进程可用内存不足时，相机会临时保留系统取景，并在当前自动保存完成前暂停下一次拍摄。快门动画仍不等待完整分辨率导出；余量充足时可接续拍摄。自动保存不会悄悄降低所选输出分辨率。
 
-自动保存失败或中断时，原片仍保存在 Silverphase。重新导出前请先检查系统相册，避免重复保存。照片信息中显示未完成的自动保存状态，并可分享仍保留的成片（若已生成）。只有提交给系统相册前发生的内存不足或取消异常会有限重试；系统相册事务开始后，不能确认结果时不会自动重复提交。
+主应用相机按下快门时即申请有限的系统后台执行时间。相机返回原始数据后，在人像虚化和正式入库前先记录原片及快门时的配方、裁切与输出设置。退到主屏幕或锁屏后仍停止相机与 Metal 渲染；若成片已编码，可在剩余后台执行时间内尝试完成相册写入。尚未提交至系统相册的任务会在下次回到前台时自动继续，包括进程重启后，并保留拍摄时的配方与输出设置。系统执行时限、相机尚未返回原始数据或用户强制退出，都意味着无法保证立即完成后台保存。人像虚化若中断则保留原片并提示。
+
+自动保存失败时，照片信息中显示未完成的自动保存状态，并可分享仍保留的成片（若已生成）。只有提交给系统相册前发生的内存不足或取消异常会有限重试；系统相册事务开始后，不能确认结果时不会自动重复提交，重新导出前请先检查系统相册，避免重复保存。
 
 ## 验证与设备内存
 
@@ -107,7 +109,7 @@ DEVELOPER_DIR=/Applications/Xcode-27.1.app/Contents/Developer \
 |---|---|
 | `--locked-camera-regression` | 姿态及相机策略、90 种配方往返、旧 sidecar 与未知胶片、四种合成 TIFF／EXIF 表示的真实原生显影；不验证锁屏宿主、实体相机或传感器朝向。 |
 | `--camera-exposure-regression`、`--camera-location-regression` | 合成输入的 EV 不变性、定位时效／授权关闭、GPS 元数据往返与移除；不是相机标定、真机权限、GPS 或大图导出验收。 |
-| `--camera-save-recovery-regression` | 内存预算、高／低余量的队列准入、提交前有限重试、持久化的相册事务状态、防重复、原片与成片保留、重启恢复。写 `Documents/camera-save-recovery-report.json`；使用注入的渲染和相册回调，不验证实体相机、真机内存压力或真实 PhotoKit 事务。 |
+| `--camera-save-recovery-regression` | 内存预算、高／低余量的队列准入、提交前有限重试、持久化的相册事务状态、防重复、原片与成片保留、后台执行期完成和到期、原片日志及前台/重启串行恢复。写 `Documents/camera-save-recovery-report.json`；使用注入的渲染和相册回调，不验证实体相机、真机内存压力或真实 PhotoKit 事务。 |
 | `--camera-look-regression` | 替换帧的事务与寿命、文件／逐帧对照、预览降档、方向、迁移和取消；记录计时但不作真机帧率验收。 |
 | `--flat-import-regression` | 合成照片提供器的 JPEG／HEIC／PNG、ICC 与尺寸检查，拒绝无效文件以及 RAW 被 JPEG 替代。内存不足时 `exportsValidated` 会明确标出尚未验证。附加 `--flat-import-large` 可启用 4032×3024；`--clear-flat-import-regression` 删除导出的诊断报告。 |
 | `--smoke-test`、`--cinestill-regression` | GPU 与布局、配方、输出及 DI／LUT 打包的合成检查，以及 CineStill 800T 的聚焦回归。 |

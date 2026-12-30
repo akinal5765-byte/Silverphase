@@ -349,12 +349,22 @@ The finder animation still does not wait for the full-resolution export; on
 devices with enough available memory the second capture can proceed. Automatic
 save does not silently lower the selected output resolution.
 
-If automatic saving fails or is interrupted, the original stays in Silverphase.
-Check Photos first to avoid exporting a duplicate. Photo Info shows an unfinished
-automatic save and offers sharing of the retained finished image when available.
-Only pre-submission memory/cancellation failures receive bounded automatic
-retries; after a Photos transaction starts, an uncertain result is never
-automatically submitted again.
+An in-app shutter requests a finite UIKit background assertion before capture.
+Once sensor bytes arrive, the original and shutter-time recipe/output settings
+are journaled before optional portrait rendering and library enrollment. If
+the app goes Home or locks, the sensor and Metal renderer still stop; an
+already-encoded image may finish its Photos transaction during the assertion.
+Work that has not crossed the Photos submission boundary resumes on the next
+foreground activation, including after a relaunch, with the frozen recipe and
+output settings. System time limits, undelivered sensor data, or force-quit
+mean an immediate background save cannot be guaranteed. If portrait blur is
+interrupted the original is retained and its fallback is reported.
+
+If saving fails, Photo Info shows the unfinished state and offers sharing of
+the retained finished image when available. Only pre-submission memory or
+cancellation errors receive bounded retries. A submitted Photos transaction
+with an uncertain result is never automatically submitted again; check Photos
+first to avoid a duplicate.
 
 ## Validation
 
@@ -363,7 +373,7 @@ Explicit Debug flags run diagnostics inside this app without a phone automation 
 - `--locked-camera-regression`: physical-pose normalization, phone/tablet/foldable camera-canvas invariance, camera-only orientation policy acquisition/release, legacy sidecars,90 film/meter/filter round trips, unknown-film rejection and actual native rendering of equivalent EXIF-tagged/physically rotated synthetic TIFF files. Writes `Documents/locked-camera-report.json`. It does not launch the lock-screen host or use a physical camera/RAW fixture.
 - `--camera-exposure-regression`: synthetic Core Image encoded/linear input invariance and signed EV measurement; writes `Documents/camera-exposure-checks.json`. It does not calibrate the actual camera or collect RAW/video pairs.
 - `--camera-location-regression`: synthetic freshness/permission-off snapshot policy, AVCapture GPS dictionary, hemisphere/UTC/altitude, JPEG/HEIC/TIFF round trips through native rendering and the production JPEG encoder, metadata stripping and Photos-coordinate parsing. Writes `Documents/camera-location-report.json`. It requests no real location or Photos access and does not prove device authorization, GPS acquisition, captured RAW metadata or the large-export memory gate.
-- `--camera-save-recovery-regression`: configured memory budget, high- and low-headroom queue admission, bounded pre-write retries, durable Photos submission state, duplicate suppression, retained originals/output and interrupted-launch recovery. Writes `Documents/camera-save-recovery-report.json`. It uses injected render/Photos callbacks, not a real sensor, device-memory stress or PhotoKit transaction.
+- `--camera-save-recovery-regression`: configured memory budget, high- and low-headroom queue admission, bounded pre-write retries, durable Photos submission state, duplicate suppression, retained originals/output, background assertion completion/expiration, durable capture journal and serial foreground/relaunch recovery. Writes `Documents/camera-save-recovery-report.json`. It uses injected render/Photos callbacks, not a real sensor, device-memory stress or PhotoKit transaction.
 - `--camera-look-regression`: native replacement argument/transaction/borrowed-buffer/result-lifetime checks; 18 film/meter video-vs-file comparisons and 18 alternating-source comparisons; native and approximate diffusion at normal/reduced sizes; orientation/mirroring, processed-frame ownership, default-mode migration with isolated preferences and cancellation/restart. Includes interleaved reopened/streaming render timings and warm approximate timings, with no performance assertion. Writes `Documents/camera-look-report.json`. It requests no camera or Photos access and does not establish camera-video/RAW equivalence, real-camera performance, lock-screen preview or thermal acceptance.
 - `--flat-import-regression`: synthetic Photos-provider JPEG (sRGB/P3/Adobe RGB), HEIC and PNG import, names, linear grey, EXIF rotation, first editor preview and JPEG export dimensions/ICC; rejects invalid files and RAW-to-JPEG substitution, and writes `Documents/flat-import-report.json`. The report separately records `exportsValidated`; a simulator with insufficient reported process memory runs input checks but explicitly leaves export unverified. Add `--flat-import-large` for native 4032×3024 JPEG/HEIC render and JPEG export. Test images, imported copies and export directories are removed automatically. After copying the report to the host, launch `--clear-flat-import-regression` to delete the device report.
 - `--smoke-test`: synthetic GPU, defaults, calibration, negative reuse, layout constraints, film gates, undo/reset, export decode/ICC/depth, TIFF previews and DI/LUT packaging; writes `Documents/smoke-report.json`.
