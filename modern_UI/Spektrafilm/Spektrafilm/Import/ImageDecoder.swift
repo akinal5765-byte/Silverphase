@@ -41,7 +41,22 @@ import Metal
 import UniformTypeIdentifiers
 
 /// A class-backed identity for ownership tests and debug lifetime checks.
-final class DecodeLifetime: @unchecked Sendable {}
+final class DecodeLifetime: @unchecked Sendable {
+    // A sample is tied to the one adopted decode lifetime, not a filename or
+    // a metering/film selection. Only small (~1 MB) inputs are retained; the
+    // actual native EngineFrame is still borrowed once and released.
+    private let meterLock = NSLock()
+    private var storedReference: CameraBrightnessFit.Sample?
+    private var storedLinear: EngineFrame?
+    var meterReference: CameraBrightnessFit.Sample? { meterLock.withLock { storedReference } }
+    var meterLinear: EngineFrame? { meterLock.withLock { storedLinear } }
+    func keepMeterReference(_ sample: CameraBrightnessFit.Sample) {
+        meterLock.withLock { if storedReference == nil { storedReference = sample } }
+    }
+    func keepMeterLinear(_ frame: EngineFrame) {
+        meterLock.withLock { if storedLinear == nil { storedLinear = frame } }
+    }
+}
 
 struct DecodedImage: @unchecked Sendable {
     /// What the engine develops: scene-linear, Apple's tone rendering off.
@@ -235,15 +250,29 @@ enum ImageDecoder {
 
     /// One context for the whole app: Core Image contexts are expensive and
     /// cache compiled kernels.
-    nonisolated(unsafe) static let context: CIContext = {
-        let device = MTLCreateSystemDefaultDevice()!
-        return CIContext(mtlDevice: device, options: [
+    nonisolated(unsafe) static let context = makeContext(device: MTLCreateSystemDefaultDevice()!)
+    // Independent Apple RAW looks may benefit from a separate context. Do
+    // not use it to evaluate two consumers of the *same* mutable RAW graph.
+    static func makeContext(device: MTLDevice, cacheIntermediates: Bool = false) -> CIContext {
+        CIContext(mtlDevice: device, options: [
             .workingColorSpace: linearP3,
             .workingFormat: CIFormat.RGBAh,
-            .cacheIntermediates: false,
+            .cacheIntermediates: cacheIntermediates,
             .highQualityDownsample: true,
         ])
-    }()
+    }
+
+    /// Optional throughput optimization, never a memory refusal. Two
+    /// simultaneous independent RAW looks need temporary buffers. A 33 MP
+    /// real-photo probe measured ~1.10 GB incremental peak in parallel versus
+    /// ~0.97 GB serial; allow a conservative 48 B/native pixel + 256 MB and
+    /// leave the user's live memory reserve intact.
+    static func allowsParallelRAWPreparation(size: CGSize, freeBytes: UInt64, reserveBytes: UInt64) -> Bool {
+        let pixels = Double(size.width * size.height)
+        guard pixels.isFinite, pixels > 0, pixels <= 96_000_000 else { return false }
+        let extra = UInt64(pixels * 48) + 256_000_000
+        return freeBytes >= reserveBytes && freeBytes - reserveBytes >= extra
+    }
 
     // MARK: decode
 
@@ -473,7 +502,8 @@ enum ImageDecoder {
         try engineFrame(from: decoded.linear, device: device, maxEdge: decoded.rawPreviewEdge)
     }
 
-    static func engineFrame(from source: CIImage, device: MTLDevice, maxEdge: Int? = nil) throws -> EngineFrame {
+    static func engineFrame(from source: CIImage, device: MTLDevice, maxEdge: Int? = nil,
+                            context: CIContext = ImageDecoder.context) throws -> EngineFrame {
         let edge = max(source.extent.width, source.extent.height)
         let scale = maxEdge.map { min(1, CGFloat($0) / max(1, edge)) } ?? 1
         let image = source.transformed(by: .init(scaleX: scale, y: scale))
@@ -502,6 +532,82 @@ enum ImageDecoder {
         return EngineFrame(buffer: buffer, width: width, height: height, channels: 4)
     }
 
+    /// Prepare the reduced metering input from the actual unframed scene-linear
+    /// EngineFrame. No expensive Apple RAW graph is re-entered and no native
+    /// pixel is changed. The view borrows shared storage only until the
+    /// synchronous resize completes; the lifetime cache retains only that
+    /// small output, never the full native buffer.
+    static func meterFrame(from materialized: EngineFrame, device: MTLDevice,
+                           context: CIContext = ImageDecoder.context) throws -> EngineFrame {
+        guard let space = linearProPhoto, materialized.channels == 4,
+              materialized.width > 0, materialized.height > 0 else { throw Failure.emptyFrame }
+        if max(materialized.width, materialized.height) <= CameraBrightnessFit.edge { return materialized }
+        let row = materialized.width * 16
+        let count = row * materialized.height
+        guard materialized.buffer.storageMode == .shared, materialized.buffer.length >= count else { throw Failure.emptyFrame }
+        let owner = materialized.buffer
+        let bytes = Data(bytesNoCopy: owner.contents(), count: count, deallocator: .custom { _, _ in
+            withExtendedLifetime(owner) {}
+        })
+        let image = CIImage(bitmapData: bytes, bytesPerRow: row,
+                            size: CGSize(width: materialized.width, height: materialized.height),
+                            format: .RGBAf, colorSpace: space)
+        return try withExtendedLifetime(owner) {
+            try engineFrame(from: image, device: device, maxEdge: CameraBrightnessFit.edge, context: context)
+        }
+    }
+
+    /// Eager, reduced, floating-point snapshot of one RAW look. The working
+    /// space matches the existing CI context and retains extended values.
+    /// No full-resolution display buffer or 8-bit preview is substituted.
+    static func materializedPreview(_ image: CIImage, maxEdge: Int, context: CIContext) -> CIImage? {
+        let extent = image.extent
+        guard !extent.isInfinite, !extent.isNull, !extent.isEmpty, maxEdge > 0 else { return nil }
+        let scale = min(1, CGFloat(maxEdge) / max(extent.width, extent.height))
+        let placed = image.transformed(by: .init(translationX: -extent.minX, y: -extent.minY))
+            .transformed(by: .init(scaleX: scale, y: scale))
+        let bounds = placed.extent.integral
+        let width = max(1, Int(bounds.width)), height = max(1, Int(bounds.height))
+        let row = width * 8
+        var bytes = Data(count: row * height)
+        bytes.withUnsafeMutableBytes {
+            context.render(placed, toBitmap: $0.baseAddress!, rowBytes: row,
+                           bounds: CGRect(x: 0, y: 0, width: width, height: height),
+                           format: .RGBAh, colorSpace: linearP3)
+        }
+        return CIImage(bitmapData: bytes, bytesPerRow: row, size: CGSize(width: width, height: height),
+                       format: .RGBAh, colorSpace: linearP3)
+    }
+
+    /// The displayed Original and matching reference are derived from the
+    /// same prepared floating image. Native Original/Compare still read the
+    /// real native display graph on demand, not this reduced snapshot.
+    static func makePreparedPreviewTexture(_ decoded: DecodedImage, device: MTLDevice, maxEdge: Int,
+                                           prepareMeter: Bool, storageMode: MTLStorageMode = .private,
+                                           checkpoint: () throws -> Void = {}) rethrows -> MTLTexture? {
+        try checkpoint()
+        // Calibration cannot depend on the canvas quality setting. Our
+        // fixed reference tier shares the standard 1080px Original; a
+        // larger requested Original is rendered from its warmed RAW graph
+        // at the actual requested quality (never upsample the reference).
+        let referenceEdge = min(1080, decoded.rawPreviewEdge ?? 1080)
+        guard prepareMeter, decoded.isRAW,
+              let snapshot = materializedPreview(decoded.display, maxEdge: referenceEdge, context: context) else {
+            return try makePreviewTexture(decoded, device: device, maxEdge: maxEdge,
+                                          storageMode: storageMode, checkpoint: checkpoint)
+        }
+        try checkpoint()
+        if let space = CGColorSpace(name: CGColorSpace.sRGB),
+           let sample = try? CameraBrightnessFit.reference(display: snapshot, context: context, space: space) {
+            decoded.lifetime.keepMeterReference(sample)
+        }
+        let usesReferenceGeometry = maxEdge == referenceEdge ||
+            max(decoded.display.extent.width, decoded.display.extent.height) <= CGFloat(referenceEdge)
+        return try makePreviewTexture(display: usesReferenceGeometry ? snapshot : decoded.display,
+                                      device: device, maxEdge: maxEdge,
+                                      storageMode: storageMode, checkpoint: checkpoint)
+    }
+
     // MARK: display preview
 
     /// Render the *display* decode into a **working-space** texture for the
@@ -517,12 +623,19 @@ enum ImageDecoder {
     static func makePreviewTexture(_ decoded: DecodedImage, device: MTLDevice, maxEdge: Int,
                                    storageMode: MTLStorageMode = .private,
                                    checkpoint: () throws -> Void = {}) rethrows -> MTLTexture? {
+        try makePreviewTexture(display: decoded.display, device: device, maxEdge: maxEdge,
+                               storageMode: storageMode, checkpoint: checkpoint)
+    }
+
+    private static func makePreviewTexture(display: CIImage, device: MTLDevice, maxEdge: Int,
+                                           storageMode: MTLStorageMode,
+                                           checkpoint: () throws -> Void) rethrows -> MTLTexture? {
         let trace = PerformanceTrace.begin("Original Preview")
         defer { PerformanceTrace.end("Original Preview", trace) }
-        let extent = decoded.display.extent
+        let extent = display.extent
         guard extent.width > 0, extent.height > 0 else { return nil }
         let scale = min(1.0, Double(maxEdge) / Double(max(extent.width, extent.height)))
-        var scaled = scale < 1 ? decoded.display.transformed(by: .init(scaleX: scale, y: scale)) : decoded.display
+        var scaled = scale < 1 ? display.transformed(by: .init(scaleX: scale, y: scale)) : display
         scaled = scaled.transformed(by: .init(translationX: -scaled.extent.origin.x, y: -scaled.extent.origin.y))
         let target = scaled.extent.integral
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Unorm,
@@ -637,10 +750,15 @@ final class InteractiveRAWDecoder: @unchecked Sendable {
 
     let key: Key
     private let device: MTLDevice
+    private let parallelPreparation: Bool
     private var pair: Pair?
     private var context: CIContext?
+    private var separateLinearContext: CIContext?
 
-    private struct Pair {
+    // The two filter objects have exclusive branch ownership during the
+    // synchronous parallel snapshot. There is no concurrent mutation of
+    // either one and no filter-backed image survives the snapshot.
+    private struct Pair: @unchecked Sendable {
         let linear: CIRAWFilter
         let display: CIRAWFilter
         let linearAsShot: (Double, Double)
@@ -650,9 +768,10 @@ final class InteractiveRAWDecoder: @unchecked Sendable {
         let metadata: [CFString: Any]?
     }
 
-    init(key: Key, device: MTLDevice) {
+    init(key: Key, device: MTLDevice, parallelPreparation: Bool = false) {
         self.key = key
         self.device = device
+        self.parallelPreparation = parallelPreparation
     }
 
     /// Only the serial FramePipeline may call this method. It is deliberately
@@ -663,13 +782,11 @@ final class InteractiveRAWDecoder: @unchecked Sendable {
         if let context {
             frozenContext = context
         } else {
-            frozenContext = CIContext(mtlDevice: device, options: [
-                .workingColorSpace: ImageDecoder.linearP3,
-                .workingFormat: CIFormat.RGBAh,
-                .cacheIntermediates: true,
-                .highQualityDownsample: true,
-            ])
+            frozenContext = ImageDecoder.makeContext(device: device, cacheIntermediates: true)
             context = frozenContext
+            if parallelPreparation {
+                separateLinearContext = ImageDecoder.makeContext(device: device, cacheIntermediates: true)
+            }
         }
         if let pair, let image = try snapshot(pair, settings: settings, context: frozenContext, checkpoint: checkpoint) {
             return image
@@ -709,6 +826,7 @@ final class InteractiveRAWDecoder: @unchecked Sendable {
         // For unsupported or unusual RAWs, keep the standard decode fallback.
         pair = nil
         context = nil
+        separateLinearContext = nil
         try checkpoint()
         return try ImageDecoder.decode(key.url, settings: settings, rawPreviewEdge: key.edge,
                                        useSystemRAWSharpening: key.sharpening,
@@ -717,6 +835,8 @@ final class InteractiveRAWDecoder: @unchecked Sendable {
 
     private func snapshot(_ pair: Pair, settings: DecodeSettings, context: CIContext,
                           checkpoint: () throws -> Void) throws -> DecodedImage? {
+        // Update the two independent filters on the calling serial pipeline.
+        // Only materialization of their immutable outputs may run in parallel.
         func applyWB(to filter: CIRAWFilter, asShot: (Double, Double)) {
             let temp = Float(settings.whiteBalance == .asShot ? asShot.0 : settings.temperature)
             let tint = Float(settings.whiteBalance == .asShot ? asShot.1 : settings.tint)
@@ -725,12 +845,28 @@ final class InteractiveRAWDecoder: @unchecked Sendable {
         }
         try checkpoint()
         applyWB(to: pair.linear, asShot: pair.linearAsShot)
-        guard let source = pair.linear.outputImage,
-              let linear = freeze(source, context: context) else { return nil }
-        try checkpoint()
         applyWB(to: pair.display, asShot: pair.displayAsShot)
-        guard let original = pair.display.outputImage,
-              let display = freeze(original, context: context) else { return nil }
+        guard let source = pair.linear.outputImage, let original = pair.display.outputImage else { return nil }
+        let linear: CIImage
+        let display: CIImage
+        if let separateLinearContext {
+            let results = FrozenLooks()
+            let edge = key.edge
+            DispatchQueue.concurrentPerform(iterations: 2) { index in
+                if index == 0 {
+                    results.setLinear(ImageDecoder.materializedPreview(source, maxEdge: edge, context: separateLinearContext))
+                } else {
+                    results.setDisplay(ImageDecoder.materializedPreview(original, maxEdge: edge, context: context))
+                }
+            }
+            guard let a = results.linear, let b = results.display else { return nil }
+            linear = a; display = b
+        } else {
+            guard let a = ImageDecoder.materializedPreview(source, maxEdge: key.edge, context: context) else { return nil }
+            try checkpoint()
+            guard let b = ImageDecoder.materializedPreview(original, maxEdge: key.edge, context: context) else { return nil }
+            linear = a; display = b
+        }
         try checkpoint()
         var logical = pair.native
         if (logical.width >= logical.height) != (linear.extent.width >= linear.extent.height) {
@@ -748,25 +884,13 @@ final class InteractiveRAWDecoder: @unchecked Sendable {
                             decoderVersion: pair.linear.decoderVersion.rawValue)
     }
 
-    private func freeze(_ image: CIImage, context: CIContext) -> CIImage? {
-        let extent = image.extent
-        guard !extent.isInfinite, !extent.isNull, !extent.isEmpty else { return nil }
-        let scale = min(1, CGFloat(key.edge) / max(extent.width, extent.height))
-        let placed = image.transformed(by: .init(translationX: -extent.minX, y: -extent.minY))
-            .transformed(by: .init(scaleX: scale, y: scale))
-        let bounds = placed.extent.integral
-        let width = max(1, Int(bounds.width)), height = max(1, Int(bounds.height))
-        let bytesPerRow = width * 8
-        // RGBAh matches the existing CI working format and retains extended
-        // linear values. This is not an 8-bit thumbnail or a rendered JPEG;
-        // film simulation and Original matching still see their proper inputs.
-        var bytes = Data(count: bytesPerRow * height)
-        bytes.withUnsafeMutableBytes {
-            context.render(placed, toBitmap: $0.baseAddress!, rowBytes: bytesPerRow,
-                           bounds: CGRect(x: 0, y: 0, width: width, height: height),
-                           format: .RGBAh, colorSpace: ImageDecoder.linearP3)
-        }
-        return CIImage(bitmapData: bytes, bytesPerRow: bytesPerRow, size: CGSize(width: width, height: height),
-                       format: .RGBAh, colorSpace: ImageDecoder.linearP3)
+    private final class FrozenLooks: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storedLinear: CIImage?
+        private var storedDisplay: CIImage?
+        var linear: CIImage? { lock.withLock { storedLinear } }
+        var display: CIImage? { lock.withLock { storedDisplay } }
+        func setLinear(_ image: CIImage?) { lock.withLock { storedLinear = image } }
+        func setDisplay(_ image: CIImage?) { lock.withLock { storedDisplay = image } }
     }
 }

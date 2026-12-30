@@ -27,7 +27,9 @@ struct DecodeKey: Hashable, Sendable {
     }
 
     func cameraMatchStamp(rawPreviewEdge: Int? = nil) -> String {
-        "desktop-camera-match-v2|" + decoderStamp + "|" +
+        // v3 binds the canonical Original reference/materialized linear
+        // sample protocol; old per-pass fits must be rechecked once.
+        "desktop-camera-match-v3|" + decoderStamp + "|" +
             CacheKey.encodedConfiguration(cameraMatchSettings) + "|" +
             (rawPreviewEdge.map(String.init) ?? "full")
     }
