@@ -253,6 +253,102 @@ final class RealPhotoValidationTests: XCTestCase {
         }
     }
 
+    /// Measure the actual hover/drag/release entry points. A predictive
+    /// warmup is measured separately from pointer-down response, not hidden
+    /// from the report. No fixed timing assertion depends on this Mac's load.
+    func testWBHoverAndFastReleaseProbe() async throws {
+        try isolateCameraMatchSidecars()
+        let (_, frame, _) = try fixture("train-clouds-portrait")
+        let (_, second, _) = try fixture("roof-sky-portrait")
+        let session = Session()
+        session.renderer.reduceMotion = { true }
+        // Match the previous PR's timing harness: no independent native
+        // canvas render competing with the settled live print.
+        session.beginBatchExport()
+        defer { session.setWhiteBalanceHover(false); session.renderer.needsDraw = nil; session.flushSave(); session.endBatchExport() }
+        session.open(urls: [frame, second])
+        try await wait("initial preview") {
+            session.renderer.live != nil && !session.busy && !session.scheduler.pending && !session.fullPending &&
+            session.frameStates[frame] == .processed
+        }
+        session.renderer.viewport.fit()
+        for mode in ["regular", "cold-single", "cold-temperature", "cold-tint", "warm-temperature", "warm-tint", "cold-short"] {
+            var warmMs: Int? = nil
+            if mode.hasPrefix("warm") {
+                session.endBatchExport()
+                let warmStart = ProcessInfo.processInfo.systemUptime
+                session.setWhiteBalanceHover(true)
+                try await wait("hover prepared RAW pair") { session.whiteBalancePreviewWarmed }
+                warmMs = Int((ProcessInfo.processInfo.systemUptime - warmStart)*1000)
+                session.beginBatchExport()
+            }
+            var previous = session.renderer.live
+            var releaseAt: Double? = nil
+            var events: [String] = []
+            let start = ProcessInfo.processInfo.systemUptime
+            session.renderer.needsDraw = { [weak session] in
+                guard let session, let tex = session.renderer.live, tex !== previous else { return }
+                previous = tex
+                XCTAssertNotNil(session.scheduler.sent.cameraTone.matchedCameraExposure)
+                XCTAssertEqual(session.scheduler.sent.cameraTone.matchedCameraDecode, session.params.cameraTone.matchedCameraDecode)
+                if releaseAt != nil { XCTAssertNil(session.decoded?.rawPreviewEdge) }
+                events.append("\(Int((ProcessInfo.processInfo.systemUptime-start)*1000))ms temp=\(Int(session.sidecar.decode.temperature)) tint=\(Int(session.sidecar.decode.tint)) edge=\(String(describing:session.decoded?.rawPreviewEdge)) released=\(releaseAt != nil)")
+            }
+            session.parameterInteraction(true)
+            if mode == "cold-short" {
+                session.setTemperature(4400)
+                try await Task.sleep(for: .milliseconds(100))
+            } else if mode == "cold-single" {
+                session.setTemperature(3400)
+                try await Task.sleep(for: .milliseconds(2200))
+            } else {
+                for i in 0..<30 {
+                    if mode == "regular" {
+                        var p = session.params
+                        p.printBrightnessStops = Double(i+1)/30
+                        session.params = p
+                    } else if mode.contains("tint") { session.setTint(Double(-30+i*2)) }
+                    else { session.setTemperature(Double(4400+i*100)) }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+            }
+            releaseAt = ProcessInfo.processInfo.systemUptime-start
+            session.parameterInteraction(false)
+            session.setWhiteBalanceHover(false)
+            _ = await session.ensureDeveloped()
+            try await wait("final WB with exact native RAW") {
+                session.decoded?.rawPreviewEdge == nil && session.serviceSessionIDForExport != nil &&
+                !session.busy && !session.scheduler.pending && !events.isEmpty
+            }
+            XCTAssertEqual(session.sidecar.decode, session.decode)
+            XCTAssertNotNil(session.params.cameraTone.matchedCameraExposure)
+            XCTAssertEqual(session.params.cameraTone.matchedCameraDecode, session.scheduler.sent.cameraTone.matchedCameraDecode)
+            if mode == "cold-short" { XCTAssertEqual(session.decode.temperature, 4400) }
+            else if mode == "cold-single" { XCTAssertEqual(session.decode.temperature, 3400) }
+            else if mode.contains("tint") { XCTAssertEqual(session.decode.tint, 28) }
+            else if mode != "regular" { XCTAssertEqual(session.decode.temperature, 7300) }
+            if mode.hasPrefix("warm") {
+                XCTAssertTrue(events.contains { $0.hasSuffix("released=false") }, "a warmed drag must present a live frame")
+            }
+            let done = Int((ProcessInfo.processInfo.systemUptime-start)*1000)
+            print("WB-HOVER mode=\(mode) warmMs=\(String(describing:warmMs)) releaseMs=\(Int(releaseAt!*1000)) settleMs=\(done) events=\(events)")
+            session.renderer.needsDraw = nil
+        }
+        // A warmup in flight must not attach itself to a different photo.
+        session.endBatchExport()
+        session.setWhiteBalanceHover(true)
+        try await Task.sleep(for: .milliseconds(250))
+        session.click(second)
+        session.setWhiteBalanceHover(false)
+        try await wait("next photo after canceled hover") {
+            session.selection == second && session.renderer.live != nil && !session.busy &&
+            !session.scheduler.pending && session.frameStates[second] == .processed
+        }
+        XCTAssertFalse(session.whiteBalancePreviewWarmed)
+        XCTAssertEqual(session.decoded?.sourceURL, second)
+        XCTAssertEqual(session.decode.whiteBalance, .asShot)
+    }
+
     func testWBLatencyProbe() async throws {
         try isolateCameraMatchSidecars()
         let (_, frame, _) = try fixture("train-clouds-portrait")

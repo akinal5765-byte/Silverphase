@@ -66,6 +66,7 @@ struct WhiteBalanceRows: View {
         // from the drawing is recorded here rather than closed by coupling
         // temperature to tint.
         .rowEnabled(enabled, because: L(.reasonDecodeWBDisabled))
+        .onHover { session.setWhiteBalanceHover($0 && enabled) }
     }
 
     /// "As Shot ☐" — the second label line, as the drawing has it.
