@@ -1016,5 +1016,16 @@
   "MobileDevelopment|The camera preview colour buffer could not be allocated": "カメラプレビューのカラーバッファを確保できませんでした",
   "MobileDevelopment|The working-space preview shader is missing": "作業用色空間のプレビューシェーダが見つかりません",
   "MobileSettings|Off by default. Turn on to use the system’s local contrast enhancement for supported RAW files.": "デフォルトではオフです。オンにすると、対応するRAWファイルにシステムのローカルコントラスト補正を適用します。",
-  "MobileSettings|RAW local contrast": "RAWのローカルコントラスト"
+  "MobileSettings|RAW local contrast": "RAWのローカルコントラスト",
+  "MobileDocument|The Photos save result could not be confirmed. Check Photos before exporting again; look in Photo Info for the retained finished photo.": "写真アプリへの保存結果を確認できませんでした。再度書き出す前に写真アプリを確認してください。保存された仕上がり写真は写真情報で探せます。",
+  "MobileDocument|The interrupted photo can be exported manually.": "保存が中断された写真は手動で書き出せます。",
+  "MobileDocument|This photo is already being saved.": "この写真はすでに保存処理中です。",
+  "MobilePhotoInfo|Automatic Photos save not confirmed": "写真アプリへの自動保存結果が未確認",
+  "MobilePhotoInfo|Automatic Photos save incomplete": "写真アプリへの自動保存が未完了",
+  "MobilePhotoInfo|The original is in Silverphase. Check Photos before exporting again.": "元の写真はSilverphaseにあります。再度書き出す前に写真アプリを確認してください。",
+  "MobilePhotoInfo|Share recovered finished photo": "復元した仕上がり写真を共有",
+  "SilverphaseApp|Interrupted Photos saves": "写真アプリへの保存が中断されました",
+  "SilverphaseApp|OK": "OK",
+  "SilverphaseApp|One or more camera saves were interrupted. The originals are in Silverphase. Check Photos and Photo Info before exporting again.": "撮影した写真の保存が途中で中断されました。元の写真はSilverphaseにあります。再度書き出す前に写真アプリと写真情報を確認してください。",
+  "MobileCamera|Not enough memory to save at the captured resolution. Try 12 MP or manually export the original at a smaller size.": "撮影時の解像度で保存するためのメモリが不足しています。12 MPで撮影するか、元の写真を小さなサイズで手動で書き出してください。"
 }

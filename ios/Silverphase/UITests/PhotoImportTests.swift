@@ -68,6 +68,34 @@ final class PhotoImportTests: XCTestCase {
 #endif
     }
 
+    @MainActor func testCameraLowMemorySaveTemporarilyBlocksOverlap() throws {
+#if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launchEnvironment["SILVERPHASE_TEST_CAMERA_PREFERENCES"] = UUID().uuidString
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--camera-layout-check",
+                               "--camera-memory-pressure-check", "-mobile.language", "english"]
+        app.launch()
+        defer { app.terminate() }
+        let camera = app.buttons["library.camera"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 15))
+        camera.tap()
+        let shutter = app.buttons["camera.shutter"], back = app.buttons["camera.back"], latest = app.buttons["camera.latest"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 10))
+        XCTAssertTrue(shutter.isEnabled && back.isEnabled && latest.isEnabled)
+        shutter.tap()
+        let blocked = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            !shutter.isEnabled && !back.isEnabled && !latest.isEnabled
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [blocked], timeout: 2), .completed)
+        let recovered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            shutter.isEnabled && back.isEnabled && latest.isEnabled
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [recovered], timeout: 8), .completed)
+#else
+        throw XCTSkip("This test uses simulator-only camera pressure injection.")
+#endif
+    }
+
     @MainActor func testCaptureExposureReferenceMenu() throws {
 #if targetEnvironment(simulator)
         let app = XCUIApplication()

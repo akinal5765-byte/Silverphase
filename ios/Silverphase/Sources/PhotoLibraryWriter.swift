@@ -15,6 +15,9 @@ enum PhotoLibraryWriter {
     }
     static func save(_ file: URL, pairedRAW: URL? = nil) async throws {
         try await authorize()
+        try await saveAuthorized(file, pairedRAW: pairedRAW)
+    }
+    static func saveAuthorized(_ file: URL, pairedRAW: URL? = nil) async throws {
         let location = location(in: file)
         try await PHPhotoLibrary.shared().performChanges {
             let request = PHAssetCreationRequest.forAsset()

@@ -86,6 +86,7 @@ struct MobilePhotoInfoPage: View {
     let photo: MobilePhoto
     let originalURL: URL
     let thumbnailURL: URL
+    let cameraRecoveryURL: URL?
     @Environment(\.dismiss) private var dismiss
     @State private var loaded: MobilePhotoInfoMetadata?
 
@@ -140,6 +141,22 @@ struct MobilePhotoInfoPage: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: EditorDesign.contentInset) {
                     header
+                    if let state = photo.cameraPhotosState, state != .saved {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(state == .submitting || state == .unconfirmed
+                                 ? T("Automatic Photos save not confirmed", "自动保存相册的结果未确认", "自動儲存相簿的結果未確認")
+                                 : T("Automatic Photos save incomplete", "自动保存相册未完成", "自動儲存相簿未完成"))
+                                .foregroundStyle(MobileStyle.accent).font(.subheadline.weight(.semibold))
+                            Text(T("The original is in Silverphase. Check Photos before exporting again.", "原片仍保存在 Silverphase。重新导出前请先检查系统相册。", "原片仍儲存在 Silverphase。重新匯出前請先檢查系統相簿。"))
+                                .font(.caption).foregroundStyle(.secondary)
+                            if let cameraRecoveryURL, state == .unconfirmed || state == .notSaved {
+                                ShareLink(item: cameraRecoveryURL) {
+                                    Label(T("Share recovered finished photo", "分享保留的成片", "分享保留的成片"), systemImage: "square.and.arrow.up")
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("photo-info.camera-save-status")
+                    }
                     if let loaded {
                         capture(loaded)
                     } else {

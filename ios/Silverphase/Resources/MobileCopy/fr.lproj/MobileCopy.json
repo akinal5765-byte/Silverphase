@@ -1030,5 +1030,16 @@
   "MobileDevelopment|The camera preview colour buffer could not be allocated": "Impossible d’allouer le tampon de couleur de l’aperçu de l’appareil photo",
   "MobileDevelopment|The working-space preview shader is missing": "Le shader d’aperçu de l’espace de travail est introuvable",
   "MobileSettings|Off by default. Turn on to use the system’s local contrast enhancement for supported RAW files.": "Désactivé par défaut. Activez cette option pour appliquer l’amélioration du contraste local du système aux fichiers RAW compatibles.",
-  "MobileSettings|RAW local contrast": "Contraste local RAW"
+  "MobileSettings|RAW local contrast": "Contraste local RAW",
+  "MobileDocument|The Photos save result could not be confirmed. Check Photos before exporting again; look in Photo Info for the retained finished photo.": "L’enregistrement dans Photos n’a pas pu être confirmé. Vérifiez Photos avant de réexporter. Retrouvez la photo finalisée conservée dans les infos de la photo.",
+  "MobileDocument|The interrupted photo can be exported manually.": "La photo dont l’enregistrement a été interrompu peut être exportée manuellement.",
+  "MobileDocument|This photo is already being saved.": "Cette photo est déjà en cours d’enregistrement.",
+  "MobilePhotoInfo|Automatic Photos save not confirmed": "Enregistrement automatique dans Photos non confirmé",
+  "MobilePhotoInfo|Automatic Photos save incomplete": "Enregistrement automatique dans Photos incomplet",
+  "MobilePhotoInfo|The original is in Silverphase. Check Photos before exporting again.": "L’original est dans Silverphase. Vérifiez Photos avant de réexporter.",
+  "MobilePhotoInfo|Share recovered finished photo": "Partager la photo finalisée récupérée",
+  "SilverphaseApp|Interrupted Photos saves": "Enregistrements dans Photos interrompus",
+  "SilverphaseApp|OK": "OK",
+  "SilverphaseApp|One or more camera saves were interrupted. The originals are in Silverphase. Check Photos and Photo Info before exporting again.": "L’enregistrement d’une ou de plusieurs photos de l’appareil a été interrompu. Les originaux sont dans Silverphase. Vérifiez Photos et les infos de la photo avant de réexporter.",
+  "MobileCamera|Not enough memory to save at the captured resolution. Try 12 MP or manually export the original at a smaller size.": "Mémoire insuffisante pour enregistrer à la résolution de capture. Essayez 12 Mpx ou exportez manuellement l’original dans une taille réduite."
 }

@@ -8,6 +8,160 @@ import UniformTypeIdentifiers
 /// Compare actual video-preview rendering against the independent file/develop
 /// path, rather than checking only an approximation's internal consistency.
 enum MobileCameraLookChecks {
+    /// Exercise the real admission and durable Photos transaction boundary
+    /// using injected render/PhotoKit callbacks, never personal photos.
+    @MainActor static func runCameraSaveRecovery() async {
+        let temp = URL.temporaryDirectory.appendingPathComponent("Camera-Save-Recovery-" + UUID().uuidString)
+        let report = URL.documentsDirectory.appendingPathComponent("camera-save-recovery-report.json")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        var checks: [String] = []
+        do {
+            func require(_ condition: @autoclosure () -> Bool, _ reason: String) throws {
+                guard condition() else { throw MobileFailure.message(reason) }
+            }
+            let jpeg12 = MobileExportMemory.requiredBytes(megapixels: 12, format: .jpeg, recipe: [:], aspect: 4/3, isRaw: true)
+            let heif48 = MobileExportMemory.requiredBytes(megapixels: 48, format: .heif, recipe: [:], aspect: 4/3, isRaw: true)
+            try require(jpeg12 == 1_440_000_000 && heif48 == 4_920_000_000, "Changed full-resolution export safety envelope")
+            let overlap12 = CameraOverlapMemory.captureReserve(megapixels: 12, raw: true) + CameraOverlapMemory.liveReserve(.approximate)
+            let overlap48 = CameraOverlapMemory.captureReserve(megapixels: 48, raw: true) + CameraOverlapMemory.liveReserve(.native)
+            try require(overlap48 > overlap12 && overlap12 > CameraOverlapMemory.captureReserve(megapixels: 12, raw: false),
+                        "Capture reserve does not vary by format, resolution or live preview")
+            try require(CameraOverlapMemory.permitsStart(available: 6e9, export: jpeg12, overlap: overlap12),
+                        "Healthy device should retain responsiveness")
+            try require(!CameraOverlapMemory.permitsStart(available: 5e9, export: heif48, overlap: overlap48),
+                        "Foreground full-size shot should suppress competing work before export")
+            let queue = CameraWriteQueue()
+            let first = queue.enqueue(requiredMemory: jpeg12, available: 6e9, overlap: overlap12) {
+                await Task.yield()
+            }
+            try require(queue.hasCapacity && !queue.restrictOverlap, "Adequate headroom should permit next capture")
+            queue.sample(available: overlap12 - 1, overlap: overlap12)
+            try require(!queue.hasCapacity && queue.restrictOverlap, "Falling headroom should block next capture and preview")
+            queue.sample(available: 6e9, overlap: overlap12)
+            try require(queue.restrictOverlap, "Pressure must not flap during a save")
+            await first.value
+            try require(queue.hasCapacity && !queue.restrictOverlap && queue.count == 0, "Pressure must clear after queue drains")
+            let low = queue.enqueue(requiredMemory: heif48, available: 5e9, overlap: overlap48) {}
+            try require(queue.restrictOverlap && !queue.hasCapacity, "Low-headroom single shot must protect export")
+            await low.value
+            checks.append("shared full-size memory gate; initial and dynamic pressure; high-headroom second capture")
+
+            var budget = CameraSaveRetryBudget()
+            let memory = MobileExportMemoryError(required: heif48, available: jpeg12, simulationSize: false)
+            try require(budget.delay(after: memory) != nil && budget.delay(after: memory) != nil && budget.delay(after: memory) == nil,
+                        "Memory preflight retry must be bounded")
+            try require(budget.delay(after: CancellationError()) != nil && budget.delay(after: CancellationError()) == nil,
+                        "Foreground pre-write retry must be bounded")
+            var oomBudget = CameraSaveRetryBudget()
+            try require(oomBudget.delay(after: MobileFailure.outOfMemory("GPU fixture")) != nil &&
+                        oomBudget.delay(after: MobileFailure.outOfMemory("GPU fixture")) != nil &&
+                        oomBudget.delay(after: MobileFailure.outOfMemory("GPU fixture")) == nil,
+                        "Explicit GPU out-of-memory must also have a bounded pre-write retry")
+            try require(budget.delay(after: MobileCameraPhotosSubmissionError()) == nil,
+                        "Unknown Photos completion must never be retried")
+            checks.append("bounded pre-write memory/cancellation retries; no ambiguous retry")
+
+            let location = temp.appendingPathComponent("library")
+            let document = MobileDocument(directory: location)
+            document.editorVisible = false
+            document.setActive(true)
+            let recipe = MobileCameraRecipe(filmID: "kodak_portra_400", metering: .sourceBrightness)
+            let original = syntheticBayerDNG()
+            func capture() async throws -> MobilePhoto {
+                let snapped = try await document.importCameraPhoto(original, format: .bayer, film: nil, recipe: recipe)
+                try require(document.libraryPhoto(withID: snapped.id)?.cameraPhotosState == .pending,
+                            "Original import must durably register pending save")
+                return snapped
+            }
+            let encoded = Data("camera-save-recovery-fixture".utf8)
+            func fakeRender(_ photo: MobilePhoto) throws -> URL {
+                let output = temp.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+                let file = output.appendingPathComponent("capture.jpg")
+                try encoded.write(to: file)
+                return file
+            }
+            let success = try await capture()
+            var submissions = 0
+            try await document.saveCameraPhotoToPhotos(success, authorize: {}, render: { try fakeRender($0) },
+                submit: { file, _ in
+                    let disk = try MobileLibraryStore(directory: location).load()
+                    try require(disk.photos.first(where: { $0.id == success.id })?.cameraPhotosState == .submitting,
+                                "Must persist submission marker before calling Photos")
+                    let data = try Data(contentsOf: file)
+                    try require(data == encoded, "Submission path lost encoded bytes")
+                    submissions += 1
+                })
+            try await document.saveCameraPhotoToPhotos(success, authorize: {}, render: { try fakeRender($0) },
+                submit: { _, _ in submissions += 1 })
+            try require(submissions == 1 && document.libraryPhoto(withID: success.id)?.cameraPhotosState == .saved,
+                        "Successful result was resubmitted or never confirmed")
+            try require(document.cameraRecoveryFile(success.id) == nil, "Successful output was retained unnecessarily")
+            checks.append("foreground capture registers pending before Photos, confirms once, removes recovery file")
+
+            let retry = try await capture()
+            var renders = 0
+            var attempts = 0
+            var retryBudget = CameraSaveRetryBudget()
+            while true {
+                do {
+                    try await document.saveCameraPhotoToPhotos(retry, authorize: {}, render: { photo in
+                        renders += 1
+                        if renders == 1 { throw memory }
+                        return try fakeRender(photo)
+                    }, submit: { _, _ in attempts += 1 })
+                    break
+                } catch {
+                    try require(retryBudget.delay(after: error) != nil, "Expected safe preflight retry")
+                    try require(attempts == 0 && document.libraryPhoto(withID: retry.id)?.cameraPhotosState == .pending,
+                                "Preflight failure must not invoke Photos or mark submitted")
+                }
+            }
+            try require(renders == 2 && attempts == 1, "Safe preflight retry failed to submit exactly once")
+            checks.append("foreground memory denial and successful identical-resolution retry")
+
+            let unknown = try await capture()
+            var uncertainSubmissions = 0
+            do {
+                try await document.saveCameraPhotoToPhotos(unknown, authorize: {}, render: { try fakeRender($0) },
+                    submit: { _, _ in uncertainSubmissions += 1; throw CancellationError() })
+                throw MobileFailure.message("Expected unknown submission")
+            } catch is MobileCameraPhotosSubmissionError {}
+            try require(document.libraryPhoto(withID: unknown.id)?.cameraPhotosState == .unconfirmed,
+                        "Unknown callback must be durable")
+            guard let retained = document.cameraRecoveryFile(unknown.id) else {
+                throw MobileFailure.message("Unknown Photos result lost encoded file")
+            }
+            let retainedBytes = try Data(contentsOf: retained)
+            let sourceBytes = try Data(contentsOf: document.url(for: unknown))
+            try require(retainedBytes == encoded && sourceBytes == original, "Recovery changed source or encoded bytes")
+            do {
+                try await document.saveCameraPhotoToPhotos(unknown, authorize: {}, render: { try fakeRender($0) },
+                    submit: { _, _ in uncertainSubmissions += 1 })
+                throw MobileFailure.message("Expected already-uncertain save to be rejected")
+            } catch is MobileCameraPhotosSubmissionError {}
+            try require(uncertainSubmissions == 1, "Ambiguous Photos callback was submitted twice")
+
+            let pending = try await capture()
+            let interrupted = try await capture()
+            var snapshot = try MobileLibraryStore(directory: location).load()
+            guard let index = snapshot.photos.firstIndex(where: { $0.id == interrupted.id }) else { throw CocoaError(.fileNoSuchFile) }
+            snapshot.photos[index].cameraPhotosState = .submitting
+            try MobileLibraryStore(directory: location).write(snapshot)
+            let reopened = MobileDocument(directory: location)
+            try require(reopened.interruptedCameraSaves == 2 &&
+                        reopened.libraryPhoto(withID: pending.id)?.cameraPhotosState == .notSaved &&
+                        reopened.libraryPhoto(withID: interrupted.id)?.cameraPhotosState == .unconfirmed &&
+                        reopened.cameraRecoveryFile(unknown.id) == retained, "Restart failed to expose interrupted jobs or retain previous output")
+            checks.append("ambiguous callback never retries; original and rendered file retained; restart differentiates pending and submitted")
+            let data = try JSONSerialization.data(withJSONObject: ["passed": true, "checks": checks], options: [.prettyPrinted])
+            try data.write(to: report, options: .atomic)
+        } catch {
+            let data = try? JSONSerialization.data(withJSONObject: ["passed": false, "checks": checks, "error": error.localizedDescription], options: [.prettyPrinted])
+            try? data?.write(to: report, options: .atomic)
+        }
+    }
+
     /// Exercise the actual post-shutter import, animation and automatic
     /// Photos encoder without a sensor, personal photos or a PhotoKit write.
     @MainActor static func runCaptureBrightness() async {

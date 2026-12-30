@@ -2,6 +2,7 @@ import AVFoundation
 import AVKit
 import CoreImage
 import CoreMotion
+import Darwin
 import ImageIO
 import OSLog
 import SwiftUI
@@ -40,24 +41,75 @@ struct MobileCameraPrintSurface<Content: View>: View {
     }
 }
 
-/// A second capture can enter the library while the first is encoding.
-/// Only the small photo record waits here, never the original capture data.
+/// Working-set allowance for another AVFoundation capture plus live look.
+enum CameraOverlapMemory {
+    // Estimate only incremental work (RAW/ISP buffers and serialization).
+    // The actual exporter retains its independent, strict safety check.
+    static func captureReserve(megapixels: Double, raw: Bool) -> Double {
+        (max(0.1, megapixels) * (raw ? 24 : 16) + 256) * 1_000_000
+    }
+    static func liveReserve(_ mode: MobileCameraPreviewMode) -> Double {
+        switch mode { case .system: 0; case .approximate: 160_000_000; case .native: 320_000_000 }
+    }
+    static func permitsStart(available: Double, export: Double, overlap: Double) -> Bool {
+        available > export + overlap
+    }
+    static func permitsOverlap(available: Double, overlap: Double) -> Bool {
+        available > overlap
+    }
+}
+
+/// A second capture can enter the library while the first is encoding when
+/// the process has headroom for both. Pressure is sticky until the queued work
+/// drains: do not oscillate the live engine as its allocations come and go.
 @MainActor @Observable final class CameraWriteQueue {
     private(set) var count = 0
+    private(set) var restrictOverlap = false
     private var tail: Task<Void, Never>?
-    var hasCapacity: Bool { count < 2 }
+    var hasCapacity: Bool { count < 2 && !restrictOverlap }
 
-    func enqueue(_ write: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+    func constrainForStart(available: Double, export: Double, overlap: Double) {
+        if !CameraOverlapMemory.permitsStart(available: available, export: export, overlap: overlap) {
+            restrictOverlap = true
+        }
+    }
+    func sample(available: Double, overlap: Double) {
+        if count > 0 && !CameraOverlapMemory.permitsOverlap(available: available, overlap: overlap) {
+            restrictOverlap = true
+        }
+    }
+    func constrain() { if count > 0 { restrictOverlap = true } }
+
+    func enqueue(requiredMemory: Double = 0, available: Double = .infinity, overlap: Double = 0,
+                 _ write: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         let previous = tail
         count += 1
+        constrainForStart(available: available, export: requiredMemory, overlap: overlap)
         let task = Task {
             await previous?.value
             await write()
             count -= 1
-            if count == 0 { tail = nil }
+            if count == 0 { tail = nil; restrictOverlap = false }
         }
         tail = task
         return task
+    }
+}
+
+/// Retries are allowed only before a Photos transaction has been submitted.
+struct CameraSaveRetryBudget {
+    private var memoryRetries = 0
+    private var foregroundRetries = 0
+    mutating func delay(after error: Error) -> Duration? {
+        if (error is MobileExportMemoryError || (error as? MobileFailure)?.isOutOfMemory == true), memoryRetries < 2 {
+            memoryRetries += 1
+            return .milliseconds(memoryRetries == 1 ? 350 : 800)
+        }
+        if error is CancellationError, foregroundRetries == 0 {
+            foregroundRetries += 1
+            return .zero
+        }
+        return nil
     }
 }
 
@@ -184,6 +236,8 @@ struct MobileCameraView: View {
     let importPhoto: (Data, MobileCaptureFormat, Stock?, MobileCameraRecipe) async throws -> MobilePhoto
     let developPhoto: (MobilePhoto, Bool) async throws -> (photo: MobilePhoto, presentation: MobileCameraDevelopment)
     let savePhoto: (MobilePhoto) async throws -> Void
+    let saveMemoryRequirement: (MobilePhoto) -> Double
+    let saveFailed: (UUID) -> Void
     let reviewPhoto: (UUID) -> Void
 #else
     let storeCapture: (Data, MobileCaptureFormat, MobileCameraRecipe) async throws -> Void
@@ -256,6 +310,7 @@ struct MobileCameraView: View {
     @State private var levelRoll: Double?
     @State private var deviceQuarterTurn = 0.0
     @State private var updatedCaptureFormat: MobileCaptureFormat?
+    @State private var updatedCaptureMegapixels: Double?
     @State private var showingAperture = false
     @State private var automaticAperture: Float?
     @State private var updatingAperture = false
@@ -329,6 +384,7 @@ struct MobileCameraView: View {
     @State private var capturing = false
 #if SILVERPHASE_APP
     @State private var writes = CameraWriteQueue()
+    @State private var originalInFlight = false
 #if DEBUG
     @State private var shutterStartedAt: TimeInterval = 0
 #endif
@@ -387,7 +443,7 @@ struct MobileCameraView: View {
     }
 
     private var lookRequest: MobileCameraRecipe? {
-        guard !isLayoutCheck, showsFilmPreview, canRunCamera, !shotInProgress, film != nil else { return nil }
+        guard !isLayoutCheck, showsFilmPreview, canRunCamera, !shotInProgress, !writes.restrictOverlap, film != nil else { return nil }
         return previewRecipe.withoutExposureCompensation
     }
 
@@ -419,6 +475,13 @@ struct MobileCameraView: View {
 
     private var shotInProgress: Bool { capturing || finderPrint != nil || reveal != nil }
     private var libraryBusy: Bool { shotInProgress || writes.count > 0 }
+    private var overlapReserve: Double {
+        let format = updatedCaptureFormat ?? configuration?.format
+        let raw = format.map { $0 == .proRAW || $0 == .bayer } ?? prefersRAW
+        let mp = updatedCaptureMegapixels ?? configuration?.photoMegapixels ?? (prefers12MP ? 12 : 48)
+        return CameraOverlapMemory.captureReserve(megapixels: mp, raw: raw) + CameraOverlapMemory.liveReserve(previewMode)
+    }
+    private var memoryHeadroom: Double { Double(os_proc_available_memory()) }
 #else
     private var shotInProgress: Bool { capturing }
     private var libraryBusy: Bool { capturing }
@@ -436,6 +499,9 @@ struct MobileCameraView: View {
     private var isToolbarShutterCheck: Bool {
         isLayoutCheck && ProcessInfo.processInfo.arguments.contains("--camera-toolbar-shutter-check")
     }
+    private var isMemoryPressureCheck: Bool {
+        isLayoutCheck && ProcessInfo.processInfo.arguments.contains("--camera-memory-pressure-check")
+    }
 #endif
 
     private var canRunCamera: Bool {
@@ -448,6 +514,7 @@ struct MobileCameraView: View {
     private var ready: Bool { cameraAvailable && !updatingAperture }
     private var cameraAvailable: Bool {
 #if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
+        if isMemoryPressureCheck { return !shotInProgress && canRunCamera && writes.hasCapacity }
         if isToolbarShutterCheck { return !shotInProgress && canRunCamera }
 #endif
 #if SILVERPHASE_APP
@@ -844,6 +911,12 @@ struct MobileCameraView: View {
                     .notice("Could not update lock-screen camera preferences")
             }
         }
+        .task(id: writes.count > 0) {
+            while writes.count > 0 && !Task.isCancelled {
+                writes.sample(available: memoryHeadroom, overlap: overlapReserve)
+                do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            }
+        }
         .task(id: MobileCameraLookTaskID(request: lookTaskRequest, cameraRetry: retry, mode: previewMode)) {
             lookEngine.workGate.setActive(false)
             fastLookEngine.workGate.setActive(false)
@@ -1119,7 +1192,7 @@ struct MobileCameraView: View {
     private var previewStatus: some View {
         HStack {
             if showsFilmPreview, !shotInProgress {
-                Text(lookUnavailable ? T("Raw viewfinder · preview unavailable", "原始取景 · 预览不可用", "原始取景 · 預覽不可用") : displayedLookFrame == nil ? T("Preparing the film preview…", "正在准备胶片预览…", "正在準備膠片預覽…") : (previewMode == .approximate ? T("Approximate preview", "近似预览", "近似預覽") : T("Native engine preview", "原生引擎预览", "原生引擎預覽")))
+                Text(writes.restrictOverlap ? T("Saving to Photos…", "保存到相册…", "儲存到相簿…") : lookUnavailable ? T("Raw viewfinder · preview unavailable", "原始取景 · 预览不可用", "原始取景 · 預覽不可用") : displayedLookFrame == nil ? T("Preparing the film preview…", "正在准备胶片预览…", "正在準備膠片預覽…") : (previewMode == .approximate ? T("Approximate preview", "近似预览", "近似預覽") : T("Native engine preview", "原生引擎预览", "原生引擎預覽")))
                     .font(.caption2).lineLimit(1)
                     .foregroundStyle(.white.opacity(0.85))
                     .padding(.horizontal, 8).padding(.vertical, 5)
@@ -1201,7 +1274,7 @@ struct MobileCameraView: View {
                 }
                 .pickerStyle(.inline)
             }
-            .disabled(switching || updatingCaptureMode || portraitMode)
+            .disabled(captureFormatChangesBlocked)
         } label: {
             Text(status)
                 .font(.caption2.monospaced().weight(.semibold))
@@ -1210,6 +1283,13 @@ struct MobileCameraView: View {
                 .minimumScaleFactor(0.8)
                 .padding(.horizontal, 6)
         }
+    }
+
+    private var captureFormatChangesBlocked: Bool {
+#if SILVERPHASE_APP
+        if writes.restrictOverlap { return true }
+#endif
+        return switching || updatingCaptureMode || portraitMode
     }
 
     private var pendingCaptureFormatStatus: String {
@@ -2135,13 +2215,18 @@ struct MobileCameraView: View {
     }
 
     private func updateCapturePreferences(raw: Bool, lowResolution: Bool) {
+#if SILVERPHASE_APP
+        guard !writes.restrictOverlap else { return }
+#endif
         guard !switching, !portraitMode, !updatingAperture, !updatingCaptureMode, !shotInProgress,
               raw != prefersRAW || lowResolution != prefers12MP else { return }
         updatingCaptureMode = true
         if prefersRAW != raw { prefersRAW = raw }
         if prefers12MP != lowResolution { prefers12MP = lowResolution }
         Task {
-            updatedCaptureFormat = await camera.updateCapturePreferences(prefersRAW: raw, prefers12MP: lowResolution)
+            let updated = await camera.updateCapturePreferences(prefersRAW: raw, prefers12MP: lowResolution)
+            updatedCaptureFormat = updated?.format
+            updatedCaptureMegapixels = updated?.megapixels
             updatingCaptureMode = false
         }
     }
@@ -2397,6 +2482,7 @@ struct MobileCameraView: View {
             automaticAperture = nil
             configuration = available
             updatedCaptureFormat = nil
+            updatedCaptureMegapixels = nil
             if !available.flashModes.contains(flash) { flash = .off }
 #if !SILVERPHASE_APP
             if previewing, !sessionInterrupted { issue = nil }
@@ -2487,10 +2573,29 @@ struct MobileCameraView: View {
         }
     }
 
+    private func drainOverlapForSave() async {
+        guard writes.restrictOverlap else { return }
+        // Stop new preview work synchronously, then await the engine actors
+        // releasing their buffers before asking the exporter to allocate.
+        lookEngine.workGate.setActive(false)
+        fastLookEngine.workGate.setActive(false)
+        lookFrame = nil
+        await lookEngine.close()
+        await fastLookEngine.close()
+        // A second shutter may have been admitted before pressure rose.
+        // Its original is allowed to finish, but no new one is admitted.
+        while originalInFlight {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+        }
+    }
+
     private func finishCapture(_ captured: MobilePhoto, captureID: UUID, fallback: Bool, warnings initialWarnings: [String],
                                shutterUptime: TimeInterval, importedAt: TimeInterval) async {
         var photo = captured
         var warnings = initialWarnings
+        let requirement = saveMemoryRequirement(captured)
+        writes.constrainForStart(available: memoryHeadroom, export: requirement, overlap: overlapReserve)
+        await drainOverlapForSave()
 #if DEBUG
         let timing = Logger(subsystem: "com.silverphase.editor", category: "CameraLatency")
 #endif
@@ -2519,20 +2624,37 @@ struct MobileCameraView: View {
             if fallback { finishReveal(captureID) }
             warnings.append(T("The development preview failed: \(error.localizedDescription)", "显影预览生成失败：\(error.localizedDescription)", "顯影預覽生成失敗：\(error.localizedDescription)"))
         }
-        do {
-            try await savePhoto(photo)
+        var retry = CameraSaveRetryBudget()
+        while true {
+            do {
+                writes.constrainForStart(available: memoryHeadroom, export: requirement, overlap: overlapReserve)
+                await drainOverlapForSave()
+                try await savePhoto(photo)
 #if DEBUG
-            let savedAt = ProcessInfo.processInfo.systemUptime
-            timing.debug("Shutter to Photos save \(savedAt - shutterUptime, format: .fixed(precision: 3)) s")
+                let savedAt = ProcessInfo.processInfo.systemUptime
+                timing.debug("Shutter to Photos save \(savedAt - shutterUptime, format: .fixed(precision: 3)) s")
 #endif
-        } catch is CancellationError {
-            // Backgrounding cancelled the export engine. The original is
-            // already in the local library; defer the Photos save to the
-            // next foreground activation instead of losing it.
-            await waitForForeground()
-            do { try await savePhoto(photo) } catch { warnings.append(T("Could not save to Photos: \(error.localizedDescription)", "未能存到系统相册：\(error.localizedDescription)", "未能存到系統相簿：\(error.localizedDescription)")) }
-        } catch {
-            warnings.append(T("Could not save to Photos: \(error.localizedDescription)", "未能存到系统相册：\(error.localizedDescription)", "未能存到系統相簿：\(error.localizedDescription)"))
+                break
+            } catch {
+                if let delay = retry.delay(after: error) {
+                    writes.constrain()
+                    await drainOverlapForSave()
+                    // Cancellation can happen before write submission when
+                    // the app backgrounds; never retry a PhotoKit submission.
+                    await waitForForeground()
+                    if delay > .zero { try? await Task.sleep(for: delay) }
+                    continue
+                }
+                saveFailed(photo.id)
+                if error is MobileExportMemoryError || (error as? MobileFailure)?.isOutOfMemory == true {
+                    warnings.append(T("Not enough memory to save at the captured resolution. Try 12 MP or manually export the original at a smaller size.",
+                                      "内存不足，无法按拍摄分辨率保存。可尝试 12 MP，或从原片手动导出较小尺寸。",
+                                      "記憶體不足，無法按拍攝解析度儲存。可嘗試 12 MP，或從原片手動匯出較小尺寸。"))
+                } else {
+                    warnings.append(T("Could not save to Photos: \(error.localizedDescription)", "未能存到系统相册：\(error.localizedDescription)", "未能存到系統相簿：\(error.localizedDescription)"))
+                }
+                break
+            }
         }
         if !warnings.isEmpty {
             failure = ([T("The original is saved in Silverphase.", "原片已保存在 Silverphase。", "原片已儲存在 Silverphase。")] + warnings).joined(separator: "\n")
@@ -2553,8 +2675,19 @@ struct MobileCameraView: View {
 
 #endif
     private func takePhoto() {
+#if SILVERPHASE_APP
+        writes.sample(available: memoryHeadroom, overlap: overlapReserve)
+#endif
         guard ready, !showingFilms else { return }
 #if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
+        if isMemoryPressureCheck {
+            // Test the real queue-pressure UI without a capture or a Photos
+            // transaction. This fixture is unavailable in Release and devices.
+            _ = writes.enqueue(requiredMemory: 2e9, available: 2.1e9, overlap: 1e9) {
+                try? await Task.sleep(for: .seconds(3))
+            }
+            return
+        }
         if isToolbarShutterCheck {
             // Exercise the exact production toolbar disable/re-enable path
             // without requesting sensor capture or inserting a fake photo.
@@ -2623,6 +2756,9 @@ struct MobileCameraView: View {
         let usesDepth = portraitMode
         let mirrored = lens == .front && mirrorsFrontCamera
         capturing = true
+#if SILVERPHASE_APP
+        originalInFlight = true
+#endif
         Task {
 #if !SILVERPHASE_APP
             var writingCapture = false
@@ -2651,7 +2787,12 @@ struct MobileCameraView: View {
             }
             defer { freezeTask?.cancel() }
 #endif
-            defer { capturing = false }
+            defer {
+                capturing = false
+#if SILVERPHASE_APP
+                originalInFlight = false
+#endif
+            }
             do {
                 let shot = try await camera.capture(lens: selectedLens, flash: selectedFlash, portrait: usesDepth,
                                                               mirrored: mirrored, pose: selectedPose,
@@ -2690,6 +2831,7 @@ struct MobileCameraView: View {
                 let imageData = portraitImage ?? data
 #if SILVERPHASE_APP
                 let photo = try await importPhoto(imageData, format, selectedFilm, selectedRecipe)
+                originalInFlight = false
                 let importedAt = ProcessInfo.processInfo.systemUptime
 #if DEBUG
                 let timing = Logger(subsystem: "com.silverphase.editor", category: "CameraLatency")
@@ -2700,7 +2842,8 @@ struct MobileCameraView: View {
                 // Serialize full-resolution work, never the finder animation.
                 // Only a missing video frame needs the still-based fallback.
                 let fallback = snapshot == nil && !reduceMotion && revealLifetime.permits(captureID)
-                let writer = writes.enqueue {
+                let writer = writes.enqueue(requiredMemory: saveMemoryRequirement(photo),
+                    available: memoryHeadroom, overlap: overlapReserve) {
                     await finishCapture(photo, captureID: captureID, fallback: fallback, warnings: warnings,
                                         shutterUptime: shutterUptime, importedAt: importedAt)
                 }

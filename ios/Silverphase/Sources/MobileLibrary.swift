@@ -192,6 +192,10 @@ struct MobileLibrary: View {
                 try await document.developCameraPhoto(photo, animate: animate)
             }, savePhoto: { photo in
                 try await document.saveCameraPhotoToPhotos(photo)
+            }, saveMemoryRequirement: { photo in
+                document.cameraSaveMemoryRequirement(photo)
+            }, saveFailed: { id in
+                document.markCameraPhotosFailure(id)
             }, reviewPhoto: { id in
                 let ids = document.photos.reversed().sorted {
                     ($0.libraryDate ?? legacyPhotoDates[$0.id]?.date ?? .distantPast) >
@@ -416,7 +420,8 @@ struct MobileLibrary: View {
 
     private func infoPage(_ photo: MobilePhoto) -> some View {
         MobilePhotoInfoPage(photo: photo, originalURL: document.url(for: photo),
-                            thumbnailURL: cameraThumbnail(for: photo))
+                            thumbnailURL: cameraThumbnail(for: photo),
+                            cameraRecoveryURL: document.cameraRecoveryFile(photo.id))
     }
 
     @ViewBuilder private func libraryTopBar(hasPhotos: Bool) -> some View {

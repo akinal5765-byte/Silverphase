@@ -110,6 +110,47 @@ enum MobileInputColor {
     }
 }
 
+/// One working-set estimate for the export safety gate and camera admission.
+enum MobileExportMemory {
+    static func requiredBytes(megapixels mp: Double, format: MobileExportFormat, recipe: [String: WireValue],
+                              aspect: Double, isRaw: Bool) -> Double {
+        // Incremental working-set allowance, not total physical RAM. The
+        // decoder now drains before film rendering; retaining its old peak
+        // estimate would reject every later batch frame despite ample room.
+        let bytesPerPixel = format == .jpeg ? 70.0 : format == .di ? 140.0 : 90.0
+        var additionalBytes = 0.0
+#if SILVERPHASE_FILM_DAMAGE_LAB
+        // The strip textures are bounded, but the host keeps one additional
+        // packed 16-bit output. Reserve for its provider at phone export scale.
+        let damageSettings = MobileFilmDamageRecipe.settings(recipe)
+        if format != .di, MobileFilmDamageSource.source(for: damageSettings.effectiveAtlasVersion) != nil, damageSettings.dust || damageSettings.scratches,
+           let wire = try? MobileProcessContract.wire(recipe, aspect: aspect),
+           MobileFilmDamageRecipe.eligible(recipe: recipe, wire: wire,
+               stock: wire["film_stock"]?.stringValue.flatMap { StockCatalog.shared.stock($0) }) {
+            additionalBytes = 16 * mp * 1_000_000 + 16 * 1_024 * 1_024
+        }
+#endif
+        if MobileProcessContract.mixesFilm(recipe) {
+            // Second linear RGB result plus RAW display buffer during decode.
+            additionalBytes += (isRaw ? 28.0 : 12.0) * mp * 1_000_000
+        }
+        return (mp * bytesPerPixel + 600) * 1_000_000 + additionalBytes
+    }
+}
+
+struct MobileExportMemoryError: LocalizedError {
+    let required: Double
+    let available: Double
+    let simulationSize: Bool
+
+    var errorDescription: String? {
+        if simulationSize {
+            return TDetached("There is not enough memory for this simulation size. Restore the original simulation size from the Film stage menu.", "当前可用内存不足，请在胶片菜单中恢复原始模拟尺寸。", "目前可用記憶體不足，請在膠片選單中恢復原始模擬尺寸。")
+        }
+        return TDetached("There is not enough memory to export at this size safely. Lower the pixel limit or the output long edge.", "当前可用内存不足以安全导出此尺寸，请降低像素上限或输出长边。", "目前可用記憶體不足以安全匯出此尺寸，請降低像素上限或輸出長邊。")
+    }
+}
+
 actor MobileEngine {
     nonisolated static let liveReopenLimitMP = 3.0
 #if SILVERPHASE_FILM_DAMAGE_LAB
@@ -687,31 +728,13 @@ actor MobileEngine {
         let mp = simulationSize.map(MobileSimulationSize.megapixels)
             ?? options.megapixels(sourceMP: metadata.megapixels, aspect: metadata.aspect, geometry: geometry)
         close() // Release the preview arena before budgeting a large export.
-        // Incremental working-set allowance, not total physical RAM. The
-        // decoder now drains before film rendering; retaining its old peak
-        // estimate would reject every later batch frame despite ample room.
-        let bytesPerPixel = options.format == .jpeg ? 70.0 : options.format == .di ? 140.0 : 90.0
-        var additionalBytes = 0.0
-#if SILVERPHASE_FILM_DAMAGE_LAB
-        // The strip textures are bounded, but the host keeps one additional
-        // packed 16-bit output. Reserve for its provider at phone export scale.
-        let damageSettings = MobileFilmDamageRecipe.settings(recipe)
-        if options.format != .di, MobileFilmDamageSource.source(for: damageSettings.effectiveAtlasVersion) != nil, damageSettings.dust || damageSettings.scratches,
-           let wire = try? MobileProcessContract.wire(recipe, aspect: metadata.aspect),
-           MobileFilmDamageRecipe.eligible(recipe: recipe, wire: wire,
-               stock: wire["film_stock"]?.stringValue.flatMap { StockCatalog.shared.stock($0) }) {
-            additionalBytes = 16 * mp * 1_000_000 + 16 * 1_024 * 1_024
-        }
-#endif
-        if MobileProcessContract.mixesFilm(recipe) {
-            // Second linear RGB result plus RAW display buffer during decode.
-            additionalBytes += (metadata.isRaw ? 28.0 : 12.0) * mp * 1_000_000
-        }
-        let allowance = (mp * bytesPerPixel + 600) * 1_000_000 + additionalBytes
+        let allowance = MobileExportMemory.requiredBytes(megapixels: mp, format: options.format, recipe: recipe,
+                                                        aspect: metadata.aspect, isRaw: metadata.isRaw)
         // CoreSimulator reports zero process headroom on some Mac hosts.
         // Only the generated, sub-0.1 MP diagnostic input can reach the real
         // export encoder there; the gate for devices and other files is unchanged.
-        var allowed = Double(os_proc_available_memory()) > allowance
+        let available = Double(os_proc_available_memory())
+        var allowed = available > allowance
 #if DEBUG && targetEnvironment(simulator)
         if !allowed, ProcessInfo.processInfo.arguments.contains("--capture-brightness-regression"),
            url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent.hasPrefix("Capture-Brightness-"),
@@ -721,10 +744,7 @@ actor MobileEngine {
         }
 #endif
         guard allowed else {
-            if simulationSize != nil {
-                throw MobileFailure.message(TDetached("There is not enough memory for this simulation size. Restore the original simulation size from the Film stage menu.", "当前可用内存不足，请在胶片菜单中恢复原始模拟尺寸。", "目前可用記憶體不足，請在膠片選單中恢復原始模擬尺寸。"))
-            }
-            throw MobileFailure.message(TDetached("There is not enough memory to export at this size safely. Lower the pixel limit or the output long edge.", "当前可用内存不足以安全导出此尺寸，请降低像素上限或输出长边。", "目前可用記憶體不足以安全匯出此尺寸，請降低像素上限或輸出長邊。"))
+            throw MobileExportMemoryError(required: allowance, available: available, simulationSize: simulationSize != nil)
         }
         let folder = URL.temporaryDirectory.appendingPathComponent("Export-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -17,6 +17,7 @@ import OSLog
     @State private var showsIntroduction = false
     @State private var importingLockedSessions: Set<URL> = []
     @State private var pendingPhotoLibrarySaves: Set<UUID> = []
+    @State private var showsCameraSaveRecovery = false
     @Environment(\.scenePhase) private var scenePhase
     var body: some Scene { WindowGroup { rootView } }
 
@@ -56,7 +57,17 @@ import OSLog
             .background(MobileOrientationObserver().allowsHitTesting(false))
             .preferredColorScheme(.dark)
             .tint(.primary)
-            .task { await prepareLaunch() }
+            .task {
+                if !runsUnattended && document.interruptedCameraSaves > 0 { showsCameraSaveRecovery = true }
+                await prepareLaunch()
+            }
+            .alert(T("Interrupted Photos saves", "系统相册保存中断", "系統相簿儲存中斷"), isPresented: $showsCameraSaveRecovery) {
+                Button(T("OK", "好", "好"), role: .cancel) {}
+            } message: {
+                Text(T("One or more camera saves were interrupted. The originals are in Silverphase. Check Photos and Photo Info before exporting again.",
+                       "部分自动保存曾中断。原片仍在 Silverphase；重新导出前请检查系统相册和照片信息。",
+                       "部分自動儲存曾中斷。原片仍在 Silverphase；重新匯出前請檢查系統相簿和照片資訊。"))
+            }
             .task { await receiveLockedCameraPhotos() }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
@@ -179,6 +190,7 @@ import OSLog
                 pendingPhotoLibrarySaves.insert(photo.id)
             } catch {
                 log.error("Photos save failed: \((error as NSError).code)")
+                document.markCameraPhotosFailure(photo.id)
                 document.error = T("The lock-screen capture could not be saved to Photos: \(error.localizedDescription)", "锁屏拍摄的照片未能存入系统相册：\(error.localizedDescription)", "鎖屏拍攝的照片未能存入系統相簿：\(error.localizedDescription)")
             }
         }
@@ -237,6 +249,8 @@ import OSLog
             await MobileCameraLocationChecks.run()
         } else if ProcessInfo.processInfo.arguments.contains("--camera-exposure-regression") {
             MobileCameraExposureProbe.runChecks()
+        } else if ProcessInfo.processInfo.arguments.contains("--camera-save-recovery-regression") {
+            await MobileCameraLookChecks.runCameraSaveRecovery()
         } else if ProcessInfo.processInfo.arguments.contains("--capture-brightness-regression") {
             await MobileCameraLookChecks.runCaptureBrightness()
         } else if ProcessInfo.processInfo.arguments.contains("--camera-look-regression") {
