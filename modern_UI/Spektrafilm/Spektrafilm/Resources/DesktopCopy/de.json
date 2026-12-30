@@ -578,6 +578,7 @@
   "Session|{1}  ·  restored print": "{1} · Abzug wiederhergestellt",
   "Session|{1}  ·  showing its last print.": "{1} · Letzter Abzug wird angezeigt.",
   "Session|{1}  ·  the film, developed": "{1} · Film entwickelt",
+  "Session|{1} files": "{1} Fotos",
   "Session|{1} frames · pick one in the filmstrip to develop.": "Anzahl der Bilder: {1} · Wähle im Filmstreifen ein Bild zum Entwickeln.",
   "Session|{1} from the baked print LUT in {2} ms — no glare, and not your print grade; the real print is rendering.": "{1}: Vorschau aus der vorberechneten Abzugs-LUT in {2} ms, ohne Papierreflexe und Abzugskorrekturen. Der vollständige Abzug wird noch berechnet.",
   "SettingsClipboard|Colour Mixer": "Farbmischer",

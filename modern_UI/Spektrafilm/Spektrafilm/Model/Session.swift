@@ -111,6 +111,10 @@ final class Session: CanvasHost {
     }
 
     var libraryTitle: String = ""
+    /// A Finder drop belongs to the sequence visible when the gesture began.
+    /// An explicit open or clearing the last frame invalidates in-flight drops.
+    @ObservationIgnored private var libraryRevision: UInt64 = 0
+    @ObservationIgnored private var pendingPhotoDrop: Task<Void, Never>?
 
     // MARK: the current frame
     var sidecar = Sidecar()
@@ -1548,6 +1552,55 @@ final class Session: CanvasHost {
         guard !batchExporting else { status = T("An export is running.", "正在导出。", "正在匯出。"); return }
         let new = Library.frames(from: urls)
         guard !new.isEmpty else { status = T("Nothing openable in the selection.", "所选项目中没有可打开的文件。", "所選項目中沒有可開啟的檔案。"); return }
+        libraryRevision &+= 1
+        pendingPhotoDrop = nil
+        replaceLibrary(with: new, urls: urls)
+    }
+
+    /// The window's Finder drop entry point. Resolve batches immediately but
+    /// apply them in gesture order; a slow provider must not reorder repeated
+    /// drops or add its files into a different explicitly opened sequence.
+    func acceptPhotoDrop(_ providers: [NSItemProvider]) -> Task<Void, Never>? {
+        guard !isLightroomEditing, !batchExporting, !providers.isEmpty else { return nil }
+        let revision = libraryRevision
+        let previous = pendingPhotoDrop
+        let task = Task { @MainActor [weak self] in
+            let urls = await Library.droppedFileURLs(from: providers)
+            await previous?.value
+            guard let self, self.libraryRevision == revision,
+                  !self.isLightroomEditing, !self.batchExporting,
+                  !urls.isEmpty else { return }
+            self.appendDroppedPhotos(urls: urls)
+        }
+        pendingPhotoDrop = task
+        return task
+    }
+
+    /// Dragging onto the editor extends its sequence. Unlike explicit Open,
+    /// this must not invalidate the viewed frame, its undo/edit state, picked
+    /// set, thumbnail generation or native darkroom session.
+    private func appendDroppedPhotos(urls: [URL]) {
+        let added = Library.frames(from: urls, excluding: frames)
+        guard !added.isEmpty else { return }
+        if frames.isEmpty {
+            // Same initial selection/develop ceremony as Open, but this is
+            // still the same drop sequence for any already queued gestures.
+            replaceLibrary(with: added, urls: urls)
+            return
+        }
+
+        for frame in added {
+            let saved = Sidecar.load(for: frame.id)
+            frameStates[frame.id] = saved?.state ?? .unprocessed
+            savedGeometry[frame.id] = saved?.geometry ?? .default
+        }
+        frames.append(contentsOf: added)
+        // The sequence may now span several folders. Don't describe it
+        // using only the first folder's title.
+        libraryTitle = T("\(frames.count) files", "\(frames.count) 张照片", "\(frames.count) 張照片")
+    }
+
+    private func replaceLibrary(with new: [Frame], urls: [URL]) {
         if let selection, !new.contains(where: { $0.id == selection }) {
             enqueuePrintWriteback(for: selection)
         }
@@ -1573,8 +1626,8 @@ final class Session: CanvasHost {
         // point where `frames` is replaced.
         picked = []
         pickAnchor = nil
-        // One file is a handoff — Finder's "Open With", a Capture One "Edit
-        // With", a single drop — and it means "develop this".
+        // Explicit Open or the first drop into an empty editor begins a new
+        // sequence. One file means "develop this".
         //
         // **A batch opens on its first frame too** (2026-09-23). It used to
         // render nothing until a frame was chosen, on the argument that
@@ -1662,8 +1715,10 @@ final class Session: CanvasHost {
         if pickAnchor == url { pickAnchor = selection == url ? nil : selection }
         renderer.store.invalidatePrint(for: url)
         if frames.isEmpty {
+            libraryRevision &+= 1
+            pendingPhotoDrop = nil
             selection = nil
-        halfFramePair = nil
+            halfFramePair = nil
             renderer.setLive(nil)
             status = T("Open a folder or an image to begin.", "打开文件夹或图像即可开始。", "開啟檔案夾或影像即可開始。")
         } else if selection == url {

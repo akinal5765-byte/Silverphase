@@ -573,6 +573,7 @@
   "Session|{1}  ·  restored print": "{1} · 인화 복원됨",
   "Session|{1}  ·  showing its last print.": "{1} · 마지막 인화 표시 중.",
   "Session|{1}  ·  the film, developed": "{1} · 필름 현상 완료",
+  "Session|{1} files": "사진 {1}장",
   "Session|{1} frames · pick one in the filmstrip to develop.": "사진 {1}장 · 필름 스트립에서 현상할 사진을 선택하세요.",
   "Session|{1} from the baked print LUT in {2} ms — no glare, and not your print grade; the real print is rendering.": "미리 계산된 인화 LUT로 {1} 미리보기를 생성했습니다({2} ms). 글레어와 인화 보정은 적용하지 않았으며 전체 인화 결과를 렌더링 중입니다.",
   "SettingsClipboard|Colour Mixer": "색상 혼합기",

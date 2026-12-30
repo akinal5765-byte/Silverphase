@@ -582,6 +582,7 @@
   "Session|{1}  ·  restored print": "{1} · copia restaurada",
   "Session|{1}  ·  showing its last print.": "{1} · se muestra la última copia.",
   "Session|{1}  ·  the film, developed": "{1} · película revelada",
+  "Session|{1} files": "{1} fotos",
   "Session|{1} frames · pick one in the filmstrip to develop.": "Fotos: {1} · Selecciona una en la tira para revelarla.",
   "Session|{1} from the baked print LUT in {2} ms — no glare, and not your print grade; the real print is rendering.": "Vista previa de {1} en {2} ms con la LUT de positivado precalculada, sin reflejos ni ajustes de positivado. Se está renderizando la copia completa.",
   "SettingsClipboard|Colour Mixer": "Mezclador de colores",

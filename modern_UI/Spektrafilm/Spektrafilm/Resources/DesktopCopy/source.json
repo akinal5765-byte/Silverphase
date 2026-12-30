@@ -573,6 +573,7 @@
   "Session|{1}  ·  restored print": "{1}  ·  restored print",
   "Session|{1}  ·  showing its last print.": "{1}  ·  showing its last print.",
   "Session|{1}  ·  the film, developed": "{1}  ·  the film, developed",
+  "Session|{1} files": "{1} files",
   "Session|{1} frames · pick one in the filmstrip to develop.": "{1} frames · pick one in the filmstrip to develop.",
   "Session|{1} from the baked print LUT in {2} ms — no glare, and not your print grade; the real print is rendering.": "{1} from the baked print LUT in {2} ms — no glare, and not your print grade; the real print is rendering.",
   "SettingsClipboard|Colour Mixer": "Colour Mixer",
