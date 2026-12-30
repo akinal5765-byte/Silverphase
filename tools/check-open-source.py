@@ -137,6 +137,10 @@ approved_import = {f'engine/resources_product/{name}' for name in adopted} | ado
 # lines below; a new or modified reference remains subject to the retired
 # research guard. No file, private-input or profile checks are relaxed.
 approved_reference_lines = {
+    'modern_UI/Spektrafilm/releases/1.5.1.md': {
+        '1fe84cb5f0cd3ec9d4730edfdb7c86967c3735236ceaf22c11633f0a09730bdd',
+        'e13901865eb4e856093218b4f783066cab0eb0ef8e8a563409d0f5274c145dbb',
+    },
     'ARCHITECTURE.zh-CN.md': {
         'd278acee5cc5430d42b0cc98a0f9924e3cb899eefdfef407941ae88682288c50',
     },
@@ -197,7 +201,7 @@ approved_reference_lines = {
         'db7d3c94cd7a71f1298f2cd6fec3a74b7b30988c2a280f8c3b9dade0f0d08b6f',
     },
     'modern_UI/Spektrafilm/README.en.md': {
-        'bc57a4f31d60c1538325a87b582a6513a84eb9edfd407083ac9b5d340bdc16fe',
+        '3d76c19a51b0ddb4821693318e233f9a01765ed6900320fe147cb356eea925ba',
     },
     'modern_UI/Spektrafilm/Spektrafilm/Resources/DesktopCopy/de.json': {
         '6083b4fd59d704c05ed9abe5a658d080df8e9d0634d3a5e6f371ee8000f29e00',
