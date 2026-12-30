@@ -935,9 +935,12 @@ struct MobileCameraPreview: UIViewRepresentable {
         }
         view.updateConnectionOrientation()
         view.previewObservation = view.previewLayer.observe(\.isPreviewing, options: [.initial, .new]) { [weak view] _, change in
-            guard let value = change.newValue else { return }
+            guard change.newValue != nil else { return }
             Task { @MainActor in
-                guard view?.previewLayer.session != nil else { return }
+                guard let view, view.previewLayer.session != nil else { return }
+                // The notification may have been queued before backgrounding
+                // or while a restart was underway. Read the current layer.
+                let value = view.previewLayer.isPreviewing
                 if previewing != value { previewing = value }
             }
         }

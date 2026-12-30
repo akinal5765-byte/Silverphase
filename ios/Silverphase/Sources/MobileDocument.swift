@@ -436,7 +436,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
     private var cameraCaptureLeases: Set<ObjectIdentifier> = []
     private var cameraRecoveryEnabled = false
     private var cameraRecoveryRequested = false
-    private(set) var cameraRecoveryInProgress = false
+    private var cameraRecoveryPerform: ((MobilePhoto, CameraSaveBackgroundLease) async throws -> Void)?
+    private(set) var cameraRecoveryBudget: CameraRecoveryOverlapBudget?
+    var cameraRecoveryInProgress: Bool { cameraRecoveryBudget != nil }
     private(set) var libraryReadError: String?
     var editorVisible = true
     private var editorPhotoIDs: Set<UUID>?
@@ -1227,7 +1229,10 @@ final class MobileOriginalExport: Identifiable, Sendable {
         resumeCameraSavesIfNeeded()
     }
 
-    func enableCameraSaveRecovery() {
+    func enableCameraSaveRecovery(perform: ((MobilePhoto, CameraSaveBackgroundLease) async throws -> Void)? = nil) {
+        // Production uses the Photos writer. Diagnostics can pause the same
+        // worker at its transaction boundary without touching the photo library.
+        cameraRecoveryPerform = perform
         cameraRecoveryEnabled = true
         resumeCameraSavesIfNeeded()
     }
@@ -1237,9 +1242,14 @@ final class MobileOriginalExport: Identifiable, Sendable {
     private func resumeCameraSavesIfNeeded() {
         guard cameraRecoveryEnabled, active else { return }
         if cameraRecoveryInProgress { cameraRecoveryRequested = true; return }
-        guard cameraCaptureLeases.isEmpty, cameraPhotosInFlight.isEmpty,
-              photos.contains(where: { $0.cameraPhotosState == .pending && $0.cameraSaveIntent != nil }) else { return }
-        cameraRecoveryInProgress = true
+        guard cameraCaptureLeases.isEmpty, cameraPhotosInFlight.isEmpty else { return }
+        let pending = photos.filter { $0.cameraPhotosState == .pending && $0.cameraSaveIntent != nil }
+        guard !pending.isEmpty else { return }
+        // Snapshot jobs before admitting a new shutter. Newly journaled
+        // originals belong to their own queued writer, not this recovery pass.
+        let ids = pending.map(\.id)
+        let requirement = pending.map { cameraRecoveryFile($0.id) == nil ? cameraSaveMemoryRequirement($0) : 0 }.max() ?? 0
+        cameraRecoveryBudget = .init(availableAtStart: Double(os_proc_available_memory()), required: requirement)
         cameraRecoveryRequested = false
         Task {
             // Wait for an existing user operation rather than racing its export
@@ -1248,7 +1258,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
             }
             defer {
-                cameraRecoveryInProgress = false
+                cameraRecoveryBudget = nil
                 if active {
                     schedule()
                     if cameraRecoveryRequested { resumeCameraSavesIfNeeded() }
@@ -1264,18 +1274,33 @@ final class MobileOriginalExport: Identifiable, Sendable {
             guard active else { return }
             let lease = CameraSaveBackgroundLease()
             defer { lease.finish() }
-            await recoverCameraSaves(lease: lease) { photo, lease in
-                try await self.saveCameraPhotoToPhotos(photo, lease: lease)
+            await recoverCameraSaves(lease: lease, ids: ids) { photo, lease in
+                if let perform = self.cameraRecoveryPerform { try await perform(photo, lease) }
+                else { try await self.saveCameraPhotoToPhotos(photo, lease: lease) }
             }
         }
+    }
+
+    /// Recovery owns one writer slot. The original in-app capture may use the
+    /// other slot, provided the full-size estimate and real headroom allow it.
+    func cameraRecoveryAdmitsCapture(available: Double, overlap: Double, queued: Int) -> Bool {
+        guard let budget = cameraRecoveryBudget else { return true }
+        return queued == 0 && operation == nil && !delivering && budget.permits(available: available, overlap: overlap)
+    }
+
+    func waitForCameraRecovery() async -> Bool {
+        while cameraRecoveryInProgress {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return false }
+        }
+        return !Task.isCancelled
     }
 
     // The app and the deterministic lifecycle regression run this same ordered
     // worker. Neither a missing result nor a failed manifest becomes a second
     // PhotoKit transaction.
-    func recoverCameraSaves(lease: CameraSaveBackgroundLease,
+    func recoverCameraSaves(lease: CameraSaveBackgroundLease, ids: [UUID]? = nil,
                             perform: (MobilePhoto, CameraSaveBackgroundLease) async throws -> Void) async {
-        let ids = photos.filter { $0.cameraPhotosState == .pending && $0.cameraSaveIntent != nil }.map(\.id)
+        let ids = ids ?? photos.filter { $0.cameraPhotosState == .pending && $0.cameraSaveIntent != nil }.map(\.id)
         for id in ids {
             guard active, let photo = libraryPhoto(withID: id) else { return }
             var budget = CameraSaveRetryBudget()
@@ -1542,7 +1567,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         let source = ImportSource(original: .camera(data), name: "Silverphase-" + stamp + "." + format.fileExtension,
                                   fileExtension: format.fileExtension, recipe: recipe, cameraSettings: settings ?? cameraSaveSettings(), cameraPortrait: portrait)
         await importSources([source], capturedFilm: film, announceSuccess: false).value
-        guard error == nil, let photo = current, photo.id != previous else {
+        guard let photo = current, photo.id != previous else {
             throw MobileFailure.message(error ?? T("The captured photo could not be saved", "无法保存拍摄的照片", "無法儲存拍攝的照片"))
         }
         return photo
@@ -1562,7 +1587,15 @@ final class MobileOriginalExport: Identifiable, Sendable {
     private func importSources(_ sources: [ImportSource], removeSourcesAfterImport: Bool = false,
                                continuingPhotoSelection: Bool = false, capturedFilm: Stock?, announceSuccess: Bool) -> Task<Void, Never> {
         let adoptingPicker = continuingPhotoSelection && isImporting && operation?.stage == .receiving
-        guard libraryWritable, !delivering, !isInteractionLocked || adoptingPicker else { return Task {} }
+        // A shutter admitted before or during recovery must be able to
+        // persist its sensor bytes immediately, even if pressure changes.
+        // Do not release the interaction lock for ordinary imports/edits.
+        let admittedCameraCapture = cameraRecoveryInProgress && operation == nil && !editorVisible &&
+            !cameraCaptureLeases.isEmpty && !sources.isEmpty && sources.allSatisfy {
+                if case .camera = $0.original { return true }
+                return false
+            }
+        guard libraryWritable, !delivering, !isInteractionLocked || adoptingPicker || admittedCameraCapture else { return Task {} }
         if !adoptingPicker { beginImport(stage: .copying, total: sources.count) }
         guard let importID = operation?.id else { return Task {} }
         operation?.announcesImportSuccess = announceSuccess

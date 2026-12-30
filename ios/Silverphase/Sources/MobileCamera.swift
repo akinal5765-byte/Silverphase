@@ -59,6 +59,20 @@ enum CameraOverlapMemory {
     }
 }
 
+/// The recovery worker reserves the same one-writer slot as a regular
+/// camera export. Measure before allocating the recovered render, then use
+/// actual remaining headroom while it is underway (not its full estimate twice).
+struct CameraRecoveryOverlapBudget: Equatable {
+    let id = UUID()
+    let availableAtStart: Double
+    let required: Double
+
+    func permits(available: Double, overlap: Double) -> Bool {
+        CameraOverlapMemory.permitsStart(available: availableAtStart, export: required, overlap: overlap) &&
+        CameraOverlapMemory.permitsOverlap(available: available, overlap: overlap)
+    }
+}
+
 /// A second capture can enter the library while the first is encoding when
 /// the process has headroom for both. Pressure is sticky until the queued work
 /// drains: do not oscillate the live engine as its allocations come and go.
@@ -233,7 +247,9 @@ struct MobileCameraView: View {
     let mirrorsFrontCamera: Bool
     @Binding var prefersRAW: Bool
     @Binding var prefers12MP: Bool
-    let cameraRecoveryInProgress: Bool
+    let documentRecoveryBudget: CameraRecoveryOverlapBudget?
+    let recoveryAdmitsCapture: (Double, Double, Int) -> Bool
+    let waitForCameraRecovery: () async -> Bool
     let cameraSaveSettings: () -> CameraSaveSettings
     let beginCapture: () -> CameraSaveBackgroundLease
     let endCapture: (CameraSaveBackgroundLease) -> Void
@@ -290,6 +306,13 @@ struct MobileCameraView: View {
     @State private var hasObservedHinge = false
     @State private var nativeSceneInterrupted = false
     @State private var nativeScenePausedCapture = false
+    @State private var nativeResumePending = false
+    @State private var nativeResumeStartRequested = false
+    @State private var nativeResumeAwaitingStart = false
+    @State private var nativeResumeFailed = false
+    @State private var nativeResumeGeneration = 0
+    @State private var nativeResumeError: String?
+    @State private var restrictedRecoveryID: UUID?
 #if DEBUG
     @State private var cameraFinderTestBounds: CGRect = .zero
 #endif
@@ -447,7 +470,7 @@ struct MobileCameraView: View {
     }
 
     private var lookRequest: MobileCameraRecipe? {
-        guard !isLayoutCheck, showsFilmPreview, canRunCamera, !shotInProgress, !writes.restrictOverlap, film != nil else { return nil }
+        guard !isLayoutCheck, showsFilmPreview, canRunCamera, !shotInProgress, !writes.restrictOverlap, recoveryHasHeadroom, film != nil else { return nil }
         return previewRecipe.withoutExposureCompensation
     }
 
@@ -478,6 +501,20 @@ struct MobileCameraView: View {
     }
 
     private var shotInProgress: Bool { capturing || finderPrint != nil || reveal != nil }
+    private var cameraRecoveryBudget: CameraRecoveryOverlapBudget? {
+#if DEBUG && targetEnvironment(simulator)
+        if isCameraResumeCheck { return simulatedRecoveryBudget }
+#endif
+        return documentRecoveryBudget
+    }
+    private var cameraRecoveryInProgress: Bool { cameraRecoveryBudget != nil }
+    private var recoveryHasHeadroom: Bool {
+        guard let recovery = cameraRecoveryBudget else { return true }
+        return restrictedRecoveryID != recovery.id && recovery.permits(available: memoryHeadroom, overlap: overlapReserve)
+    }
+    private var captureQueueHasCapacity: Bool {
+        writes.hasCapacity && recoveryHasHeadroom && (!cameraRecoveryInProgress || writes.count == 0)
+    }
     private var libraryBusy: Bool { shotInProgress || writes.count > 0 || cameraRecoveryInProgress }
     private var overlapReserve: Double {
         let format = updatedCaptureFormat ?? configuration?.format
@@ -485,7 +522,12 @@ struct MobileCameraView: View {
         let mp = updatedCaptureMegapixels ?? configuration?.photoMegapixels ?? (prefers12MP ? 12 : 48)
         return CameraOverlapMemory.captureReserve(megapixels: mp, raw: raw) + CameraOverlapMemory.liveReserve(previewMode)
     }
-    private var memoryHeadroom: Double { Double(os_proc_available_memory()) }
+    private var memoryHeadroom: Double {
+#if DEBUG && targetEnvironment(simulator)
+        if isCameraResumeCheck { return 10e9 }
+#endif
+        return Double(os_proc_available_memory())
+    }
 #else
     private var shotInProgress: Bool { capturing }
     private var libraryBusy: Bool { capturing }
@@ -506,11 +548,15 @@ struct MobileCameraView: View {
     private var isMemoryPressureCheck: Bool {
         isLayoutCheck && ProcessInfo.processInfo.arguments.contains("--camera-memory-pressure-check")
     }
+    private var isCameraResumeCheck: Bool {
+        isLayoutCheck && ProcessInfo.processInfo.arguments.contains("--camera-resume-check")
+    }
+    @State private var simulatedRecoveryBudget: CameraRecoveryOverlapBudget?
 #endif
 
     private var canRunCamera: Bool {
 #if SILVERPHASE_APP
-        scenePhase == .active && !isReviewingPhoto && !cameraRecoveryInProgress
+        scenePhase == .active && !isReviewingPhoto
 #else
         true
 #endif
@@ -518,11 +564,16 @@ struct MobileCameraView: View {
     private var ready: Bool { cameraAvailable && !updatingAperture }
     private var cameraAvailable: Bool {
 #if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
-        if isMemoryPressureCheck { return !shotInProgress && canRunCamera && writes.hasCapacity }
+        if isMemoryPressureCheck { return !shotInProgress && canRunCamera && captureQueueHasCapacity }
+        if isCameraResumeCheck {
+            return !shotInProgress && canRunCamera && captureQueueHasCapacity &&
+                !nativeScenePausedCapture && !nativeSceneInterrupted
+        }
         if isToolbarShutterCheck { return !shotInProgress && canRunCamera }
 #endif
 #if SILVERPHASE_APP
-        guard writes.hasCapacity, !nativeSceneInterrupted && !nativeScenePausedCapture else { return false }
+        guard captureQueueHasCapacity, !nativeSceneInterrupted && !nativeScenePausedCapture && !nativeResumeAwaitingStart,
+              camera.session.isRunning, !camera.session.isInterrupted else { return false }
 #else
         guard !sessionInterrupted else { return false }
 #endif
@@ -921,6 +972,16 @@ struct MobileCameraView: View {
                 do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             }
         }
+        .task(id: cameraRecoveryBudget?.id) {
+            guard let recovery = cameraRecoveryBudget else { return }
+            while !Task.isCancelled {
+                if !recovery.permits(available: memoryHeadroom, overlap: overlapReserve) {
+                    restrictedRecoveryID = recovery.id
+                    return
+                }
+                do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            }
+        }
         .task(id: MobileCameraLookTaskID(request: lookTaskRequest, cameraRetry: retry, mode: previewMode)) {
             lookEngine.workGate.setActive(false)
             fastLookEngine.workGate.setActive(false)
@@ -1079,7 +1140,7 @@ struct MobileCameraView: View {
             while !Task.isCancelled {
                 if await camera.hasSettledPreview() {
 #if SILVERPHASE_APP
-                    guard MobileCameraPreviewTransition.canReveal(mode: previewMode, unavailable: lookUnavailable,
+                    guard MobileCameraPreviewTransition.canReveal(mode: previewMode, unavailable: lookUnavailable || writes.restrictOverlap || !recoveryHasHeadroom,
                         result: lookFrame, recipe: captureRecipe, frozenGeneration: frozenSwitchGeneration,
                         currentGeneration: camera.lookFrames.currentGeneration()) else {
                         do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
@@ -1097,48 +1158,65 @@ struct MobileCameraView: View {
         }
 #if SILVERPHASE_APP
         .onChange(of: reduceMotion) { _, reduced in if reduced { cancelReveal() } }
-        .onChange(of: previewing) { _, visible in if !visible { cancelReveal() } }
-        .onChange(of: isReviewingPhoto) { _, reviewing in
-            if reviewing { stopCamera() }
-            else { retry += 1 }
+        .onChange(of: previewing) { _, visible in
+            if visible { _ = settleNativeResume() }
+            else { cancelReveal() }
         }
-        .onChange(of: cameraRecoveryInProgress) { _, recovering in
-            if recovering { stopCamera() }
-            else if scenePhase == .active { retry += 1 }
+        .onChange(of: isReviewingPhoto) { _, reviewing in
+            if reviewing { nativeResumePending = false; stopCamera() }
+            else if canRunCamera { requestNativeResume(startImmediately: true) }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
                 measuredCapturePose = nil
+                nativeResumePending = false
+                nativeResumeAwaitingStart = false
                 cancelReveal()
             }
-            if phase == .active {
-                if !followsInterface || nativeScenePausedCapture || configuration == nil || !camera.session.isRunning {
-                    nativeScenePausedCapture = false
-                    retry += 1
-                } else {
-                    previewing = camera.hasLivePreview
+            if phase == .active, canRunCamera {
+                let wasPaused = nativeScenePausedCapture
+                nativeScenePausedCapture = false
+                nativeResumeFailed = false
+                // A queued stop may not have reached AVFoundation yet. Always
+                // enqueue a new start after a real background transition.
+                if wasPaused || !settleNativeResume() {
+                    requestNativeResume(startImmediately: wasPaused || configuration == nil || !camera.session.isRunning)
                 }
             } else if phase == .background {
-                // Pause the capture graph, but keep the preview layer bound.
-                // Reattaching a new layer to a running graph on a scene
-                // update blocked UIKit during the outer→inner handoff.
-                nativeScenePausedCapture = followsInterface
+                // Pause the capture graph, but keep the preview layer bound on
+                // Duo. This is independent of the persisted Photos writer.
+                nativeScenePausedCapture = true
                 stopCamera(keepingPreview: followsInterface)
             }
+        }
+        .task(id: nativeResumePending && canRunCamera ? nativeResumeGeneration : nil) {
+            guard nativeResumePending, canRunCamera else { return }
+            // Normal foreground interruptions end by themselves. Try a single
+            // explicit restart if AVFoundation stays stuck after the grace period.
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            guard nativeResumePending, canRunCamera, !settleNativeResume() else { return }
+            stopCamera(keepingPreview: followsInterface)
+            nativeResumeStartRequested = true
+            nativeResumeAwaitingStart = true
+            retry += 1
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            guard nativeResumePending, canRunCamera, !settleNativeResume() else { return }
+            nativeResumePending = false
+            nativeResumeFailed = true
+            nativeResumeAwaitingStart = false
+            issue = nativeResumeError ?? T("The camera is not ready yet. Try again.", "相机尚未准备好，请重试。", "相機尚未準備好，請重試。")
         }
 #endif
         .onDisappear { stopCamera() }
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureSession.wasInterruptedNotification, object: camera.session).receive(on: DispatchQueue.main)) { notification in
 #if SILVERPHASE_APP
+            // A delayed background interruption can arrive after the session
+            // has already resumed. Prefer current graph state to the old event.
+            if canRunCamera, settleNativeResume() { return }
             cancelReveal()
-            if followsInterface {
-                nativeSceneInterrupted = true
-            } else {
-                camera.detachPreview()
-                configuration = nil
-            }
+            nativeSceneInterrupted = true
             previewing = false
-            issue = T("The camera is unavailable right now", "相机暂时不可用", "相機暫時不可用")
+            if canRunCamera { requestNativeResume() }
 #else
             sessionInterrupted = true
             let reason = (notification.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)?.intValue ?? -1
@@ -1153,11 +1231,9 @@ struct MobileCameraView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureSession.interruptionEndedNotification, object: camera.session).receive(on: DispatchQueue.main)) { _ in
 #if SILVERPHASE_APP
             nativeSceneInterrupted = false
-            if canRunCamera {
-                if followsInterface && configuration != nil && camera.session.isRunning {
-                    issue = nil
-                    previewing = camera.hasLivePreview
-                } else { retry += 1 }
+            nativeResumeFailed = false
+            if canRunCamera, !settleNativeResume() {
+                requestNativeResume(startImmediately: configuration == nil || !camera.session.isRunning)
             }
 #else
             sessionInterrupted = false
@@ -1170,7 +1246,9 @@ struct MobileCameraView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureSession.runtimeErrorNotification, object: camera.session).receive(on: DispatchQueue.main)) { notification in
 #if SILVERPHASE_APP
             cancelReveal()
-            camera.detachPreview()
+            nativeSceneInterrupted = true
+            previewing = false
+            if canRunCamera { requestNativeResume(startImmediately: !nativeResumePending) }
 #else
             let error = notification.userInfo?[AVCaptureSessionErrorKey] as? NSError
             Logger(subsystem: "com.silverphase.editor", category: "LockedCamera")
@@ -1178,10 +1256,10 @@ struct MobileCameraView: View {
             if error?.domain == AVFoundationErrorDomain,
                error?.code == AVError.Code.mediaServicesWereReset.rawValue,
                recoverLockedCameraOnce() { return }
-#endif
             configuration = nil
             previewing = false
             issue = T("The camera stopped. Try again.", "相机运行中断，请重试", "相機執行中斷，請重試")
+#endif
         }
         .alert(T("Camera", "相机", "相機"), isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button(T("OK", "好", "好")) { failure = nil }
@@ -1199,8 +1277,8 @@ struct MobileCameraView: View {
 #if SILVERPHASE_APP
     private var previewStatus: some View {
         HStack {
-            if (showsFilmPreview || cameraRecoveryInProgress), !shotInProgress {
-                Text((writes.restrictOverlap || cameraRecoveryInProgress) ? T("Saving to Photos…", "保存到相册…", "儲存到相簿…") : lookUnavailable ? T("Raw viewfinder · preview unavailable", "原始取景 · 预览不可用", "原始取景 · 預覽不可用") : displayedLookFrame == nil ? T("Preparing the film preview…", "正在准备胶片预览…", "正在準備膠片預覽…") : (previewMode == .approximate ? T("Approximate preview", "近似预览", "近似預覽") : T("Native engine preview", "原生引擎预览", "原生引擎預覽")))
+            if showsFilmPreview, !shotInProgress, !writes.restrictOverlap, recoveryHasHeadroom {
+                Text(lookUnavailable ? T("Raw viewfinder · preview unavailable", "原始取景 · 预览不可用", "原始取景 · 預覽不可用") : displayedLookFrame == nil ? T("Preparing the film preview…", "正在准备胶片预览…", "正在準備膠片預覽…") : (previewMode == .approximate ? T("Approximate preview", "近似预览", "近似預覽") : T("Native engine preview", "原生引擎预览", "原生引擎預覽")))
                     .font(.caption2).lineLimit(1)
                     .foregroundStyle(.white.opacity(0.85))
                     .padding(.horizontal, 8).padding(.vertical, 5)
@@ -1489,6 +1567,16 @@ struct MobileCameraView: View {
         return libraryPhotoID
     }
 
+    private var gallerySaveProgress: String? {
+        if originalInFlight || thumbnail.landedPreview != nil {
+            return T("Saving the original…", "保存原片…", "儲存原片…")
+        }
+        if writes.count > 0 || cameraRecoveryInProgress {
+            return T("Saving to Photos…", "保存到相册…", "儲存到相簿…")
+        }
+        return nil
+    }
+
     private var galleryButton: some View {
         Button {
             if let id = reviewPhotoID { reviewPhoto(id) }
@@ -1498,15 +1586,14 @@ struct MobileCameraView: View {
         .accessibilityLabel(reviewPhotoID == nil ? T("Back to Library", "返回图库", "返回圖庫")
                            : T("Review Photo", "查看照片", "檢視照片"))
         .accessibilityIdentifier("camera.latest")
+        .accessibilityValue(gallerySaveProgress ?? "")
         .disabled(libraryBusy)
         .overlay(alignment: .bottomTrailing) {
-            if writes.count > 0 || thumbnail.landedPreview != nil {
+            if gallerySaveProgress != nil {
                 ProgressView().controlSize(.mini).tint(.white)
                     .padding(3).background(.black.opacity(0.65), in: Circle())
                     .allowsHitTesting(false)
-                    .accessibilityLabel(thumbnail.landedPreview != nil
-                        ? T("Saving the original…", "保存原片…", "儲存原片…")
-                        : T("Saving to Photos…", "保存到相册…", "儲存到相簿…"))
+                    .accessibilityHidden(true)
             }
         }
         .anchorPreference(key: CameraPhotoBounds.self, value: .bounds) { [.thumbnail: $0] }
@@ -2416,7 +2503,45 @@ struct MobileCameraView: View {
         exposure = value
     }
 
+#if SILVERPHASE_APP
+    /// Recovery belongs to the capture graph, never to the Photos queue.
+    /// Live/usable means the attached layer is presenting the running session,
+    /// not merely that startRunning returned or a save completed.
+    @discardableResult private func settleNativeResume() -> Bool {
+        guard canRunCamera, !nativeScenePausedCapture, !nativeResumeAwaitingStart, configuration != nil,
+              camera.session.isRunning, !camera.session.isInterrupted, camera.hasLivePreview else { return false }
+        nativeSceneInterrupted = false
+        previewing = true
+        if nativeResumePending { nativeResumePending = false; nativeResumeError = nil }
+        nativeResumeFailed = false
+        issue = nil
+        return true
+    }
+
+    private func requestNativeResume(startImmediately: Bool = false) {
+        guard canRunCamera, !isLayoutCheck, !nativeResumeFailed else { return }
+        issue = nil
+        if !nativeResumePending {
+            nativeResumeError = nil
+            nativeResumePending = true
+            nativeResumeStartRequested = false
+            nativeResumeGeneration += 1
+        }
+        if startImmediately, !nativeResumeStartRequested {
+            nativeResumeStartRequested = true
+            nativeResumeAwaitingStart = true
+            retry += 1
+        }
+    }
+#endif
+
     private func retryCamera() {
+#if SILVERPHASE_APP
+        nativeResumePending = false
+        nativeResumeFailed = false
+        nativeResumeAwaitingStart = false
+        nativeScenePausedCapture = false
+#endif
 #if !SILVERPHASE_APP
         sessionInterrupted = false
         contentionRecoveryPending = false
@@ -2460,6 +2585,11 @@ struct MobileCameraView: View {
         guard !Task.isCancelled, canRunCamera else { return }
         guard authorized else {
             configuration = nil
+#if SILVERPHASE_APP
+            nativeResumePending = false
+            nativeResumeAwaitingStart = false
+            nativeResumeFailed = true
+#endif
             issue = T("Allow Silverphase to use the camera in System Settings.", "请在系统设置中允许 Silverphase 使用相机。", "請在系統設定中允許 Silverphase 使用相機。")
             return
         }
@@ -2492,7 +2622,11 @@ struct MobileCameraView: View {
             updatedCaptureFormat = nil
             updatedCaptureMegapixels = nil
             if !available.flashModes.contains(flash) { flash = .off }
-#if !SILVERPHASE_APP
+#if SILVERPHASE_APP
+            nativeResumeAwaitingStart = false
+            if !camera.session.isInterrupted { nativeSceneInterrupted = false }
+            _ = settleNativeResume()
+#else
             if previewing, !sessionInterrupted { issue = nil }
             Logger(subsystem: "com.silverphase.editor", category: "LockedCamera")
                 .notice("Capture configuration ready")
@@ -2501,6 +2635,13 @@ struct MobileCameraView: View {
             guard !Task.isCancelled, canRunCamera else { return }
 #if SILVERPHASE_APP
             switchFrame = nil
+            nativeResumeAwaitingStart = false
+            if nativeResumePending || (camera.session.isInterrupted && !nativeResumeFailed) {
+                configuration = nil
+                requestNativeResume()
+                nativeResumeError = error.localizedDescription
+                return
+            }
 #endif
 #if !SILVERPHASE_APP
             let cameraError = error as NSError
@@ -2669,9 +2810,24 @@ struct MobileCameraView: View {
     private func takePhoto() {
 #if SILVERPHASE_APP
         writes.sample(available: memoryHeadroom, overlap: overlapReserve)
+        guard recoveryAdmitsCapture(memoryHeadroom, overlapReserve, writes.count) else { return }
 #endif
         guard ready, !showingFilms else { return }
 #if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
+        if isCameraResumeCheck {
+            // Drive the actual camera view/foreground handlers without a
+            // sensor. The document worker has its own transaction tests.
+            let low = ProcessInfo.processInfo.arguments.contains("--camera-resume-low")
+            if simulatedRecoveryBudget == nil {
+                let budget = CameraRecoveryOverlapBudget(availableAtStart: low ? 1e9 : 10e9, required: 1e9)
+                simulatedRecoveryBudget = budget
+                Task {
+                    try? await Task.sleep(for: .seconds(15))
+                    if simulatedRecoveryBudget?.id == budget.id { simulatedRecoveryBudget = nil }
+                }
+            }
+            return
+        }
         if isMemoryPressureCheck {
             // Test the real queue-pressure UI without a capture or a Photos
             // transaction. This fixture is unavailable in Release and devices.
@@ -2841,6 +2997,9 @@ struct MobileCameraView: View {
                 let writer = writes.enqueue(requiredMemory: saveMemoryRequirement(photo),
                     available: memoryHeadroom, overlap: overlapReserve) {
                     defer { endCapture(lease) }
+                    // Persist the new original immediately, but never run a
+                    // second development/export alongside the recovery writer.
+                    guard await waitForCameraRecovery() else { return }
                     await finishCapture(photo, captureID: captureID, fallback: fallback, warnings: warnings,
                                         shutterUptime: shutterUptime, importedAt: importedAt, lease: lease)
                 }

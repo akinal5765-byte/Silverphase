@@ -186,7 +186,10 @@ struct MobileLibrary: View {
                                                  set: { document.preferences.values.prefersRAW = $0 }),
                              prefers12MP: Binding(get: { document.preferences.values.prefers12MP },
                                                   set: { document.preferences.values.prefers12MP = $0 }),
-                             cameraRecoveryInProgress: document.cameraRecoveryInProgress,
+                             documentRecoveryBudget: document.cameraRecoveryBudget,
+                             recoveryAdmitsCapture: { available, overlap, queued in
+                                 document.cameraRecoveryAdmitsCapture(available: available, overlap: overlap, queued: queued)
+                             }, waitForCameraRecovery: { await document.waitForCameraRecovery() },
                              cameraSaveSettings: { document.cameraSaveSettings() },
                              beginCapture: { document.beginCameraCapture() },
                              endCapture: { document.endCameraCapture($0) },

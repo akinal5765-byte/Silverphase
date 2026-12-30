@@ -96,6 +96,46 @@ final class PhotoImportTests: XCTestCase {
 #endif
     }
 
+    @MainActor func testCameraForegroundDuringRecoveryKeepsShutterAtHighHeadroom() throws {
+        try checkCameraForegroundDuringRecovery(lowHeadroom: false)
+    }
+
+    @MainActor func testCameraForegroundDuringRecoveryBlocksShutterOnlyAtLowHeadroom() throws {
+        try checkCameraForegroundDuringRecovery(lowHeadroom: true)
+    }
+
+    @MainActor private func checkCameraForegroundDuringRecovery(lowHeadroom: Bool) throws {
+#if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launchEnvironment["SILVERPHASE_TEST_CAMERA_PREFERENCES"] = UUID().uuidString
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--camera-layout-check",
+                               "--camera-resume-check", "-mobile.language", "english"] + (lowHeadroom ? ["--camera-resume-low"] : [])
+        app.launch()
+        defer { app.terminate() }
+        let camera = app.buttons["library.camera"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 15)); camera.tap()
+        let shutter = app.buttons["camera.shutter"], latest = app.buttons["camera.latest"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 10)); XCTAssertTrue(shutter.isEnabled)
+        shutter.tap()
+        let saving = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Saving to Photos…"), object: latest)
+        XCTAssertEqual(XCTWaiter.wait(for: [saving], timeout: 3), .completed, "Recovery belongs on the thumbnail")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(shutter.waitForExistence(timeout: 10))
+        XCTAssertEqual(latest.value as? String, "Saving to Photos…", "Save progress should survive the foreground transition")
+        XCTAssertFalse(app.buttons["Retry"].exists, "Normal foreground recovery is not a camera failure")
+        XCTAssertFalse(app.staticTexts["Saving to Photos…"].exists, "Do not duplicate thumbnail progress over the finder")
+        XCTAssertEqual(shutter.isEnabled, !lowHeadroom, "Shutter availability follows real headroom, not the presence of a recovery job")
+        XCTAssertFalse(latest.isEnabled, "The library review remains protected while the save is in flight")
+        let done = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            shutter.isEnabled && latest.isEnabled && (latest.value as? String) != "Saving to Photos…"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: 20), .completed)
+#else
+        throw XCTSkip("This test uses a simulator-only recovery fixture instead of the camera sensor.")
+#endif
+    }
+
     @MainActor func testCaptureExposureReferenceMenu() throws {
 #if targetEnvironment(simulator)
         let app = XCUIApplication()

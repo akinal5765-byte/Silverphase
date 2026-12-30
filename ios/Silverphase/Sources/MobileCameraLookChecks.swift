@@ -282,6 +282,55 @@ enum MobileCameraLookChecks {
                         recovered.allSatisfy { reopened.libraryPhoto(withID: $0)?.cameraPhotosState == .saved },
                         "Foreground worker did not drain pending jobs exactly once or reused wrong data")
             checks.append("serial relaunch recovery freezes shutter-time recipe, reuses staged output, drains all pending jobs exactly once")
+
+            // Resume an interrupted save, admit a new sensor original, then
+            // prove that the recovery transaction never owns that new shot.
+            let highRecovery = CameraRecoveryOverlapBudget(availableAtStart: 6e9, required: jpeg12)
+            let lowRecovery = CameraRecoveryOverlapBudget(availableAtStart: 5e9, required: heif48)
+            try require(highRecovery.permits(available: 2e9, overlap: overlap12) &&
+                        !highRecovery.permits(available: overlap12 - 1, overlap: overlap12) &&
+                        !lowRecovery.permits(available: 6e9, overlap: overlap48),
+                        "Recovery admission must reserve the full render once, then track real remaining headroom")
+            let overlapDocument = MobileDocument(directory: temp.appendingPathComponent("overlap"))
+            overlapDocument.editorVisible = false
+            overlapDocument.setActive(true)
+            let oldShot = try await overlapDocument.importCameraPhoto(original, format: .bayer, film: nil, recipe: recipe)
+            var recoveryEntered = false
+            var releaseRecovery = false
+            var submitted: [UUID] = []
+            overlapDocument.enableCameraSaveRecovery { photo, lease in
+                recoveryEntered = true
+                while !releaseRecovery { try await Task.sleep(for: .milliseconds(20)) }
+                try await overlapDocument.saveCameraPhotoToPhotos(photo, lease: lease, authorize: {},
+                    render: { try fakeRender($0) }, submit: { _, _ in submitted.append(photo.id) })
+            }
+            for _ in 0..<100 where !recoveryEntered { try await Task.sleep(for: .milliseconds(20)) }
+            try require(recoveryEntered && overlapDocument.cameraRecoveryInProgress && overlapDocument.isInteractionLocked,
+                        "The production recovery worker must retain the ordinary library lock")
+            try require(!overlapDocument.cameraRecoveryAdmitsCapture(available: 10e9, overlap: 1, queued: 1) &&
+                        !overlapDocument.cameraRecoveryAdmitsCapture(available: 0, overlap: overlap12, queued: 0),
+                        "Never admit a third writer slot or a low-headroom shutter")
+            let newShotLease = overlapDocument.beginCameraCapture()
+            defer { releaseRecovery = true; overlapDocument.endCameraCapture(newShotLease) }
+            let newShot = try await overlapDocument.importCameraPhoto(original, format: .bayer, film: nil, recipe: recipe)
+            try require(newShot.id != oldShot.id && overlapDocument.libraryPhoto(withID: newShot.id)?.cameraPhotosState == .pending,
+                        "An admitted camera original must be journaled immediately during a recovery save")
+            var writerReleased = false
+            let newWriter = Task { @MainActor in
+                writerReleased = await overlapDocument.waitForCameraRecovery()
+            }
+            try await Task.sleep(for: .milliseconds(100))
+            try require(!writerReleased && submitted.isEmpty, "A new writer must not overlap recovery export")
+            releaseRecovery = true
+            for _ in 0..<200 where !writerReleased { try await Task.sleep(for: .milliseconds(20)) }
+            try require(writerReleased && submitted == [oldShot.id] &&
+                        overlapDocument.libraryPhoto(withID: newShot.id)?.cameraPhotosState == .pending,
+                        "Recovery claimed the new shutter or failed to release its writer slot")
+            await newWriter.value
+            try await overlapDocument.saveCameraPhotoToPhotos(newShot, lease: newShotLease, authorize: {},
+                render: { try fakeRender($0) }, submit: { _, _ in submitted.append(newShot.id) })
+            try require(submitted == [oldShot.id, newShot.id], "Recovery and newly queued write did not serialize exactly once")
+            checks.append("foreground recovery reserves a writer slot, permits high-headroom shutter, journals new original immediately and serializes new export")
             let data = try JSONSerialization.data(withJSONObject: ["passed": true, "checks": checks], options: [.prettyPrinted])
             try data.write(to: report, options: .atomic)
         } catch {
