@@ -182,6 +182,7 @@
   "MobileDevelopment|The development animation shader is missing": "현상 애니메이션 셰이더가 없습니다.",
   "MobileDevelopment|The development preview could not be prepared": "현상 미리보기를 준비할 수 없습니다.",
   "MobileDevelopment|The development textures could not be prepared": "현상 텍스처를 준비할 수 없습니다.",
+  "MobileDocument|Portrait blur could not be applied this time; the camera's original was kept.": "인물 사진의 배경 흐림 효과를 적용할 수 없어 카메라 원본을 보관했습니다.",
   "MobileDocument|, skipped {1} existing files": ", 기존 파일 {1}개 건너뜀",
   "MobileDocument|Could not import {1}: {2}": "{1} 파일을 가져올 수 없습니다: {2}",
   "MobileDocument|Could not read the film chosen for the lock-screen capture: ": "잠금 화면에서 촬영할 때 선택한 필름을 읽을 수 없습니다: ",
@@ -494,6 +495,7 @@
   "MobilePhotoDetail|Unrated": "별점 없음",
   "MobilePhotoDetail|Zoom in or out": "확대 또는 축소",
   "MobilePhotoDetail|Zoom to Fit": "화면에 맞추기",
+  "MobilePhotoInfo|Saving to Photos…": "‘사진’에 저장 중…",
   "MobilePhotoInfo|35 mm equivalent": "35 mm 환산",
   "MobilePhotoInfo|Aperture": "조리개",
   "MobilePhotoInfo|Bit depth": "비트 심도",
@@ -1016,5 +1018,16 @@
   "MobileDevelopment|The camera preview colour buffer could not be allocated": "카메라 미리보기용 색상 버퍼를 할당할 수 없습니다",
   "MobileDevelopment|The working-space preview shader is missing": "작업 색 공간의 미리보기 셰이더가 없습니다",
   "MobileSettings|Off by default. Turn on to use the system’s local contrast enhancement for supported RAW files.": "기본값은 꺼짐입니다. 켜면 지원되는 RAW 파일에 시스템의 로컬 대비 향상을 적용합니다.",
-  "MobileSettings|RAW local contrast": "RAW 로컬 대비"
+  "MobileSettings|RAW local contrast": "RAW 로컬 대비",
+  "MobileDocument|The Photos save result could not be confirmed. Check Photos before exporting again; look in Photo Info for the retained finished photo.": "사진 앱에 저장되었는지 확인할 수 없습니다. 다시 내보내기 전에 사진 앱을 확인하세요. 보관된 완성 사진은 사진 정보에서 찾을 수 있습니다.",
+  "MobileDocument|The interrupted photo can be exported manually.": "저장이 중단된 사진은 수동으로 내보낼 수 있습니다.",
+  "MobileDocument|This photo is already being saved.": "이 사진은 이미 저장 중입니다.",
+  "MobilePhotoInfo|Automatic Photos save not confirmed": "사진 앱 자동 저장 미확인",
+  "MobilePhotoInfo|Automatic Photos save incomplete": "사진 앱 자동 저장 미완료",
+  "MobilePhotoInfo|The original is in Silverphase. Check Photos before exporting again.": "원본은 Silverphase에 있습니다. 다시 내보내기 전에 사진 앱을 확인하세요.",
+  "MobilePhotoInfo|Share recovered finished photo": "복구된 완성 사진 공유",
+  "SilverphaseApp|Interrupted Photos saves": "사진 앱 저장 중단",
+  "SilverphaseApp|OK": "확인",
+  "SilverphaseApp|One or more camera saves were interrupted. The originals are in Silverphase. Check Photos and Photo Info before exporting again.": "촬영한 사진 중 일부의 저장이 중단되었습니다. 원본은 Silverphase에 있습니다. 다시 내보내기 전에 사진 앱과 사진 정보를 확인하세요.",
+  "MobileCamera|Not enough memory to save at the captured resolution. Try 12 MP or manually export the original at a smaller size.": "촬영 해상도로 저장할 메모리가 부족합니다. 12 MP로 촬영하거나 원본을 더 작은 크기로 수동 내보내기 하세요."
 }

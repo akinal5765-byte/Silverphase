@@ -112,6 +112,7 @@ struct MobileCameraConfiguration: @unchecked Sendable {
     let format: MobileCaptureFormat
     let aspect: CGFloat
     let photoAspect: CGFloat
+    let photoMegapixels: Double
     let frontFraming: MobileFrontFraming?
     let availableFrontFramings: [MobileFrontFraming]
     let rearLenses: [MobileCameraLens]
@@ -292,7 +293,7 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         }
     }
 
-    func updateCapturePreferences(prefersRAW: Bool, prefers12MP: Bool) async -> MobileCaptureFormat? {
+    func updateCapturePreferences(prefersRAW: Bool, prefers12MP: Bool) async -> (format: MobileCaptureFormat, megapixels: Double)? {
         await withCheckedContinuation { continuation in
             queue.async {
                 self.prefersRAW = prefersRAW
@@ -302,7 +303,7 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
                     return
                 }
                 let format = self.captureFormat()
-                continuation.resume(returning: format)
+                continuation.resume(returning: (format, self.estimatedCaptureMegapixels(device: device, format: format)))
                 self.prepareHighResolutionCapture(on: device, format: format)
             }
         }
@@ -546,6 +547,7 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             frontFraming = availableFrontFramings.first { $0.deviceAspect == device.dynamicAspectRatio }
         }
         return MobileCameraConfiguration(device: device, format: format, aspect: aspect, photoAspect: photoAspect,
+            photoMegapixels: estimatedCaptureMegapixels(device: device, format: format),
             frontFraming: frontFraming, availableFrontFramings: availableFrontFramings,
             rearLenses: lenses.filter { $0 == .wideCrop ? supportsWideCrop : devices[$0] != nil },
             lensTitles: titles,
@@ -699,6 +701,17 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         guard !portrait, let dimensions = maximumImmediatePhotoDimensions(for: device, lowResolution: lowResolution),
               dimensions.width <= limit.width, dimensions.height <= limit.height else { return nil }
         return dimensions
+    }
+
+    // Estimate from the configured still path, not the video preview pixels.
+    // Bayer and depth captures use the lower native still fallback.
+    private func estimatedCaptureMegapixels(device: AVCaptureDevice, format: MobileCaptureFormat) -> Double {
+        let dimensions = format == .bayer || portraitCapture
+            ? maximumImmediatePhotoDimensions(for: device, lowResolution: true)
+            : requestedPhotoDimensions(for: device, lowResolution: prefers12MP, portrait: false)
+                ?? maximumImmediatePhotoDimensions(for: device, lowResolution: prefers12MP)
+        guard let dimensions else { return prefers12MP ? 12 : 48 }
+        return max(0.1, Double(dimensions.width) * Double(dimensions.height) / 1_000_000)
     }
 
     private func configurePhotoQuality(_ settings: AVCapturePhotoSettings, format: MobileCaptureFormat,
@@ -922,9 +935,12 @@ struct MobileCameraPreview: UIViewRepresentable {
         }
         view.updateConnectionOrientation()
         view.previewObservation = view.previewLayer.observe(\.isPreviewing, options: [.initial, .new]) { [weak view] _, change in
-            guard let value = change.newValue else { return }
+            guard change.newValue != nil else { return }
             Task { @MainActor in
-                guard view?.previewLayer.session != nil else { return }
+                guard let view, view.previewLayer.session != nil else { return }
+                // The notification may have been queued before backgrounding
+                // or while a restart was underway. Read the current layer.
+                let value = view.previewLayer.isPreviewing
                 if previewing != value { previewing = value }
             }
         }

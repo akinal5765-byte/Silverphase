@@ -186,12 +186,23 @@ struct MobileLibrary: View {
                                                  set: { document.preferences.values.prefersRAW = $0 }),
                              prefers12MP: Binding(get: { document.preferences.values.prefers12MP },
                                                   set: { document.preferences.values.prefers12MP = $0 }),
-                             importPhoto: { data, format, film, recipe in
-                try await document.importCameraPhoto(data, format: format, film: film, recipe: recipe)
+                             documentRecoveryBudget: document.cameraRecoveryBudget,
+                             recoveryAdmitsCapture: { available, overlap, queued in
+                                 document.cameraRecoveryAdmitsCapture(available: available, overlap: overlap, queued: queued)
+                             }, waitForCameraRecovery: { await document.waitForCameraRecovery() },
+                             cameraSaveSettings: { document.cameraSaveSettings() },
+                             beginCapture: { document.beginCameraCapture() },
+                             endCapture: { document.endCameraCapture($0) },
+                             importPhoto: { data, format, film, recipe, settings, portrait in
+                try await document.importCameraPhoto(data, format: format, film: film, recipe: recipe, settings: settings, portrait: portrait)
             }, developPhoto: { photo, animate in
                 try await document.developCameraPhoto(photo, animate: animate)
-            }, savePhoto: { photo in
-                try await document.saveCameraPhotoToPhotos(photo)
+            }, savePhoto: { photo, lease in
+                try await document.saveCameraPhotoToPhotos(photo, lease: lease)
+            }, saveMemoryRequirement: { photo in
+                document.cameraSaveMemoryRequirement(photo)
+            }, saveFailed: { id in
+                document.markCameraPhotosFailure(id)
             }, reviewPhoto: { id in
                 let ids = document.photos.reversed().sorted {
                     ($0.libraryDate ?? legacyPhotoDates[$0.id]?.date ?? .distantPast) >
@@ -416,7 +427,8 @@ struct MobileLibrary: View {
 
     private func infoPage(_ photo: MobilePhoto) -> some View {
         MobilePhotoInfoPage(photo: photo, originalURL: document.url(for: photo),
-                            thumbnailURL: cameraThumbnail(for: photo))
+                            thumbnailURL: cameraThumbnail(for: photo),
+                            cameraRecoveryURL: document.cameraRecoveryFile(photo.id))
     }
 
     @ViewBuilder private func libraryTopBar(hasPhotos: Bool) -> some View {

@@ -182,6 +182,7 @@
   "MobileDevelopment|The development animation shader is missing": "Falta el sombreador de la animación de revelado.",
   "MobileDevelopment|The development preview could not be prepared": "No se ha podido preparar la vista previa del revelado.",
   "MobileDevelopment|The development textures could not be prepared": "No se han podido preparar las texturas de revelado.",
+  "MobileDocument|Portrait blur could not be applied this time; the camera's original was kept.": "Esta vez no se ha podido aplicar el desenfoque de retrato. Se conserva el original de la cámara.",
   "MobileDocument|, skipped {1} existing files": "; se han omitido {1} archivos que ya existían",
   "MobileDocument|, skipped {1} existing files|one:1": "; se ha omitido {1} archivo que ya existía",
   "MobileDocument|Could not import {1}: {2}": "No se ha podido importar {1}: {2}",
@@ -505,6 +506,7 @@
   "MobilePhotoDetail|Unrated": "Sin puntuar",
   "MobilePhotoDetail|Zoom in or out": "Ampliar o reducir",
   "MobilePhotoDetail|Zoom to Fit": "Ajustar a la ventana",
+  "MobilePhotoInfo|Saving to Photos…": "Guardando en Fotos…",
   "MobilePhotoInfo|35 mm equivalent": "Equivalente en 35 mm",
   "MobilePhotoInfo|Aperture": "Apertura",
   "MobilePhotoInfo|Bit depth": "Profundidad de bits",
@@ -1030,5 +1032,16 @@
   "MobileDevelopment|The camera preview colour buffer could not be allocated": "No se pudo reservar el búfer de color para la vista previa de la cámara",
   "MobileDevelopment|The working-space preview shader is missing": "Falta el sombreador de vista previa del espacio de trabajo",
   "MobileSettings|Off by default. Turn on to use the system’s local contrast enhancement for supported RAW files.": "Desactivado de forma predeterminada. Actívalo para usar la mejora de contraste local del sistema en los archivos RAW compatibles.",
-  "MobileSettings|RAW local contrast": "Contraste local RAW"
+  "MobileSettings|RAW local contrast": "Contraste local RAW",
+  "MobileDocument|The Photos save result could not be confirmed. Check Photos before exporting again; look in Photo Info for the retained finished photo.": "No se pudo confirmar el guardado en Fotos. Comprueba Fotos antes de volver a exportar. Busca la foto acabada conservada en la información de la foto.",
+  "MobileDocument|The interrupted photo can be exported manually.": "La foto cuyo guardado se interrumpió se puede exportar manualmente.",
+  "MobileDocument|This photo is already being saved.": "Esta foto ya se está guardando.",
+  "MobilePhotoInfo|Automatic Photos save not confirmed": "Guardado automático en Fotos sin confirmar",
+  "MobilePhotoInfo|Automatic Photos save incomplete": "Guardado automático en Fotos incompleto",
+  "MobilePhotoInfo|The original is in Silverphase. Check Photos before exporting again.": "El original está en Silverphase. Comprueba Fotos antes de volver a exportar.",
+  "MobilePhotoInfo|Share recovered finished photo": "Compartir la foto acabada recuperada",
+  "SilverphaseApp|Interrupted Photos saves": "Guardados en Fotos interrumpidos",
+  "SilverphaseApp|OK": "Aceptar",
+  "SilverphaseApp|One or more camera saves were interrupted. The originals are in Silverphase. Check Photos and Photo Info before exporting again.": "Se interrumpió el guardado de una o más fotos de la cámara. Los originales están en Silverphase. Comprueba Fotos y la información de la foto antes de volver a exportar.",
+  "MobileCamera|Not enough memory to save at the captured resolution. Try 12 MP or manually export the original at a smaller size.": "Memoria insuficiente para guardar a la resolución de captura. Prueba con 12 MP o exporta manualmente el original a un tamaño menor."
 }

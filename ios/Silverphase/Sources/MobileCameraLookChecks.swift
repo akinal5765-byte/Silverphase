@@ -4,10 +4,341 @@ import CoreImage
 import Metal
 import ImageIO
 import UniformTypeIdentifiers
+import UIKit
 
 /// Compare actual video-preview rendering against the independent file/develop
 /// path, rather than checking only an approximation's internal consistency.
 enum MobileCameraLookChecks {
+    /// Exercise the real admission and durable Photos transaction boundary
+    /// using injected render/PhotoKit callbacks, never personal photos.
+    @MainActor static func runCameraSaveRecovery() async {
+        let temp = URL.temporaryDirectory.appendingPathComponent("Camera-Save-Recovery-" + UUID().uuidString)
+        let report = URL.documentsDirectory.appendingPathComponent("camera-save-recovery-report.json")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        var checks: [String] = []
+        do {
+            func require(_ condition: @autoclosure () -> Bool, _ reason: String) throws {
+                guard condition() else { throw MobileFailure.message(reason) }
+            }
+            let jpeg12 = MobileExportMemory.requiredBytes(megapixels: 12, format: .jpeg, recipe: [:], aspect: 4/3, isRaw: true)
+            let heif48 = MobileExportMemory.requiredBytes(megapixels: 48, format: .heif, recipe: [:], aspect: 4/3, isRaw: true)
+            try require(jpeg12 == 1_440_000_000 && heif48 == 4_920_000_000, "Changed full-resolution export safety envelope")
+            let overlap12 = CameraOverlapMemory.captureReserve(megapixels: 12, raw: true) + CameraOverlapMemory.liveReserve(.approximate)
+            let overlap48 = CameraOverlapMemory.captureReserve(megapixels: 48, raw: true) + CameraOverlapMemory.liveReserve(.native)
+            try require(overlap48 > overlap12 && overlap12 > CameraOverlapMemory.captureReserve(megapixels: 12, raw: false),
+                        "Capture reserve does not vary by format, resolution or live preview")
+            try require(CameraOverlapMemory.permitsStart(available: 6e9, export: jpeg12, overlap: overlap12),
+                        "Healthy device should retain responsiveness")
+            try require(!CameraOverlapMemory.permitsStart(available: 5e9, export: heif48, overlap: overlap48),
+                        "Foreground full-size shot should suppress competing work before export")
+            let queue = CameraWriteQueue()
+            let first = queue.enqueue(requiredMemory: jpeg12, available: 6e9, overlap: overlap12) {
+                await Task.yield()
+            }
+            try require(queue.hasCapacity && !queue.restrictOverlap, "Adequate headroom should permit next capture")
+            queue.sample(available: overlap12 - 1, overlap: overlap12)
+            try require(!queue.hasCapacity && queue.restrictOverlap, "Falling headroom should block next capture and preview")
+            queue.sample(available: 6e9, overlap: overlap12)
+            try require(queue.restrictOverlap, "Pressure must not flap during a save")
+            await first.value
+            try require(queue.hasCapacity && !queue.restrictOverlap && queue.count == 0, "Pressure must clear after queue drains")
+            let low = queue.enqueue(requiredMemory: heif48, available: 5e9, overlap: overlap48) {}
+            try require(queue.restrictOverlap && !queue.hasCapacity, "Low-headroom single shot must protect export")
+            await low.value
+            checks.append("shared full-size memory gate; initial and dynamic pressure; high-headroom second capture")
+
+            var budget = CameraSaveRetryBudget()
+            let memory = MobileExportMemoryError(required: heif48, available: jpeg12, simulationSize: false)
+            try require(budget.delay(after: memory) != nil && budget.delay(after: memory) != nil && budget.delay(after: memory) == nil,
+                        "Memory preflight retry must be bounded")
+            try require(budget.delay(after: CancellationError()) != nil && budget.delay(after: CancellationError()) == nil,
+                        "Foreground pre-write retry must be bounded")
+            var oomBudget = CameraSaveRetryBudget()
+            try require(oomBudget.delay(after: MobileFailure.outOfMemory("GPU fixture")) != nil &&
+                        oomBudget.delay(after: MobileFailure.outOfMemory("GPU fixture")) != nil &&
+                        oomBudget.delay(after: MobileFailure.outOfMemory("GPU fixture")) == nil,
+                        "Explicit GPU out-of-memory must also have a bounded pre-write retry")
+            try require(budget.delay(after: MobileCameraPhotosSubmissionError()) == nil,
+                        "Unknown Photos completion must never be retried")
+            checks.append("bounded pre-write memory/cancellation retries; no ambiguous retry")
+
+            let location = temp.appendingPathComponent("library")
+            let document = MobileDocument(directory: location)
+            document.editorVisible = false
+            document.setActive(true)
+            let recipe = MobileCameraRecipe(filmID: "kodak_portra_400", metering: .sourceBrightness)
+            let original = syntheticBayerDNG()
+            func capture() async throws -> MobilePhoto {
+                let snapped = try await document.importCameraPhoto(original, format: .bayer, film: nil, recipe: recipe)
+                try require(document.libraryPhoto(withID: snapped.id)?.cameraPhotosState == .pending,
+                            "Original import must durably register pending save")
+                return snapped
+            }
+            let encoded = Data("camera-save-recovery-fixture".utf8)
+            func fakeRender(_ photo: MobilePhoto) throws -> URL {
+                let output = temp.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+                let file = output.appendingPathComponent("capture.jpg")
+                try encoded.write(to: file)
+                return file
+            }
+            let success = try await capture()
+            var submissions = 0
+            try await document.saveCameraPhotoToPhotos(success, authorize: {}, render: { try fakeRender($0) },
+                submit: { file, _ in
+                    let disk = try MobileLibraryStore(directory: location).load()
+                    try require(disk.photos.first(where: { $0.id == success.id })?.cameraPhotosState == .submitting,
+                                "Must persist submission marker before calling Photos")
+                    let data = try Data(contentsOf: file)
+                    try require(data == encoded, "Submission path lost encoded bytes")
+                    submissions += 1
+                })
+            try await document.saveCameraPhotoToPhotos(success, authorize: {}, render: { try fakeRender($0) },
+                submit: { _, _ in submissions += 1 })
+            try require(submissions == 1 && document.libraryPhoto(withID: success.id)?.cameraPhotosState == .saved,
+                        "Successful result was resubmitted or never confirmed")
+            try require(document.cameraRecoveryFile(success.id) == nil, "Successful output was retained unnecessarily")
+            checks.append("foreground capture registers pending before Photos, confirms once, removes recovery file")
+
+            let retry = try await capture()
+            var renders = 0
+            var attempts = 0
+            var retryBudget = CameraSaveRetryBudget()
+            while true {
+                do {
+                    try await document.saveCameraPhotoToPhotos(retry, authorize: {}, render: { photo in
+                        renders += 1
+                        if renders == 1 { throw memory }
+                        return try fakeRender(photo)
+                    }, submit: { _, _ in attempts += 1 })
+                    break
+                } catch {
+                    try require(retryBudget.delay(after: error) != nil, "Expected safe preflight retry")
+                    try require(attempts == 0 && document.libraryPhoto(withID: retry.id)?.cameraPhotosState == .pending,
+                                "Preflight failure must not invoke Photos or mark submitted")
+                }
+            }
+            try require(renders == 2 && attempts == 1, "Safe preflight retry failed to submit exactly once")
+            checks.append("foreground memory denial and successful identical-resolution retry")
+
+            let unknown = try await capture()
+            var uncertainSubmissions = 0
+            do {
+                try await document.saveCameraPhotoToPhotos(unknown, authorize: {}, render: { try fakeRender($0) },
+                    submit: { _, _ in uncertainSubmissions += 1; throw CancellationError() })
+                throw MobileFailure.message("Expected unknown submission")
+            } catch is MobileCameraPhotosSubmissionError {}
+            try require(document.libraryPhoto(withID: unknown.id)?.cameraPhotosState == .unconfirmed,
+                        "Unknown callback must be durable")
+            guard let retained = document.cameraRecoveryFile(unknown.id) else {
+                throw MobileFailure.message("Unknown Photos result lost encoded file")
+            }
+            let retainedBytes = try Data(contentsOf: retained)
+            let sourceBytes = try Data(contentsOf: document.url(for: unknown))
+            try require(retainedBytes == encoded && sourceBytes == original, "Recovery changed source or encoded bytes")
+            do {
+                try await document.saveCameraPhotoToPhotos(unknown, authorize: {}, render: { try fakeRender($0) },
+                    submit: { _, _ in uncertainSubmissions += 1 })
+                throw MobileFailure.message("Expected already-uncertain save to be rejected")
+            } catch is MobileCameraPhotosSubmissionError {}
+            try require(uncertainSubmissions == 1, "Ambiguous Photos callback was submitted twice")
+
+            // Real lease bookkeeping with a deterministic system assertion.
+            var expiry: (@MainActor @Sendable () -> Void)?
+            var ended: [UIBackgroundTaskIdentifier] = []
+            let token = UIBackgroundTaskIdentifier(rawValue: 41)
+            func newLease() -> CameraSaveBackgroundLease {
+                CameraSaveBackgroundLease(begin: { handler in expiry = handler; return token },
+                                          end: { ended.append($0) })
+            }
+            let firstLease = newLease()
+            try require(firstLease.canContinueInBackground, "No usable assertion after foreground begin")
+            firstLease.finish(); firstLease.finish()
+            try require(ended == [token] && !firstLease.canContinueInBackground, "Completion must end assertion exactly once")
+            let expiredLease = newLease()
+            expiry?(); expiry?(); expiredLease.finish()
+            try require(expiredLease.expired && ended == [token, token] && !expiredLease.canContinueInBackground,
+                        "Expiration must end assertion exactly once and prohibit new background work")
+            let refused = CameraSaveBackgroundLease(begin: { _ in .invalid }, end: { ended.append($0) })
+            refused.finish()
+            try require(!refused.canContinueInBackground && ended.count == 2, "Invalid assertion must not be ended")
+            checks.append("foreground assertion success, expiration and refusal; idempotent end")
+
+            // Already-delivered source must survive even if enrollment was
+            // interrupted before the main library manifest.
+            let journalSource = MobilePhoto(name: "journal-fixture.dng", filename: UUID().uuidString + ".dng")
+            let frozen = document.cameraSaveSettings()
+            let journal = CameraCaptureJournal(photo: journalSource, captureRecipe: recipe,
+                                               settings: frozen, portraitRequested: false)
+            let inbox = location.appendingPathComponent("CameraInbox")
+            try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+            try JSONEncoder().encode(journal).write(to: inbox.appendingPathComponent(journalSource.id.uuidString + ".json"), options: .atomic)
+            try original.write(to: document.url(for: journalSource), options: .atomic)
+
+            // Background before encoding: don't invoke render or PhotoKit.
+            let pending = try await capture()
+            let deferredLease = newLease()
+            document.setActive(false)
+            do {
+                try await document.saveCameraPhotoToPhotos(pending, lease: deferredLease, authorize: {},
+                    render: { _ in throw MobileFailure.message("Background attempted to render") },
+                    submit: { _, _ in throw MobileFailure.message("Background attempted to submit unencoded data") })
+                throw MobileFailure.message("Expected pre-encoding deferral")
+            } catch is CameraSaveDeferred {}
+            try require(document.libraryPhoto(withID: pending.id)?.cameraPhotosState == .pending, "Deferral lost pending job")
+            deferredLease.finish()
+            document.setActive(true)
+
+            // Encoding completes at the foreground/background boundary: the
+            // already-rendered bytes can safely enter Photos during the lease.
+            let finishInBackground = try await capture()
+            let validLease = newLease()
+            var backgroundSubmissions = 0
+            try await document.saveCameraPhotoToPhotos(finishInBackground, lease: validLease, authorize: {},
+                render: { photo in
+                    let ready = try fakeRender(photo)
+                    document.setActive(false)
+                    return ready
+                }, submit: { _, _ in
+                    try require(!document.active && validLease.canContinueInBackground,
+                                "Expected finite background file/Photos work")
+                    backgroundSubmissions += 1
+                })
+            try require(backgroundSubmissions == 1 && document.libraryPhoto(withID: finishInBackground.id)?.cameraPhotosState == .saved,
+                        "Encoded background finish was not recorded")
+            validLease.finish()
+            document.setActive(true)
+
+            // Expiration after encoding but before submission leaves the
+            // exact staged output, not a guessed PhotoKit retry.
+            let staged = try await capture()
+            let finishingLease = newLease()
+            do {
+                try await document.saveCameraPhotoToPhotos(staged, lease: finishingLease, authorize: {},
+                    render: { photo in
+                        let file = try fakeRender(photo)
+                        document.setActive(false)
+                        expiry?()
+                        return file
+                    }, submit: { _, _ in throw MobileFailure.message("Expired assertion submitted to Photos") })
+                throw MobileFailure.message("Expected pre-submit expiration")
+            } catch is CameraSaveDeferred {}
+            try require(document.libraryPhoto(withID: staged.id)?.cameraPhotosState == .pending &&
+                        document.cameraRecoveryFile(staged.id) != nil, "Expired save lost its finished file")
+            document.setActive(true)
+
+            let legacyPending = try await capture()
+            let interrupted = try await capture()
+            var snapshot = try MobileLibraryStore(directory: location).load()
+            guard let index = snapshot.photos.firstIndex(where: { $0.id == interrupted.id }),
+                  let old = snapshot.photos.firstIndex(where: { $0.id == legacyPending.id }),
+                  let changed = snapshot.photos.firstIndex(where: { $0.id == pending.id }) else { throw CocoaError(.fileNoSuchFile) }
+            snapshot.photos[index].cameraPhotosState = .submitting
+            snapshot.photos[old].cameraSaveIntent = nil
+            // A later editor edit must not replace the frozen shutter recipe.
+            snapshot.photos[changed].recipe["exposure"] = .double(2)
+            try MobileLibraryStore(directory: location).write(snapshot)
+            let reopened = MobileDocument(directory: location)
+            reopened.editorVisible = false
+            try require(reopened.interruptedCameraSaves == 2 &&
+                        reopened.libraryPhoto(withID: pending.id)?.cameraPhotosState == .pending &&
+                        reopened.libraryPhoto(withID: staged.id)?.cameraPhotosState == .pending &&
+                        reopened.libraryPhoto(withID: legacyPending.id)?.cameraPhotosState == .notSaved &&
+                        reopened.libraryPhoto(withID: interrupted.id)?.cameraPhotosState == .unconfirmed &&
+                        reopened.cameraRecoveryFile(unknown.id) == retained &&
+                        reopened.libraryPhoto(withID: journalSource.id)?.cameraPhotosState == .pending,
+                        "Restart failed to reconcile original journal, pending, submitted, or legacy jobs")
+            let reopenedAgain = MobileDocument(directory: location)
+            try require(reopenedAgain.photos.filter { $0.id == journalSource.id }.count == 1,
+                        "Journal replay duplicated original")
+            checks.append("background before render defers; encoded work finishes with lease; expiration retains exact bytes; restart reconciles source journal and pending vs uncertain jobs")
+
+            // Same app-level serial recovery worker, two deferred shots +
+            // one source journal, no background work or duplicate submission.
+            let recoveryLease = newLease()
+            var recovered: [UUID] = []
+            var rendered: [UUID] = []
+            let expected = reopened.photos.filter { $0.cameraPhotosState == .pending }.map(\.id)
+            reopened.setActive(true)
+            await reopened.recoverCameraSaves(lease: recoveryLease) { photo, lease in
+                try await reopened.saveCameraPhotoToPhotos(photo, lease: lease, authorize: {}, render: { intent in
+                    if intent.id == pending.id {
+                        try require(intent.recipe == pending.recipe && intent.geometry == pending.geometry,
+                                    "Recovery used edited rather than shutter-time recipe")
+                    }
+                    rendered.append(intent.id)
+                    return try fakeRender(intent)
+                }, submit: { file, _ in
+                    let bytes = try Data(contentsOf: file)
+                    try require(bytes == encoded, "Recovery changed staged bytes")
+                    recovered.append(photo.id)
+                })
+            }
+            await reopened.recoverCameraSaves(lease: recoveryLease) { _, _ in
+                throw MobileFailure.message("Already saved recovery submitted twice")
+            }
+            recoveryLease.finish()
+            try require(recovered == expected && !rendered.contains(staged.id) &&
+                        recovered.allSatisfy { reopened.libraryPhoto(withID: $0)?.cameraPhotosState == .saved },
+                        "Foreground worker did not drain pending jobs exactly once or reused wrong data")
+            checks.append("serial relaunch recovery freezes shutter-time recipe, reuses staged output, drains all pending jobs exactly once")
+
+            // Resume an interrupted save, admit a new sensor original, then
+            // prove that the recovery transaction never owns that new shot.
+            let highRecovery = CameraRecoveryOverlapBudget(availableAtStart: 6e9, required: jpeg12)
+            let lowRecovery = CameraRecoveryOverlapBudget(availableAtStart: 5e9, required: heif48)
+            try require(highRecovery.permits(available: 2e9, overlap: overlap12) &&
+                        !highRecovery.permits(available: overlap12 - 1, overlap: overlap12) &&
+                        !lowRecovery.permits(available: 6e9, overlap: overlap48),
+                        "Recovery admission must reserve the full render once, then track real remaining headroom")
+            let overlapDocument = MobileDocument(directory: temp.appendingPathComponent("overlap"))
+            overlapDocument.editorVisible = false
+            overlapDocument.setActive(true)
+            let oldShot = try await overlapDocument.importCameraPhoto(original, format: .bayer, film: nil, recipe: recipe)
+            var recoveryEntered = false
+            var releaseRecovery = false
+            var submitted: [UUID] = []
+            overlapDocument.enableCameraSaveRecovery { photo, lease in
+                recoveryEntered = true
+                while !releaseRecovery { try await Task.sleep(for: .milliseconds(20)) }
+                try await overlapDocument.saveCameraPhotoToPhotos(photo, lease: lease, authorize: {},
+                    render: { try fakeRender($0) }, submit: { _, _ in submitted.append(photo.id) })
+            }
+            for _ in 0..<100 where !recoveryEntered { try await Task.sleep(for: .milliseconds(20)) }
+            try require(recoveryEntered && overlapDocument.cameraRecoveryInProgress && overlapDocument.isInteractionLocked,
+                        "The production recovery worker must retain the ordinary library lock")
+            try require(!overlapDocument.cameraRecoveryAdmitsCapture(available: 10e9, overlap: 1, queued: 1) &&
+                        !overlapDocument.cameraRecoveryAdmitsCapture(available: 0, overlap: overlap12, queued: 0),
+                        "Never admit a third writer slot or a low-headroom shutter")
+            let newShotLease = overlapDocument.beginCameraCapture()
+            defer { releaseRecovery = true; overlapDocument.endCameraCapture(newShotLease) }
+            let newShot = try await overlapDocument.importCameraPhoto(original, format: .bayer, film: nil, recipe: recipe)
+            try require(newShot.id != oldShot.id && overlapDocument.libraryPhoto(withID: newShot.id)?.cameraPhotosState == .pending,
+                        "An admitted camera original must be journaled immediately during a recovery save")
+            var writerReleased = false
+            let newWriter = Task { @MainActor in
+                writerReleased = await overlapDocument.waitForCameraRecovery()
+            }
+            try await Task.sleep(for: .milliseconds(100))
+            try require(!writerReleased && submitted.isEmpty, "A new writer must not overlap recovery export")
+            releaseRecovery = true
+            for _ in 0..<200 where !writerReleased { try await Task.sleep(for: .milliseconds(20)) }
+            try require(writerReleased && submitted == [oldShot.id] &&
+                        overlapDocument.libraryPhoto(withID: newShot.id)?.cameraPhotosState == .pending,
+                        "Recovery claimed the new shutter or failed to release its writer slot")
+            await newWriter.value
+            try await overlapDocument.saveCameraPhotoToPhotos(newShot, lease: newShotLease, authorize: {},
+                render: { try fakeRender($0) }, submit: { _, _ in submitted.append(newShot.id) })
+            try require(submitted == [oldShot.id, newShot.id], "Recovery and newly queued write did not serialize exactly once")
+            checks.append("foreground recovery reserves a writer slot, permits high-headroom shutter, journals new original immediately and serializes new export")
+            let data = try JSONSerialization.data(withJSONObject: ["passed": true, "checks": checks], options: [.prettyPrinted])
+            try data.write(to: report, options: .atomic)
+        } catch {
+            let data = try? JSONSerialization.data(withJSONObject: ["passed": false, "checks": checks, "error": error.localizedDescription], options: [.prettyPrinted])
+            try? data?.write(to: report, options: .atomic)
+        }
+    }
+
     /// Exercise the actual post-shutter import, animation and automatic
     /// Photos encoder without a sensor, personal photos or a PhotoKit write.
     @MainActor static func runCaptureBrightness() async {
