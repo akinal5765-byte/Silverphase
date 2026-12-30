@@ -40,10 +40,18 @@ def versions(name):
         if len(parts) != 5 or not re.fullmatch(r'\d+\.\d+\.\d+', parts[0]):
             continue
         version, platform, build, _, link_column = parts
-        note = re.search(r'\]\(((?:ios|modern_UI)/[^ )]+\.md)\)', link_column)
-        assert build.isdigit() and note, line
-        assert (ROOT / note[1]).is_file(), note[1]
-        rows.append((version, platform, build, note[1]))
+        note = re.search(r'\]\(((?:ios|modern_UI)/[^ )]+\.md)(#[^ )]+)?\)', link_column)
+        if note:
+            target = note[1]
+            assert (ROOT / target).is_file(), target
+            target = target.replace('APP-STORE.zh-CN.md', 'APP-STORE.md') + (note[2] or '')
+        else:
+            # Older macOS releases contain their notes directly on GitHub.
+            tag = f'macos-v{version}' if platform == 'macOS' else f'v{version}'
+            target = f'https://github.com/akinal5765-byte/Silverphase/releases/tag/{tag}'
+            assert f']({target})' in link_column, line
+        assert build.isdigit(), line
+        rows.append((version, platform, build, target))
     assert rows and len(rows) == len(set(rows)), name
     return rows
 

@@ -17,7 +17,7 @@
 
 Silverphase is an **open-source, on-device darkroom** for **macOS, iPhone and iPad**.
 
-**macOS 1.5.0 is available, and iOS/iPadOS 1.5.1 (build 30) is approved for distribution and live on the App Store.** The update improves shutter-to-development response, capture aspect selection and gallery background development, and adds the optional Iris icon. [What’s new in 1.5.1](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.1) · [1.5.0 release notes](docs/development/RELEASE-1.5.0.md#english)
+**macOS 1.5.1 · iOS/iPadOS 1.5.3.** The desktop editor adds 23 Negs film stocks and cover artwork in Experimental; the mobile update improves camera auto-save, capture stability, and recovery of interrupted saves. [macOS 1.5.1](modern_UI/Spektrafilm/releases/1.5.1.md) · [iOS 1.5.3](ios/releases/1.5.3.md)
 
 ### Same negative, two papers
 
@@ -29,7 +29,7 @@ One Portra 400 negative, two simulated prints: **Portra Endura** and **Supra End
 
 | Platform | Download | Requirements |
 |---|---|---|
-| macOS | [1.5.0 (build 11)](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) · Apple silicon DMG | macOS 15 or later |
+| macOS | [1.5.1 (build 12)](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.1) · Apple silicon DMG | macOS 15 or later |
 | iPhone and iPad | [App Store](https://apps.apple.com/app/id6829987567) · [TestFlight beta](https://testflight.apple.com/join/uwY3ZYJp) | iOS or iPadOS 18 or later |
 
 On macOS, check for updates in Settings → Software Update. The GitHub DMG uses an ad-hoc signature and has no Apple notarization. [Installation and checksum guide](docs/BINARY-RELEASES.md)
@@ -152,6 +152,9 @@ The [1.5.0 release notes](docs/development/RELEASE-1.5.0.md#english) covers the 
 
 | Version | Platform | Build | Highlights | Details |
 |---|---|---:|---|---|
+| 1.5.3 | iOS / iPadOS | 32 | Camera auto-save, memory management, foreground recovery and recovery of interrupted saves. | [Release notes](ios/releases/1.5.3.md) |
+| 1.5.2 | iOS / iPadOS | 31 | Added 23 experimental Negs films; fixed a launch crash on older iOS versions. | [Release notes](ios/releases/1.5.2.md) |
+| 1.5.1 | macOS | 12 | Added 23 experimental Negs films and cover artwork; improved RAW decoder compatibility. | [Release notes](modern_UI/Spektrafilm/releases/1.5.1.md) |
 | 1.5.1 | iOS / iPadOS | 30 | Optional Iris icon, capture aspect ratios, faster shutter response, background gallery development and stability fixes. | [Release notes](ios/releases/1.5.1.md) · [Store status](ios/APP-STORE.md#ios-151-build-30) |
 | 1.5.0 | macOS | 11 | Three darkroom methods, HSL, three-way color grading, edit presets, supported Apple RAW 9; corrected DNG downsampling. | [Release notes](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) |
 | 1.5.0 | iOS / iPadOS | 29 | Shared darkroom and grading, RAW 9, named presets, hardware variable aperture, bug fixes and stability improvements. | [Source milestone](https://github.com/akinal5765-byte/Silverphase/commit/bb0eec7fcef9efee84dcf67bc352f3b837c89314) · [Store status](ios/APP-STORE.md#ios-150-build-29) |

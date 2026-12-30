@@ -4,6 +4,11 @@
 
 Silverphase is available on the [App Store](https://apps.apple.com/app/id6829987567), including China mainland. [TestFlight](https://testflight.apple.com/join/uwY3ZYJp) is the beta channel. Check the storefront for the currently installable version; the GitHub release tag is a source milestone. In the 2026-11-20 check, the US, Japan and Hong Kong storefronts listed **1.2.5** and the mainland China lookup returned no listing. The developer confirmed that the mainland China listing was live on 2026-11-25.
 
+<a id="ios-153-build-32"></a>
+## 1.5.3 (32) · 2026-12-30
+
+The app and both camera extensions share source version 1.5.3 (32). This update improves camera auto-save, capture stability, foreground camera recovery and recovery of interrupted saves. [Release notes](releases/1.5.3.md)
+
 <a id="ios-152-build-31"></a>
 ## 1.5.2 (31) · 2026-12-29
 

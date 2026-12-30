@@ -8,7 +8,7 @@ iPhone 与 iPad 用户可从 [App Store](https://apps.apple.com/app/id6829987567
 
 各平台的版本号和构建号独立维护。GitHub Releases 记录源码里程碑和 macOS 安装包；App Store 与 TestFlight 分别显示其渠道中可安装的 iOS 版本。GitHub 上历史 iOS 安装包均未签名。
 
-目前的 macOS 安装包是 1.5.0（构建 11）。iOS／iPadOS 1.5.0（29）已获准分发；1.5.1（30）已发布[源码里程碑](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.1)，已提交审核，见[分发记录](../ios/APP-STORE.zh-CN.md#ios-151-build-30)。各渠道可安装版本以 App Store 或 TestFlight 为准。
+macOS 安装包为 1.5.1（构建 12）。iOS／iPadOS 源码版本为 1.5.3（32），见[版本说明](../ios/releases/1.5.3.md)。各渠道可安装版本以 App Store 或 TestFlight 为准。
 
 ## macOS
 
@@ -19,7 +19,7 @@ iPhone 与 iPad 用户可从 [App Store](https://apps.apple.com/app/id6829987567
 - 仓库打包脚本生成的公开构建使用 ad-hoc 签名，供 Apple 芯片 Mac 执行；**没有 Developer ID 签名，也未经 Apple 公证**。这不代表 Apple 已批准软件。
 - 如果系统阻止打开软件，请到「系统设置 → 隐私与安全性」查看提示。核对来源和校验和后，再选择「仍要打开」。无需全局关闭 Gatekeeper。参见 Apple 的[打开 App 指南](https://support.apple.com/102445)；本机安全策略可能限制这些操作。
 
-从 [GitHub Release](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) 下载 **macOS 1.5.0（构建 11）**。[上一版 1.4.6 安装包](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.4.6)仍可下载。
+从 [GitHub Release](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.1) 下载 **macOS 1.5.1（构建 12）**。[上一版 1.5.0 安装包](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0)仍可下载。
 
 1.4.0 使用 Silverphase 自己的应用标识符，桌面版数据与 SpektraLab 分开存放。1.3.1 或更早版本的编辑与偏好不会自动迁移。替换旧 App 前，请按 [macOS 升级指南](MACOS-IDENTITY-UPGRADE.md)备份，并按需复制编辑记录和导出配方。已发布的 1.3.1 安装包不变。
 
@@ -28,7 +28,7 @@ macOS 1.2.0（构建 4）加入了 Lightroom Classic 单张照片外部编辑。
 
 ## iPhone 与 iPad
 
-正式版从 [App Store](https://apps.apple.com/app/id6829987567) 安装。iOS 1.4.5（构建 13）的 [GitHub Release](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.4.5) 只记录源码版本，不提供安装包。
+正式版从 [App Store](https://apps.apple.com/app/id6829987567) 安装。iOS 1.5.3（构建 32）的 [GitHub Release](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.3) 只记录源码版本，不提供安装包。
 
 测试版通过 [TestFlight](https://testflight.apple.com/join/uwY3ZYJp) 安装。
 在 iPhone 或 iPad 上打开邀请链接；如有提示，先安装 Apple 的 TestFlight App，然后接受邀请并安装 Silverphase。能安装哪个测试版，以 TestFlight 显示为准，可能与仓库源码版本不同。

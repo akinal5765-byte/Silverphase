@@ -812,6 +812,8 @@
   "RulerParameterRow|OK": "Aceptar",
   "RulerParameterRow|Range %g to %g": "Intervalo: de %g a %g",
   "RulerParameterRow|Restore the default": "Restablecer el valor predeterminado",
+  "SilverphaseApp|Improved camera auto-save and memory management for more reliable capture.": "Se han mejorado el guardado automático de la cámara y la gestión de memoria para aumentar la fiabilidad de las capturas.",
+  "SilverphaseApp|Improved camera recovery when returning to the app and recovery of interrupted saves.": "Se ha mejorado la recuperación de la cámara al volver a la aplicación y la reanudación de guardados interrumpidos.",
   "SilverphaseApp|Added 23 Negs film stocks in the Experimental category.": "Se han añadido 23 películas de Negs a la categoría Experimental.",
   "SilverphaseApp|Fixed a launch crash on older iOS versions and improved camera stability.": "Se ha corregido un cierre inesperado al iniciar en versiones anteriores de iOS y se ha mejorado la estabilidad de la cámara.",
   "SilverphaseApp|Choose the new Iris app icon in Settings or switch back to the default icon.": "Elige el nuevo icono Diafragma en Ajustes o vuelve al icono predeterminado.",

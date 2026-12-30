@@ -1377,6 +1377,14 @@ struct MobileAbout: View {
     // New versions belong at the top. Keep earlier release notes as history.
     private var releaseHistory: [ReleaseEntry] {
         [
+            ReleaseEntry(version: "1.5.3", notes: [
+                T("Improved camera auto-save and memory management for more reliable capture.",
+                  "优化相机自动保存与内存调度，提高拍摄稳定性。",
+                  "改善相機自動儲存與記憶體調度，提升拍攝穩定性。"),
+                T("Improved camera recovery when returning to the app and recovery of interrupted saves.",
+                  "改善切回前台时的相机恢复，并优化中断保存的恢复。",
+                  "改善切回前景時的相機恢復，並最佳化中斷儲存的恢復。")
+            ]),
             ReleaseEntry(version: "1.5.2", notes: [
                 T("Added 23 Negs film stocks in the Experimental category.",
                   "实验分类新增 23 款 Negs 胶片。",

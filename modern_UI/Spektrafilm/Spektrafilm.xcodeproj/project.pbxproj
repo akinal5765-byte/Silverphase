@@ -125,6 +125,7 @@
 			path = "Import";
 			sourceTree = "<group>";
 		};
+		7B5522760E7CBF15F0037AE6 /* Iris.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = "Iris.icon"; sourceTree = "<group>"; };
 		CDA002528E82AA8217DE6F0D /* DesktopCopyCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DesktopCopyCatalog.swift"; sourceTree = "<group>"; };
 		96FCFEF651B84A6F6B53A459 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = "InfoPlist.xcstrings"; sourceTree = "<group>"; };
 		1CC1E55A9F47D4518AE30974 /* Localization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Localization.swift"; sourceTree = "<group>"; };
@@ -319,6 +320,7 @@
 				9833FF0C88B97DC106143F45 /* Diagnostics */,
 				88C26DDE74126AA3DF583028 /* Export */,
 				B52F2FA09681D031C6260163 /* Import */,
+				7B5522760E7CBF15F0037AE6 /* Iris.icon */,
 				C17D99B3AA92877702AECF99 /* Localization */,
 				94978EB2EBC9377196266595 /* Model */,
 				43C8D0438EAE575CD4C06CEB /* Panels */,
@@ -505,6 +507,7 @@
 		D9DFA21EE15AC0B57DCC3ECE /* gen-project.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = "gen-project.py"; sourceTree = "<group>"; };
 		2364A4BDECB2036E04A42FE8 /* live-window.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "live-window.swift"; sourceTree = "<group>"; };
 		3429C150CDB9373595103642 /* make-icon.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = "make-icon.py"; sourceTree = "<group>"; };
+		B4D151415FD0CD2DA0979A72 /* make-iris.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = "make-iris.py"; sourceTree = "<group>"; };
 		C6454FA299ABB90F982C453B /* make-smoke.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = "make-smoke.py"; sourceTree = "<group>"; };
 		CAC54B5D1A76CDDB8C5B1FC4 /* package.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "package.sh"; sourceTree = "<group>"; };
 		8F4A80183C0335C6FCC96A68 /* render-icon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "render-icon.swift"; sourceTree = "<group>"; };
@@ -525,6 +528,7 @@
 				D9DFA21EE15AC0B57DCC3ECE /* gen-project.py */,
 				2364A4BDECB2036E04A42FE8 /* live-window.swift */,
 				3429C150CDB9373595103642 /* make-icon.py */,
+				B4D151415FD0CD2DA0979A72 /* make-iris.py */,
 				C6454FA299ABB90F982C453B /* make-smoke.py */,
 				CAC54B5D1A76CDDB8C5B1FC4 /* package.sh */,
 				8F4A80183C0335C6FCC96A68 /* render-icon.swift */,
@@ -875,6 +879,7 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		29265CB1EFE378BC3507BDBC /* Assets.xcassets */ = {isa = PBXBuildFile; fileRef = 3375270C81BEA0B1B8896473; };
+		587E7BAFA1F3BDEE6B39623E /* Iris.icon */ = {isa = PBXBuildFile; fileRef = 7B5522760E7CBF15F0037AE6; };
 		B6B3B7627AD282FE52412CE2 /* InfoPlist.xcstrings */ = {isa = PBXBuildFile; fileRef = 96FCFEF651B84A6F6B53A459; };
 		5BC84AF57D2EE77582E8F6F3 /* Resources */ = {isa = PBXBuildFile; fileRef = 84CF9EF6E2C9FE2AE285B578; };
 		28A1F891FF07C9355AB86121 /* Silverphase.icon */ = {isa = PBXBuildFile; fileRef = FB38C2C4F80846FDE6552C77; };
@@ -883,6 +888,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				29265CB1EFE378BC3507BDBC /* Assets.xcassets */,
+				587E7BAFA1F3BDEE6B39623E /* Iris.icon */,
 				B6B3B7627AD282FE52412CE2 /* InfoPlist.xcstrings */,
 				5BC84AF57D2EE77582E8F6F3 /* Resources */,
 				28A1F891FF07C9355AB86121 /* Silverphase.icon */
@@ -1277,6 +1283,7 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		3BCF59DCB1F31E7D7BCB9E44 /* Assets.xcassets */ = {isa = PBXBuildFile; fileRef = 3375270C81BEA0B1B8896473; };
+		8330CB458999F0733666CC26 /* Iris.icon */ = {isa = PBXBuildFile; fileRef = 7B5522760E7CBF15F0037AE6; };
 		4DBEFA88F255B29DA911DE37 /* InfoPlist.xcstrings */ = {isa = PBXBuildFile; fileRef = 96FCFEF651B84A6F6B53A459; };
 		AD4B9035FC275B589CE3FEFF /* Resources */ = {isa = PBXBuildFile; fileRef = 84CF9EF6E2C9FE2AE285B578; };
 		129153ACA3D323AB6A123E80 /* Silverphase.icon */ = {isa = PBXBuildFile; fileRef = FB38C2C4F80846FDE6552C77; };
@@ -1285,6 +1292,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				3BCF59DCB1F31E7D7BCB9E44 /* Assets.xcassets */,
+				8330CB458999F0733666CC26 /* Iris.icon */,
 				4DBEFA88F255B29DA911DE37 /* InfoPlist.xcstrings */,
 				AD4B9035FC275B589CE3FEFF /* Resources */,
 				129153ACA3D323AB6A123E80 /* Silverphase.icon */
@@ -1339,7 +1347,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 11;
+				CURRENT_PROJECT_VERSION = 12;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1357,7 +1365,7 @@
 				INFOPLIST_FILE = Spektrafilm/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.5.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -1388,7 +1396,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 11;
+				CURRENT_PROJECT_VERSION = 12;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1404,7 +1412,7 @@
 				INFOPLIST_FILE = Spektrafilm/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.5.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				MTL_PREPROCESSOR_DEFINITIONS = "SILVERPHASE_FILM_DAMAGE_LAB=1";
@@ -1463,7 +1471,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 11;
+				CURRENT_PROJECT_VERSION = 12;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1479,7 +1487,7 @@
 				);
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.5.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -1509,7 +1517,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 11;
+				CURRENT_PROJECT_VERSION = 12;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1523,7 +1531,7 @@
 				);
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.5.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				MTL_PREPROCESSOR_DEFINITIONS = "SILVERPHASE_FILM_DAMAGE_LAB=1";

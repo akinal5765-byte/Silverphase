@@ -17,7 +17,7 @@
 
 Silverphase 是一间在设备上运行的**开源数字暗房**，适用于 **macOS、iPhone 和 iPad**。
 
-**macOS 1.5.0 已发布，iOS／iPadOS 1.5.1（构建 30）已获准分发并上架 App Store。** 新版优化相机快门至显影、取景器画幅选择及图库预显影，并新增可选 Iris 图标。[查看 1.5.1 的变化](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.1) · [1.5.0 版本说明](docs/development/RELEASE-1.5.0.md#简体中文)
+**macOS 1.5.1 · iOS／iPadOS 1.5.3。** 桌面版实验分类新增 23 款 Negs 胶片及封面；移动版优化相机自动保存、拍摄与中断保存的恢复。[macOS 1.5.1](modern_UI/Spektrafilm/releases/1.5.1.md) · [iOS 1.5.3](ios/releases/1.5.3.md)
 
 ### 同一张底片，两种相纸
 
@@ -29,7 +29,7 @@ Silverphase 是一间在设备上运行的**开源数字暗房**，适用于 **m
 
 | 平台 | 下载入口 | 系统要求 |
 |---|---|---|
-| macOS | [1.5.0（构建 11）](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) · Apple Silicon DMG | macOS 15 或更高 |
+| macOS | [1.5.1（构建 12）](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.1) · Apple Silicon DMG | macOS 15 或更高 |
 | iPhone／iPad | [App Store](https://apps.apple.com/app/id6829987567) · [TestFlight 测试版](https://testflight.apple.com/join/uwY3ZYJp) | iOS／iPadOS 18 或更高 |
 
 macOS 可在「设置 → 软件更新」检查新版。GitHub DMG 使用 ad-hoc 签名，未经 Apple 公证。[安装与校验指南](docs/BINARY-RELEASES.zh-CN.md)
@@ -152,6 +152,9 @@ CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素*
 
 | 版本 | 平台 | 构建 | 主要改动 | 说明 |
 |---|---|---:|---|---|
+| 1.5.3 | iOS / iPadOS | 32 | 相机自动保存、内存调度、切回前台及中断保存恢复优化。 | [版本说明](ios/releases/1.5.3.md) |
+| 1.5.2 | iOS / iPadOS | 31 | 新增 23 款 Negs 实验胶片；修复旧版 iOS 启动闪退。 | [版本说明](ios/releases/1.5.2.md) |
+| 1.5.1 | macOS | 12 | 新增 23 款 Negs 实验胶片及封面、RAW 解码兼容性优化。 | [版本说明](modern_UI/Spektrafilm/releases/1.5.1.md) |
 | 1.5.1 | iOS / iPadOS | 30 | 可选 Iris 图标、直出拍摄画幅、快门响应和图库预显影优化、稳定性修复。 | [版本说明](ios/releases/1.5.1.md) · [商店状态](ios/APP-STORE.zh-CN.md#ios-151-build-30) |
 | 1.5.0 | macOS | 11 | 三种暗房方式、HSL、三向色轮、编辑预设、受支持的 Apple RAW 9；修复 DNG 缩放时错误裁切。 | [发布说明](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) |
 | 1.5.0 | iOS / iPadOS | 29 | 同步暗房与调色、RAW 9、具名预设、硬件可变光圈、稳定性修复。 | [源码记录](https://github.com/akinal5765-byte/Silverphase/commit/bb0eec7fcef9efee84dcf67bc352f3b837c89314) · [商店状态](ios/APP-STORE.zh-CN.md#ios-150-build-29) |
