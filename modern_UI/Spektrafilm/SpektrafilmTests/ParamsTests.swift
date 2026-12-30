@@ -644,6 +644,18 @@ final class ParamsTests: XCTestCase {
         let reference = try sample(ev: 1.25)
         let matched = try await CameraBrightnessMatch.fit(reference) { try sample(ev: $0) }
         XCTAssertEqual(matched.exposure, 1.25, accuracy: 0.06)
+        var trials: [Double] = []
+        let seeded = try await CameraBrightnessMatch.fit(reference, previewSeed: 1.25) { ev in
+            trials.append(ev)
+            return try sample(ev: ev)
+        }
+        XCTAssertEqual(trials, [0, 1.25], "a valid neighbouring fit needs only two real trials")
+        XCTAssertEqual(seeded.exposure, 1.25, accuracy: 0.06)
+        let rejectedSeed = try await CameraBrightnessMatch.fit(reference, previewSeed: 1.25) { ev in
+            try sample(ev: ev, brightPatch: ev > 0.5)
+        }
+        XCTAssertTrue(rejectedSeed.highlightLimited, "a previous fit cannot bypass the new preview's highlight guard")
+        XCTAssertEqual(rejectedSeed.exposure, 0.5, accuracy: 0.02)
         let protected = try await CameraBrightnessMatch.fit(reference) { ev in
             try sample(ev: ev, brightPatch: ev > 0.5)
         }

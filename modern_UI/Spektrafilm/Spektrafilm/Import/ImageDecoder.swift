@@ -341,12 +341,18 @@ enum ImageDecoder {
             let nativeSize = raw.nativeSize
             let nativeEdge = max(nativeSize.width, nativeSize.height)
             let scale = rawPreviewEdge.map { min(1, CGFloat($0) / max(nativeEdge, 1)) } ?? 1
+            // Apple's native draft path is for interactive previews only.
+            // Keep the known geometry-sensitive DNG decoder and corrected
+            // lenses on the established path; final and export are unchanged.
+            let draft = scale < 1 && !settings.lensCorrection && url.pathExtension.lowercased() != "dng"
+            raw.isDraftModeEnabled = draft
             try checkpoint()
             guard let linearSmall = RAWDecoder.output(raw, scale: scale) else { return nil }
             try checkpoint()
             guard let other = RAWDecoder.companion(url, matching: raw, useSystemLocalContrast: useSystemRAWLocalContrast) else { return nil }
             let displayResult = rawFilter(other, look: .display, settings: settings,
                                           useSystemRAWSharpening: useSystemRAWSharpening)
+            other.isDraftModeEnabled = draft
             try checkpoint()
             guard let displaySmall = RAWDecoder.output(other, scale: scale) else { return nil }
             // Keep source/geometry coordinates native. The affine lift is lazy;
@@ -611,5 +617,156 @@ enum ImageDecoder {
     /// The RAW filter's own estimate of temperature/tint that makes `p` neutral.
     static func neutral(at p: CGPoint, in url: URL, useSystemRAWLocalContrast: Bool = false) -> (temperature: Double, tint: Double)? {
         RAWDecoder.neutral(at: p, in: url, useSystemLocalContrast: useSystemRAWLocalContrast)
+    }
+}
+
+
+/// A bounded two-filter workspace for one continuous desktop RAW-WB gesture.
+/// Apple's RAW filter caches the costly input/demosaic work when only neutral
+/// temperature and tint change. The reusable filters never escape this queue
+/// or back a published lazy CIImage: each tick is eagerly frozen into its own
+/// reduced, tagged floating-point bitmap before the next mutation.
+final class InteractiveRAWDecoder: @unchecked Sendable {
+    struct Key: Equatable, Sendable {
+        let url: URL
+        let edge: Int
+        let lensCorrection: Bool
+        let sharpening: Bool
+        let localContrast: Bool
+    }
+
+    let key: Key
+    private let device: MTLDevice
+    private var pair: Pair?
+    private var context: CIContext?
+
+    private struct Pair {
+        let linear: CIRAWFilter
+        let display: CIRAWFilter
+        let linearAsShot: (Double, Double)
+        let displayAsShot: (Double, Double)
+        let native: CGSize
+        let lensCorrectionSupported: Bool
+        let metadata: [CFString: Any]?
+    }
+
+    init(key: Key, device: MTLDevice) {
+        self.key = key
+        self.device = device
+    }
+
+    /// Only the serial FramePipeline may call this method. It is deliberately
+    /// never used for the native/settled tier, neutral sampler, or exports.
+    func decode(settings: DecodeSettings, checkpoint: () throws -> Void) throws -> DecodedImage {
+        try checkpoint()
+        let frozenContext: CIContext
+        if let context {
+            frozenContext = context
+        } else {
+            frozenContext = CIContext(mtlDevice: device, options: [
+                .workingColorSpace: ImageDecoder.linearP3,
+                .workingFormat: CIFormat.RGBAh,
+                .cacheIntermediates: true,
+                .highQualityDownsample: true,
+            ])
+            context = frozenContext
+        }
+        if let pair, let image = try snapshot(pair, settings: settings, context: frozenContext, checkpoint: checkpoint) {
+            return image
+        }
+        // The first attempt uses the same decoder/version fallback policy as
+        // the regular RAW path. A failed reusable filter cannot poison later
+        // attempts or the native decoder.
+        pair = nil
+        let configured = try RAWDecoder.decode(key.url, useSystemLocalContrast: key.localContrast) { raw -> (Pair, DecodedImage)? in
+            var asShot = settings
+            asShot.whiteBalance = .asShot
+            let first = ImageDecoder.rawFilter(raw, look: .linear, settings: asShot, useSystemRAWSharpening: key.sharpening)
+            let native = raw.nativeSize
+            guard native.width > 0, native.height > 0, max(native.width, native.height) > CGFloat(key.edge),
+                  let other = RAWDecoder.companion(key.url, matching: raw, useSystemLocalContrast: key.localContrast) else { return nil }
+            let second = ImageDecoder.rawFilter(other, look: .display, settings: asShot, useSystemRAWSharpening: key.sharpening)
+            // Draft is a real Apple RAW decode only on this preview path. Keep
+            // lens-corrected and DNG geometry on their proven configuration.
+            let draft = !key.lensCorrection && key.url.pathExtension.lowercased() != "dng"
+            raw.isDraftModeEnabled = draft
+            other.isDraftModeEnabled = draft
+            let scale = Float(CGFloat(key.edge) / max(native.width, native.height))
+            raw.scaleFactor = scale
+            other.scaleFactor = scale
+            let p = Pair(linear: raw, display: other,
+                         linearAsShot: (first.asShotTemperature, first.asShotTint),
+                         displayAsShot: (second.asShotTemperature, second.asShotTint),
+                         native: native, lensCorrectionSupported: other.isLensCorrectionSupported,
+                         metadata: ImageDecoder.sourceMetadata(from: key.url))
+            guard let image = try snapshot(p, settings: settings, context: frozenContext, checkpoint: checkpoint) else { return nil }
+            return (p, image)
+        }
+        if let configured {
+            pair = configured.0
+            return configured.1
+        }
+        // For unsupported or unusual RAWs, keep the standard decode fallback.
+        pair = nil
+        context = nil
+        try checkpoint()
+        return try ImageDecoder.decode(key.url, settings: settings, rawPreviewEdge: key.edge,
+                                       useSystemRAWSharpening: key.sharpening,
+                                       useSystemRAWLocalContrast: key.localContrast, checkpoint: checkpoint)
+    }
+
+    private func snapshot(_ pair: Pair, settings: DecodeSettings, context: CIContext,
+                          checkpoint: () throws -> Void) throws -> DecodedImage? {
+        func applyWB(to filter: CIRAWFilter, asShot: (Double, Double)) {
+            let temp = Float(settings.whiteBalance == .asShot ? asShot.0 : settings.temperature)
+            let tint = Float(settings.whiteBalance == .asShot ? asShot.1 : settings.tint)
+            if filter.neutralTemperature != temp { filter.neutralTemperature = temp }
+            if filter.neutralTint != tint { filter.neutralTint = tint }
+        }
+        try checkpoint()
+        applyWB(to: pair.linear, asShot: pair.linearAsShot)
+        guard let source = pair.linear.outputImage,
+              let linear = freeze(source, context: context) else { return nil }
+        try checkpoint()
+        applyWB(to: pair.display, asShot: pair.displayAsShot)
+        guard let original = pair.display.outputImage,
+              let display = freeze(original, context: context) else { return nil }
+        try checkpoint()
+        var logical = pair.native
+        if (logical.width >= logical.height) != (linear.extent.width >= linear.extent.height) {
+            logical = CGSize(width: logical.height, height: logical.width)
+        }
+        func lift(_ image: CIImage) -> CIImage {
+            image.transformed(by: .init(scaleX: logical.width / image.extent.width,
+                                        y: logical.height / image.extent.height))
+                .cropped(to: CGRect(origin: .zero, size: logical))
+        }
+        return DecodedImage(linear: lift(linear), display: lift(display), pixelSize: logical, isRAW: true,
+                            lensCorrectionSupported: pair.lensCorrectionSupported, sourceURL: key.url,
+                            sourceMetadata: pair.metadata, asShotTemperature: pair.displayAsShot.0,
+                            asShotTint: pair.displayAsShot.1, rawPreviewEdge: key.edge,
+                            decoderVersion: pair.linear.decoderVersion.rawValue)
+    }
+
+    private func freeze(_ image: CIImage, context: CIContext) -> CIImage? {
+        let extent = image.extent
+        guard !extent.isInfinite, !extent.isNull, !extent.isEmpty else { return nil }
+        let scale = min(1, CGFloat(key.edge) / max(extent.width, extent.height))
+        let placed = image.transformed(by: .init(translationX: -extent.minX, y: -extent.minY))
+            .transformed(by: .init(scaleX: scale, y: scale))
+        let bounds = placed.extent.integral
+        let width = max(1, Int(bounds.width)), height = max(1, Int(bounds.height))
+        let bytesPerRow = width * 8
+        // RGBAh matches the existing CI working format and retains extended
+        // linear values. This is not an 8-bit thumbnail or a rendered JPEG;
+        // film simulation and Original matching still see their proper inputs.
+        var bytes = Data(count: bytesPerRow * height)
+        bytes.withUnsafeMutableBytes {
+            context.render(placed, toBitmap: $0.baseAddress!, rowBytes: bytesPerRow,
+                           bounds: CGRect(x: 0, y: 0, width: width, height: height),
+                           format: .RGBAh, colorSpace: ImageDecoder.linearP3)
+        }
+        return CIImage(bitmapData: bytes, bytesPerRow: bytesPerRow, size: CGSize(width: width, height: height),
+                       format: .RGBAh, colorSpace: ImageDecoder.linearP3)
     }
 }

@@ -82,7 +82,7 @@ enum CameraBrightnessFit {
         }
     }
 
-    static func fit(_ reference: Sample, isolation: isolated (any Actor)? = #isolation, trial: (Double) async throws -> Sample) async throws -> Fit {
+    static func fit(_ reference: Sample, previewSeed: Double? = nil, isolation: isolated (any Actor)? = #isolation, trial: (Double) async throws -> Sample) async throws -> Fit {
         // The target determines which ranks count. A dark scene never gets
         // pushed to a generic middle grey.
         let usable = reference.quantiles.indices.filter { (0.020...0.692).contains(reference.quantiles[$0]) }
@@ -98,6 +98,17 @@ enum CameraBrightnessFit {
         let initialError = error(baseline)
         if abs(initialError) < 0.025 { return Fit(exposure: 0, highlightLimited: false) }
         let budget = max(baseline.nearWhite, reference.nearWhite) + 0.01
+        // A previously fitted neighbouring WB is often close. Only accept the
+        // hint after evaluating this decode, with the same convergence and
+        // highlight limits as the ordinary binary search. The settled/native
+        // call supplies no hint and follows the original exact path.
+        if let hint = previewSeed, hint.isFinite, hint != 0, abs(hint) <= limit,
+           (hint > 0) == (initialError < 0) {
+            let sample = try await trial(hint)
+            if abs(error(sample)) < 0.025, hint <= 0 || sample.nearWhite <= budget {
+                return Fit(exposure: hint, highlightLimited: false)
+            }
+        }
         let boundary = initialError < 0 ? limit : -limit
         let endpoint = try await trial(boundary)
         let endpointError = error(endpoint)
