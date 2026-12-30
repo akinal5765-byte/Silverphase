@@ -35,6 +35,27 @@ private actor ControlledSchedulerRender {
 
 @MainActor
 final class RenderSchedulerTests: XCTestCase {
+    func testFitProvenanceWithoutWireChangeSettlesScheduler() async throws {
+        let controlled = ControlledSchedulerRender()
+        let scheduler = RenderScheduler(debounce: (.zero, .zero), render: { method, request in
+            try await controlled.render(method, request)
+        })
+        var matched = FilmParams.default
+        matched.selectMeter(EditorMeter.original)
+        matched.cameraTone.matchedCameraExposure = 0
+        matched.cameraTone.matchedCameraDecode = "old-fit"
+        _ = scheduler.reset(sessionID: "match-metadata", params: matched, previewEdge: 2560)
+        var updated = matched
+        updated.cameraTone.matchedCameraDecode = "new-fit"
+        XCTAssertTrue(updated.delta(from: matched).delta.isEmpty)
+        scheduler.request(updated)
+        try await waitFor { !scheduler.pending }
+        XCTAssertEqual(scheduler.sent.cameraTone.matchedCameraDecode, "new-fit")
+        let count = await controlled.count
+        XCTAssertEqual(count, 0)
+        scheduler.invalidate()
+    }
+
     func testShootLayerEditsAlsoPresentFramesBeforeRelease() async throws {
         let controlled = ControlledSchedulerRender()
         let scheduler = RenderScheduler(debounce: (.milliseconds(300), .milliseconds(300)), render: { method, request in

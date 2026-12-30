@@ -171,6 +171,224 @@ final class RealPhotoValidationTests: XCTestCase {
         }
         XCTAssertEqual(try digest(original), record.sha256, "validation must never edit the source photo")
     }
+    /// Avoid identity recovery from a prior test's now-absent temporary
+    /// copy. These tests distinguish a genuinely new RAW from restored edits.
+    private func isolateCameraMatchSidecars() throws {
+        let previous = Sidecar.storeDirectory
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "silverphase-camera-match-sidecars-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        Sidecar.useStore(at: directory)
+        addTeardownBlock {
+            Sidecar.useStore(at: previous)
+            try? FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    private func brightnessCode(_ texture: MTLTexture, session: Session) throws -> Double {
+        let values = try pixels(texture, session: session)
+        let samples = stride(from: 0, to: values.count, by: 4 * 97).map { i in
+            0.2126 * Double(values[i]) + 0.7152 * Double(values[i+1]) + 0.0722 * Double(values[i+2])
+        }.sorted()
+        return samples[samples.count / 2] / 65535
+    }
+
+    /// Exercise the real editor's open and camera-meter selection, not a
+    /// synthetic fit oracle. The release-case manifest supplies two RAWs.
+    func testCameraMatchFreshOpenAndManualReselect() async throws {
+        try isolateCameraMatchSidecars()
+        let (_, copy, _) = try fixture("roof-sky-portrait")
+        let session = Session()
+        session.renderer.reduceMotion = { true }
+        session.beginBatchExport()
+        defer { session.renderer.needsDraw = nil; session.flushSave(); session.endBatchExport() }
+        var sent: [(Double?, Bool?)] = []
+        var previousTexture: MTLTexture?
+        session.renderer.needsDraw = { [weak session] in
+            guard let session, let texture = session.renderer.live,
+                  previousTexture !== texture else { return }
+            previousTexture = texture
+            let tone = session.scheduler.sent.cameraTone
+            sent.append((tone.matchedCameraExposure, tone.cameraBrightnessMatchFailed))
+        }
+        session.open(urls: [copy])
+        try await wait("fresh RAW preview without a second meter click", diagnostics: { session.status }) {
+            session.selection == copy && session.renderer.live != nil && !session.busy &&
+                !session.scheduler.pending && session.frameStates[copy] == .processed
+        }
+        XCTAssertEqual(session.params.editorMeter, EditorMeter.original)
+        XCTAssertEqual(session.params.filmStock, FilmParams.default.filmStock)
+        XCTAssertEqual(session.decode.whiteBalance, .asShot)
+        XCTAssertEqual(session.renderCore, "native-metal")
+        let first = session.params.cameraTone.matchedCameraExposure
+        print("camera-match initial EV=\(String(describing: first)), failure=\(session.cameraBrightnessMessage), frames=\(sent)")
+        XCTAssertNotNil(first)
+        XCTAssertTrue(sent.allSatisfy { $0.0 != nil || $0.1 == true })
+        let initialBrightness = try brightnessCode(XCTUnwrap(session.renderer.live), session: session)
+        session.setEditorMeter(EditorMeter.original)
+        _ = await session.ensureDeveloped()
+        try await wait("manual reselect settles") { !session.busy && !session.scheduler.pending }
+        let repeated = session.params.cameraTone.matchedCameraExposure
+        let repeatedBrightness = try brightnessCode(XCTUnwrap(session.renderer.live), session: session)
+        print("camera-match reselect EV=\(String(describing: repeated)) median encoded preview luma=\(initialBrightness) -> \(repeatedBrightness)")
+        if let first, let repeated { XCTAssertEqual(first, repeated, accuracy: 0.03) }
+        XCTAssertEqual(initialBrightness, repeatedBrightness, accuracy: 0.025)
+    }
+
+    func testCameraMatchRapidWBAndFilmChangeNeverPublishesUnfittedPreview() async throws {
+        try isolateCameraMatchSidecars()
+        let (_, copy, _) = try fixture("train-clouds-portrait")
+        let session = Session()
+        session.renderer.reduceMotion = { true }
+        session.beginBatchExport()
+        defer { session.renderer.needsDraw = nil; session.flushSave(); session.endBatchExport() }
+        var sent: [(Double?, Bool?, String, Double, Int?, Bool)] = []
+        var released = false
+        var traces: [MTLTexture] = []
+        var previousTexture: MTLTexture?
+        session.renderer.needsDraw = { [weak session] in
+            guard let session, let texture = session.renderer.live, previousTexture !== texture else { return }
+            previousTexture = texture
+            let p = session.scheduler.sent
+            if p.editorMeter == EditorMeter.original {
+                sent.append((p.cameraTone.matchedCameraExposure, p.cameraTone.cameraBrightnessMatchFailed,
+                             p.filmStock, session.sidecar.decode.temperature, session.decoded?.rawPreviewEdge, released))
+                if traces.count < 8 { traces.append(texture) }
+            }
+        }
+        session.open(urls: [copy])
+        try await wait("initial match") {
+            session.renderer.live != nil && !session.busy && !session.scheduler.pending &&
+                session.frameStates[copy] == .processed
+        }
+        print("camera-match WB initial EV=\(String(describing: session.params.cameraTone.matchedCameraExposure))")
+        XCTAssertNotNil(session.params.cameraTone.matchedCameraExposure)
+        session.parameterInteraction(true)
+        session.setTemperature(3200)
+        try await Task.sleep(for: .milliseconds(250))
+        session.setTemperature(7600)
+        session.setTint(12)
+        var p = session.params
+        p.filmStock = "kodak_gold_200"
+        session.params = p
+        released = true
+        session.parameterInteraction(false)
+        _ = await session.ensureDeveloped()
+        try await wait("WB and stock fit") {
+            !session.busy && !session.scheduler.pending && session.decoded?.rawPreviewEdge == nil &&
+            session.decode.temperature == 7600 && session.params.cameraTone.matchedCameraExposure != nil
+        }
+        let invalid = sent.filter { $0.0 == nil && $0.1 != true }
+        let brightness = try traces.map { try brightnessCode($0, session: session) }
+        print("camera-match WB transitions=\(sent), invalid=\(invalid.count), median encoded preview luma=\(brightness)")
+        XCTAssertTrue(invalid.isEmpty, "an unmatched intermediate image reached the canvas")
+        let afterRelease = sent.filter { $0.5 }
+        XCTAssertFalse(afterRelease.isEmpty)
+        XCTAssertTrue(afterRelease.allSatisfy { $0.3 == 7600 && $0.4 == nil },
+                      "an outdated or preview-tier RAW flashed after release")
+        XCTAssertEqual(session.params.cameraTone.matchedCameraDecode, session.scheduler.sent.cameraTone.matchedCameraDecode)
+        let baseline = try XCTUnwrap(session.params.cameraTone.matchedCameraExposure)
+        session.setEditorMeter(EditorMeter.original)
+        _ = await session.ensureDeveloped()
+        XCTAssertEqual(try XCTUnwrap(session.params.cameraTone.matchedCameraExposure), baseline, accuracy: 0.03)
+    }
+
+    func testCameraMatchCopyPasteDuringColdOpenAndDigitalScan() async throws {
+        try isolateCameraMatchSidecars()
+        let (_, source, _) = try fixture("roof-sky-portrait")
+        let (_, target, _) = try fixture("train-clouds-portrait")
+        let session = Session()
+        session.renderer.reduceMotion = { true }
+        session.beginBatchExport()
+        let defaults = UserDefaults.standard
+        let previousClipboard = defaults.object(forKey: Session.clipboardGroupsKey)
+        defer {
+            if let previousClipboard { defaults.set(previousClipboard, forKey: Session.clipboardGroupsKey) }
+            else { defaults.removeObject(forKey: Session.clipboardGroupsKey) }
+            session.renderer.needsDraw = nil
+            session.flushSave()
+            session.endBatchExport()
+        }
+        session.open(urls: [source, target])
+        try await wait("source ready") {
+            session.renderer.live != nil && !session.busy && !session.scheduler.pending &&
+                session.frameStates[source] == .processed
+        }
+        session.setWhiteBalance(.daylight)
+        var edited = session.params
+        edited.filmStock = "kodak_gold_200"
+        edited.darkroomRoute = .digital
+        session.params = edited
+        _ = await session.ensureDeveloped()
+        try await wait("edited source ready") {
+            !session.busy && !session.scheduler.pending && session.params.cameraTone.matchedCameraExposure != nil
+        }
+        session.requestCopySettings()
+        let copyRequest = try XCTUnwrap(session.copySettingsRequest)
+        session.confirmCopySettings(requestID: copyRequest.id, items: [.whiteBalance, .filmMetering, .filmStock, .method])
+        XCTAssertNotNil(session.clipboard)
+        var pasted = false
+        var rendered: [FilmParams] = []
+        var textures: [MTLTexture] = []
+        var last: MTLTexture?
+        session.renderer.needsDraw = { [weak session] in
+            guard let session, session.selection == target, pasted,
+                  let texture = session.renderer.live, last !== texture else { return }
+            last = texture
+            rendered.append(session.scheduler.sent)
+            if textures.count < 8 { textures.append(texture) }
+        }
+        // Paste at the exact handoff between the old open delta and the
+        // engine call. This forces the race independently of Mac speed.
+        session.afterOpenDeltaForTesting = { [weak session] in
+            guard let session, session.selection == target else { return }
+            session.afterOpenDeltaForTesting = nil
+            pasted = true
+            session.pasteSettings()
+        }
+        session.click(target)
+        try await wait("paste replaced cold open", diagnostics: { session.status }) {
+            pasted && session.selection == target && session.renderer.live != nil &&
+                !session.busy && !session.scheduler.pending && session.frameStates[target] == .processed &&
+                session.params.filmStock == "kodak_gold_200" && session.params.darkroomRoute == .digital &&
+                session.params.cameraTone.matchedCameraExposure != nil
+        }
+        XCTAssertEqual(session.decode.whiteBalance, .daylight)
+        XCTAssertEqual(session.scheduler.sent.cameraTone.matchedCameraDecode, session.params.cameraTone.matchedCameraDecode)
+        XCTAssertFalse(rendered.isEmpty)
+        XCTAssertTrue(rendered.allSatisfy { $0.filmStock == "kodak_gold_200" &&
+            $0.darkroomRoute == .digital && $0.cameraTone.matchedCameraExposure != nil })
+        print("camera-match paste previews=\(rendered.map { $0.cameraTone.matchedCameraExposure }), median encoded preview luma=\(try textures.map { try brightnessCode($0, session: session) })")
+        let baseline = try XCTUnwrap(session.params.cameraTone.matchedCameraExposure)
+        session.setEditorMeter(EditorMeter.original)
+        _ = await session.ensureDeveloped()
+        XCTAssertEqual(try XCTUnwrap(session.params.cameraTone.matchedCameraExposure), baseline, accuracy: 0.03)
+    }
+
+    func testCameraFitFromSupersededRAWDoesNotLandOnNextFrame() async throws {
+        try isolateCameraMatchSidecars()
+        let (_, first, _) = try fixture("roof-sky-portrait")
+        let (_, second, _) = try fixture("train-clouds-portrait")
+        let session = Session()
+        session.renderer.reduceMotion = { true }
+        session.beginBatchExport()
+        defer { session.flushSave(); session.renderer.needsDraw = nil; session.endBatchExport() }
+        session.open(urls: [first, second])
+        try await wait("first RAW decoded, fit not yet published") { session.decoded?.sourceURL == first }
+        session.click(second)
+        try await wait("next frame settles") {
+            session.selection == second && session.decoded?.sourceURL == second &&
+                session.renderer.live != nil && !session.busy && !session.scheduler.pending &&
+                session.frameStates[second] == .processed &&
+                session.params.cameraTone.matchedCameraExposure != nil
+        }
+        let next = try XCTUnwrap(session.params.cameraTone.matchedCameraExposure)
+        session.setEditorMeter(EditorMeter.original)
+        _ = await session.ensureDeveloped()
+        XCTAssertEqual(try XCTUnwrap(session.params.cameraTone.matchedCameraExposure), next, accuracy: 0.03)
+        XCTAssertEqual(session.decoded?.sourceURL, second)
+    }
+
     func testNewRAWMatchesDisplayOnceBeforeManualCompensation() async throws {
         let (session, original, _, record) = try await develop("raw-high-resolution")
         defer { session.endBatchExport() }

@@ -37,6 +37,22 @@ final class SessionDisplayCacheTests: XCTestCase {
         }
     }
 
+    func testCameraFitStampBindsWBAndReturnsOnlyToFullMatchingDecode() {
+        let url = URL(fileURLWithPath: "/nonexistent/case.ARW")
+        let original = DecodeKey(url: url, settings: DecodeSettings(), decoderVersion: "9")
+        var changed = original.settings
+        changed.temperature = 6500 // readout only while as-shot
+        let asShot = DecodeKey(url: url, settings: changed, decoderVersion: "9")
+        XCTAssertEqual(asShot.cameraMatchStamp(), original.cameraMatchStamp())
+        changed.whiteBalance = .custom
+        let warmer = DecodeKey(url: url, settings: changed, decoderVersion: "9")
+        XCTAssertNotEqual(warmer.cameraMatchStamp(), original.cameraMatchStamp())
+        XCTAssertNotEqual(warmer.cameraMatchStamp(rawPreviewEdge: 1600), warmer.cameraMatchStamp())
+        changed.tint = 15
+        let tinted = DecodeKey(url: url, settings: changed, decoderVersion: "9")
+        XCTAssertNotEqual(warmer.cameraMatchStamp(), tinted.cameraMatchStamp())
+    }
+
     func testDecodeChangeReplacesOnlyAutomaticCameraExposure() {
         var tone = CameraTone()
         tone.matchesCameraBrightness = true
