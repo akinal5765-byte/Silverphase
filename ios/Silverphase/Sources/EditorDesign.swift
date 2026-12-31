@@ -203,13 +203,13 @@ struct ToolSectionTitle: View {
     let title: String
     var status: String? = nil
     var compact = false
-    var subordinate = false
+    var cameraGroup = false
 
     var body: some View {
         HStack(spacing: 8) {
             Text(title)
-                .font(subordinate ? EditorDesign.label : EditorDesign.sectionTitle)
-                .foregroundStyle(subordinate ? MobileStyle.secondaryText : Color.primary)
+                .font(cameraGroup ? EditorDesign.panelTitle : EditorDesign.sectionTitle)
+                .foregroundStyle(Color.primary)
             if let status {
                 Text(status).font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
                     .padding(.horizontal, 8).padding(.vertical, 3)

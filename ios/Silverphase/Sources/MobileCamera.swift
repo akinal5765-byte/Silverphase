@@ -710,7 +710,7 @@ struct MobileCameraView: View {
         }
     }
 
-    private var cameraHeader: some View { topControls }
+    private var cameraHeader: some View { topControls() }
 
     private func standardCameraControls(headerLeading: CGFloat = 0, headerTrailing: CGFloat = 0) -> some View {
         VStack(spacing: 8) {
@@ -775,7 +775,7 @@ struct MobileCameraView: View {
             ZStack {
                 cameraPanelContent(panel.size, previewSize: previewSize, outer: outer, tabletop: waist != nil,
                                    landscapeFinder: landscape?.finder, landscapeChrome: landscape?.chrome,
-                                   phoneOffset: phoneOffset, bottomCaptureFrame: bottomCaptureFrame)
+                                   landscapeStatusInset: landscape?.statusTrailingInset ?? 0, phoneOffset: phoneOffset, bottomCaptureFrame: bottomCaptureFrame)
                     .position(x: panel.midX, y: panel.midY)
 
                 if let rail, film != nil {
@@ -798,8 +798,8 @@ struct MobileCameraView: View {
     }
 
     private func cameraPanelContent(_ size: CGSize, previewSize: CGSize, outer: CGRect?, tabletop: Bool,
-                                    landscapeFinder: CGRect?, landscapeChrome: CGRect?, phoneOffset: CGFloat,
-                                    bottomCaptureFrame: CGRect?) -> some View {
+                                    landscapeFinder: CGRect?, landscapeChrome: CGRect?, landscapeStatusInset: CGFloat,
+                                    phoneOffset: CGFloat, bottomCaptureFrame: CGRect?) -> some View {
         // Reposition the existing preview rather than remounting its layer.
         // In the right lane preserve aspect-fit unless it leaves only narrow horizontal strips.
         let fillsRightLane = landscapeFinder.map {
@@ -846,7 +846,8 @@ struct MobileCameraView: View {
                 } else if let landscapeChrome {
                     // Mirror the full-width finder layout horizontally; the
                     // overlay's original top edge and gesture padding stay put.
-                    cameraHeader.frame(width: landscapeChrome.width)
+                    topControls(statusTrailingInset: landscapeStatusInset)
+                        .frame(width: landscapeChrome.width)
                         .offset(x: landscapeChrome.midX - size.width / 2)
                 } else if !tabletop {
                     cameraHeader
@@ -1405,7 +1406,7 @@ struct MobileCameraView: View {
         CameraControlOrientation(rotation: controlRotation, animated: !reduceMotion)
     }
 
-    private var topControls: some View {
+    private func topControls(statusTrailingInset: CGFloat = 0) -> some View {
         HStack(spacing: EditorDesign.unit * 2) {
             Button(action: returnFromCamera) {
                 Image(systemName: "chevron.left")
@@ -1424,10 +1425,12 @@ struct MobileCameraView: View {
             CameraStatusStrip(items: cameraStatusItems, rotation: controlRotation, animated: !reduceMotion) {
                 presentPanel($0)
             }
+            .padding(.trailing, statusTrailingInset)
         }
         // The header consumes the entire existing panel proposal. The
         // fixed back button takes its actual width; the status strip receives
-        // every remaining point, including in the folded/landscape variants.
+        // every remaining point after any actual right-side system reserve.
+        // Only the fully unfolded landscape caller supplies that reserve.
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Self.dockHorizontalInset)
         .padding(.top, 4)
@@ -1797,7 +1800,7 @@ struct MobileCameraView: View {
     private func detailSection<Content: View>(_ title: String, separated: Bool = true,
                                              @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: EditorDesign.sectionAfter) {
-            ToolSectionTitle(title: title, compact: true, subordinate: true)
+            ToolSectionTitle(title: title, compact: true, cameraGroup: true)
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)

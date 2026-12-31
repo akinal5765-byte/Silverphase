@@ -50,6 +50,7 @@ struct MobileDuoLandscapeCameraLayout {
     let chrome: CGRect
     let rail: CGRect
     let wheelAxis: CGFloat
+    let statusTrailingInset: CGFloat
 
     init?(panel: CGRect, viewport: CGRect) {
         guard panel.width > panel.height, panel.width >= 540, panel.height >= 255 else { return nil }
@@ -58,6 +59,12 @@ struct MobileDuoLandscapeCameraLayout {
         // The opened Duo camera uses the entire horizontal display, like
         // the optical viewfinder. Keep the normal top/bottom system bounds.
         chrome = CGRect(x: viewport.minX, y: panel.minY, width: viewport.width, height: panel.height)
+        // The physical camera canvas deliberately extends under both sides.
+        // Only the right-aligned status rail occupies the system-safe region;
+        // measure its trailing intrusion in the same actual scene coordinates.
+        // If the sidebar moves left, this becomes zero without moving Back,
+        // the film wallet, finder, shutter bank, or modal.
+        statusTrailingInset = max(0, chrome.maxX - panel.maxX)
         let left = chrome.minX + 12
         let top = panel.minY + max(60, min(72, panel.height * 0.25))
         rail = CGRect(x: left, y: top, width: split - left - 14, height: panel.maxY - top - 12)

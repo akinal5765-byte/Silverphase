@@ -387,6 +387,9 @@ enum MobileLockedCameraChecks {
                             abs(layout.finder.minX - full.width * 0.48) < 0.00001 &&
                             layout.finder.maxX == full.maxX && layout.finder.height == full.height,
                             "Wallet and finder use separate lanes; the finder extends to the physical screen edges")
+                try require(layout.statusTrailingInset == 48 &&
+                            layout.chrome.maxX - layout.statusTrailingInset == panel.maxX,
+                            "Only the right status rail must recover the actual side safe area")
                 guard let bank = MobileCameraViewfinderGeometry.unfoldedCaptureBankFrame(
                     panel: panel, landscapeFinder: layout.finder, isInner: true, hasDivision: false) else {
                     try require(false, "Fully unfolded landscape camera must have a bottom bank")
@@ -407,6 +410,8 @@ enum MobileLockedCameraChecks {
                     }
                     try require(split.chrome.minX == mirrored.minX && split.chrome.maxX == mirrored.maxX &&
                                 split.rail.minX == mirrored.minX + 12 &&
+                                split.statusTrailingInset == trailing &&
+                                split.chrome.maxX - split.statusTrailingInset == panel.maxX &&
                                 bank.minX == split.finder.minX && bank.maxX == mirrored.maxX &&
                                 bank.minY == panel.minY && bank.maxY == panel.maxY,
                                 "Swapping the sidebar must not shift the physical shutter/wallet layout")
