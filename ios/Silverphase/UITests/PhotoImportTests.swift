@@ -19,7 +19,8 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(shutter.waitForExistence(timeout: 10))
         let format = app.buttons["camera.status.format"]
         XCTAssertTrue(shutter.isHittable && options.isHittable && format.exists)
-        XCTAssertFalse(status.exists, "Original ratio need not occupy a status slot")
+        XCTAssertTrue(status.exists && status.isHittable, "Actual original ratio is a core shooting status")
+        XCTAssertEqual(status.value as? String, "Original ratio · 4:3")
         XCTAssertEqual(shutter.frame.midY, options.frame.midY, accuracy: 3)
         XCTAssertGreaterThan(options.frame.midX, shutter.frame.midX)
         let gallery = app.buttons["camera.latest"], film = app.buttons["camera.film"]
@@ -75,16 +76,11 @@ final class PhotoImportTests: XCTestCase {
             XCTAssertFalse(options.isEnabled)
             let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: options)
             XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 6), .completed)
-            if value == "Original ratio" {
-                XCTAssertFalse(status.exists)
-                options.tap()
-            } else {
-                XCTAssertTrue(status.waitForExistence(timeout: 4) && status.isHittable)
-                XCTAssertEqual(status.value as? String, badge)
-                status.tap()
-                XCTAssertTrue(rail.waitForExistence(timeout: 4))
-                app.buttons["camera.quick.back"].tap()
-            }
+            XCTAssertTrue(status.waitForExistence(timeout: 4) && status.isHittable)
+            XCTAssertEqual(status.value as? String, value == "Original ratio" ? "Original ratio · " + badge : badge)
+            status.tap()
+            XCTAssertTrue(rail.waitForExistence(timeout: 4))
+            app.buttons["camera.quick.back"].tap()
             XCTAssertTrue(aspect.waitForExistence(timeout: 4))
             XCTAssertEqual(aspect.value as? String, value)
         }
@@ -144,6 +140,7 @@ final class PhotoImportTests: XCTestCase {
         let autoFlash = app.buttons["Auto"].firstMatch
         XCTAssertTrue(autoFlash.waitForExistence(timeout: 4))
         autoFlash.tap()
+        XCTAssertTrue(autoFlash.isSelected)
         back.tap()
         XCTAssertEqual(flash.value as? String, "Auto")
         let grid = XCTAttachment(screenshot: app.screenshot())
@@ -211,6 +208,7 @@ final class PhotoImportTests: XCTestCase {
 
         app.terminate()
         openCamera()
+        XCTAssertEqual(flash.value as? String, "Auto", "An explicit flash mode survives a full app relaunch")
         XCTAssertEqual(grain.value as? String, "Off")
         XCTAssertEqual(diffusion.value as? String, "Glimmerglass")
         XCTAssertEqual(app.buttons["camera.exposure"].value as? String, 0.0.formatted(.number.precision(.fractionLength(1))))

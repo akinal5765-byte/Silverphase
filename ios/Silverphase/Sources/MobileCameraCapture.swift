@@ -123,7 +123,7 @@ struct MobileCameraConfiguration: @unchecked Sendable {
     let apertureSession = UUID()
     let apertureStops: [Float]
     var aperture: Float?
-    let flashModes: [AVCaptureDevice.FlashMode]
+    var flashModes: [AVCaptureDevice.FlashMode]
 }
 
 // Session and output operations are serialized on queue. The main actor uses
@@ -293,7 +293,7 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         }
     }
 
-    func updateCapturePreferences(prefersRAW: Bool, prefers12MP: Bool) async -> (format: MobileCaptureFormat, megapixels: Double)? {
+    func updateCapturePreferences(prefersRAW: Bool, prefers12MP: Bool) async -> (format: MobileCaptureFormat, megapixels: Double, flashModes: [AVCaptureDevice.FlashMode])? {
         await withCheckedContinuation { continuation in
             queue.async {
                 self.prefersRAW = prefersRAW
@@ -303,7 +303,8 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
                     return
                 }
                 let format = self.captureFormat()
-                continuation.resume(returning: (format, self.estimatedCaptureMegapixels(device: device, format: format)))
+                continuation.resume(returning: (format, self.estimatedCaptureMegapixels(device: device, format: format),
+                                                self.supportedFlashModes(on: device)))
                 self.prepareHighResolutionCapture(on: device, format: format)
             }
         }
@@ -555,7 +556,11 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             hasFrontCamera: devices[.front] != nil,
             hasPortraitCamera: activeLens.flatMap(portraitDevice(for:)) != nil,
             apertureStops: apertureStops(on: device), aperture: aperture,
-            flashModes: device.hasFlash ? [.off, .auto, .on].filter(output.supportedFlashModes.contains) : [.off])
+            flashModes: supportedFlashModes(on: device))
+    }
+
+    private func supportedFlashModes(on device: AVCaptureDevice) -> [AVCaptureDevice.FlashMode] {
+        device.hasFlash ? [.off, .auto, .on].filter(output.supportedFlashModes.contains) : [.off]
     }
 
     private func apertureStops(on device: AVCaptureDevice) -> [Float] {

@@ -90,6 +90,17 @@ enum MobileCameraAspect: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// A person's last explicit choice, independent of the currently attached
+/// lens, camera configuration, temperature, and locked-camera lifetime.
+enum MobileCameraFlashPreference: String, CaseIterable, Codable, Sendable {
+    case off, auto, on
+
+    static let preferenceKey = "mobile.camera.flash"
+    func effective(supported: [Self], hardwareAvailable: Bool = true) -> Self {
+        hardwareAvailable && supported.contains(self) ? self : .off
+    }
+}
+
 struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
     static func ownGrain(_ canonicalID: String) -> Double {
         switch canonicalID {
@@ -134,6 +145,9 @@ struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
     var grainSize: Double? = nil
     var grainSoftness: Double? = nil
     var diffusionSpread: Double? = nil
+    // Context-only preference. Optional for old AppContexts and sidecars;
+    // the still's actual flash use remains capture metadata, not film processing.
+    var preferredFlash: MobileCameraFlashPreference? = nil
 
     static let halationRange = 0.0...4.0
     static let grainRange = 0.0...2.0
@@ -159,6 +173,7 @@ struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
     // still-only edit. Only the native preview computes spatial halation.
     func viewfinderRecipe(native: Bool) -> Self {
         var recipe = self
+        recipe.preferredFlash = nil
         recipe.grainEnabled = nil
         recipe.grainMultiplier = nil
         recipe.grainSublayers = nil

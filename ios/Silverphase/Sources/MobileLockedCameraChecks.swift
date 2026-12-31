@@ -845,6 +845,8 @@ enum MobileLockedCameraChecks {
                       glyph: .symbol("camera.filters"), active: true, priority: .creative),
                 .init(destination: .aperture, identifier: "camera.status.aperture", title: "Aperture", value: "ƒ/1.8",
                       glyph: .text("ƒ/1.8"), active: true, priority: .aperture),
+                .init(destination: .halation, identifier: "camera.status.halation", title: "Halation", value: "Follow film",
+                      glyph: .halation(enabled: true), detail: "Film", priority: .halationDefault),
                 .init(destination: .exposure, identifier: "camera.status.exposure", title: "Exposure", value: "+1.0 EV",
                       glyph: .text("+1.0"), detail: "EV", active: true, priority: .exposure),
                 .init(destination: .preview, identifier: "camera.look-status", title: "Preview", value: "Unavailable",
@@ -859,9 +861,12 @@ enum MobileLockedCameraChecks {
             try require(Set(statusItems.map(\.id)).count == statusItems.count,
                         "Status items must identify their existing destinations uniquely")
             try require(CameraStatusItem.visible(statusItems, limit: 100).map(\.destination) == [.preview, .flash, .aspect, .format] &&
-                        CameraStatusItem.visible(statusItems, limit: 2).map(\.destination) == [.preview, .format] &&
+                        CameraStatusItem.visible(statusItems, limit: 2).map(\.destination) == [.aspect, .format] &&
                         CameraStatusItem.visible(statusItems, limit: 1).map(\.destination) == [.format],
                         "Show at most four statuses, select by actual importance, retain stable display order")
+            let creativeStates = statusItems.filter { [.diffusion, .aperture, .halation, .aspect, .format].contains($0.destination) }
+            try require(CameraStatusItem.visible(creativeStates, limit: 3).map(\.destination) == [.halation, .aspect, .format],
+                        "Film halation should outrank optional aperture and diffusion while preserving ratio and format")
             for width in [CGFloat(40), 100, 124, 235, 320] {
                 let strip = CameraStatusStrip(items: statusItems, rotation: 0, animated: false, select: { _ in })
                     .frame(width: width)
@@ -914,6 +919,25 @@ enum MobileLockedCameraChecks {
             try MobileDocument.applyCapturedRecipe(legacy, to: &legacyValues)
             try require(legacyValues["film_stock"]?.stringValue == "kodak_portra_400", "Legacy import changed its film")
             try require(legacyValues["exposure_compensation_ev"] == nil, "Legacy import invented an EV override")
+            try require(legacy.preferredFlash == nil, "Legacy contexts should inherit the off default")
+            for preferred in MobileCameraFlashPreference.allCases {
+                for supported in [[MobileCameraFlashPreference.off], [.off, .auto], [.off, .on], [.off, .auto, .on]] {
+                    for hardwareAvailable in [false, true] {
+                        let wanted = hardwareAvailable && supported.contains(preferred) ? preferred : .off
+                        try require(preferred.effective(supported: supported, hardwareAvailable: hardwareAvailable) == wanted,
+                                    "Flash capability fallback must never change the last explicit choice")
+                        // A newly attached compatible lens immediately restores it.
+                        try require(preferred.effective(supported: MobileCameraFlashPreference.allCases) == preferred,
+                                    "Flash preference did not recover after a temporary fallback")
+                    }
+                }
+                let context = MobileCameraRecipe(preferredFlash: preferred)
+                let imported = try JSONDecoder().decode(MobileCameraRecipe.self, from: JSONEncoder().encode(context))
+                try require(imported.preferredFlash == preferred && imported.viewfinderRecipe(native: true).preferredFlash == nil &&
+                            imported.viewfinderRecipe(native: false).preferredFlash == nil,
+                            "Lock-screen context must retain flash preference without invalidating live film previews")
+            }
+            checks.append("flash preference: old context compatibility, capability/thermal fallback and lock-screen context round-trips")
             try require(legacyValues["halation_active"] == nil && legacyValues["_grainAmount"] == nil &&
                         legacyValues["camera_diffusion_strength"]?.doubleValue == 0.5, "Legacy effects changed")
             checks.append("old lock-screen sidecars remain readable and preserve their original film policy")

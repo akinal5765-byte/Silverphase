@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import Combine
 import CoreImage
 import CoreMotion
 import Darwin
@@ -242,6 +243,23 @@ private struct CameraPhotoBounds: PreferenceKey {
 
 #endif
 
+private extension MobileCameraFlashPreference {
+    init(_ mode: AVCaptureDevice.FlashMode) {
+        switch mode {
+        case .auto: self = .auto
+        case .on: self = .on
+        default: self = .off
+        }
+    }
+    var captureMode: AVCaptureDevice.FlashMode {
+        switch self {
+        case .auto: .auto
+        case .on: .on
+        case .off: .off
+        }
+    }
+}
+
 struct MobileCameraView: View {
 #if SILVERPHASE_APP
     let initialHingeClosed: Bool?
@@ -289,6 +307,7 @@ struct MobileCameraView: View {
     @State private var lookUnavailable = false
     @State private var quickFilmWheelMounted = false
     @State private var filmPreviewSelection = MobileCameraFilmPreviewSelection()
+    @AppStorage(MobileCameraFlashPreference.preferenceKey) private var preferredFlash = MobileCameraFlashPreference.off
     @AppStorage("mobile.camera.metering") private var metering = MobileMeteringMode.sourceBrightness
     @AppStorage("mobile.camera.diffusion") private var diffusion = MobileDiffusionFilter.off
     @AppStorage("mobile.camera.halationEnabled") private var halationEnabled = true
@@ -311,6 +330,7 @@ struct MobileCameraView: View {
     // The secure capture extension cannot persist UserDefaults. Keep controls
     // in session state, seeded from CameraCaptureIntent.appContext below.
     @State private var filmID = ""
+    @State private var preferredFlash = MobileCameraFlashPreference.off
     @State private var metering = MobileMeteringMode.sourceBrightness
     @State private var diffusion = MobileDiffusionFilter.off
     @State private var halationEnabled = true
@@ -351,7 +371,7 @@ struct MobileCameraView: View {
     @State private var lens = MobileCameraLens.wide
     @State private var rearLens = MobileCameraLens.wide
     @State private var switching = false
-    @State private var flash = AVCaptureDevice.FlashMode.off
+    @State private var observedFlashAvailable = false
     @State private var exposure: Double = 0
     // The sensor point survives an aperture/rotation change; the projected
     // point is optional because the locked subject can leave the live crop.
@@ -500,6 +520,7 @@ struct MobileCameraView: View {
         var context = stillRecipe.withoutExposureCompensation
         context.prefersRAW = prefersRAW
         context.prefers12MP = prefers12MP
+        context.preferredFlash = preferredFlash
         return context
     }
 
@@ -1143,9 +1164,10 @@ struct MobileCameraView: View {
         .task {
             defer { loadedCameraContext = true }
             let initial = stillRecipe
+            let initialFlash = preferredFlash
             do {
                 guard let saved = try await SilverphaseCameraCaptureIntent.appContext,
-                      stillRecipe == initial, !shotInProgress else { return }
+                      stillRecipe == initial, preferredFlash == initialFlash, !shotInProgress else { return }
                 // Do not overwrite a choice made while context was loading.
                 if let id = saved.filmID, films.contains(where: { $0.id == id }) { filmID = id }
                 metering = saved.metering; diffusion = saved.diffusion
@@ -1165,6 +1187,7 @@ struct MobileCameraView: View {
                 outputAspect = saved.outputAspect ?? .original
                 prefersRAW = saved.prefersRAW ?? MobileCameraRecipe.defaultPrefersRAW
                 prefers12MP = saved.prefers12MP ?? MobileCameraRecipe.defaultPrefers12MP
+                preferredFlash = saved.preferredFlash ?? .off
             } catch {
                 Logger(subsystem: "com.silverphase.editor", category: "LockedCamera")
                     .notice("Using default camera preferences; app context unavailable")
@@ -1174,6 +1197,9 @@ struct MobileCameraView: View {
             if hasMountedViewfinder && loadedCameraContext && !isLayoutCheck { await startCamera() }
         }
 #endif
+        .task(id: configuration?.apertureSession) {
+            if !isLayoutCheck { await observeFlashAvailability() }
+        }
         .task(id: canRunCamera) {
             if canRunCamera && !isLayoutCheck { await trackDeviceOrientation() }
         }
@@ -1374,6 +1400,7 @@ struct MobileCameraView: View {
                     .frame(width: Self.controlDiameter, height: Self.controlDiameter)
                     .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel(T("Back to Library", "返回图库", "返回圖庫"))
             .accessibilityIdentifier("camera.back")
             .modifier(ChromeSurface(radius: Self.controlRadius, interactive: true))
@@ -1384,17 +1411,22 @@ struct MobileCameraView: View {
                 presentPanel($0)
             }
         }
+        // The header consumes the entire existing panel proposal. The
+        // fixed back button takes its actual width; the status strip receives
+        // every remaining point, including in the folded/landscape variants.
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Self.dockHorizontalInset)
         .padding(.top, 4)
         .environment(\.layoutDirection, .leftToRight)
     }
 
     private var flashIcon: String {
-        flash == .off ? "bolt.slash" : flash == .auto ? "bolt.badge.automatic" : "bolt.fill"
+        effectiveFlash == .off ? "bolt.slash" : effectiveFlash == .auto ? "bolt.badge.automatic" : "bolt.fill"
     }
 
     private var effectiveFlash: AVCaptureDevice.FlashMode {
-        availableFlashModes.contains(flash) ? flash : .off
+        preferredFlash.effective(supported: supportedFlashModes.map(MobileCameraFlashPreference.init),
+                                 hardwareAvailable: liveFlashAvailable).captureMode
     }
 
     private var aspectStatus: String {
@@ -1405,8 +1437,9 @@ struct MobileCameraView: View {
         var items: [CameraStatusItem] = []
         let editable = !shotInProgress && !showingCameraModal
         // A capture-state status is not a comprehensive settings list.
-        // Development-only effects (grain, halation), guides and film
-        // metering are accessible from the quick-controls panel, not badges.
+        // Grain, guides and film metering remain in the quick-controls panel.
+        // Halation is intentionally useful for a film photographer, both
+        // when following the stock and when explicitly changed.
         if diffusion != .off {
             items.append(.init(destination: .diffusion, identifier: "camera.status.diffusion",
                                title: diffusionTitle, value: diffusion.title,
@@ -1417,6 +1450,19 @@ struct MobileCameraView: View {
                                title: T("Aperture", "光圈", "光圈"), value: apertureTitle(aperture),
                                glyph: .text(apertureTitle(aperture)), active: true,
                                enabled: editable && cameraAvailable && !focusLocked, priority: .aperture))
+        }
+        if film != nil {
+            let mode = selectedHalation
+            let customized = mode != .profile || abs(halationAmount - 1) > 0.0001 ||
+                abs(halationScatter - 1) > 0.0001 ||
+                (film?.id == "cinestill_800t" && abs(halationHeadroom - 4) > 0.0001)
+            let shortMode = mode == .profile ? T("Film", "胶片", "膠片") :
+                mode == .weak ? T("Med.", "中", "中") : mode.title
+            items.append(.init(destination: .halation, identifier: "camera.status.halation",
+                               title: halationTitle, value: mode.title,
+                               glyph: .halation(enabled: halationEnabled), detail: shortMode,
+                               active: customized, enabled: editable,
+                               priority: customized ? .halationAdjusted : .halationDefault))
         }
         if abs(exposure) > 0.0001 {
             let ev = exposure.formatted(.number.sign(strategy: .always(includingZero: false)).precision(.fractionLength(1)))
@@ -1430,17 +1476,25 @@ struct MobileCameraView: View {
         // Show only an armed/automatic, supported flash. "Off" is not an
         // active exposure condition and need not permanently take a slot.
         let mode = effectiveFlash
-        if availableFlashModes.count >= 2 && mode != .off {
+        if supportedFlashModes.count >= 2 && mode != .off {
             items.append(.init(destination: .flash, identifier: "camera.status.flash",
                                title: T("Flash", "闪光灯", "閃光燈"), value: flashTitle(mode),
                                glyph: .symbol(mode == .auto ? "bolt.badge.automatic" : "bolt.fill"),
                                active: true, enabled: editable && ready, priority: .flash))
+        } else if flashTemporarilyUnavailable && preferredFlash != .off {
+            // Genuine degradation of a selected flash mode matters before
+            // the next exposure. The user can explicitly turn it off here.
+            items.append(.init(destination: .flash, identifier: "camera.status.flash",
+                               title: T("Flash", "闪光灯", "閃光燈"),
+                               value: T("Temporarily unavailable", "暂时不可用", "暫時不可用"),
+                               glyph: .symbol("bolt.slash"), active: true, enabled: editable && ready, priority: .flash))
         }
-        if outputAspect != .original {
-            items.append(.init(destination: .aspect, identifier: "camera.status.aspect",
-                               title: T("Output aspect ratio", "直出比例", "直出比例"), value: aspectStatus,
-                               glyph: .text(aspectStatus), active: true, enabled: editable, priority: .aspect))
-        }
+        let ratioValue = outputAspect == .original
+            ? T("Original ratio", "原始比例", "原始比例") + " · " + aspectStatus : aspectStatus
+        items.append(.init(destination: .aspect, identifier: "camera.status.aspect",
+                           title: T("Output aspect ratio", "直出比例", "直出比例"), value: ratioValue,
+                           glyph: .text(aspectStatus), active: outputAspect != .original,
+                           enabled: editable, priority: .aspect))
         if let format = updatedCaptureFormat ?? quickFormat {
             // The actual session format wins over the requested preference,
             // e.g. portrait/unsupported RAW capability or memory fallback.
@@ -1569,12 +1623,12 @@ struct MobileCameraView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, EditorDesign.contentInset)
-                .padding(.bottom, EditorDesign.gutter)
+                .padding(.bottom, panel == .grid ? EditorDesign.contentInset : EditorDesign.gutter)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                     if panel.usesFinder && panel != .grid { detailContentHeight = $0 }
                 }
             }
-            .scrollIndicators(.hidden)
+            .scrollIndicators(panel == .grid ? .automatic : .hidden)
             .id(panel)
         }
         .buttonStyle(.plain)
@@ -1637,7 +1691,7 @@ struct MobileCameraView: View {
             effectButton(.exposure, id: "camera.exposure", icon: "plusminus", title: T("Film EV", "胶片曝光", "膠片曝光"),
                          value: exposure.formatted(.number.precision(.fractionLength(1))), active: exposure != 0)
             AnyView(compositionMenu)
-            effectButton(.halation, id: "camera.halation", icon: "sun.haze", title: halationTitle,
+            effectButton(.halation, id: "camera.halation", icon: "", title: halationTitle,
                          value: selectedHalation.title, active: halationEnabled)
             effectButton(.grain, id: "camera.grain", icon: "aqi.medium", title: grainTitle,
                          value: amountTitle(grainEnabled, grainMultiplier), active: grainEnabled)
@@ -1655,7 +1709,8 @@ struct MobileCameraView: View {
     private func effectButton(_ target: CameraPanel, id: String, icon: String, title: String,
                               value: String, active: Bool) -> some View {
         Button { presentPanel(target) } label: {
-            CameraQuickTile(icon: icon, title: title, value: value, active: active)
+            CameraQuickTile(icon: icon, title: title, value: value, active: active,
+                            halation: target == .halation ? halationEnabled : nil)
         }
         .accessibilityLabel(title)
         .accessibilityValue(value)
@@ -1769,9 +1824,15 @@ struct MobileCameraView: View {
                             range: MobileCameraRecipe.exposureCompensationRange, step: 1.0 / 3, baseline: 0)
             case .flash:
                 choice([AVCaptureDevice.FlashMode.auto, .on, .off].filter { availableFlashModes.contains($0) },
-                       selection: flash, title: flashTitle) { mode in
-                    if ready && availableFlashModes.contains(mode) { flash = mode }
+                       selection: effectiveFlash, title: flashTitle) { mode in
+                    if ready && availableFlashModes.contains(mode) { preferredFlash = MobileCameraFlashPreference(mode) }
                 }.disabled(!ready)
+                if flashTemporarilyUnavailable {
+                    Text(T("The flash is temporarily unavailable. Your preferred mode returns when it is ready.",
+                           "闪光灯暂时不可用，恢复后将自动使用上次选择的模式。",
+                           "閃光燈暫時不可用，恢復後將自動使用上次選擇的模式。"))
+                        .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
+                }
             case .aspect:
                 aspectRail
             case .format:
@@ -2684,17 +2745,47 @@ struct MobileCameraView: View {
         }
     }
 
-    private var availableFlashModes: [AVCaptureDevice.FlashMode] {
+    private var supportedFlashModes: [AVCaptureDevice.FlashMode] {
 #if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
         if isToolbarShutterCheck { return [.off, .auto, .on] }
 #endif
         return configuration?.flashModes ?? [.off]
     }
 
+    private var liveFlashAvailable: Bool {
+#if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
+        if isToolbarShutterCheck { return true }
+#endif
+        // The observation invalidates the UI; read the actual device again
+        // at use time so a thermal change just before shutter is not stale.
+        let current = configuration?.device.isFlashAvailable ?? false
+        return observedFlashAvailable == current ? observedFlashAvailable : current
+    }
+
+    private var availableFlashModes: [AVCaptureDevice.FlashMode] {
+        liveFlashAvailable ? supportedFlashModes : [.off]
+    }
+
+    private var flashTemporarilyUnavailable: Bool {
+        supportedFlashModes.count >= 2 && !liveFlashAvailable
+    }
+
+    @MainActor private func observeFlashAvailability() async {
+        guard let configuration else { observedFlashAvailable = false; return }
+        let session = configuration.apertureSession
+        // AVFoundation documents flashAvailable as KVO-observable. Thermal
+        // availability can change without the session's supported modes.
+        for await available in configuration.device.publisher(for: \.isFlashAvailable, options: [.initial, .new]).values {
+            guard !Task.isCancelled, self.configuration?.apertureSession == session else { return }
+            observedFlashAvailable = available
+        }
+    }
+
     private var flashMenu: some View {
         effectButton(.flash, id: "camera.flash", icon: flashIcon, title: T("Flash", "闪光灯", "閃光燈"),
-                     value: flashTitle(flash), active: flash != .off)
-            .disabled(!ready || availableFlashModes.count < 2)
+                     value: flashTemporarilyUnavailable ? T("Temporarily unavailable", "暂时不可用", "暫時不可用") : flashTitle(effectiveFlash),
+                     active: effectiveFlash != .off || (flashTemporarilyUnavailable && preferredFlash != .off))
+            .disabled(!ready || supportedFlashModes.count < 2)
     }
 
     private func flashTitle(_ mode: AVCaptureDevice.FlashMode) -> String {
@@ -2741,6 +2832,7 @@ struct MobileCameraView: View {
             guard canRunCamera, configuration?.apertureSession == session else { return }
             updatedCaptureFormat = updated?.format
             updatedCaptureMegapixels = updated?.megapixels
+            if let updated { configuration?.flashModes = updated.flashModes }
         }
     }
 
@@ -3041,7 +3133,6 @@ struct MobileCameraView: View {
             configuration = available
             updatedCaptureFormat = nil
             updatedCaptureMegapixels = nil
-            if !available.flashModes.contains(flash) { flash = .off }
 #if SILVERPHASE_APP
             nativeResumeAwaitingStart = false
             if !camera.session.isInterrupted { nativeSceneInterrupted = false }
@@ -3328,7 +3419,7 @@ struct MobileCameraView: View {
         // also covers the ordinary fold-closed camera (not just rear selfies).
         let outerFinder = usesFullOuterAperture ? camera.lookGeometry() : nil
 #endif
-        let selectedFlash: AVCaptureDevice.FlashMode = availableFlashModes.contains(flash) ? flash : .off
+        let selectedFlash = effectiveFlash
         let selectedLens = lens
         let usesDepth = portraitMode
         let mirrored = lens == .front && mirrorsFrontCamera

@@ -89,20 +89,43 @@ enum CameraPanel: Hashable {
     }
 }
 
+/// A small bright source with soft, progressively fainter rings around its
+/// edge: film halation, not a sun, white-balance light, or scene icon.
+struct CameraHalationGlyph: View {
+    let size: CGFloat
+    var enabled = true
+
+    var body: some View {
+        ZStack {
+            Circle().strokeBorder(lineWidth: max(1, size * 0.055)).opacity(0.35)
+            Circle().strokeBorder(lineWidth: max(1, size * 0.07))
+                .frame(width: size * 0.72, height: size * 0.72).opacity(0.78)
+            Circle().fill().frame(width: size * 0.35, height: size * 0.35)
+            if !enabled {
+                Capsule().fill().frame(width: size * 0.93, height: max(1.5, size * 0.08))
+                    .rotationEffect(.degrees(45))
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
 /// Camera status is a projection of the current capture state, not a
 /// second editor. Every item opens the same existing detail destination.
 struct CameraStatusItem: Identifiable {
     enum Glyph {
         case symbol(String, slash: Bool = false)
         case text(String)
+        case halation(enabled: Bool)
     }
 
     // Rank by the chance that missing the state changes the user's next
     // capture. Keep the optional development effects below camera-native
     // settings and genuine preview failure, irrespective of visual order.
     enum Priority: Int {
-        case creative = 40, aperture = 50, previewPaused = 60
-        case exposure = 70, flash = 80, aspect = 85, previewFailure = 90, format = 100
+        case creative = 40, aperture = 50, previewPaused = 60, halationDefault = 65
+        case exposure = 70, halationAdjusted = 75, flash = 80, previewFailure = 90, aspect = 95, format = 100
     }
     static let maximumVisibleCount = 4
 
@@ -149,6 +172,8 @@ struct CameraStatusStrip: View {
                                 .font(.system(size: 17, weight: .semibold))
                         case let .text(text):
                             Text(text).font(.caption.monospaced().weight(.semibold))
+                        case let .halation(enabled):
+                            CameraHalationGlyph(size: 18, enabled: enabled)
                         }
                         if let detail = item.detail {
                             Text(detail).font(EditorDesign.caption.monospacedDigit())
@@ -200,11 +225,14 @@ struct CameraQuickTile: View {
     var value: String = ""
     var glyphText: String? = nil
     var active = false
+    var halation: Bool? = nil
 
     var body: some View {
         VStack(spacing: 8) {
             Group {
-                if let glyphText {
+                if let halation {
+                    CameraHalationGlyph(size: 26, enabled: halation)
+                } else if let glyphText {
                     Text(glyphText)
                         .font(.system(size: 17, weight: .semibold, design: .monospaced))
                         .lineLimit(1)
