@@ -49,6 +49,22 @@ enum MobileDiffusionFilter: String, CaseIterable, Codable, Sendable {
     }
 }
 
+// Same modes used by the editor; the inverse anti-halation strengths
+// must remain wire-compatible with the engine.
+enum MobileHalationMode: String, CaseIterable, Codable, Sendable {
+    case profile, none, weak, strong, off
+
+    @MainActor var title: String {
+        switch self {
+        case .profile: T("Follow film", "跟随胶片", "跟隨膠片")
+        case .none: T("High", "强", "強")
+        case .weak: T("Medium", "中", "中")
+        case .strong: T("Low", "弱", "弱")
+        case .off: T("Off", "关闭", "關閉")
+        }
+    }
+}
+
 /// Long-to-short side presets. The preview connection and the oriented
 /// still can have different axes, so resolve each in its own coordinates.
 enum MobileCameraAspect: String, CaseIterable, Codable, Sendable {
@@ -75,6 +91,17 @@ enum MobileCameraAspect: String, CaseIterable, Codable, Sendable {
 }
 
 struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
+    static func ownGrain(_ canonicalID: String) -> Double {
+        switch canonicalID {
+        case "kodak_tri_x_400": 1.70
+        case "ilford_hp5_plus_400": 1.49
+        case "kodak_tmax_100": 0.74
+        case "fujifilm_neopan_acros_100_ii": 0.64
+        default: 1
+        }
+    }
+    static func supportsGrainSublayers(_ canonicalID: String) -> Bool { ownGrain(canonicalID) == 1 }
+
     static let defaultPrefersRAW = true
     static let defaultPrefers12MP = true
     static let exposureCompensationRange: ClosedRange<Double> = -4...4
@@ -100,8 +127,16 @@ struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
     var grainMultiplier: Double? = nil
     var diffusionStrength: Double? = nil
 
-    static let halationRange = 0.1...4.0
-    static let grainRange = 0.1...2.0
+    var halationMode: MobileHalationMode? = nil
+    var halationScatter: Double? = nil
+    var halationHeadroom: Double? = nil
+    var grainSublayers: Bool? = nil
+    var grainSize: Double? = nil
+    var grainSoftness: Double? = nil
+    var diffusionSpread: Double? = nil
+
+    static let halationRange = 0.0...4.0
+    static let grainRange = 0.0...2.0
     static let diffusionRange = 0.125...2.0
 
     private func bounded(_ value: Double?, in range: ClosedRange<Double>, fallback: Double) -> Double {
@@ -113,15 +148,30 @@ struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
     var resolvedGrain: Double { bounded(grainMultiplier, in: Self.grainRange, fallback: 1) }
     var resolvedDiffusion: Double { bounded(diffusionStrength, in: Self.diffusionRange, fallback: 0.5) }
 
+    var resolvedHalationMode: MobileHalationMode { halationEnabled == false ? .off : halationMode ?? .profile }
+    var resolvedHalationScatter: Double { bounded(halationScatter, in: 0...1, fallback: 1) }
+    var resolvedHalationHeadroom: Double { bounded(halationHeadroom, in: 0...8, fallback: 4) }
+    var resolvedGrainSize: Double { bounded(grainSize, in: 0.5...2, fallback: 1) }
+    var resolvedGrainSoftness: Double { bounded(grainSoftness, in: 0...2, fallback: 1) }
+    var resolvedDiffusionSpread: Double { bounded(diffusionSpread, in: 0.5...2, fallback: 1) }
+
     // Never invalidate a colour table or wait for a frame to reflect a
     // still-only edit. Only the native preview computes spatial halation.
     func viewfinderRecipe(native: Bool) -> Self {
         var recipe = self
         recipe.grainEnabled = nil
         recipe.grainMultiplier = nil
+        recipe.grainSublayers = nil
+        recipe.grainSize = nil
+        recipe.grainSoftness = nil
+        recipe.halationHeadroom = nil  // SDR video has no still-RAW highlight headroom.
         if !native { recipe.halationEnabled = nil }
-        if recipe.halationEnabled != true { recipe.halationAmount = nil }
-        if diffusion == .off { recipe.diffusionStrength = nil }
+        if recipe.halationEnabled != true || recipe.halationMode == .off {
+            recipe.halationAmount = nil
+            recipe.halationMode = nil
+            recipe.halationScatter = nil
+        }
+        if diffusion == .off { recipe.diffusionStrength = nil; recipe.diffusionSpread = nil }
         return recipe
     }
 
@@ -164,11 +214,20 @@ struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
             "auto_exposure": .bool(metering.usesFilmMeter),
             "camera_diffusion_active": .bool(diffusion != .off),
             "camera_diffusion_strength": .double(resolvedDiffusion),
-            "camera_diffusion_range": .double(1),
+            "camera_diffusion_range": .double(resolvedDiffusionSpread),
         ]
-        if let halationEnabled { result["halation_active"] = .bool(halationEnabled) }
+        if let halationEnabled { result["halation_active"] = .bool(halationEnabled && halationMode != .off) }
+        if let halationMode {
+            if halationMode == .off { result["halation_active"] = .bool(false) }
+            else { result["antihalation_mode"] = .string(halationMode.rawValue) }
+        }
+        if halationScatter != nil { result["halation_scatter_amount"] = .double(resolvedHalationScatter) }
+        if halationHeadroom != nil { result["halation_headroom_ev"] = .double(resolvedHalationHeadroom) }
         if halationAmount != nil { result["halation_amount"] = .double(resolvedHalation) }
         if let grainEnabled { result["grain_active"] = .bool(grainEnabled) }
+        if let grainSublayers { result["grain_sublayers_active"] = .bool(grainSublayers) }
+        if grainSize != nil { result["grain_size_scale"] = .double(resolvedGrainSize) }
+        if grainSoftness != nil { result["_grainSoftness"] = .double(resolvedGrainSoftness) }
         // The editor multiplies by the selected stock's own grain exactly once.
         if grainMultiplier != nil { result["_grainAmount"] = .double(resolvedGrain) }
         if let ev = resolvedExposureCompensationEV {

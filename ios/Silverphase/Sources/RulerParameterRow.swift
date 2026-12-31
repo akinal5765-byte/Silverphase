@@ -11,6 +11,7 @@ struct RulerParameterRow: View {
     var scalesToWidth = false
     var referenceValue: Double? = nil
     var onInteraction: ((Bool) -> Void)? = nil
+    var identifier: String? = nil
     let onReset: () -> Void
     @State private var preview: Double?
     @State private var entering = false
@@ -49,7 +50,7 @@ struct RulerParameterRow: View {
                 .frame(maxWidth: .infinity, minHeight: EditorDesign.hitSize, maxHeight: EditorDesign.hitSize)
                 .clipped()
                 .accessibilityElement().accessibilityLabel(title)
-                .accessibilityIdentifier("ruler." + title)
+                .accessibilityIdentifier(identifier ?? "ruler." + title)
                 .accessibilityValue(label)
                 .accessibilityHint(T("Double-tap the ruler to restore the default", "双击刻度尺恢复默认值", "按兩下刻度尺恢復預設值"))
                 .accessibilityAction(named: T("Restore the default", "恢复默认值", "恢復預設值")) { preview = nil; onReset() }
@@ -68,5 +69,25 @@ struct RulerParameterRow: View {
                 if let number = Double(localized), number.isFinite { let bounds = entryRange ?? range; value = min(bounds.upperBound, max(bounds.lowerBound, number)) }
             }
         } message: { Text(String(format: T("Range %g to %g", "范围 %g 至 %g", "範圍 %g 至 %g"), (entryRange ?? range).lowerBound, (entryRange ?? range).upperBound)) }
+    }
+}
+
+
+// Shared checkmark row for editor and camera recipes.
+struct ParameterFlagRow: View {
+    let title: String
+    @Binding var value: Bool
+    var body: some View {
+        Button { value.toggle() } label: {
+            HStack {
+                Text(title).font(EditorDesign.parameter).foregroundStyle(MobileStyle.secondaryText)
+                Spacer()
+                ZStack {
+                    RoundedRectangle(cornerRadius: 3).strokeBorder(value ? MobileStyle.accent : .white.opacity(0.3), lineWidth: 1)
+                    if value { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(MobileStyle.accent) }
+                }.frame(width: 14, height: 14)
+            }.frame(height: MobileStyle.row).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(title)
+            .accessibilityValue(value ? T("On", "已开启", "已開啟") : T("Off", "已关闭", "已關閉"))
     }
 }

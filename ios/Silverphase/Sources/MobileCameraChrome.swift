@@ -69,13 +69,13 @@ struct AdjustmentNumberTransition: ViewModifier {
 
 /// A single destination keeps the film picker, aperture bank and finder
 /// adjustments mutually exclusive, including hardware-shutter transitions.
-enum CameraPanel: Equatable {
-    case closed, films, aperture, grid, halation, grain, diffusion, exposure
+enum CameraPanel: Hashable {
+    case closed, films, aperture, grid, halation, grain, diffusion, exposure, flash, aspect, format, metering, composition, preview
 
     var usesFinder: Bool {
         switch self {
-        case .closed, .films, .aperture: false
-        case .grid, .halation, .grain, .diffusion, .exposure: true
+        case .closed, .films: false
+        case .grid, .aperture, .halation, .grain, .diffusion, .exposure, .flash, .aspect, .format, .metering, .composition, .preview: true
         }
     }
 }
@@ -120,38 +120,25 @@ struct CameraQuickTile: View {
     }
 }
 
-struct CameraEffectRuler: View {
-    @Binding var value: Double
+struct CameraChoiceRow: View {
     let title: String
-    let id: String
-    let range: ClosedRange<Double>
-    let step: Double
-    let baseline: Double
-    let suffix: String
-    let resetTitle: String
+    var selected: Bool
+    var action: () -> Void
 
     var body: some View {
-        let readout = value.formatted(.number.precision(.fractionLength(0...3))) + suffix
-        VStack(spacing: 0) {
-            HStack {
-                Text(readout).monospacedDigit().font(.headline)
-                Spacer()
-                Button(resetTitle) { value = baseline }
-                    .font(.subheadline.weight(.medium))
+        Button(action: action) {
+            HStack(spacing: EditorDesign.gutter) {
+                Text(title).font(EditorDesign.parameter)
+                    .foregroundStyle(selected ? .white : MobileStyle.secondaryText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "checkmark").font(EditorDesign.sectionTitle)
                     .foregroundStyle(MobileStyle.accent)
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier(id + ".reset")
+                    .opacity(selected ? 1 : 0)
             }
-            ToolTickRuler(value: $value, range: range, keyMarks: [baseline], anchor: baseline,
-                          step: step, resolution: step, commitsWhileDragging: true,
-                          onPreview: { _ in }, onDragging: { _ in }, onEnd: {}, onReset: { value = baseline })
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(title)
-                .accessibilityValue(readout)
-                .accessibilityIdentifier(id + ".ruler")
-                .accessibilityAdjustableAction { direction in
-                    value = ToolRulerScale.advanced(value, forward: direction == .increment, range: range, resolution: step)
-                }
+            .frame(minHeight: EditorDesign.hitSize)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

@@ -387,6 +387,14 @@ enum MobileLockedCameraChecks {
                             abs(layout.finder.minX - full.width * 0.48) < 0.00001 &&
                             layout.finder.maxX == full.maxX && layout.finder.height == full.height,
                             "Wallet and finder use separate lanes; the finder extends to the physical screen edges")
+                guard let bank = MobileCameraViewfinderGeometry.unfoldedCaptureBankFrame(
+                    panel: panel, landscapeFinder: layout.finder, isInner: true, hasDivision: false) else {
+                    try require(false, "Fully unfolded landscape camera must have a bottom bank")
+                    continue
+                }
+                try require(panel.contains(bank) && layout.finder.contains(bank) &&
+                            bank.minX > rail.maxX && bank.maxY == panel.maxY && bank.width >= 232,
+                            "Landscape bottom controls stay in the right safe finder lane without squeezing the shutter row")
                 for aspect in [CGFloat(3.0 / 4.0), 4.0 / 3.0] {
                     let image = MobileCameraViewfinderGeometry.imageSize(in: layout.finder.size, aspect: aspect, fillsPanel: false)
                     try require(image.width <= layout.finder.width + 0.00001 &&
@@ -431,6 +439,14 @@ enum MobileLockedCameraChecks {
             let portrait = CGRect(x: 0, y: 0, width: 514, height: 820)
             try require(MobileDuoLandscapeCameraLayout(panel: portrait, viewport: portrait) == nil,
                         "The split layout is not shown in portrait")
+            try require(MobileCameraViewfinderGeometry.unfoldedCaptureBankFrame(
+                panel: portrait, landscapeFinder: nil, isInner: true, hasDivision: false) == portrait,
+                "Fully unfolded portrait camera mounts its upright bottom bank across the safe screen")
+            try require(MobileCameraViewfinderGeometry.unfoldedCaptureBankFrame(
+                panel: portrait, landscapeFinder: nil, isInner: false, hasDivision: false) == nil &&
+                MobileCameraViewfinderGeometry.unfoldedCaptureBankFrame(
+                    panel: portrait, landscapeFinder: nil, isInner: true, hasDivision: true) == nil,
+                "Folded, standard, tabletop and book-fold layouts must retain their original controls")
             checks.append("landscape film lane and right finder geometry, including asymmetric safe areas")
 
             // Pixel dimensions transcribed from the reported right lane;

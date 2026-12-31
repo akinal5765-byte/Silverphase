@@ -42,7 +42,10 @@ final class PhotoImportTests: XCTestCase {
         for (label, value, badge) in [("2.35:1", "2.35:1", "2.35:1"), ("XPan · 65:24", "XPan", "XPan"), ("Original ratio", "Original ratio", "4:3")] {
             aspect.tap()
             let choice = app.buttons[label].firstMatch
-            XCTAssertTrue(choice.waitForExistence(timeout: 3)); choice.tap()
+            XCTAssertTrue(choice.waitForExistence(timeout: 3))
+            if !choice.isHittable { app.scrollViews.firstMatch.swipeUp() }
+            choice.tap()
+            app.buttons["camera.quick.back"].tap()
             let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: aspect)
             XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 3), .completed)
             XCTAssertGreaterThanOrEqual(aspect.frame.width, 62)
@@ -114,26 +117,28 @@ final class PhotoImportTests: XCTestCase {
         let autoFlash = app.buttons["Auto"].firstMatch
         XCTAssertTrue(autoFlash.waitForExistence(timeout: 4))
         autoFlash.tap()
+        back.tap()
         XCTAssertEqual(flash.value as? String, "Auto")
         let grid = XCTAttachment(screenshot: app.screenshot())
         grid.name = "Camera quick controls"; grid.lifetime = .keepAlways; add(grid)
         grain.tap()
         let amount = changeAmount("camera.grain")
-        let toggle = app.switches["camera.grain.enabled"]
+        let toggle = app.buttons["camera.grain.enabled"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 4))
         toggle.tap()
         back.tap()
         XCTAssertEqual(grain.value as? String, "Off")
         halo.tap()
+        XCTAssertTrue(app.buttons["High"].exists && app.buttons["Medium"].exists && app.buttons["Low"].exists)
+        app.buttons["High"].tap()
         _ = changeAmount("camera.halation")
-        app.buttons["camera.halation.reset"].tap()
+        app.descendants(matching: .any)["camera.halation.ruler"].doubleTap()
+        app.buttons["Follow film"].tap()
         back.tap()
         XCTAssertEqual(halo.value as? String, "Follow film")
 
         diffusion.tap()
-        let family = app.buttons["camera.diffusion.family"]
-        XCTAssertTrue(family.waitForExistence(timeout: 4))
-        family.tap()
+        let family = app.descendants(matching: .any)["camera.diffusion.family"]
         let glimmer = app.buttons["Glimmerglass"].firstMatch
         XCTAssertTrue(glimmer.waitForExistence(timeout: 4))
         glimmer.tap()
@@ -143,10 +148,13 @@ final class PhotoImportTests: XCTestCase {
         let balanced = app.buttons["Balanced"].firstMatch
         XCTAssertTrue(balanced.waitForExistence(timeout: 4))
         balanced.tap()
+        back.tap()
         app.buttons["camera.outputAspect"].tap()
         let ratio = app.buttons["XPan · 65:24"].firstMatch
         XCTAssertTrue(ratio.waitForExistence(timeout: 4))
+        if !ratio.isHittable { app.scrollViews.firstMatch.swipeUp() }
         ratio.tap()
+        back.tap()
         app.buttons["camera.exposure"].tap()
         _ = changeAmount("camera.exposure")
         app.buttons["camera.quick.close"].tap()
@@ -271,6 +279,7 @@ final class PhotoImportTests: XCTestCase {
             let raw = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Prefer RAW capture")).firstMatch
             XCTAssertTrue(raw.waitForExistence(timeout: 3))
             raw.tap()
+            app.buttons["camera.quick.back"].tap()
             let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 let value = format.value as? String
                 return value == (initialFormat == "ProRAW" ? "JPEG" : "ProRAW")
@@ -340,11 +349,16 @@ final class PhotoImportTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.7)) // Wait for the native glass menu animation in the evidence.
         let evidence = XCTAttachment(screenshot: app.screenshot()); evidence.name = "Camera film exposure"; evidence.lifetime = .keepAlways; add(evidence)
         let help = app.buttons["camera.exposure-reference-help"].firstMatch
-        XCTAssertTrue(help.exists); help.tap()
+        XCTAssertTrue(help.exists)
+        if !help.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        help.tap()
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 4))
         XCTAssertTrue(alert.staticTexts.allElementsBoundByIndex.contains { $0.label.contains("RAW") })
-        alert.buttons.firstMatch.tap(); meter.tap(); other.tap()
+        alert.buttons.firstMatch.tap()
+        if !other.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        other.tap()
+        app.buttons["camera.quick.back"].tap()
         XCTAssertEqual(meter.value as? String, options[1])
         // The second launch uses the same test-only suite and must honor the
         // manual choice, without setting or "resetting" any normal app preference.
@@ -1494,11 +1508,11 @@ final class PhotoImportTests: XCTestCase {
         return CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
     }
 
-    @MainActor private func assertDuoGrip(_ app: XCUIApplication, splitFinder: Bool? = nil,
+    @MainActor private func assertDuoGrip(_ app: XCUIApplication, splitFinder: Bool? = nil, bottom: Bool = false,
                                           file: StaticString = #filePath, line: UInt = #line) {
         let shutter = app.buttons["camera.shutter"], gallery = app.buttons["camera.latest"]
         let film = app.buttons["camera.film"], options = app.buttons["camera.options"]
-        let grip = app.otherElements["camera.side-grip"]
+        let grip = app.otherElements[bottom ? "camera.bottom-grip" : "camera.side-grip"]
         for control in [shutter, gallery, film, options, grip] {
             XCTAssertTrue(control.waitForExistence(timeout: 5), file: file, line: line)
         }
@@ -1526,16 +1540,26 @@ final class PhotoImportTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(finder.width, app.frame.width * 0.75, file: file, line: line)
         }
         XCTAssertTrue(finder.insetBy(dx: -2, dy: -2).contains(b), file: file, line: line)
-        XCTAssertGreaterThan(b.midX, app.frame.midX + app.frame.width * 0.12, file: file, line: line)
-        XCTAssertEqual(b.midY, finder.midY, accuracy: isSplit ? 18 : 3, file: file, line: line)
         XCTAssertEqual(b.width, 68, accuracy: 2, file: file, line: line)
         XCTAssertEqual(b.height, 68, accuracy: 2, file: file, line: line)
-        // The one quarter-turn maps folded leading to bottom, trailing to top.
-        XCTAssertGreaterThan(gallery.frame.midY, b.midY, file: file, line: line)
-        XCTAssertLessThan(film.frame.midY, b.midY, file: file, line: line)
-        XCTAssertLessThan(options.frame.midY, film.frame.midY, file: file, line: line)
-        XCTAssertEqual(options.frame.midX, b.midX, accuracy: 3, file: file, line: line)
-        XCTAssertEqual(film.frame.midX, b.midX, accuracy: 3, file: file, line: line)
+        if bottom {
+            XCTAssertGreaterThan(b.midY, finder.midY, file: file, line: line)
+            XCTAssertLessThan(finder.maxY - b.midY, 100, file: file, line: line)
+            XCTAssertLessThan(gallery.frame.midX, b.midX, file: file, line: line)
+            XCTAssertGreaterThan(film.frame.midX, b.midX, file: file, line: line)
+            XCTAssertGreaterThan(options.frame.midX, film.frame.midX, file: file, line: line)
+            XCTAssertEqual(options.frame.midY, b.midY, accuracy: 3, file: file, line: line)
+            XCTAssertEqual(film.frame.midY, b.midY, accuracy: 3, file: file, line: line)
+        } else {
+            XCTAssertGreaterThan(b.midX, app.frame.midX + app.frame.width * 0.12, file: file, line: line)
+            XCTAssertEqual(b.midY, finder.midY, accuracy: isSplit ? 18 : 3, file: file, line: line)
+            // The one quarter-turn maps folded leading to bottom, trailing to top.
+            XCTAssertGreaterThan(gallery.frame.midY, b.midY, file: file, line: line)
+            XCTAssertLessThan(film.frame.midY, b.midY, file: file, line: line)
+            XCTAssertLessThan(options.frame.midY, film.frame.midY, file: file, line: line)
+            XCTAssertEqual(options.frame.midX, b.midX, accuracy: 3, file: file, line: line)
+            XCTAssertEqual(film.frame.midX, b.midX, accuracy: 3, file: file, line: line)
+        }
         for button in [film, options] {
             XCTAssertEqual(button.frame.width, 44, accuracy: 2, file: file, line: line)
             XCTAssertEqual(button.frame.height, 44, accuracy: 2, file: file, line: line)
@@ -1550,7 +1574,7 @@ final class PhotoImportTests: XCTestCase {
         }
     }
 
-    @MainActor func testDuoKeepsTheFoldedShutterGroupTogetherOnTheRight() {
+    @MainActor func testDuoUnfoldedShutterGroupAtFinderBottom() {
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
@@ -1562,7 +1586,7 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(camera.waitForExistence(timeout: 15)); camera.tap()
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft, .landscapeRight] {
             XCUIDevice.shared.orientation = orientation
-            assertDuoGrip(app)
+            assertDuoGrip(app, bottom: true)
             app.buttons["camera.options"].tap()
             let flash = app.buttons["camera.flash"]
             XCTAssertTrue(flash.waitForExistence(timeout: 5))
@@ -1688,7 +1712,7 @@ final class PhotoImportTests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         let wheel = app.descendants(matching: .any)["camera.landscape-film-wheel"]
         let front = app.buttons["camera.landscape-film.0"]
-        let grip = app.otherElements["camera.side-grip"]
+        let grip = app.otherElements["camera.bottom-grip"]
         let shutter = app.buttons["camera.shutter"]
         let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             app.frame.width > app.frame.height && app.frame.width >= 540 && self.duoFinderBounds(grip) != nil
@@ -1698,7 +1722,7 @@ final class PhotoImportTests: XCTestCase {
         }
         XCTAssertTrue(wheel.waitForExistence(timeout: 8))
         XCTAssertTrue(front.exists)
-        assertDuoGrip(app, splitFinder: true)
+        assertDuoGrip(app, splitFinder: true, bottom: true)
         guard let finder = duoFinderBounds(grip) else { return XCTFail("Missing right finder bounds") }
         XCTAssertLessThanOrEqual(wheel.frame.maxX, finder.minX)
         XCTAssertGreaterThan(front.frame.width, wheel.frame.width * 0.65)

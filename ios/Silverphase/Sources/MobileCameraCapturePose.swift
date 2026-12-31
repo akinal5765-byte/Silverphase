@@ -42,8 +42,9 @@ struct MobileWaistCameraGeometry {
 }
 
 
-/// The two lanes of the unfolded landscape camera. Only the optical canvas
-/// moves: the safe-area header and right-hand shutter bank remain overlays.
+/// The two lanes of the unfolded landscape camera. The right optical
+/// canvas may extend beyond the safe chrome; the capture bank uses its
+/// intersection with the safe panel.
 struct MobileDuoLandscapeCameraLayout {
     let finder: CGRect
     let rail: CGRect
@@ -159,6 +160,18 @@ enum MobileCameraViewfinderGeometry {
 
     static func usesFullOuterAperture(isInner: Bool, hingeClosed: Bool, rearSelfie: Bool) -> Bool {
         !isInner && (hingeClosed || rearSelfie)
+    }
+
+    /// Only the fully unfolded inner display mounts an upright capture bank
+    /// at the bottom. Keep the existing side grip for any active hinge
+    /// division, including tabletop and book-fold, and all outer layouts.
+    static func unfoldedCaptureBankFrame(panel: CGRect, landscapeFinder: CGRect?,
+                                         isInner: Bool, hasDivision: Bool) -> CGRect? {
+        guard isInner, !hasDivision else { return nil }
+        // The optical finder may extend under the display's safe edges.
+        // Touchable controls must remain both in the same lane and safe.
+        let safeLane = landscapeFinder.map { panel.intersection($0) } ?? panel
+        return safeLane.isNull || safeLane.isEmpty ? nil : safeLane
     }
 
     static func previewCanvas(panel: CGSize, bottomSafeArea: CGFloat, isInner: Bool, isTabletop: Bool) -> CGSize {
