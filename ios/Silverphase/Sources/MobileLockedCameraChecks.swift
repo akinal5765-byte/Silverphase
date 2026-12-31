@@ -943,6 +943,44 @@ enum MobileLockedCameraChecks {
                         legacyValues["camera_diffusion_strength"]?.doubleValue == 0.5, "Legacy effects changed")
             checks.append("old lock-screen sidecars remain readable and preserve their original film policy")
 
+            let sharedFilmFrames = FilmFrame.all
+            try require(sharedFilmFrames.count == MobileProcessContract.frames.count &&
+                        zip(sharedFilmFrames, MobileProcessContract.frames).allSatisfy {
+                            $0.0.id == $0.1.id && $0.0.short == $0.1.short && $0.0.long == $0.1.long
+                        }, "Camera physical film presets must match the editor's desktop contract")
+            try require(legacy.filmSize == nil && legacyValues["_filmFrame"] == nil,
+                        "Legacy captures must retain their existing physical film defaults")
+            for frame in sharedFilmFrames {
+                for side in FilmSide.allCases {
+                    let size = MobileCameraFilmSize(frameID: frame.id, side: side.rawValue,
+                        lengthMM: frame.id == FilmFrame.custom.id ? 42 : frame.side(side), unit: .inch)
+                    var shot = MobileCameraRecipe(filmID: "kodak_portra_400", outputAspect: .xpan, filmSize: size)
+                    let frozen = try JSONDecoder().decode(MobileCameraRecipe.self, from: JSONEncoder().encode(shot))
+                    var values: [String: WireValue] = [:]
+                    try MobileDocument.applyCapturedRecipe(frozen, to: &values)
+                    try require(frozen.filmSize == size &&
+                                values["_filmFrame"]?.stringValue == frame.id &&
+                                values["_filmSide"]?.stringValue == side.rawValue &&
+                                values["_sideLengthMM"]?.doubleValue == size.lengthMM &&
+                                values["_sideUnit"]?.stringValue == "inch",
+                                "Captured physical size must use the editor's four recipe fields")
+                    for aspect in [4.0 / 3, 3.0 / 4, 1.0] {
+                        let wire = try MobileProcessContract.wire(values, aspect: aspect)
+                        let expected = min(200, max(4, size.lengthMM * (side == .short ? max(aspect, 1 / aspect) : 1)))
+                        try require(wire["film_format_mm"]?.doubleValue == expected,
+                                    "Physical emulsion size does not reach the engine")
+                    }
+                    let crop = shot.captureGeometry(sourceAspect: 4.0 / 3)
+                    shot.filmID = "kodak_ektachrome_100"
+                    shot.filmSize?.lengthMM = 18
+                    try require(frozen.filmSize == size && shot.captureGeometry(sourceAspect: 4.0 / 3) == crop &&
+                                frozen.viewfinderRecipe(native: true).filmSize?.unit == .mm &&
+                                frozen.viewfinderRecipe(native: false).filmSize == nil,
+                                "Film size must freeze independently of stock, crop, and display units")
+                }
+            }
+            checks.append("physical film size presets equal editor, legacy and locked handoff round-trip, engine reference size, independent output crop")
+
             try require(MobileCameraRecipe().metering == .sourceBrightness && legacy.metering == .center_weighted,
                         "Only fresh capture recipes default to original brightness")
             for raw in [false, true] {

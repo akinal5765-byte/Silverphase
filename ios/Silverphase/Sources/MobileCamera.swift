@@ -310,6 +310,10 @@ struct MobileCameraView: View {
     @AppStorage(MobileCameraFlashPreference.preferenceKey) private var preferredFlash = MobileCameraFlashPreference.off
     @AppStorage("mobile.camera.metering") private var metering = MobileMeteringMode.sourceBrightness
     @AppStorage("mobile.camera.diffusion") private var diffusion = MobileDiffusionFilter.off
+    @AppStorage("mobile.camera.filmFrame") private var filmFrameID = "135"
+    @AppStorage("mobile.camera.filmSide") private var filmSide = FilmSide.short
+    @AppStorage("mobile.camera.filmCustomLengthMM") private var filmCustomLengthMM = 24.0
+    @AppStorage("mobile.camera.filmSizeUnit") private var filmSizeUnit = MobileCameraFilmSize.Unit.mm
     @AppStorage("mobile.camera.halationEnabled") private var halationEnabled = true
     @AppStorage("mobile.camera.halationAmount") private var halationAmount = 1.0
     @AppStorage("mobile.camera.grainEnabled") private var grainEnabled = true
@@ -333,6 +337,10 @@ struct MobileCameraView: View {
     @State private var preferredFlash = MobileCameraFlashPreference.off
     @State private var metering = MobileMeteringMode.sourceBrightness
     @State private var diffusion = MobileDiffusionFilter.off
+    @State private var filmFrameID = "135"
+    @State private var filmSide = FilmSide.short
+    @State private var filmCustomLengthMM = 24.0
+    @State private var filmSizeUnit = MobileCameraFilmSize.Unit.mm
     @State private var halationEnabled = true
     @State private var halationAmount = 1.0
     @State private var grainEnabled = true
@@ -512,7 +520,7 @@ struct MobileCameraView: View {
                            diffusionStrength: diffusionStrength, halationMode: halationMode,
                            halationScatter: halationScatter, halationHeadroom: halationHeadroom,
                            grainSublayers: grainSublayers, grainSize: grainSize,
-                           grainSoftness: grainSoftness, diffusionSpread: diffusionSpread)
+                           grainSoftness: grainSoftness, diffusionSpread: diffusionSpread, filmSize: currentFilmSize)
     }
 
 #if SILVERPHASE_APP
@@ -1171,6 +1179,12 @@ struct MobileCameraView: View {
                 // Do not overwrite a choice made while context was loading.
                 if let id = saved.filmID, films.contains(where: { $0.id == id }) { filmID = id }
                 metering = saved.metering; diffusion = saved.diffusion
+                if let size = saved.filmSize {
+                    filmFrameID = FilmFrame.all.contains(where: { $0.id == size.frameID }) ? size.frameID : "135"
+                    filmSide = FilmSide(rawValue: size.side) ?? .short
+                    filmCustomLengthMM = size.resolvedLengthMM
+                    filmSizeUnit = size.unit
+                }
                 halationEnabled = saved.halationEnabled ?? true
                 halationAmount = saved.resolvedHalation
                 halationMode = saved.halationMode.flatMap { $0 == .off ? nil : $0 } ?? .profile
@@ -1649,6 +1663,7 @@ struct MobileCameraView: View {
         case .flash: T("Flash", "闪光灯", "閃光燈")
         case .aspect: T("Output aspect ratio", "直出比例", "直出比例")
         case .format: T("Capture format", "拍摄格式", "拍攝格式")
+        case .filmSize: filmSizeTitle
         case .metering: T("Metering", "测光", "測光")
         case .composition: T("Composition aids", "构图辅助", "構圖輔助")
         case .preview: T("Live film preview", "实时胶片取景", "即時膠片取景")
@@ -1657,6 +1672,24 @@ struct MobileCameraView: View {
     }
     private var controlsTitle: String { T("Camera controls", "拍摄控制", "拍攝控制") }
     private var halationTitle: String { T("Film Halation", "胶片光晕", "膠片光暈") }
+    private var filmSizeTitle: String { T("Film Format", "胶片规格", "膠片規格") }
+    private var selectedFilmFrame: FilmFrame {
+        FilmFrame.all.first { $0.id == filmFrameID } ?? FilmFrame.named("135")
+    }
+    private func filmFrameTitle(_ frame: FilmFrame) -> String {
+        frame.id == FilmFrame.custom.id ? T("Custom", "自定", "自定") : frame.id
+    }
+    private var currentFilmSize: MobileCameraFilmSize {
+        let frame = selectedFilmFrame
+        return MobileCameraFilmSize(frameID: frame.id, side: filmSide.rawValue,
+            lengthMM: frame.id == FilmFrame.custom.id ? filmCustomLengthMM : frame.side(filmSide), unit: filmSizeUnit)
+    }
+    private func selectFilmFrame(_ frame: FilmFrame) {
+        if frame.id == FilmFrame.custom.id && selectedFilmFrame.id != FilmFrame.custom.id {
+            filmCustomLengthMM = selectedFilmFrame.side(filmSide)
+        }
+        filmFrameID = frame.id
+    }
     private var grainTitle: String { T("Grain", "颗粒", "顆粒") }
     private var diffusionTitle: String { T("Diffusion", "柔光镜", "柔光鏡") }
     private var exposureTitle: String { T("Film Exposure · EV", "胶片曝光 · EV", "膠片曝光 · EV") }
@@ -1691,6 +1724,8 @@ struct MobileCameraView: View {
             effectButton(.exposure, id: "camera.exposure", icon: "plusminus", title: T("Film EV", "胶片曝光", "膠片曝光"),
                          value: exposure.formatted(.number.precision(.fractionLength(1))), active: exposure != 0)
             AnyView(compositionMenu)
+            effectButton(.filmSize, id: "camera.filmSize", icon: "film", title: filmSizeTitle,
+                         value: filmFrameTitle(selectedFilmFrame), active: selectedFilmFrame.id != "135" || filmSide != .short)
             effectButton(.halation, id: "camera.halation", icon: "", title: halationTitle,
                          value: selectedHalation.title, active: halationEnabled)
             effectButton(.grain, id: "camera.grain", icon: "aqi.medium", title: grainTitle,
@@ -1761,6 +1796,39 @@ struct MobileCameraView: View {
     private var adjustmentPanel: some View {
         VStack(alignment: .leading, spacing: EditorDesign.unit * 2) {
             switch panel {
+            case .filmSize:
+                choice(FilmFrame.all, selection: selectedFilmFrame, title: filmFrameTitle, select: selectFilmFrame)
+                    .accessibilityIdentifier("camera.filmSize.frame")
+                ToolSectionTitle(title: T("Size Basis", "尺寸基准", "尺寸基準"), compact: true)
+                choice(FilmSide.allCases, selection: filmSide, title: {
+                    $0 == .short ? T("Short", "短边", "短邊") : T("Long", "长边", "長邊")
+                }) { filmSide = $0 }
+                    .accessibilityIdentifier("camera.filmSize.side")
+                ToolSectionTitle(title: T("Length Unit", "长度单位", "長度單位"), compact: true)
+                choice(MobileCameraFilmSize.Unit.allCases, selection: filmSizeUnit, title: { $0.rawValue }) {
+                    filmSizeUnit = $0
+                }.accessibilityIdentifier("camera.filmSize.unit")
+                let factor = filmSizeUnit.factor
+                let digits = filmSizeUnit == .inch ? 3 : 1
+                let title = T("Reference Size · ", "基准尺寸 · ", "基準尺寸 · ") + filmSizeUnit.rawValue
+                if selectedFilmFrame.id == FilmFrame.custom.id {
+                    effectRuler(title, id: "camera.filmSize.length",
+                        value: Binding(get: { currentFilmSize.resolvedLengthMM / factor },
+                                       set: { filmCustomLengthMM = $0 * factor }),
+                        range: (4 / factor)...(200 / factor),
+                        step: (filmSizeUnit == .inch ? 0.001 : 0.1),
+                        baseline: 24 / factor, digits: digits)
+                } else {
+                    HStack {
+                        Text(title).font(EditorDesign.parameter).foregroundStyle(MobileStyle.secondaryText)
+                        Spacer()
+                        Text((currentFilmSize.resolvedLengthMM / factor).formatted(.number.precision(.fractionLength(digits))))
+                            .font(EditorDesign.numericValue).monospacedDigit()
+                    }.frame(minHeight: EditorDesign.hitSize)
+                }
+                Text(T("Controls the physical scale of film effects, not the output aspect ratio.",
+                       "控制胶片效果的物理尺度，不改变直出比例。", "控制膠片效果的物理尺度，不改變直出比例。"))
+                    .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
             case .halation:
                 choice(MobileHalationMode.allCases, selection: selectedHalation, title: { $0.title }, select: selectHalation)
                 if halationEnabled {

@@ -79,12 +79,12 @@ struct AdjustmentNumberTransition: ViewModifier {
 /// A single destination keeps the film picker, aperture bank and finder
 /// adjustments mutually exclusive, including hardware-shutter transitions.
 enum CameraPanel: Hashable {
-    case closed, films, aperture, grid, halation, grain, diffusion, exposure, flash, aspect, format, metering, composition, preview
+    case closed, films, aperture, grid, halation, grain, diffusion, exposure, flash, aspect, format, filmSize, metering, composition, preview
 
     var usesFinder: Bool {
         switch self {
         case .closed, .films: false
-        case .grid, .aperture, .halation, .grain, .diffusion, .exposure, .flash, .aspect, .format, .metering, .composition, .preview: true
+        case .grid, .aperture, .halation, .grain, .diffusion, .exposure, .flash, .aspect, .format, .filmSize, .metering, .composition, .preview: true
         }
     }
 }

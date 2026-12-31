@@ -101,6 +101,30 @@ enum MobileCameraFlashPreference: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// Physical emulsion dimensions, not an output crop. The capture freezes
+/// the reference side in millimetres so the editor can derive the engine's
+/// long edge from the actual photo aspect, exactly as it does today.
+struct MobileCameraFilmSize: Codable, Equatable, Hashable, Sendable {
+    enum Unit: String, Codable, CaseIterable, Sendable {
+        case mm, cm, inch
+        var factor: Double {
+            switch self {
+            case .mm: 1
+            case .cm: 10
+            case .inch: 25.4
+            }
+        }
+    }
+
+    var frameID = "135"
+    var side = "short"
+    var lengthMM = 24.0
+    var unit = Unit.mm
+    var resolvedLengthMM: Double {
+        lengthMM.isFinite ? min(200, max(4, lengthMM)) : 24
+    }
+}
+
 struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
     static func ownGrain(_ canonicalID: String) -> Double {
         switch canonicalID {
@@ -148,6 +172,7 @@ struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
     // Context-only preference. Optional for old AppContexts and sidecars;
     // the still's actual flash use remains capture metadata, not film processing.
     var preferredFlash: MobileCameraFlashPreference? = nil
+    var filmSize: MobileCameraFilmSize? = nil
 
     static let halationRange = 0.0...4.0
     static let grainRange = 0.0...2.0
@@ -174,6 +199,11 @@ struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
     func viewfinderRecipe(native: Bool) -> Self {
         var recipe = self
         recipe.preferredFlash = nil
+        // A lookup-table preview does not simulate the physical emulsion.
+        // Native spatial rendering uses the selected reference size; a
+        // display-unit change alone must not restart it.
+        if native { recipe.filmSize?.unit = .mm }
+        else { recipe.filmSize = nil }
         recipe.grainEnabled = nil
         recipe.grainMultiplier = nil
         recipe.grainSublayers = nil
@@ -231,6 +261,15 @@ struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
             "camera_diffusion_strength": .double(resolvedDiffusion),
             "camera_diffusion_range": .double(resolvedDiffusionSpread),
         ]
+        if let filmSize {
+            let frame = FilmFrame.all.first { $0.id == filmSize.frameID } ?? FilmFrame.named("135")
+            let side = FilmSide(rawValue: filmSize.side) ?? .short
+            let length = frame.id == FilmFrame.custom.id ? filmSize.resolvedLengthMM : frame.side(side)
+            result["_filmFrame"] = .string(frame.id)
+            result["_filmSide"] = .string(side.rawValue)
+            result["_sideLengthMM"] = .double(length)
+            result["_sideUnit"] = .string(filmSize.unit.rawValue)
+        }
         if let halationEnabled { result["halation_active"] = .bool(halationEnabled && halationMode != .off) }
         if let halationMode {
             if halationMode == .off { result["halation_active"] = .bool(false) }
