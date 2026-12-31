@@ -151,11 +151,7 @@ struct MobilePhoto: Codable, Identifiable {
         return input != [MobileCameraPrep.match: .bool(true), "auto_exposure": .bool(false)]
     }
 
-    var needsCameraBrightnessMatch: Bool {
-        MobileProcessContract.rendersFilmColour(recipe) && MobileCameraPrep.enabled(recipe)
-            && recipe["digital_intermediate"]?.boolValue != true
-            && recipe[MobileCameraPrep.baseline] == nil && recipe[MobileCameraPrep.failure] == nil
-    }
+    var needsCameraBrightnessMatch: Bool { MobileCameraPrep.needsMatch(recipe) }
 }
 
 /// Only this batch's private copies may be handed to share extensions.
@@ -424,6 +420,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
     private let cameraEngine = MobileEngine()
 #if DEBUG
     private(set) var captureBrightnessFitAttempts = 0
+    func meterCacheHits() async -> (reference: Int, linear: Int) {
+        (await engine.meterReferenceHits, await engine.meterLinearHits)
+    }
 #endif
     private var previewAfterExport = false
     private var exportInterruptedByBackground = false
@@ -725,13 +724,15 @@ final class MobileOriginalExport: Identifiable, Sendable {
                                         rawDecodeLocalContrast: preferences.values.rawDecodeLocalContrast,
                                         decoderVersion: previewVersion(photo))
     }
-    private func cameraRenderRecipe(_ photo: MobilePhoto, settings: CameraSaveSettings? = nil) -> [String: WireValue] {
+    private func cameraRenderRecipe(_ photo: MobilePhoto, settings: CameraSaveSettings? = nil,
+                                    holdingFrom start: MobilePhoto? = nil) -> [String: WireValue] {
         var recipe = photo.recipe
         recipe["_diBlue"] = .bool(settings?.diBlue ?? preferences.values.diBlueCompensation)
         recipe["_cropRecalc"] = .bool(settings?.cropRecalc ?? preferences.values.cropRemapsEffects)
         if photo.isRAWSource {
             let version = RAWDecoder.knownVersion(for: url(for: photo))
-            MobileCameraPrep.invalidateDecode(decodeStamp(version ?? "unavailable", settings: settings), in: &recipe)
+            MobileCameraPrep.invalidateDecode(decodeStamp(version ?? "unavailable", settings: settings), in: &recipe,
+                                              holdingFrom: start?.id == photo.id ? start?.recipe : nil)
             recipe[MobileInputColor.rawVersionKey] = version.map { .string($0) }
             recipe[MobileInputColor.rawDecodeSharpeningKey] = .bool(settings?.rawSharpening ?? preferences.values.rawDecodeSharpening)
             recipe[MobileInputColor.rawDecodeLocalContrastKey] = .bool(settings?.rawLocalContrast ?? preferences.values.rawDecodeLocalContrast)
@@ -1780,10 +1781,17 @@ final class MobileOriginalExport: Identifiable, Sendable {
         for attempt in 0...1 {
             try Task.checkCancellation()
             do {
+                let version = photo.isRAWSource ? RAWDecoder.knownVersion(for: url(for: photo)) : nil
                 if captured {
                     photo = try await resolveCapturedBrightness(photo, using: renderer, settings: cameraSettings)
                 } else {
                     photo = try await resolveCameraBrightness(photo, using: renderer, cacheFitFailure: cacheFitFailure, batchGridFit: batchGridFit)
+                }
+                try Task.checkCancellation()
+                // A different worker may pin stock while the main actor is
+                // suspended. Never build a new-version recipe with a lost fit.
+                if photo.isRAWSource, version != RAWDecoder.knownVersion(for: url(for: photo)) {
+                    throw MobileInputColor.DecoderChanged()
                 }
                 return try await operation(photo)
             } catch is MobileInputColor.DecoderChanged where attempt == 0 {
@@ -1831,7 +1839,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
             throw MobileInputColor.DecoderChanged()
         }
         // Only the rendered sum is clamped. Keep the manual EV exactly as saved.
-        matched.recipe[MobileCameraPrep.decodeStamp] = .string(stamp)
+        matched.recipe[MobileCameraPrep.decodeStamp] = .string(MobileRAWInput.matchStamp(stamp, recipe: matched.recipe))
         if (cameraSettings == nil || stamp == decodeStamp(version)),
            let index = libraryIndex(for: photo.id), photos[index].recipe == photo.recipe {
             photos[index].recipe = matched.recipe
@@ -1959,6 +1967,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         let before = photos[index]
         var after = before
         Self.applyFilmSelection(film, to: &after.recipe)
+        MobileCameraPrep.invalidateMatch(from: before.recipe, in: &after.recipe)
         guard before.recipe != after.recipe else { return }
         photos[index] = after
         if !save() { photos[index] = before; return }
@@ -2103,6 +2112,11 @@ final class MobileOriginalExport: Identifiable, Sendable {
         }
     }
     private func invalidateNativeGeometry(from before: MobilePhoto, to after: MobilePhoto) {
+        if MobileRAWInput.adjustments.contains(where: { before.recipe[$0] != after.recipe[$0] }) {
+            showOriginal = false
+            original = nil
+            cropSourceImage = nil
+        }
         if before.geometry != after.geometry || [MobileSimulationSize.key, "overscan_active", "overscan_format", "overscan_mode", "_fullScan", "overscan_gate", "overscan_carrier", "overscan_camera_seed", "date_imprint_active", "_lens"].contains(where: { before.recipe[$0] != after.recipe[$0] }) {
             nativeCanvasSize = .zero; nativeCanvasSizeIsExact = false
         }
@@ -2112,7 +2126,8 @@ final class MobileOriginalExport: Identifiable, Sendable {
         var after = before
         change(&after)
         // A latched original comparison otherwise hides even a completed edit.
-        if showOriginal, MobileProcessContract.gradingKeys.contains(where: { before.recipe[$0] != after.recipe[$0] }) {
+        if showOriginal, (MobileProcessContract.gradingKeys + MobileRAWInput.adjustments)
+            .contains(where: { before.recipe[$0] != after.recipe[$0] }) {
             showOriginal = false
         }
         if pickingNeutral { pickingNeutral = false }
@@ -2395,6 +2410,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
         interactionStart = photo; interactionGeneration += 1
         activeInteractionEdge = min(interactionEdge, max(fitPreviewEdge, min(3840, Int(viewport?.pixelLongEdge ?? 0))))
         activeInteractionSourceMP = lastFinalSourceMP
+        if image != nil, lastCompletedPreviewRevision == revision {
+            displayedInteractionEdit = MobileEditSnapshot(photo)
+        }
         if preferences.values.lowerPreviewInLowPower && ProcessInfo.processInfo.isLowPowerModeEnabled { activeInteractionEdge = min(1920, activeInteractionEdge) }
 #if DEBUG
         interactionFrames = 0; interactionSeconds = []; interactionCachedFrames = 0
@@ -2425,7 +2443,8 @@ final class MobileOriginalExport: Identifiable, Sendable {
             undoStack.append([start.id: MobileEditSnapshot(start)]); if undoStack.count > 100 { undoStack.removeFirst() }
             redoStack = []; save(); queueThumbnails([photo.id])
         }
-        schedule()
+        // The gesture itself coalesced the input. Do not debounce it again.
+        if editorVisible, !isImporting, !cameraRecoveryInProgress { scheduleRender(afterGesture: true) }
     }
     private func scheduleInteraction() {
         guard interactionTask == nil, active, !delivering, !isImporting else { return }
@@ -2444,10 +2463,19 @@ final class MobileOriginalExport: Identifiable, Sendable {
                     // A → B → A may happen during the initial delay or while A
                     // renders. Compare the actual edit, not a touch counter.
                     if displayedInteractionEdit?.matches(photo) == true { break }
-                    var settings = cameraRenderRecipe(photo)
+                    var settings = cameraRenderRecipe(photo, holdingFrom: interactionStart)
+                    // A gesture can interrupt a first fit, a paste or a decoder
+                    // fallback. Keep the last good image instead of flashing 0 EV.
+                    if photo.isRAWSource && MobileCameraPrep.needsMatch(settings) { break }
                     settings["_interactivePreview"] = .bool(true)
+                    let changesDecode = photo.isRAWSource && MobileRAWInput.adjustments.contains {
+                        photo.recipe[$0] != interactionStart?.recipe[$0]
+                    }
+                    if changesDecode {
+                        activeInteractionEdge = MobileRAWInput.interactionEdge(activeInteractionEdge,
+                            lowPower: preferences.values.lowerPreviewInLowPower && ProcessInfo.processInfo.isLowPowerModeEnabled)
+                    }
                     settings["_interactiveEdge"] = .double(Double(max(800, activeInteractionEdge)))
-                    let changesDecode = ["_temperature", "_tint", "_lens"].contains { photo.recipe[$0] != interactionStart?.recipe[$0] }
                     if changesDecode || activeInteractionSourceMP <= 0 {
                         let requested = MobilePreviewPolicy.megapixels(edge: activeInteractionEdge, aspect: photo.sourceAspect)
                         // Stay within the engine's session-reopen budget for the
@@ -2461,7 +2489,13 @@ final class MobileOriginalExport: Identifiable, Sendable {
                     try Task.checkCancellation()
                     let working = try await engine.presentationImage(result, recipe: photo.recipe, geometry: photo.geometry)
                     try Task.checkCancellation()
-                    guard active, token == interactionGeneration, selection == photo.id else { return }
+                    guard active, token == interactionGeneration, let latest = current, latest.id == photo.id,
+                          settings[MobileInputColor.rawVersionKey]?.stringValue == (photo.isRAWSource ?
+                              RAWDecoder.knownVersion(for: url(for: photo)) : nil) else { return }
+                    // A → B → A while B was in flight must not flash B. During
+                    // continuous movement allow progress and sample only the
+                    // newest pending value on the next iteration.
+                    if displayedInteractionEdit?.matches(latest) == true { break }
                     displayedInteractionEdit = MobileEditSnapshot(photo)
                     image = working; resolved = result.resolved
                     if let latitude = result.latitude { self.latitude = latitude }
@@ -2471,7 +2505,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
                     interactionFrames += 1; interactionSeconds.append(seconds)
                     if result.negativeWasCached { interactionCachedFrames += 1 }
 #endif
-                    interactionEdge = MobilePreviewPolicy.nextInteractionEdge(activeInteractionEdge, seconds: seconds)
+                    if !changesDecode {
+                        interactionEdge = MobilePreviewPolicy.nextInteractionEdge(activeInteractionEdge, seconds: seconds)
+                    }
                     // Re-read only the latest edit before starting another frame.
                 }
             } catch is CancellationError { }
@@ -2692,11 +2728,12 @@ final class MobileOriginalExport: Identifiable, Sendable {
     }
     func compareCanvas(_ held: Bool) {
         guard held else { showOriginal = false; return }
-        guard active, !isInteractionLocked, !pickingNeutral, !cropEditing, original != nil else { return }
+        guard active, !isInteractionLocked, !pickingNeutral, !cropEditing, original != nil,
+              interactionStart == nil else { return }
         finishDevelopment()
         showOriginal = true
     }
-    private func scheduleRender(importID: UUID? = nil, retryingCancellation: Bool = false) {
+    private func scheduleRender(importID: UUID? = nil, retryingCancellation: Bool = false, afterGesture: Bool = false) {
         finishDevelopment()
         cancelDetail()
         guard !delivering else { previewAfterExport = true; return }
@@ -2713,12 +2750,16 @@ final class MobileOriginalExport: Identifiable, Sendable {
         busy = true
         renderTask = Task {
             do {
-                try await Task.sleep(for: .milliseconds(180))
+                if !photo.isRAWSource { try await Task.sleep(for: .milliseconds(180)) }
+                else if !afterGesture && importID == nil { try await Task.sleep(for: .milliseconds(45)) }
                 await cleanup?.value
                 await previewCleanup?.value
                 try Task.checkCancellation()
                 let (photo, settings, previewKey, result) = try await withPreparedPhoto(photo, using: engine) { ready in
                     let settings = cameraRenderRecipe(ready)
+                    if ready.isRAWSource && MobileCameraPrep.needsMatch(settings) {
+                        throw MobileInputColor.DecoderChanged()
+                    }
                     let key = libraryPreviewURL(ready)
                     let result = try await engine.render(url: url, recipe: settings, megapixels: targetMP, geometry: ready.geometry)
                     return (ready, settings, key, result)
@@ -2739,9 +2780,13 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 let developmentAssets = shouldDevelop ? try? await engine.developmentAssets(print: working, geometry: photo.geometry,
                     framed: MobileFilmGate.presents(photo.recipe), scanStyle: result.resolved["digital_intermediate"]?.boolValue == true || result.resolved["digital_scan"]?.boolValue == true) : nil
                 guard !Task.isCancelled, generation == revision, active else { return }
+                // Compare with the current record after *all* suspensions. A
+                // late RAW fallback can also originate in a gallery worker.
+                guard let latest = current, latest.id == photo.id, previewKey == libraryPreviewURL(latest),
+                      result.resolved["_draft"]?.boolValue != true else { throw CancellationError() }
                 if developmentAssets != nil { photosOfferedDevelopment.insert(photo.id) }
                 image = working; original = before; cropSourceImage = cropDisplay
-                if previewKey == libraryPreviewURL(photo) { cacheLibraryPreview(working, photo: photo, key: previewKey) }
+                cacheLibraryPreview(working, photo: photo, key: previewKey)
                 development = developmentAssets; developmentRunning = false
                 if let size = simulationWorkingSize(photo) {
                     let nativeMP = MobileSimulationSize.megapixels(size)
@@ -2774,7 +2819,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 // A replaced render belongs to an earlier revision. A native
                 // cancellation of the current render still owns the spinner.
                 guard !Task.isCancelled, generation == revision, active else { return }
-                if !retryingCancellation, image == nil {
+                if !retryingCancellation, image == nil || photo.isRAWSource {
                     queuePreviewClose()
                     scheduleRender(importID: importID, retryingCancellation: true)
                 } else {
@@ -2901,7 +2946,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
     }
 
     func export(_ format: MobileExportFormat, destination: MobileExportDestination = .share, ids: [UUID]? = nil) {
-        guard active, !isInteractionLocked, !busy, !delivering else { return }
+        guard active, !isInteractionLocked, !delivering, !busy || interactionStart != nil else { return }
+        // Snapshot the committed edit, never a held interaction baseline.
+        endParameterInteraction()
         finishDevelopment()
         showOriginal = false
         cancelDetail()

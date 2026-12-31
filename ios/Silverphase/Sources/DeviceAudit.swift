@@ -304,14 +304,21 @@ import ImageIO
                 }
                 record["interaction"] = cases
                 let reused = MobileEngine()
+                let isRaw = MobileImageMetadata.read(source).isRaw
                 for (temperature, tint) in [(6500.0, 0.0), (6900.0, 0.0), (6900.0, 15.0)] {
-                    let settings: [String: WireValue] = ["_temperature": .double(temperature), "_tint": .double(tint), "_interactivePreview": .bool(true), "_interactiveEdge": .double(1600), "grain_active": .bool(false), "glare_active": .bool(false)]
+                    var settings: [String: WireValue] = ["_temperature": .double(temperature), "_tint": .double(tint), "_interactivePreview": .bool(true), "_interactiveEdge": .double(1600), "grain_active": .bool(false), "glare_active": .bool(false)]
+                    if isRaw {
+                        settings[MobileInputColor.rawVersionKey] = .string(RAWDecoder.version(for: source))
+                    }
                     let a = try await reused.render(url: source, recipe: settings, megapixels: 2)
                     let fresh = MobileEngine()
                     let b = try await fresh.render(url: source, recipe: settings, megapixels: 2)
                     guard a.image.dataProvider!.data! as Data == b.image.dataProvider!.data! as Data else { throw MobileFailure.message("交互白平衡缓存改变了真实像素") }
                     await fresh.close()
                 }
+                record["liveFilterHits"] = await reused.liveFilterHits
+                record["liveReplacements"] = await reused.liveReplacements
+                record["decoder"] = RAWDecoder.knownVersion(for: source) ?? "not RAW"
                 await reused.close()
                 record["interactiveWBReopenPixelParity"] = true
                 let tiers = MobileEngine()
