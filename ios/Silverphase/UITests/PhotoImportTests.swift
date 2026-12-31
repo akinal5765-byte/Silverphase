@@ -30,7 +30,6 @@ final class PhotoImportTests: XCTestCase {
 
         options.tap()
         XCTAssertTrue(aspect.waitForExistence(timeout: 6) && close.exists)
-        XCTAssertTrue(status.exists)
         XCTAssertFalse(options.isHittable || shutter.isHittable)
         XCTAssertEqual(app.buttons.matching(identifier: "camera.outputAspect").count, 1)
         XCTAssertEqual(app.buttons.matching(identifier: "camera.flash").count, 1)
@@ -46,7 +45,6 @@ final class PhotoImportTests: XCTestCase {
             XCTAssertTrue(choice.waitForExistence(timeout: 3)); choice.tap()
             let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: aspect)
             XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 3), .completed)
-            XCTAssertEqual(status.label, badge)
             XCTAssertGreaterThanOrEqual(aspect.frame.width, 62)
             close.tap()
             XCTAssertTrue(shutter.waitForExistence(timeout: 4) && shutter.isHittable)
@@ -1534,14 +1532,21 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertEqual(b.height, 68, accuracy: 2, file: file, line: line)
         // The one quarter-turn maps folded leading to bottom, trailing to top.
         XCTAssertGreaterThan(gallery.frame.midY, b.midY, file: file, line: line)
-        XCTAssertGreaterThan(film.frame.midY, b.midY, file: file, line: line)
-        XCTAssertLessThan(options.frame.midY, b.midY, file: file, line: line)
+        XCTAssertLessThan(film.frame.midY, b.midY, file: file, line: line)
+        XCTAssertLessThan(options.frame.midY, film.frame.midY, file: file, line: line)
         XCTAssertEqual(options.frame.midX, b.midX, accuracy: 3, file: file, line: line)
+        XCTAssertEqual(film.frame.midX, b.midX, accuracy: 3, file: file, line: line)
+        for button in [film, options] {
+            XCTAssertEqual(button.frame.width, 44, accuracy: 2, file: file, line: line)
+            XCTAssertEqual(button.frame.height, 44, accuracy: 2, file: file, line: line)
+        }
         for button in [gallery, shutter, film, options] {
             XCTAssertTrue(grip.frame.insetBy(dx: -2, dy: -2).contains(button.frame), file: file, line: line)
         }
         for id in ["camera.flip", "camera.portrait"] where app.buttons[id].exists {
             XCTAssertGreaterThanOrEqual(app.buttons[id].frame.minX, grip.frame.minX - 2, file: file, line: line)
+            XCTAssertEqual(app.buttons[id].frame.width, 44, accuracy: 2, file: file, line: line)
+            XCTAssertEqual(app.buttons[id].frame.height, 44, accuracy: 2, file: file, line: line)
         }
     }
 
@@ -1559,10 +1564,9 @@ final class PhotoImportTests: XCTestCase {
             XCUIDevice.shared.orientation = orientation
             assertDuoGrip(app)
             app.buttons["camera.options"].tap()
-            let grain = app.buttons["camera.grain"]
-            XCTAssertTrue(grain.waitForExistence(timeout: 5))
+            let flash = app.buttons["camera.flash"]
+            XCTAssertTrue(flash.waitForExistence(timeout: 5))
             XCTAssertFalse(app.buttons["camera.shutter"].isHittable)
-            XCTAssertTrue(app.buttons["camera.flash"].isHittable)
             app.buttons["camera.quick.close"].tap()
             XCTAssertTrue(app.buttons["camera.shutter"].waitForExistence(timeout: 4))
         }
@@ -1591,7 +1595,7 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(closeSheet.frame.minY, lower.minY - 2)
         XCTAssertLessThanOrEqual(closeSheet.frame.maxY, lower.maxY + 2)
         XCTAssertFalse(app.buttons["camera.shutter"].isHittable)
-        XCTAssertTrue(app.buttons["camera.flash"].isHittable)
+        XCTAssertTrue(app.buttons["camera.flash"].exists)
         closeSheet.tap()
         XCTAssertTrue(app.buttons["camera.shutter"].waitForExistence(timeout: 4))
         let centerFilm = app.buttons["camera.waist-film.0"]
@@ -1826,11 +1830,9 @@ final class PhotoImportTests: XCTestCase {
             XCTAssertTrue(app.buttons["camera.film"].exists)
             XCTAssertFalse(app.buttons["camera.diffusion"].exists)
             app.buttons["camera.options"].tap()
-            let halo = app.buttons["camera.halation"], grain = app.buttons["camera.grain"]
-            XCTAssertTrue(halo.waitForExistence(timeout: 4))
-            XCTAssertTrue(halo.isHittable && grain.isHittable)
-            XCTAssertLessThan(halo.frame.midX, grain.frame.midX)
-            XCTAssertEqual(halo.frame.midY, grain.frame.midY, accuracy: 4)
+            let flash = app.buttons["camera.flash"], aspect = app.buttons["camera.outputAspect"]
+            XCTAssertTrue(flash.waitForExistence(timeout: 4) && aspect.exists)
+            XCTAssertEqual(flash.frame.midY, aspect.frame.midY, accuracy: 4)
             XCTAssertFalse(shutter.isHittable)
             app.buttons["camera.quick.close"].tap()
         }

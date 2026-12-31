@@ -74,8 +74,8 @@ enum CameraPanel: Equatable {
 
     var usesFinder: Bool {
         switch self {
-        case .closed, .films: false
-        case .grid, .halation, .grain, .diffusion, .exposure, .aperture: true
+        case .closed, .films, .aperture: false
+        case .grid, .halation, .grain, .diffusion, .exposure: true
         }
     }
 }

@@ -820,7 +820,7 @@ enum MobileLockedCameraChecks {
                 guard let image = renderer.cgImage else {
                     throw MobileFailure.message("Camera toolbar could not lay out all of its controls")
                 }
-                let minimum = 3 * (compact ? 36 : 44) + 2 * (compact ? 2 : 6)
+                let minimum = 3 * (compact ? 36 : 44) + 2 * (compact ? 0 : 4)
                 try require(image.width >= minimum, "Camera toolbar lost its per-control minimum width")
             }
             checks.append("camera toolbar: shallow metadata and minimum widths with read-only cinema ratio")

@@ -252,7 +252,7 @@ struct MobileCameraSettingsStrip: View {
     let format: AnyView
 
     var body: some View {
-        HStack(spacing: compact ? 2 : 6) {
+        HStack(spacing: compact ? 0 : 4) {
             Group {
                 flash
                 outputAspect
@@ -378,6 +378,7 @@ struct MobileCameraView: View {
     @State private var panel = CameraPanel.closed
     private var showingAperture: Bool { panel == .aperture }
     private var showingFilms: Bool { panel == .films }
+    private var showingCameraModal: Bool { showingFilms || panel.usesFinder }
     @State private var automaticAperture: Float?
     @State private var updatingAperture = false
     @State private var updatingCaptureMode = false
@@ -672,12 +673,21 @@ struct MobileCameraView: View {
     private static let dockContentWidth: CGFloat = 420
     private static let dockHorizontalInset: CGFloat = 12
 
-    // The primary bank is one stable, device-relative unit, independent of
-    // the settings sheet. The sideways grip uses these same rows.
+    // This is the one source of control order, spacing and control sizes,
+    // including the lens row. The flat and tabletop grips re-use it as a unit.
     private var captureControls: some View {
         VStack(spacing: 8) {
             if let configuration {
-                lensControls(configuration)
+                ZStack {
+                    if showingAperture, configuration.apertureStops.count >= 2 {
+                        apertureControls(configuration)
+                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                    } else {
+                        finderControls(configuration)
+                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    }
+                }
+                .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: showingAperture)
             }
             captureDock()
         }
@@ -700,29 +710,13 @@ struct MobileCameraView: View {
                     if centersStandardPhoneFinder { phoneHeaderBottom = $0 }
                 }
 #endif
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                captureControls
+            Spacer(minLength: 0)
+            captureControls
 #if SILVERPHASE_APP
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
-                        if centersStandardPhoneFinder { phoneCaptureTop = $0 }
-                    }
-#endif
-                    .opacity(panel.usesFinder ? 0 : 1)
-                    .allowsHitTesting(!panel.usesFinder)
-                    .accessibilityHidden(panel.usesFinder)
-            }
-            // Keep the optical framing and the header steady. The settings
-            // sheet replaces the lower chrome rather than covering its buttons.
-            .overlay {
-                if panel.usesFinder {
-                    GeometryReader { proxy in
-                        let rotation = UIDevice.current.userInterfaceIdiom == .pad ? -sceneQuarterTurn : controlRotation
-                        quickControlsOverlay(size: proxy.size, rotation: rotation)
-                    }
-                    .transition(.opacity)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
+                    if centersStandardPhoneFinder { phoneCaptureTop = $0 }
                 }
-            }
+#endif
         }
 #if SILVERPHASE_APP
         .onChange(of: centersStandardPhoneFinder) { _, active in
@@ -773,9 +767,6 @@ struct MobileCameraView: View {
                     let isLandscapeRail = landscape != nil
                     quickFilmWheel(expandedDepth: isLandscapeRail, restingAxis: landscape?.wheelAxis)
                         .id(isLandscapeRail)
-                        .opacity(isLandscapeRail && self.panel.usesFinder ? 0 : 1)
-                        .allowsHitTesting(!self.panel.usesFinder)
-                        .accessibilityHidden(self.panel.usesFinder)
                         .frame(width: rail.width, height: rail.height)
                         .position(x: rail.midX, y: rail.midY)
                 }
@@ -828,37 +819,28 @@ struct MobileCameraView: View {
                         .position(x: size.width / 2, y: size.height / 2)
                 } else if !usesInnerCameraLayout {
                     standardCameraControls
+                } else if !tabletop {
+                    cameraHeader
                 }
             }
             .overlay(alignment: .trailing) {
                 if usesInnerCameraLayout {
                     let span = min(size.height, Self.dockContentWidth + 2 * Self.dockHorizontalInset)
-                    // Measure against the actual sideways grip, even with the
-                    // lens row present. The panel never crosses the hinge.
-                    HStack(spacing: 8) {
-                        VStack(spacing: 0) {
-                            cameraHeader
-                            Spacer(minLength: 0)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        innerCameraGrip(span: span)
-                            .opacity(panel.usesFinder ? 0 : 1)
-                            .allowsHitTesting(!panel.usesFinder)
-                            .accessibilityHidden(panel.usesFinder)
-                    }
-                    .overlay {
-                        if panel.usesFinder {
-                            // The sheet covers the active lower/inner panel,
-                            // not the hinge or the independent upper film rail.
-                            GeometryReader { proxy in
-                                quickControlsOverlay(size: CGSize(width: proxy.size.width,
-                                                                    height: max(0, proxy.size.height - 54)),
-                                                     rotation: 0)
-                                    .frame(width: proxy.size.width, height: max(0, proxy.size.height - 54))
-                                    .position(x: proxy.size.width / 2, y: (proxy.size.height + 54) / 2)
+                    if tabletop {
+                        // The short lower panel brings the first grip buttons
+                        // up to header height. Keep the header's setting strip
+                        // left of the measured grip instead of laying two
+                        // independent, overlapping toolbars on top of the finder.
+                        HStack(spacing: 8) {
+                            VStack(spacing: 0) {
+                                cameraHeader
+                                Spacer(minLength: 0)
                             }
-                            .transition(.opacity)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            innerCameraGrip(span: span)
                         }
+                    } else {
+                        innerCameraGrip(span: span)
                     }
                 }
             }
@@ -892,13 +874,13 @@ struct MobileCameraView: View {
     @ViewBuilder private func quickFilmWheel(expandedDepth: Bool, restingAxis: CGFloat?) -> some View {
         if let film, !films.isEmpty {
             let generation = filmPreviewSelection.generation
-            MobileWaistFilmWheel(stocks: films, selectedID: film.id, enabled: !shotInProgress && !panel.usesFinder,
+            MobileWaistFilmWheel(stocks: films, selectedID: film.id, enabled: !shotInProgress && !showingCameraModal,
                                  presentation: .wallet, expandedDepth: expandedDepth, restingAxis: restingAxis,
                                  previewGeneration: generation, preview: { id in
-                guard followsQuickFilmPreview, !shotInProgress, !showingFilms, !panel.usesFinder else { return }
+                guard followsQuickFilmPreview, !shotInProgress, !showingCameraModal else { return }
                 filmPreviewSelection.browse(id, from: generation)
             }) { id in
-                guard !shotInProgress, !showingFilms, !panel.usesFinder, filmPreviewSelection.accepts(generation),
+                guard !shotInProgress, !showingCameraModal, filmPreviewSelection.accepts(generation),
                       id != self.film?.id else { return }
                 filmID = id
             }
@@ -911,15 +893,18 @@ struct MobileCameraView: View {
         MobileCameraCanvas(followsInterface: followsInterface, interfaceChanged: { sceneQuarterTurn = $0 }) { insets in
             cameraBody(safeInsets: insets)
         }
-        .allowsHitTesting(!pickerUsesSceneCoordinates || !showingFilms)
-        .accessibilityHidden(pickerUsesSceneCoordinates && showingFilms)
+        .allowsHitTesting(!pickerUsesSceneCoordinates || !showingCameraModal)
+        .accessibilityHidden(pickerUsesSceneCoordinates && showingCameraModal)
         .overlay {
             // Size the catalogue in the scene, then orient it the same way
             // as the camera controls rather than inheriting the canvas transform.
-            if pickerUsesSceneCoordinates { cameraFilmPickerOverlay(useScenePanel: true) }
+            if pickerUsesSceneCoordinates { cameraModalOverlay(useScenePanel: true) }
         }
 #else
         MobileCameraCanvas(interfaceChanged: { sceneQuarterTurn = $0 }) { _ in cameraBody(safeInsets: EdgeInsets()) }
+            .allowsHitTesting(!showingCameraModal)
+            .accessibilityHidden(showingCameraModal)
+            .overlay { cameraModalOverlay(useScenePanel: true) }
 #endif
     }
 
@@ -961,12 +946,12 @@ struct MobileCameraView: View {
         .background(MobileStyle.canvas.ignoresSafeArea())
         .preferredColorScheme(.dark)
 #if SILVERPHASE_APP
-        .interactiveDismissDisabled(libraryBusy || showingFilms)
+        .interactiveDismissDisabled(libraryBusy || showingCameraModal)
         // Disable the mounted camera surface, not the modal layered above it.
-        .allowsHitTesting(!showingFilms)
-        .accessibilityHidden(showingFilms)
+        .allowsHitTesting(!showingCameraModal)
+        .accessibilityHidden(showingCameraModal)
         .overlay {
-            if !pickerUsesSceneCoordinates { cameraFilmPickerOverlay(useScenePanel: false) }
+            if !pickerUsesSceneCoordinates { cameraModalOverlay(useScenePanel: false) }
         }
 #endif
 #if !SILVERPHASE_APP
@@ -1368,18 +1353,11 @@ struct MobileCameraView: View {
     }
 #endif
 
-    // A lightweight read-only status area. Actual settings have exactly one
-    // entry point in the sheet, regardless of the current state or device.
+    // Retain the original header's leading-back/trailing-strip layout.
+    // Only the setting actions move to the quick-controls panel; these are
+    // read-only statuses, not duplicate editable entries.
     private var topControls: some View {
-        ZStack(alignment: .leading) {
-            ViewThatFits(in: .horizontal) {
-                cameraSettings(compact: false)
-                cameraSettings(compact: true)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 48)
-            .allowsHitTesting(false)
-
+        HStack {
             Button(action: returnFromCamera) {
                 Image(systemName: "chevron.left")
                     .foregroundStyle(.white)
@@ -1387,13 +1365,17 @@ struct MobileCameraView: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
             .accessibilityLabel(T("Back to Library", "返回图库", "返回圖庫"))
             .accessibilityIdentifier("camera.back")
             .modifier(ChromeSurface(radius: 22, interactive: true))
-            .disabled(libraryBusy || panel.usesFinder)
-            .accessibilityHidden(panel.usesFinder)
-            .opacity(panel.usesFinder ? 0 : 1)
+            .disabled(libraryBusy)
+            Spacer()
+            ViewThatFits(in: .horizontal) {
+                cameraSettings(compact: false)
+                cameraSettings(compact: true)
+            }
+            .allowsHitTesting(false)
+            .padding(4)
         }
         .padding(.horizontal, 12)
         .padding(.top, 4)
@@ -1443,6 +1425,8 @@ struct MobileCameraView: View {
         }
         .buttonStyle(.plain)
         .modifier(ChromeSurface(radius: 22, interactive: true))
+        .fixedSize(horizontal: true, vertical: true)
+        .layoutPriority(1)
         .disabled(shotInProgress)
         .accessibilityLabel(controlsTitle)
         .accessibilityIdentifier("camera.options")
@@ -1450,57 +1434,46 @@ struct MobileCameraView: View {
 
     private func presentPanel(_ destination: CameraPanel) {
         guard !shotInProgress, !showingFilms else { return }
-#if SILVERPHASE_APP
-        if destination.usesFinder { filmPreviewSelection.reset() }
-#endif
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.24)) { panel = destination }
+        setCameraPanel(destination)
     }
 
-    private func quickControlsOverlay(size: CGSize, rotation: Double) -> some View {
-        let layout = MobileCameraCanvasGeometry(viewport: size, interfaceQuarterTurn: rotation)
-        let sheetWidth = min(max(0, layout.contentSize.width - 12), 620)
-        let available = max(0, layout.contentSize.height - 6)
-        // Keep a strip of finder visible above the panel. On short/tabletop
-        // screens the same content scrolls rather than crossing the hinge.
-        let sheetHeight = min(available, max(190, layout.contentSize.height * 0.82))
-        return ZStack(alignment: .bottom) {
-            Color.clear.contentShape(Rectangle())
-                .onTapGesture { presentPanel(.closed) }
-                .accessibilityHidden(true)
-            quickPanel
-                .frame(width: sheetWidth, height: sheetHeight)
-                .padding(.bottom, 6)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+    private func setCameraPanel(_ destination: CameraPanel) {
+#if SILVERPHASE_APP
+        if destination != panel && (destination == .films || showingFilms ||
+                                     destination.usesFinder && !showingCameraModal) {
+            filmPreviewSelection.reset()
         }
-        .frame(width: layout.contentSize.width, height: layout.contentSize.height)
-        .rotationEffect(.degrees(layout.rotation))
-        .position(x: size.width / 2, y: size.height / 2)
+#endif
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) { panel = destination }
     }
 
     private var quickPanel: some View {
         VStack(spacing: 0) {
-            // The grabber is also an explicit accessible close affordance.
-            Button { presentPanel(.closed) } label: {
-                Capsule().fill(.white.opacity(0.55))
-                    .frame(width: 34, height: 4)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .contentShape(Rectangle())
+            // Match the film picker's own heading and close button layout.
+            HStack {
+                Text(controlsTitle)
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: EditorDesign.unit)
+                Button { setCameraPanel(.closed) } label: {
+                    Image(systemName: "xmark").font(EditorDesign.sectionTitle)
+                        .frame(width: EditorDesign.hitSize, height: EditorDesign.hitSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(T("Close", "关闭", "關閉"))
+                .accessibilityIdentifier("camera.quick.close")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(T("Close camera controls", "关闭拍摄控制", "關閉拍攝控制"))
-            .accessibilityIdentifier("camera.quick.close")
-            .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { value in
-                if value.translation.height > 24 { presentPanel(.closed) }
-            })
-
+            .padding(.horizontal, EditorDesign.contentInset)
+            .padding(.top, EditorDesign.gutter)
+            .padding(.bottom, EditorDesign.unit * 2)
             ScrollView {
                 Group {
                     if panel == .grid { AnyView(quickGrid) }
                     else { AnyView(adjustmentPanel) }
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, 6)
-                .padding(.bottom, 22)
+                .padding(.horizontal, EditorDesign.contentInset)
+                .padding(.bottom, EditorDesign.contentInset)
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.hidden)
@@ -1508,12 +1481,9 @@ struct MobileCameraView: View {
         .buttonStyle(.plain)
         .tint(MobileStyle.accent)
         .foregroundStyle(.white)
-        .modifier(ChromeSurface(radius: 36))
         .disabled(shotInProgress)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("camera.quick.sheet")
-        .accessibilityAddTraits(.isModal)
-        .accessibilityAction(.escape) { presentPanel(.closed) }
     }
 
     private var controlsTitle: String { T("Camera controls", "拍摄控制", "拍攝控制") }
@@ -1557,7 +1527,6 @@ struct MobileCameraView: View {
             AnyView(previewMenu)
 #endif
             if let configuration {
-                if configuration.hasPortraitCamera || portraitMode { AnyView(portraitButton) }
                 if configuration.apertureStops.count >= 2 { AnyView(apertureButton(configuration)) }
             }
         }
@@ -1588,9 +1557,6 @@ struct MobileCameraView: View {
                     Toggle(grainTitle, isOn: $grainEnabled).accessibilityIdentifier("camera.grain.enabled")
                 case .diffusion:
                     diffusionPicker
-                case .aperture:
-                    Text(T("Aperture", "光圈", "光圈"))
-                    Spacer()
                 default:
                     Text(exposureTitle)
                     Spacer()
@@ -1610,10 +1576,6 @@ struct MobileCameraView: View {
                 CameraEffectRuler(value: $diffusionStrength, title: diffusionTitle, id: "camera.diffusion",
                                   range: MobileCameraRecipe.diffusionRange, step: 0.125, baseline: 0.5, suffix: "", resetTitle: resetTitle)
                     .disabled(diffusion == .off)
-            case .aperture:
-                if let configuration, configuration.apertureStops.count >= 2 {
-                    apertureControls(configuration)
-                }
             case .exposure:
                 CameraEffectRuler(value: $exposure, title: exposureTitle, id: "camera.exposure",
                                   range: MobileCameraRecipe.exposureCompensationRange, step: 0.1, baseline: 0, suffix: " EV", resetTitle: resetTitle)
@@ -1791,41 +1753,25 @@ struct MobileCameraView: View {
     }
 
     private func captureDock() -> some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Group {
-#if SILVERPHASE_APP
-                    filmButton
-#else
-                    Color.clear.frame(width: 44, height: 44)
-#endif
-                }
-                .frame(maxWidth: .infinity)
-                shutterButton
-                quickButton.frame(maxWidth: .infinity)
-            }
-            HStack(spacing: 8) {
-                galleryButton.frame(maxWidth: .infinity)
-                Text(film?.name ?? T("Film", "胶片", "膠片"))
-                    .font(.caption.weight(.medium))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .shadow(radius: 2)
-                    .foregroundStyle(.white)
-                    .modifier(controlOrientation)
-                    .accessibilityIdentifier("camera.stock")
-                    .frame(maxWidth: .infinity)
-                Group {
-                    if let configuration { flipButton(configuration) }
-                    else { Color.clear.frame(width: 44, height: 44) }
-                }
-                .frame(maxWidth: .infinity)
-            }
+        HStack(spacing: 8) {
+            galleryButton.frame(maxWidth: .infinity)
+            shutterButton
+            filmControls.frame(maxWidth: .infinity)
         }
         .padding(8)
         .frame(maxWidth: Self.dockContentWidth)
         .padding(.horizontal, Self.dockHorizontalInset)
-        .padding(.bottom, 6)
+        .padding(.bottom, 8)
+    }
+
+    private var filmControls: some View {
+        HStack(alignment: .top, spacing: 4) {
+#if SILVERPHASE_APP
+            filmButton
+#endif
+            quickButton
+        }
+        .disabled(shotInProgress)
     }
 
     private var diffusionPicker: some View {
@@ -1855,11 +1801,33 @@ struct MobileCameraView: View {
         .accessibilityIdentifier("camera.diffusion.family")
     }
 
+    private func finderControls(_ configuration: MobileCameraConfiguration) -> some View {
+        HStack(spacing: 4) {
+            flipButton(configuration)
+            Spacer(minLength: 0)
+            lensControls(configuration)
+            Spacer(minLength: 0)
+            if configuration.hasPortraitCamera || portraitMode {
+                portraitButton
+            } else {
+                Color.clear.frame(width: 44, height: 44)
+            }
+        }
+        .padding(.horizontal, 12)
+    }
+
     private var portraitButton: some View {
         Button { setPortraitMode(!portraitMode) } label: {
-            CameraQuickTile(icon: "f.cursive", title: T("Portrait", "人像", "人像"), active: portraitMode)
+            Image(systemName: "f.cursive")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(portraitMode ? MobileStyle.accent : .white)
+                .modifier(controlOrientation)
+                .frame(width: 44, height: 44)
         }
         .buttonStyle(.plain)
+        .modifier(ChromeSurface(radius: 22, interactive: true))
+        .fixedSize(horizontal: true, vertical: true)
+        .layoutPriority(1)
         .disabled(!ready)
         .accessibilityLabel(T("Portrait mode", "人像模式", "人像模式"))
         .accessibilityAddTraits(portraitMode ? .isSelected : [])
@@ -1944,6 +1912,7 @@ struct MobileCameraView: View {
 
 #if SILVERPHASE_APP
     private var pickerUsesSceneCoordinates: Bool { !usesInnerCameraLayout }
+#endif
 
     private var pickerSceneRotation: Double {
         // iPad's landscape scene can lay out the catalogue natively. Phones
@@ -1956,28 +1925,45 @@ struct MobileCameraView: View {
             return degrees
         }
 #endif
+#if SILVERPHASE_APP
         return controlRotation + (followsInterface && !pinsFoldedControls ? 0 : sceneQuarterTurn)
+#else
+        return controlRotation + sceneQuarterTurn
+#endif
     }
 
-    private func cameraFilmPickerOverlay(useScenePanel: Bool) -> some View {
+    // The original film picker is the one presentation system for both panels.
+    // Keep the same scene-vs-inner selection, rotation, clipping and hinge bounds.
+    private func cameraModalOverlay(useScenePanel: Bool) -> some View {
         ZStack {
-            if showingFilms {
+            if showingCameraModal {
                 Rectangle()
                     .fill(.clear)
                     .contentShape(Rectangle())
-                    .onTapGesture { setFilmPicker(false) }
+                    .onTapGesture { setCameraPanel(.closed) }
                     .accessibilityHidden(true)
                     .ignoresSafeArea(.container)
                     .transition(.identity)
             }
             GeometryReader { geometry in
+#if SILVERPHASE_APP
                 let panel = useScenePanel ? CGRect(origin: .zero, size: geometry.size) : activeCameraPanel(geometry)
+#else
+                let panel = CGRect(origin: .zero, size: geometry.size)
+#endif
                 let layout = MobileCameraCanvasGeometry(viewport: panel.size,
                     interfaceQuarterTurn: useScenePanel ? pickerSceneRotation : 0)
                 ZStack(alignment: .bottom) {
-                    if showingFilms {
-                        filmPicker(panelHeight: layout.contentSize.height)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    if showingCameraModal {
+                        cameraModalSurface(panelHeight: layout.contentSize.height) {
+#if SILVERPHASE_APP
+                            if showingFilms { AnyView(filmPicker) }
+                            else { AnyView(quickPanel) }
+#else
+                            AnyView(quickPanel)
+#endif
+                        }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
                 .frame(width: layout.contentSize.width, height: layout.contentSize.height, alignment: .bottom)
@@ -1989,39 +1975,44 @@ struct MobileCameraView: View {
         }
         // During dismissal the visual transition may remain briefly, but
         // neither the old picker nor its backdrop should accept touches.
-        .allowsHitTesting(showingFilms)
+        .allowsHitTesting(showingCameraModal)
     }
 
+    // Extracted verbatim from the film picker so both panels have identical
+    // size policy, chrome, padding and hit testing.
+    private func cameraModalSurface<Content: View>(panelHeight: CGFloat,
+                                                    @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .frame(maxWidth: 470)
+            .frame(height: min(max(0, panelHeight - 12), max(300, panelHeight * 0.80)))
+            .background {
+                Rectangle().fill(.clear).contentShape(Rectangle()).onTapGesture {}
+                    .accessibilityHidden(true)
+            }
+            .modifier(ChromeSurface(radius: 30))
+            .padding(.horizontal, 8)
+            .padding(.bottom, 6)
+            .accessibilityAddTraits(.isModal)
+            .accessibilityAction(.escape) { setCameraPanel(.closed) }
+    }
+
+#if SILVERPHASE_APP
     private func setFilmPicker(_ visible: Bool) {
-        if visible != showingFilms { filmPreviewSelection.reset() }
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) { panel = visible ? .films : .closed }
+        setCameraPanel(visible ? .films : .closed)
     }
 
-    private func filmPicker(panelHeight: CGFloat) -> some View {
+    private var filmPicker: some View {
         MobileFilmPickerGrid(stocks: films, selectedID: film?.id, cancel: { setFilmPicker(false) }, select: { stock in
             filmID = stock.id
             setFilmPicker(false)
         }, identifier: "camera.film-picker")
-        .frame(maxWidth: 470)
-        // Keep the bottom presentation, but leave nearly the full panel
-        // available on short screens and show more rows on taller ones.
-        .frame(height: min(max(0, panelHeight - 12), max(300, panelHeight * 0.80)))
-        // Only the child controls and scroll view are interactive. The glass
-        // is visual chrome, and empty space inside the card is not a backdrop.
-        .background {
-            Rectangle().fill(.clear).contentShape(Rectangle()).onTapGesture {}
-                .accessibilityHidden(true)
-        }
-        .modifier(ChromeSurface(radius: 30))
-        .padding(.horizontal, 8)
-        .padding(.bottom, 6)
-        .accessibilityAddTraits(.isModal)
-        .accessibilityAction(.escape) { setFilmPicker(false) }
     }
 
     private var filmButton: some View {
         Button { setFilmPicker(true) } label: { filmButtonLabel }
         .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: true)
+        .layoutPriority(1)
         .disabled(shotInProgress || films.isEmpty)
         .accessibilityLabel(T("Choose Film", "选择胶片", "選擇膠片"))
         .accessibilityValue(film?.name ?? "")
@@ -2298,7 +2289,6 @@ struct MobileCameraView: View {
                                 .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
                                 .foregroundStyle(selected ? MobileStyle.accent : .white)
-                                .background(selected ? Color.black.opacity(0.58) : .clear, in: Circle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -2336,7 +2326,6 @@ struct MobileCameraView: View {
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                         .foregroundStyle(selected ? MobileStyle.accent : .white)
-                        .background(selected ? Color.black.opacity(0.58) : .clear, in: Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(title)
@@ -2345,6 +2334,7 @@ struct MobileCameraView: View {
                 }
             }
         }
+        .modifier(ChromeSurface(radius: 22, interactive: true))
         .disabled(!ready)
     }
 
@@ -2373,6 +2363,8 @@ struct MobileCameraView: View {
         }
         .buttonStyle(.plain)
         .modifier(ChromeSurface(radius: 22, interactive: true))
+        .fixedSize(horizontal: true, vertical: true)
+        .layoutPriority(1)
         .accessibilityLabel(lens == .front ? T("Switch to the rear camera", "切换到后置相机", "切換到後置相機") : T("Switch to the front camera", "切换到前置相机", "切換到前置相機"))
         .accessibilityIdentifier("camera.flip")
         .disabled(!ready || portraitMode || !configuration.hasFrontCamera)
@@ -2479,6 +2471,7 @@ struct MobileCameraView: View {
                 Text(automatic)
                     .font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
                     .foregroundStyle(current.aperture == nil ? MobileStyle.accent : Color.white)
+                    .modifier(controlOrientation)
                     .frame(width: 44, height: 44)
             }
             .accessibilityIdentifier("camera.aperture.auto")
@@ -2487,11 +2480,18 @@ struct MobileCameraView: View {
                 .accessibilityLabel(T("Aperture", "光圈", "光圈"))
                 .accessibilityValue(current.aperture.map(apertureTitle) ?? automatic)
                 .accessibilityIdentifier("camera.aperture.ruler")
+            Button { panel = .closed } label: {
+                Image(systemName: "checkmark")
+                    .modifier(controlOrientation)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(T("Done", "完成", "完成"))
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white)
         .frame(maxWidth: Self.dockContentWidth)
-        .padding(.horizontal, 4)
+        .modifier(ChromeSurface(radius: 22, interactive: true))
+        .padding(.horizontal, 12)
         .disabled(!cameraAvailable || focusLocked)
     }
 
@@ -2805,7 +2805,7 @@ struct MobileCameraView: View {
     }
 
     private func focus(at point: CGPoint, devicePoint: CGPoint, lock: Bool) {
-        guard ready, !showingFilms else { return }
+        guard ready, !showingCameraModal else { return }
         focusDevicePoint = devicePoint
         focusPoint = point
         if lock || panel.usesFinder { panel = .closed }
@@ -3137,7 +3137,7 @@ struct MobileCameraView: View {
         guard recoveryAdmitsCapture(memoryHeadroom, overlapReserve, writes.count) else { return }
 #endif
         guard ready, !showingFilms else { return }
-        if panel.usesFinder { panel = .closed }
+        if panel.usesFinder { setCameraPanel(.closed) }
 #if SILVERPHASE_APP
         // If the shutter interrupts browsing, use the last film actually
         // shown, not a detent whose colour table has not finished rendering.
