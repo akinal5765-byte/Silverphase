@@ -89,21 +89,32 @@ enum CameraPanel: Hashable {
     }
 }
 
-/// A small bright source with soft, progressively fainter rings around its
-/// edge: film halation, not a sun, white-balance light, or scene icon.
+/// A bright highlight bleeding into the surrounding emulsion. A displaced,
+/// soft glow is distinct from a reticle, the sun, or a white-balance symbol.
 struct CameraHalationGlyph: View {
     let size: CGFloat
     var enabled = true
 
     var body: some View {
         ZStack {
-            Circle().strokeBorder(lineWidth: max(1, size * 0.055)).opacity(0.35)
-            Circle().strokeBorder(lineWidth: max(1, size * 0.07))
-                .frame(width: size * 0.72, height: size * 0.72).opacity(0.78)
-            Circle().fill().frame(width: size * 0.35, height: size * 0.35)
+            Ellipse().fill(.foreground)
+                .frame(width: size * 0.88, height: size * 0.79)
+                .rotationEffect(.degrees(32))
+                .offset(x: size * 0.08, y: size * 0.08)
+                .blur(radius: size * 0.07)
+                .opacity(0.40)
+            Ellipse().fill(.foreground)
+                .frame(width: size * 0.61, height: size * 0.53)
+                .rotationEffect(.degrees(32))
+                .offset(x: size * 0.035, y: size * 0.035)
+                .blur(radius: size * 0.035)
+                .opacity(0.45)
+            Circle().fill(.foreground)
+                .frame(width: size * 0.45, height: size * 0.45)
+                .offset(x: -size * 0.09, y: -size * 0.09)
             if !enabled {
                 Capsule().fill().frame(width: size * 0.93, height: max(1.5, size * 0.08))
-                    .rotationEffect(.degrees(45))
+                    .rotationEffect(.degrees(-45))
             }
         }
         .frame(width: size, height: size)

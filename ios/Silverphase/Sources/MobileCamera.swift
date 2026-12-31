@@ -1656,7 +1656,7 @@ struct MobileCameraView: View {
         }
     }
     private var controlsTitle: String { T("Camera controls", "拍摄控制", "拍攝控制") }
-    private var halationTitle: String { T("Halation", "光晕", "光暈") }
+    private var halationTitle: String { T("Film Halation", "胶片光晕", "膠片光暈") }
     private var grainTitle: String { T("Grain", "颗粒", "顆粒") }
     private var diffusionTitle: String { T("Diffusion", "柔光镜", "柔光鏡") }
     private var exposureTitle: String { T("Film Exposure · EV", "胶片曝光 · EV", "膠片曝光 · EV") }
