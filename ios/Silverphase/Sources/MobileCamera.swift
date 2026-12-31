@@ -1797,7 +1797,7 @@ struct MobileCameraView: View {
     private func detailSection<Content: View>(_ title: String, separated: Bool = true,
                                              @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: EditorDesign.sectionAfter) {
-            ToolSectionTitle(title: title, compact: true)
+            ToolSectionTitle(title: title, compact: true, subordinate: true)
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
