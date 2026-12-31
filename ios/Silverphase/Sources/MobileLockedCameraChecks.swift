@@ -841,16 +841,28 @@ enum MobileLockedCameraChecks {
             // Data-driven strip: render the actual interactive structure at
             // both normal and narrow widths without altering the camera.
             let statusItems: [CameraStatusItem] = [
+                .init(destination: .diffusion, identifier: "camera.status.diffusion", title: "Diffusion", value: "Black Pro-Mist",
+                      glyph: .symbol("camera.filters"), active: true, priority: .creative),
+                .init(destination: .aperture, identifier: "camera.status.aperture", title: "Aperture", value: "ƒ/1.8",
+                      glyph: .text("ƒ/1.8"), active: true, priority: .aperture),
+                .init(destination: .exposure, identifier: "camera.status.exposure", title: "Exposure", value: "+1.0 EV",
+                      glyph: .text("+1.0"), detail: "EV", active: true, priority: .exposure),
+                .init(destination: .preview, identifier: "camera.look-status", title: "Preview", value: "Unavailable",
+                      glyph: .symbol("exclamationmark.triangle"), active: true, priority: .previewFailure),
                 .init(destination: .flash, identifier: "camera.status.flash", title: "Flash", value: "Auto",
-                      glyph: .symbol("bolt.badge.automatic"), active: true),
+                      glyph: .symbol("bolt.badge.automatic"), active: true, priority: .flash),
                 .init(destination: .aspect, identifier: "camera.status.aspect", title: "Ratio", value: "2.35:1",
-                      glyph: .text("2.35:1"), active: true),
+                      glyph: .text("2.35:1"), active: true, priority: .aspect),
                 .init(destination: .format, identifier: "camera.status.format", title: "Capture format", value: "ProRAW · 12MP",
-                      glyph: .text("ProRAW"), detail: "12MP")
+                      glyph: .text("ProRAW"), detail: "12MP", priority: .format)
             ]
             try require(Set(statusItems.map(\.id)).count == statusItems.count,
                         "Status items must identify their existing destinations uniquely")
-            for width in [CGFloat(124), 320] {
+            try require(CameraStatusItem.visible(statusItems, limit: 100).map(\.destination) == [.preview, .flash, .aspect, .format] &&
+                        CameraStatusItem.visible(statusItems, limit: 2).map(\.destination) == [.preview, .format] &&
+                        CameraStatusItem.visible(statusItems, limit: 1).map(\.destination) == [.format],
+                        "Show at most four statuses, select by actual importance, retain stable display order")
+            for width in [CGFloat(40), 100, 124, 235, 320] {
                 let strip = CameraStatusStrip(items: statusItems, rotation: 0, animated: false, select: { _ in })
                     .frame(width: width)
                 let renderer = ImageRenderer(content: strip)
@@ -861,7 +873,7 @@ enum MobileLockedCameraChecks {
                 try require(image.width == Int(width) && image.height == Int(MobileCameraDockMetrics.controlDiameter),
                             "Camera status strip must remain one row in narrow and wide viewports")
             }
-            checks.append("camera status strip: stable panel destinations and one-row adaptive bounds")
+            checks.append("camera status strip: priority ordering, four-item maximum, adaptive one-row bounds")
 
             let legacy = try JSONDecoder().decode(MobileCameraRecipe.self,
                 from: Data(#"{"metering":"center_weighted","diffusion":"off"}"#.utf8))

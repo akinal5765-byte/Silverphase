@@ -17,7 +17,9 @@ final class PhotoImportTests: XCTestCase {
         let aspect = app.buttons["camera.outputAspect"], close = app.buttons["camera.quick.close"]
         let status = app.buttons["camera.status.aspect"]
         XCTAssertTrue(shutter.waitForExistence(timeout: 10))
-        XCTAssertTrue(shutter.isHittable && options.isHittable && status.exists)
+        let format = app.buttons["camera.status.format"]
+        XCTAssertTrue(shutter.isHittable && options.isHittable && format.exists)
+        XCTAssertFalse(status.exists, "Original ratio need not occupy a status slot")
         XCTAssertEqual(shutter.frame.midY, options.frame.midY, accuracy: 3)
         XCTAssertGreaterThan(options.frame.midX, shutter.frame.midX)
         let gallery = app.buttons["camera.latest"], film = app.buttons["camera.film"]
@@ -28,18 +30,18 @@ final class PhotoImportTests: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(options.frame.minX - film.frame.maxX, 10)
         XCTAssertEqual(shutter.frame.midX, app.frame.midX, accuracy: 2)
-        XCTAssertLessThan(status.frame.midY, shutter.frame.midY)
+        XCTAssertLessThan(format.frame.midY, shutter.frame.midY)
         XCTAssertFalse(aspect.exists)
-        XCTAssertTrue(status.isHittable)
-        XCTAssertTrue(app.buttons["camera.status.flash"].exists)
+        XCTAssertTrue(format.isHittable)
+        XCTAssertFalse(app.buttons["camera.status.flash"].exists, "Disabled flash need not occupy a status slot")
         XCTAssertFalse(app.buttons["camera.flash"].exists)
         XCTAssertFalse(app.buttons["camera.diffusion"].exists)
         let closedImage = XCTAttachment(screenshot: app.screenshot())
         closedImage.name = "Camera reference layout - closed"
         closedImage.lifetime = .keepAlways; add(closedImage)
 
-        status.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["camera.aspect.rail"].waitForExistence(timeout: 6))
+        format.tap()
+        XCTAssertTrue(app.buttons["Prefer RAW capture"].waitForExistence(timeout: 6))
         XCTAssertFalse(options.isHittable || shutter.isHittable)
         app.buttons["camera.quick.back"].tap()
         XCTAssertTrue(aspect.waitForExistence(timeout: 6) && close.exists)
@@ -73,8 +75,16 @@ final class PhotoImportTests: XCTestCase {
             XCTAssertFalse(options.isEnabled)
             let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: options)
             XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 6), .completed)
-            XCTAssertEqual(status.value as? String, badge)
-            options.tap()
+            if value == "Original ratio" {
+                XCTAssertFalse(status.exists)
+                options.tap()
+            } else {
+                XCTAssertTrue(status.waitForExistence(timeout: 4) && status.isHittable)
+                XCTAssertEqual(status.value as? String, badge)
+                status.tap()
+                XCTAssertTrue(rail.waitForExistence(timeout: 4))
+                app.buttons["camera.quick.back"].tap()
+            }
             XCTAssertTrue(aspect.waitForExistence(timeout: 4))
             XCTAssertEqual(aspect.value as? String, value)
         }
@@ -1470,16 +1480,11 @@ final class PhotoImportTests: XCTestCase {
         let camera = app.buttons["library.camera"]
         XCTAssertTrue(camera.waitForExistence(timeout: 15)); camera.tap()
         let back = app.buttons["camera.back"], status = app.buttons["camera.look-status"]
-        XCTAssertTrue(back.waitForExistence(timeout: 10)); XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft, .landscapeRight, .portraitUpsideDown] {
             XCUIDevice.shared.orientation = orientation
-            let overlap = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                status.frame.intersects(back.frame) || status.frame.isEmpty ||
-                    !app.frame.insetBy(dx: -2, dy: -2).contains(status.frame)
-            }, object: nil)
-            overlap.isInverted = true
-            XCTAssertEqual(XCTWaiter.wait(for: [overlap], timeout: 2), .completed,
-                           "Status must remain inside the camera and clear of navigation")
+            XCTAssertFalse(status.exists, "Routine preview startup must not crowd the status area")
+            XCTAssertTrue(app.frame.insetBy(dx: -2, dy: -2).contains(back.frame))
         }
     }
 
@@ -1500,16 +1505,15 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(film.exists); XCTAssertTrue(options.exists)
         let status = app.buttons["camera.look-status"]
         let back = app.buttons["camera.back"]
-        XCTAssertTrue(status.waitForExistence(timeout: 5)); XCTAssertTrue(back.exists)
-        XCTAssertGreaterThanOrEqual(status.frame.minX, back.frame.maxX)
-        XCTAssertFalse(status.frame.intersects(back.frame))
+        XCTAssertTrue(back.exists)
+        XCTAssertFalse(status.exists, "Routine preview must stay out of the status strip")
         XCTAssertGreaterThan(app.frame.height, app.frame.width)
         let controls = [shutter, film, options]
         let original = controls.map(\.frame)
         XCTAssertGreaterThan(original[0].midY, app.frame.height * 0.6)
         for orientation in [UIDeviceOrientation.landscapeLeft, .landscapeRight, .portraitUpsideDown, .portrait] {
             XCUIDevice.shared.orientation = orientation
-            XCTAssertFalse(status.frame.intersects(back.frame), "Preview status must not overlap the return button")
+            XCTAssertFalse(status.exists, "Routine preview must not consume a status slot after rotation")
             let moved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 zip(controls, original).contains { control, frame in
                     abs(control.frame.midX - frame.midX) > 2 || abs(control.frame.midY - frame.midY) > 2 ||

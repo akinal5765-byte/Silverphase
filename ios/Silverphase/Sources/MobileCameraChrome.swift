@@ -95,8 +95,16 @@ struct CameraStatusItem: Identifiable {
     enum Glyph {
         case symbol(String, slash: Bool = false)
         case text(String)
-        case loading
     }
+
+    // Rank by the chance that missing the state changes the user's next
+    // capture. Keep the optional development effects below camera-native
+    // settings and genuine preview failure, irrespective of visual order.
+    enum Priority: Int {
+        case creative = 40, aperture = 50, previewPaused = 60
+        case exposure = 70, flash = 80, aspect = 85, previewFailure = 90, format = 100
+    }
+    static let maximumVisibleCount = 4
 
     let destination: CameraPanel
     let identifier: String
@@ -106,7 +114,21 @@ struct CameraStatusItem: Identifiable {
     var detail: String? = nil
     var active = false
     var enabled = true
+    var priority: Priority = .creative
     var id: CameraPanel { destination }
+
+    // The input order establishes the stable left-to-right sequence. Rank
+    // first to decide eligibility, then retain that sequence for display.
+    static func visible(_ candidates: [Self], limit: Int) -> [Self] {
+        let ranked = candidates.enumerated().sorted {
+            if $0.element.priority != $1.element.priority {
+                return $0.element.priority.rawValue > $1.element.priority.rawValue
+            }
+            return $0.offset < $1.offset
+        }
+        let chosen = Set(ranked.prefix(max(0, min(maximumVisibleCount, limit))).map(\.offset))
+        return candidates.enumerated().filter { chosen.contains($0.offset) }.map(\.element)
+    }
 }
 
 struct CameraStatusStrip: View {
@@ -115,9 +137,9 @@ struct CameraStatusStrip: View {
     let animated: Bool
     let select: (CameraPanel) -> Void
 
-    private var row: some View {
+    private func row(_ limit: Int) -> some View {
         HStack(spacing: EditorDesign.unit) {
-            ForEach(items) { item in
+            ForEach(CameraStatusItem.visible(items, limit: limit)) { item in
                 Button { select(item.destination) } label: {
                     VStack(spacing: 2) {
                         switch item.glyph {
@@ -127,9 +149,6 @@ struct CameraStatusStrip: View {
                                 .font(.system(size: 17, weight: .semibold))
                         case let .text(text):
                             Text(text).font(.caption.monospaced().weight(.semibold))
-                        case .loading:
-                            ProgressView().controlSize(.mini).tint(item.active ? MobileStyle.accent : .white)
-                                .frame(width: 17, height: 17)
                         }
                         if let detail = item.detail {
                             Text(detail).font(EditorDesign.caption.monospacedDigit())
@@ -154,18 +173,24 @@ struct CameraStatusStrip: View {
     }
 
     var body: some View {
+        // Measure the real intrinsic row with each priority cutoff. Never
+        // reduce type size, squeeze touch targets, wrap, or scroll the status
+        // strip. If even its highest-ranked item cannot fit, the six-dot
+        // controls remain the complete entry point.
         ViewThatFits(in: .horizontal) {
-            row
-            ScrollView(.horizontal) {
-                row
-            }
-            .defaultScrollAnchor(.trailing)
-            .scrollIndicators(.hidden)
+            if items.count >= 4 { row(4) }
+            if items.count >= 3 { row(3) }
+            if items.count >= 2 { row(2) }
+            if !items.isEmpty { row(1) }
+            Color.clear.frame(width: 0, height: MobileCameraDockMetrics.controlDiameter)
+                .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .frame(height: MobileCameraDockMetrics.controlDiameter)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("camera.status.strip")
+        // This is a camera-positioned physical right rail, not text flow.
+        .environment(\.layoutDirection, .leftToRight)
     }
 }
 

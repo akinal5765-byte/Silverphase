@@ -1386,6 +1386,7 @@ struct MobileCameraView: View {
         }
         .padding(.horizontal, Self.dockHorizontalInset)
         .padding(.top, 4)
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     private var flashIcon: String {
@@ -1403,70 +1404,43 @@ struct MobileCameraView: View {
     private var cameraStatusItems: [CameraStatusItem] {
         var items: [CameraStatusItem] = []
         let editable = !shotInProgress && !showingCameraModal
-        // Stable order: changed creative/development settings first, then
-        // live preview and the actual core capture statuses at the right.
-        // Defaults do not crowd the header; hidden settings remain in the
-        // same six-dot panel.
-        func altered(_ value: Double, _ baseline: Double) -> Bool { abs(value - baseline) > 0.0001 }
-        if !halationEnabled || selectedHalation != .profile || altered(halationAmount, 1) ||
-            altered(halationScatter, 1) || (film?.id == "cinestill_800t" && altered(halationHeadroom, 4)) {
-            items.append(.init(destination: .halation, identifier: "camera.status.halation",
-                               title: halationTitle, value: selectedHalation.title,
-                               glyph: .symbol("sun.haze", slash: !halationEnabled),
-                               active: true, enabled: editable))
-        }
-        let supportsSublayers = MobileCameraRecipe.supportsGrainSublayers(StockCatalog.canonicalID(film?.id ?? ""))
-        if !grainEnabled || altered(grainMultiplier, 1) || altered(grainSize, 1) ||
-            altered(grainSoftness, 1) || (supportsSublayers && !grainSublayers) {
-            items.append(.init(destination: .grain, identifier: "camera.status.grain",
-                               title: grainTitle, value: amountTitle(grainEnabled, grainMultiplier),
-                               glyph: .symbol("aqi.medium", slash: !grainEnabled), active: true, enabled: editable))
-        }
+        // A capture-state status is not a comprehensive settings list.
+        // Development-only effects (grain, halation), guides and film
+        // metering are accessible from the quick-controls panel, not badges.
         if diffusion != .off {
             items.append(.init(destination: .diffusion, identifier: "camera.status.diffusion",
                                title: diffusionTitle, value: diffusion.title,
-                               glyph: .symbol("camera.filters"), active: true, enabled: editable))
-        }
-        if metering != .sourceBrightness {
-            items.append(.init(destination: .metering, identifier: "camera.status.metering",
-                               title: T("Metering", "测光", "測光"), value: metering.title,
-                               glyph: .symbol("camera.metering.center.weighted", slash: metering == .custom),
-                               active: true, enabled: editable))
-        }
-        if altered(exposure, 0) {
-            let ev = exposure.formatted(.number.sign(strategy: .always(includingZero: false)).precision(.fractionLength(1)))
-            items.append(.init(destination: .exposure, identifier: "camera.status.exposure",
-                               title: exposureTitle, value: ev + " EV",
-                               glyph: .text(ev), detail: "EV", active: true, enabled: editable))
+                               glyph: .symbol("camera.filters"), active: true, enabled: editable, priority: .creative))
         }
         if let configuration, configuration.apertureStops.count >= 2, let aperture = configuration.aperture {
             items.append(.init(destination: .aperture, identifier: "camera.status.aperture",
                                title: T("Aperture", "光圈", "光圈"), value: apertureTitle(aperture),
                                glyph: .text(apertureTitle(aperture)), active: true,
-                               enabled: editable && cameraAvailable && !focusLocked))
+                               enabled: editable && cameraAvailable && !focusLocked, priority: .aperture))
         }
-        if !showsGoldenGrid || usesGoldenRatio || !showsLevel {
-            let grid = !showsGoldenGrid ? T("Grid off", "网格关闭", "網格關閉") :
-                usesGoldenRatio ? T("Golden ratio", "黄金分割", "黃金分割") : T("Rule of thirds", "三分网格", "三分網格")
-            let level = showsLevel ? T("Level on", "水平仪开启", "水平儀開啟") : T("Level off", "水平仪关闭", "水平儀關閉")
-            items.append(.init(destination: .composition, identifier: "camera.status.composition",
-                               title: T("Composition aids", "构图辅助", "構圖輔助"), value: grid + " · " + level,
-                               glyph: .symbol("grid", slash: !showsGoldenGrid && !showsLevel),
-                               active: true, enabled: editable))
+        if abs(exposure) > 0.0001 {
+            let ev = exposure.formatted(.number.sign(strategy: .always(includingZero: false)).precision(.fractionLength(1)))
+            items.append(.init(destination: .exposure, identifier: "camera.status.exposure",
+                               title: exposureTitle, value: ev + " EV",
+                               glyph: .text(ev), detail: "EV", active: true, enabled: editable, priority: .exposure))
         }
 #if SILVERPHASE_APP
-        items.append(previewStatusItem(editable: editable))
+        if let preview = previewAttentionItem(editable: editable) { items.append(preview) }
 #endif
-        if availableFlashModes.count >= 2 {
-            let mode = effectiveFlash
-            let icon = mode == .off ? "bolt.slash" : mode == .auto ? "bolt.badge.automatic" : "bolt.fill"
+        // Show only an armed/automatic, supported flash. "Off" is not an
+        // active exposure condition and need not permanently take a slot.
+        let mode = effectiveFlash
+        if availableFlashModes.count >= 2 && mode != .off {
             items.append(.init(destination: .flash, identifier: "camera.status.flash",
                                title: T("Flash", "闪光灯", "閃光燈"), value: flashTitle(mode),
-                               glyph: .symbol(icon), active: mode != .off, enabled: editable && ready))
+                               glyph: .symbol(mode == .auto ? "bolt.badge.automatic" : "bolt.fill"),
+                               active: true, enabled: editable && ready, priority: .flash))
         }
-        items.append(.init(destination: .aspect, identifier: "camera.status.aspect",
-                           title: T("Output aspect ratio", "直出比例", "直出比例"), value: aspectStatus,
-                           glyph: .text(aspectStatus), active: outputAspect != .original, enabled: editable))
+        if outputAspect != .original {
+            items.append(.init(destination: .aspect, identifier: "camera.status.aspect",
+                               title: T("Output aspect ratio", "直出比例", "直出比例"), value: aspectStatus,
+                               glyph: .text(aspectStatus), active: true, enabled: editable, priority: .aspect))
+        }
         if let format = updatedCaptureFormat ?? quickFormat {
             // The actual session format wins over the requested preference,
             // e.g. portrait/unsupported RAW capability or memory fallback.
@@ -1480,41 +1454,31 @@ struct MobileCameraView: View {
             items.append(.init(destination: .format, identifier: "camera.status.format",
                                title: T("Capture format", "拍摄格式", "拍攝格式"), value: summary,
                                glyph: .text(format.rawValue), detail: updatingCaptureMode ? "…" : resolution,
-                               active: fallback, enabled: editable && !captureFormatChangesBlocked))
+                               active: fallback, enabled: editable && !captureFormatChangesBlocked, priority: .format))
         }
         return items
     }
 
 #if SILVERPHASE_APP
-    private func previewStatusItem(editable: Bool) -> CameraStatusItem {
+    private func previewAttentionItem(editable: Bool) -> CameraStatusItem? {
+        // A selected normal preview (or deliberately disabled preview) is
+        // not a permanent status. Only degradation after the camera has
+        // become usable matters; do not surface routine startup/capture.
+        guard showsFilmPreview, canRunCamera, configuration != nil, previewing,
+              !switching, !updatingCaptureMode, switchFrame == nil, !shotInProgress else { return nil }
         let title = T("Live film preview", "实时胶片取景", "即時膠片取景")
-        let enabled = editable && canRunCamera
-        if previewMode == .system {
-            return .init(destination: .preview, identifier: "camera.look-status", title: title,
-                         value: previewMode.title, glyph: .symbol("viewfinder", slash: true), enabled: enabled)
-        }
         if lookUnavailable {
             return .init(destination: .preview, identifier: "camera.look-status", title: title,
                          value: T("Raw viewfinder · preview unavailable", "原始取景 · 预览不可用", "原始取景 · 預覽不可用"),
-                         glyph: .symbol("exclamationmark.triangle"), active: true, enabled: enabled)
+                         glyph: .symbol("exclamationmark.triangle"), active: true,
+                         enabled: editable, priority: .previewFailure)
         }
-        if shotInProgress || writes.restrictOverlap || !recoveryHasHeadroom {
+        if writes.restrictOverlap || !recoveryHasHeadroom {
             return .init(destination: .preview, identifier: "camera.look-status", title: title,
                          value: T("Film preview paused", "胶片预览暂停", "膠片預覽暫停"),
-                         glyph: .symbol("pause.circle"), enabled: enabled)
+                         glyph: .symbol("pause.circle"), enabled: editable, priority: .previewPaused)
         }
-        if displayedLookFrame == nil {
-            return .init(destination: .preview, identifier: "camera.look-status", title: title,
-                         value: T("Preparing the film preview…", "正在准备胶片预览…", "正在準備膠片預覽…"),
-                         glyph: .loading, active: true, enabled: enabled)
-        }
-        let isApproximate = previewMode == .approximate
-        return .init(destination: .preview, identifier: "camera.look-status", title: title,
-                     value: isApproximate ? T("Approximate preview", "近似预览", "近似預覽")
-                                          : T("Native engine preview", "原生引擎预览", "原生引擎預覽"),
-                     glyph: .symbol("viewfinder"),
-                     detail: isApproximate ? T("Approx.", "近似", "近似") : T("Native", "原生", "原生"),
-                     active: true, enabled: enabled)
+        return nil
     }
 #endif
 
