@@ -873,6 +873,8 @@ enum MobileLockedCameraChecks {
             try MobileDocument.applyCapturedRecipe(legacy, to: &legacyValues)
             try require(legacyValues["film_stock"]?.stringValue == "kodak_portra_400", "Legacy import changed its film")
             try require(legacyValues["exposure_compensation_ev"] == nil, "Legacy import invented an EV override")
+            try require(legacyValues["halation_active"] == nil && legacyValues["_grainAmount"] == nil &&
+                        legacyValues["camera_diffusion_strength"]?.doubleValue == 0.5, "Legacy effects changed")
             checks.append("old lock-screen sidecars remain readable and preserve their original film policy")
 
             try require(MobileCameraRecipe().metering == .sourceBrightness && legacy.metering == .center_weighted,
@@ -888,6 +890,39 @@ enum MobileLockedCameraChecks {
                 }
             }
             let films = ["kodak_portra_400", "ilford_hp5_plus_400", "kodak_ektachrome_100"]
+            for id in films {
+                var selection = MobileCameraRecipe(filmID: id, diffusion: .pro_mist, exposureCompensationEV: 1,
+                    outputAspect: .xpan, halationEnabled: true, halationAmount: 1.6,
+                    grainEnabled: false, grainMultiplier: 0.5, diffusionStrength: 0.75)
+                let shutter = selection
+                let context = try JSONEncoder().encode(selection.withoutExposureCompensation)
+                let locked = try JSONDecoder().decode(MobileCameraRecipe.self, from: context)
+                try require(context.count < 4096 && locked.exposureCompensationEV == nil &&
+                            locked == shutter.withoutExposureCompensation, "Lock-screen effect inheritance failed")
+                selection.grainEnabled = true
+                let native = shutter.viewfinderRecipe(native: true)
+                try require(selection.viewfinderRecipe(native: true) == native, "Grain restarted the native preview")
+                selection.halationEnabled = false
+                try require(selection.viewfinderRecipe(native: true) != native &&
+                            selection.viewfinderRecipe(native: false) == shutter.viewfinderRecipe(native: false),
+                            "A spatial effect changed the LUT request or missed the native preview")
+                let saved = try JSONDecoder().decode(MobileCameraRecipe.self, from: JSONEncoder().encode(shutter))
+                var values: [String: WireValue] = [:]
+                try MobileDocument.applyCapturedRecipe(saved, to: &values)
+                let wire = try MobileProcessContract.wire(values, aspect: 1)
+                try require(wire["grain_active"]?.boolValue == false && wire["halation_active"]?.boolValue == true &&
+                            wire["halation_amount"]?.doubleValue == 1.6 && wire["camera_diffusion_strength"]?.doubleValue == 0.75,
+                            "Later controls leaked into the captured sidecar")
+                let next = try MobileProcessContract.wire(selection.values.merging(["film_stock": .string(id)]) { _, v in v }, aspect: 1)
+                try require(next["grain_active"]?.boolValue == true && next["halation_active"]?.boolValue == false &&
+                            next["grain_amount"]?.doubleValue == MobileProcessContract.ownGrain(id) * 0.5,
+                            "The new shot lost the stock-relative multiplier or switches")
+            }
+            let invalid = MobileCameraRecipe(halationAmount: 100, grainMultiplier: -.infinity, diffusionStrength: -1)
+            try require(invalid.resolvedHalation == 4 && invalid.resolvedGrain == 1 && invalid.resolvedDiffusion == 0.125,
+                        "Invalid camera values reached the engine")
+            checks.append("per-shot effects, stock multipliers, lock-screen context and finder invalidation")
+
             var combinations = 0
             for id in films {
                 let stock = StockCatalog.shared.stock(id)!

@@ -286,6 +286,11 @@ struct MobileCameraView: View {
     @State private var filmPreviewSelection = MobileCameraFilmPreviewSelection()
     @AppStorage("mobile.camera.metering") private var metering = MobileMeteringMode.sourceBrightness
     @AppStorage("mobile.camera.diffusion") private var diffusion = MobileDiffusionFilter.off
+    @AppStorage("mobile.camera.halationEnabled") private var halationEnabled = true
+    @AppStorage("mobile.camera.halationAmount") private var halationAmount = 1.0
+    @AppStorage("mobile.camera.grainEnabled") private var grainEnabled = true
+    @AppStorage("mobile.camera.grainMultiplier") private var grainMultiplier = 1.0
+    @AppStorage("mobile.camera.diffusionStrength") private var diffusionStrength = 0.5
     @AppStorage("mobile.camera.outputAspect") private var outputAspect = MobileCameraAspect.original
     @AppStorage("mobile.camera.goldenGrid") private var showsGoldenGrid = true
     @AppStorage("mobile.camera.useGoldenRatio") private var usesGoldenRatio = false
@@ -296,6 +301,11 @@ struct MobileCameraView: View {
     @State private var filmID = ""
     @State private var metering = MobileMeteringMode.sourceBrightness
     @State private var diffusion = MobileDiffusionFilter.off
+    @State private var halationEnabled = true
+    @State private var halationAmount = 1.0
+    @State private var grainEnabled = true
+    @State private var grainMultiplier = 1.0
+    @State private var diffusionStrength = 0.5
     @State private var outputAspect = MobileCameraAspect.original
     @State private var showsGoldenGrid = true
     @State private var usesGoldenRatio = false
@@ -458,7 +468,10 @@ struct MobileCameraView: View {
 
     private var captureRecipe: MobileCameraRecipe {
         MobileCameraRecipe(filmID: film?.id, metering: metering, diffusion: diffusion,
-                           exposureCompensationEV: exposure)
+                           exposureCompensationEV: exposure,
+                           halationEnabled: halationEnabled, halationAmount: halationAmount,
+                           grainEnabled: grainEnabled, grainMultiplier: grainMultiplier,
+                           diffusionStrength: diffusionStrength)
     }
 
 #if SILVERPHASE_APP
@@ -477,7 +490,7 @@ struct MobileCameraView: View {
     private var followsQuickFilmPreview: Bool { quickFilmWheelMounted && previewMode == .approximate }
 
     private var previewRecipe: MobileCameraRecipe {
-        var recipe = captureRecipe
+        var recipe = captureRecipe.viewfinderRecipe(native: previewMode == .native)
         if followsQuickFilmPreview, let id = filmPreviewSelection.browsingID { recipe.filmID = id }
         return recipe
     }
@@ -1087,6 +1100,11 @@ struct MobileCameraView: View {
                 // Do not overwrite a choice made while context was loading.
                 if let id = saved.filmID, films.contains(where: { $0.id == id }) { filmID = id }
                 metering = saved.metering; diffusion = saved.diffusion
+                halationEnabled = saved.halationEnabled ?? true
+                halationAmount = saved.resolvedHalation
+                grainEnabled = saved.grainEnabled ?? true
+                grainMultiplier = saved.resolvedGrain
+                diffusionStrength = saved.resolvedDiffusion
                 outputAspect = saved.outputAspect ?? .original
                 prefersRAW = saved.prefersRAW ?? MobileCameraRecipe.defaultPrefersRAW
                 prefers12MP = saved.prefers12MP ?? MobileCameraRecipe.defaultPrefers12MP
@@ -1141,7 +1159,7 @@ struct MobileCameraView: View {
                 if await camera.hasSettledPreview() {
 #if SILVERPHASE_APP
                     guard MobileCameraPreviewTransition.canReveal(mode: previewMode, unavailable: lookUnavailable || writes.restrictOverlap || !recoveryHasHeadroom,
-                        result: lookFrame, recipe: captureRecipe, frozenGeneration: frozenSwitchGeneration,
+                        result: lookFrame, recipe: previewRecipe, frozenGeneration: frozenSwitchGeneration,
                         currentGeneration: camera.lookFrames.currentGeneration()) else {
                         do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
                         continue

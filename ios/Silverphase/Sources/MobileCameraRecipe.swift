@@ -92,6 +92,39 @@ struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
     var prefersRAW: Bool? = nil
     var prefers12MP: Bool? = nil
 
+    // Absent in older journals, app contexts and locked-camera sidecars.
+    // Keep switches separate so disabling an effect preserves the chosen amount.
+    var halationEnabled: Bool? = nil
+    var halationAmount: Double? = nil
+    var grainEnabled: Bool? = nil
+    var grainMultiplier: Double? = nil
+    var diffusionStrength: Double? = nil
+
+    static let halationRange = 0.1...4.0
+    static let grainRange = 0.1...2.0
+    static let diffusionRange = 0.125...2.0
+
+    private func bounded(_ value: Double?, in range: ClosedRange<Double>, fallback: Double) -> Double {
+        guard let value, value.isFinite else { return fallback }
+        return min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    var resolvedHalation: Double { bounded(halationAmount, in: Self.halationRange, fallback: 1) }
+    var resolvedGrain: Double { bounded(grainMultiplier, in: Self.grainRange, fallback: 1) }
+    var resolvedDiffusion: Double { bounded(diffusionStrength, in: Self.diffusionRange, fallback: 0.5) }
+
+    // Never invalidate a colour table or wait for a frame to reflect a
+    // still-only edit. Only the native preview computes spatial halation.
+    func viewfinderRecipe(native: Bool) -> Self {
+        var recipe = self
+        recipe.grainEnabled = nil
+        recipe.grainMultiplier = nil
+        if !native { recipe.halationEnabled = nil }
+        if recipe.halationEnabled != true { recipe.halationAmount = nil }
+        if diffusion == .off { recipe.diffusionStrength = nil }
+        return recipe
+    }
+
     var withoutExposureCompensation: Self {
         var recipe = self
         recipe.exposureCompensationEV = nil
@@ -130,9 +163,14 @@ struct MobileCameraRecipe: Codable, Equatable, Hashable, Sendable {
         var result: [String: WireValue] = [
             "auto_exposure": .bool(metering.usesFilmMeter),
             "camera_diffusion_active": .bool(diffusion != .off),
-            "camera_diffusion_strength": .double(0.5),
+            "camera_diffusion_strength": .double(resolvedDiffusion),
             "camera_diffusion_range": .double(1),
         ]
+        if let halationEnabled { result["halation_active"] = .bool(halationEnabled) }
+        if halationAmount != nil { result["halation_amount"] = .double(resolvedHalation) }
+        if let grainEnabled { result["grain_active"] = .bool(grainEnabled) }
+        // The editor multiplies by the selected stock's own grain exactly once.
+        if grainMultiplier != nil { result["_grainAmount"] = .double(resolvedGrain) }
         if let ev = resolvedExposureCompensationEV {
             result["exposure_compensation_ev"] = .double(ev)
         }
