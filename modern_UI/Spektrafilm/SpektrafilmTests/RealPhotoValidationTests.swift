@@ -573,7 +573,7 @@ final class RealPhotoValidationTests: XCTestCase {
 
     func testFailedNativeWBStopsAndExplicitRetryRecovers() async throws {
         try isolateCameraMatchSidecars()
-        let (session, source, copy, record) = try await develop("train-clouds-portrait")
+        let (session, source, copy, record) = try await develop("raw-standard")
         defer { session.flushSave(); session.endBatchExport() }
         let initial = try XCTUnwrap(session.renderer.live)
         session.parameterInteraction(true)

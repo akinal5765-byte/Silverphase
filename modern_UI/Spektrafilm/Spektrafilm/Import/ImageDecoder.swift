@@ -262,18 +262,6 @@ enum ImageDecoder {
         ])
     }
 
-    /// Optional throughput optimization, never a memory refusal. Two
-    /// simultaneous independent RAW looks need temporary buffers. A 33 MP
-    /// real-photo probe measured ~1.10 GB incremental peak in parallel versus
-    /// ~0.97 GB serial; allow a conservative 48 B/native pixel + 256 MB and
-    /// leave the user's live memory reserve intact.
-    static func allowsParallelRAWPreparation(size: CGSize, freeBytes: UInt64, reserveBytes: UInt64) -> Bool {
-        let pixels = Double(size.width * size.height)
-        guard pixels.isFinite, pixels > 0, pixels <= 96_000_000 else { return false }
-        let extra = UInt64(pixels * 48) + 256_000_000
-        return freeBytes >= reserveBytes && freeBytes - reserveBytes >= extra
-    }
-
     // MARK: decode
 
     static func decode(_ url: URL, settings: DecodeSettings, rawPreviewEdge: Int? = nil,
@@ -776,7 +764,8 @@ final class InteractiveRAWDecoder: @unchecked Sendable {
 
     /// Only the serial FramePipeline may call this method. It is deliberately
     /// never used for the native/settled tier, neutral sampler, or exports.
-    func decode(settings: DecodeSettings, checkpoint: () throws -> Void) throws -> DecodedImage {
+    func decode(settings: DecodeSettings, reserveBytes: UInt64 = 0,
+                checkpoint: () throws -> Void) throws -> DecodedImage {
         try checkpoint()
         let frozenContext: CIContext
         if let context {
@@ -784,11 +773,8 @@ final class InteractiveRAWDecoder: @unchecked Sendable {
         } else {
             frozenContext = ImageDecoder.makeContext(device: device, cacheIntermediates: true)
             context = frozenContext
-            if parallelPreparation {
-                separateLinearContext = ImageDecoder.makeContext(device: device, cacheIntermediates: true)
-            }
         }
-        if let pair, let image = try snapshot(pair, settings: settings, context: frozenContext, checkpoint: checkpoint) {
+        if let pair, let image = try snapshot(pair, settings: settings, context: frozenContext, reserveBytes: reserveBytes, checkpoint: checkpoint) {
             return image
         }
         // The first attempt uses the same decoder/version fallback policy as
@@ -816,7 +802,7 @@ final class InteractiveRAWDecoder: @unchecked Sendable {
                          displayAsShot: (second.asShotTemperature, second.asShotTint),
                          native: native, lensCorrectionSupported: other.isLensCorrectionSupported,
                          metadata: ImageDecoder.sourceMetadata(from: key.url))
-            guard let image = try snapshot(p, settings: settings, context: frozenContext, checkpoint: checkpoint) else { return nil }
+            guard let image = try snapshot(p, settings: settings, context: frozenContext, reserveBytes: reserveBytes, checkpoint: checkpoint) else { return nil }
             return (p, image)
         }
         if let configured {
@@ -834,7 +820,7 @@ final class InteractiveRAWDecoder: @unchecked Sendable {
     }
 
     private func snapshot(_ pair: Pair, settings: DecodeSettings, context: CIContext,
-                          checkpoint: () throws -> Void) throws -> DecodedImage? {
+                          reserveBytes: UInt64, checkpoint: () throws -> Void) throws -> DecodedImage? {
         // Update the two independent filters on the calling serial pipeline.
         // Only materialization of their immutable outputs may run in parallel.
         func applyWB(to filter: CIRAWFilter, asShot: (Double, Double)) {
@@ -849,7 +835,15 @@ final class InteractiveRAWDecoder: @unchecked Sendable {
         guard let source = pair.linear.outputImage, let original = pair.display.outputImage else { return nil }
         let linear: CIImage
         let display: CIImage
-        if let separateLinearContext {
+        // A hover workspace can outlive both a memory-pressure change
+        // and a reserve edit. Recheck at every tick, using the native size
+        // pinned before draft scaling. Release the extra cache on downgrade.
+        try checkpoint()
+        if parallelPreparation && RAWPreparation.allowsParallel(size: pair.native,
+                freeBytes: MemorySampler.freeBytes(), reserveBytes: reserveBytes) {
+            let separateLinearContext = self.separateLinearContext ??
+                ImageDecoder.makeContext(device: device, cacheIntermediates: true)
+            self.separateLinearContext = separateLinearContext
             let results = FrozenLooks()
             let edge = key.edge
             DispatchQueue.concurrentPerform(iterations: 2) { index in
@@ -862,6 +856,7 @@ final class InteractiveRAWDecoder: @unchecked Sendable {
             guard let a = results.linear, let b = results.display else { return nil }
             linear = a; display = b
         } else {
+            separateLinearContext = nil
             guard let a = ImageDecoder.materializedPreview(source, maxEdge: key.edge, context: context) else { return nil }
             try checkpoint()
             guard let b = ImageDecoder.materializedPreview(original, maxEdge: key.edge, context: context) else { return nil }

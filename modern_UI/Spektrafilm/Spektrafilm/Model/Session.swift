@@ -1251,10 +1251,8 @@ final class Session: CanvasHost {
     private(set) var nativeOriginalInFlight = false
     private var nativeOriginalToken = 0
     private var decodedGeneration = 0
-    // While load materializes the lazy display preview, a matching request
-    // must not sample that same RAW on a second Core Image queue.
-    @ObservationIgnored private var cameraReferencePreparedGeneration: Int?
-    @ObservationIgnored private var parallelRAWPreparationGeneration: Int?
+    // Replaced on every adoption. A stale load finishes only its own barrier.
+    @ObservationIgnored private var rawPreparation: RAWPreparation?
     var displaySourceSize: CGSize?
     /// Testable counters for the two paths Q5 separates. A display-cache hit
     /// must leave `decodeCount` unchanged.
@@ -2206,6 +2204,13 @@ final class Session: CanvasHost {
                 }
             }
             guard let self, !Task.isCancelled else { return }
+            // An explicit Compare can preempt the idle delay, but must
+            // not start another native RAW evaluation beside the open.
+            if ImageDecoder.usesRAWDecoder(url) {
+                await self.loadTask?.value
+                guard !Task.isCancelled, self.nativeOriginalToken == token,
+                      pipeline.isCurrent(generation), self.currentDecode(d, for: url) else { return }
+            }
             let box: TextureBox
             if FeatureFlags.framePipeline {
                 box = (try? await pipeline.run(generation: generation) { checkpoint in
@@ -2487,13 +2492,14 @@ final class Session: CanvasHost {
         // the whole of an open. The develop is `develop(_:_:clock:)`, below,
         // and it runs only if it has been asked for (`wantsDevelop`).
         let d: DecodedImage
+        let reserve = rawReserveBytes
         decodeCount += 1
         do {
             if FeatureFlags.framePipeline {
                 let reusable = rawPreviewEdge == nil ? nil : interactiveRAWDecoder
                 d = try await pipeline.run(generation: generation) { checkpoint in
                     if let reusable {
-                        return try reusable.decode(settings: settings, checkpoint: checkpoint)
+                        return try reusable.decode(settings: settings, reserveBytes: reserve, checkpoint: checkpoint)
                     }
                     return try ImageDecoder.decode(url, settings: settings, rawPreviewEdge: rawPreviewEdge, useSystemRAWSharpening: sharpen, useSystemRAWLocalContrast: localContrast, checkpoint: checkpoint)
                 }
@@ -2574,10 +2580,14 @@ final class Session: CanvasHost {
         let parallel = wantsDevelop && d.rawPreviewEdge == nil &&
             canShareUnframedRAWInput(d, params: params) &&
             allowIndependentRAWLooks(d.pixelSize)
-        parallelRAWPreparationGeneration = parallel ? generation : nil
-        if wantsDevelop, serviceSessionID == nil, developTask == nil,
-           !cameraBrightnessNeedsMatch || parallel {
-            Task { [weak self] in _ = await self?.ensureDeveloped(clock: clock, joiningInteractiveDecode: true) }
+        // A pair may contain RAWs even though its composite is tagged flat.
+        let preparation = ImageDecoder.usesRAWDecoder(url) ? RAWPreparation(admitted: parallel) : nil
+        rawPreparation = preparation
+        if wantsDevelop, serviceSessionID == nil, developTask == nil, preparation == nil || parallel {
+            Task { [weak self] in
+                guard let self, self.pipeline.isCurrent(generation), self.currentDecode(d, for: url) else { return }
+                _ = await self.ensureDeveloped(clock: clock, joiningInteractiveDecode: true)
+            }
         }
         if prepareMeter { canvasLog("raw materialization policy: " + (parallel ? "independent parallel looks" : "serial/reference cache")) }
         let displayStarted = Date()
@@ -2604,10 +2614,11 @@ final class Session: CanvasHost {
         clock.lap("preview-texture")
         if parallel { canvasLog("independent display materialization \(Int(Date().timeIntervalSince(displayStarted) * 1000)) ms") }
         guard !Task.isCancelled, pipeline.isCurrent(generation), currentDecode(d, for: url) else {
+            preparation?.finishDisplay(accepted: false)
             noteOpen(clock, url: url, mode: "superseded", pixels: nil)
             return
         }
-        cameraReferencePreparedGeneration = generation
+        preparation?.finishDisplay(accepted: true)
         var diskWrite: (key: CacheKey, data: Data, width: Int, height: Int,
                         sourceWidth: Int, sourceHeight: Int, costMs: Double)?
         if let tex = preview.texture, !Task.isCancelled, selection == url {
@@ -2859,15 +2870,22 @@ final class Session: CanvasHost {
         await awaitBoot(clock)
         if serviceBlocked != nil { status = serviceBlocked!; return nil }
         guard currentDecode(d, for: url), !Task.isCancelled else { return nil }
+        // Every entry point, including Solve and Export during open, must
+        // obey the same barrier even with a cached fit or matching disabled.
+        let independent = rawPreparation?.mayOverlap(
+            independent: canShareUnframedRAWInput(d, params: params),
+            withinBudget: allowIndependentRAWLooks(d.pixelSize)) == true
+        if let preparation = rawPreparation, !independent {
+            guard await preparation.waitForDisplay(), currentDecode(d, for: url),
+                  !Task.isCancelled else { return nil }
+        }
         let fittingCameraBrightness = cameraBrightnessNeedsMatch
-        let independent = parallelRAWPreparationGeneration == decodedGeneration &&
-            canShareUnframedRAWInput(d, params: params)
         let sharePrimary = fittingCameraBrightness && canShareUnframedRAWInput(d, params: params) &&
             d.lifetime.meterLinear == nil &&
             (independent || d.rawPreviewEdge != nil || allowIndependentRAWLooks(d.pixelSize))
-        if !sharePrimary {
+        if fittingCameraBrightness && !sharePrimary {
             guard await prepareCameraBrightness(for: d, url: url) else { return nil }
-            if fittingCameraBrightness { clock.lap("camera-fit") }
+            clock.lap("camera-fit")
         }
         // §11.5, before the engine takes the frame on: what this is expected to
         // cost, measured against what is free. A forecast that does not fit is
@@ -3407,7 +3425,8 @@ final class Session: CanvasHost {
                   let url = selection, let d = decoded, d.isRAW, d.rawPreviewEdge == nil,
                   let key = interactiveRAWKey(url: url, edge: min(previewLongEdge, 1080), settings: sidecar.decode) else { return }
             whiteBalanceWarmStarted = true
-            let decoder = InteractiveRAWDecoder(key: key, device: renderer.device, parallelPreparation: allowIndependentRAWLooks(d.pixelSize))
+            let reserve = rawReserveBytes
+            let decoder = InteractiveRAWDecoder(key: key, device: renderer.device, parallelPreparation: true)
             interactiveRAWDecoder = decoder
             let settings = sidecar.decode
             let generation = decodedGeneration
@@ -3419,7 +3438,7 @@ final class Session: CanvasHost {
             // the serial RAW workspace. Neither touches the active canvas.
             async let fitReady: Void = warmCameraMatchClient(fitter)
             let prepared: Bool = (try? await pipeline.run(generation: generation) { checkpoint in
-                let image = try decoder.decode(settings: settings, checkpoint: checkpoint)
+                let image = try decoder.decode(settings: settings, reserveBytes: reserve, checkpoint: checkpoint)
                 return image.rawPreviewEdge != nil
             }) ?? false
             _ = await fitReady
@@ -3534,7 +3553,7 @@ final class Session: CanvasHost {
                 let previewEdge = parameterInteractionActive && !forceFullInteractiveDecode ? min(previewLongEdge, 1080) : nil
                 if let edge = previewEdge, let key = interactiveRAWKey(url: url, edge: edge, settings: target) {
                     if interactiveRAWDecoder?.key != key {
-                        interactiveRAWDecoder = InteractiveRAWDecoder(key: key, device: renderer.device, parallelPreparation: decoded.map { allowIndependentRAWLooks($0.pixelSize) } ?? false)
+                        interactiveRAWDecoder = InteractiveRAWDecoder(key: key, device: renderer.device, parallelPreparation: true)
                     }
                 } else { interactiveRAWDecoder = nil }
                 if previewEdge != nil, requiresCameraBrightnessMatch(params) {
@@ -4223,9 +4242,12 @@ final class Session: CanvasHost {
             !p.filmPresentationActive && p.filmImageLongEdge == nil
     }
 
+    private var rawReserveBytes: UInt64 {
+        UInt64(diagnostics.memoryReserveMegabytes) * 1_000_000
+    }
+
     private func allowIndependentRAWLooks(_ size: CGSize) -> Bool {
-        ImageDecoder.allowsParallelRAWPreparation(size: size, freeBytes: MemorySampler.freeBytes(),
-            reserveBytes: UInt64(diagnostics.memoryReserveMegabytes) * 1_000_000)
+        RAWPreparation.allowsParallel(size: size, freeBytes: MemorySampler.freeBytes(), reserveBytes: rawReserveBytes)
     }
 
     private func requiresCameraBrightnessMatch(_ p: FilmParams) -> Bool {
@@ -4286,14 +4308,10 @@ final class Session: CanvasHost {
 
     private func prepareCameraBrightness(for d: DecodedImage, url: URL) async -> Bool {
         while currentDecode(d, for: url), !Task.isCancelled, cameraBrightnessNeedsMatch {
-            if cameraReferencePreparedGeneration != decodedGeneration {
-                // A previously fitted frame can begin the overlapped fast
-                // path, then change film/meter while the display is loading.
-                // Wait for preview preparation, not the load task's tail
-                // (which joins this develop).
-                try? await Task.sleep(for: .milliseconds(15))
-                continue
-            }
+            // A fit always consumes the display reference, including
+            // when the film or meter changed during a parallel open.
+            guard let preparation = rawPreparation, await preparation.waitForDisplay(),
+                  currentDecode(d, for: url), !Task.isCancelled else { return false }
             // A replaced fit request is not a failed fit. Retry the latest
             // metering context on these pixels; a replaced decode exits.
             await resolveCameraBrightness(for: d, url: url)
