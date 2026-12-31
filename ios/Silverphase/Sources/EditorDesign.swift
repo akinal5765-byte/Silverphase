@@ -22,6 +22,9 @@ enum EditorDesign {
     static let browserHeight: CGFloat = cardInset * 2 + panelHeader + browserGap + cardHeight
     static let labelWidth: CGFloat = 92
     static let valueWidth: CGFloat = 48
+    static let parameterSpacing: CGFloat = unit * 2
+    static let sectionBefore: CGFloat = unit * 6
+    static let sectionAfter: CGFloat = 10
     static let label = Font.system(size: 12)
     static let caption = Font.system(size: 11)
     static let badge = Font.system(size: 10, weight: .semibold)
@@ -211,7 +214,7 @@ struct ToolSectionTitle: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, compact ? 0 : 24).padding(.bottom, compact ? 0 : 10)
+        .padding(.top, compact ? 0 : EditorDesign.sectionBefore).padding(.bottom, compact ? 0 : EditorDesign.sectionAfter)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }

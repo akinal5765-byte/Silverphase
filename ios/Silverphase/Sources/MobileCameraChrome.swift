@@ -297,69 +297,60 @@ struct CameraCaptureDockLayout: Layout {
     }
 }
 
-/// A single-select horizontal group. Short choices use equal
-/// hit regions; long localized labels retain their intrinsic width. The caller
-/// switches to horizontal scrolling rather than shrinking text or wrapping.
+/// Camera choices use the existing 4pt design grid: intrinsic chip widths,
+/// 8pt gaps and a minimum 44pt target. Long groups wrap at the actual
+/// available panel width, rather than spreading short labels or hiding
+/// options in a second scroll direction.
 struct CameraSegmentLayout: Layout {
-    private func plan(_ proposal: ProposedViewSize, _ subviews: Subviews) -> (widths: [CGFloat], height: CGFloat) {
-        let minimum = subviews.map { max(EditorDesign.hitSize, $0.sizeThatFits(.unspecified).width) }
-        guard !minimum.isEmpty else { return ([], 0) }
-        let required = minimum.reduce(0, +)
-        let width = max(required, proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? required)
-        let equal = width / CGFloat(minimum.count)
-        let widths = equal >= (minimum.max() ?? 0)
-            ? minimum.map { _ in equal }
-            : minimum.map { $0 + (width - required) / CGFloat(minimum.count) }
-        let height = max(EditorDesign.hitSize, zip(subviews, widths).map { view, width in
-            view.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
-        }.max() ?? 0)
-        return (widths, height)
+    private let gap = EditorDesign.unit * 2
+
+    private func plan(_ proposal: ProposedViewSize, _ subviews: Subviews) -> (size: CGSize, cells: [CGRect]) {
+        let natural = subviews.map { $0.sizeThatFits(.unspecified) }
+        let required = natural.map { max(EditorDesign.hitSize, $0.width) }.reduce(0, +)
+            + gap * CGFloat(max(0, natural.count - 1))
+        let width = max(EditorDesign.hitSize, proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? required)
+        var cells: [CGRect] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for (view, ideal) in zip(subviews, natural) {
+            let cellWidth = min(width, max(EditorDesign.hitSize, ideal.width))
+            let measured = view.sizeThatFits(ProposedViewSize(width: cellWidth, height: nil))
+            let cellHeight = max(EditorDesign.hitSize, measured.height)
+            if x > 0 && x + cellWidth > width + 0.01 {
+                x = 0
+                y += rowHeight + gap
+                rowHeight = 0
+            }
+            cells.append(CGRect(x: x, y: y, width: cellWidth, height: cellHeight))
+            x += cellWidth + gap
+            rowHeight = max(rowHeight, cellHeight)
+        }
+        return (CGSize(width: width, height: y + rowHeight), cells)
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let plan = plan(proposal, subviews)
-        return CGSize(width: plan.widths.reduce(0, +), height: plan.height)
+        plan(proposal, subviews).size
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let plan = plan(ProposedViewSize(width: bounds.width, height: nil), subviews)
-        var x = bounds.minX
-        for (view, width) in zip(subviews, plan.widths) {
-            view.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
-                       proposal: ProposedViewSize(width: width, height: plan.height))
-            x += width
+        for (view, cell) in zip(subviews, plan.cells) {
+            view.place(at: CGPoint(x: bounds.minX + cell.minX, y: bounds.minY + cell.minY),
+                       anchor: .topLeading, proposal: ProposedViewSize(cell.size))
         }
     }
 }
 
-/// Shared between short mode groups and the ratio rail. Keep the whole
-/// group on one line, including long translations and narrow fold states.
+/// The same leading-aligned, wrapping choice layout is used for mode groups
+/// and ratio outlines. No equal-width tabs or hidden horizontal scrollers.
 struct CameraSegmentStrip<Option: Hashable, Cell: View>: View {
     let options: [Option]
-    let selection: Option
     @ViewBuilder var cell: (Option) -> Cell
 
-    private var rail: some View {
-        CameraSegmentLayout {
-            ForEach(options, id: \.self) { option in
-                cell(option).id(option)
-            }
-        }
-    }
-
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            rail
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal) { rail }
-                    .scrollIndicators(.hidden)
-                    // On opening, and after a change, the chosen segment
-                    // remains in view; the selection itself never changes.
-                    .task(id: selection) {
-                        await Task.yield()
-                        proxy.scrollTo(selection, anchor: .center)
-                    }
-            }
+        CameraSegmentLayout {
+            ForEach(options, id: \.self) { option in cell(option).id(option) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
@@ -378,13 +369,15 @@ struct CameraSegmentChoice: View {
             Text(title)
                 .font(EditorDesign.selectedValue)
                 .foregroundStyle(selected ? MobileStyle.accent : Color.white)
-                .fixedSize(horizontal: true, vertical: false)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, EditorDesign.unit * 2)
-                // The mark belongs only to the chosen value, not the
-                // whole layout cell. Its 44pt hit region stays unchanged.
-                .frame(minWidth: 32, minHeight: 32)
+                .padding(.vertical, EditorDesign.unit)
+                // The selected fill follows the same intrinsic width as
+                // every chip; only the 44pt interaction height is larger.
+                .frame(minWidth: EditorDesign.hitSize, minHeight: EditorDesign.unit * 8)
                 .background(selected ? MobileStyle.accent.opacity(0.14) : .clear, in: Capsule())
-                .frame(minWidth: EditorDesign.hitSize, maxWidth: .infinity, minHeight: EditorDesign.hitSize)
+                .frame(minHeight: EditorDesign.hitSize)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -411,17 +404,18 @@ struct CameraRatioSegment: View {
                 RoundedRectangle(cornerRadius: 2)
                     .strokeBorder(tint, lineWidth: selected ? 2 : 1.25)
                     .frame(width: width, height: height)
-                    .frame(width: 44, height: 28)
+                    .frame(width: EditorDesign.hitSize, height: EditorDesign.unit * 7)
                 Text(title)
                     .font(EditorDesign.caption)
-                    .fixedSize(horizontal: true, vertical: false)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(tint)
             .padding(.horizontal, EditorDesign.unit * 2)
             .padding(.vertical, EditorDesign.unit)
+            .frame(minWidth: EditorDesign.hitSize + EditorDesign.unit * 4, minHeight: EditorDesign.unit * 16)
             .background(selected ? MobileStyle.accent.opacity(0.14) : .clear,
                         in: RoundedRectangle(cornerRadius: EditorDesign.gutter))
-            .frame(minWidth: 56, maxWidth: .infinity, minHeight: 62)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

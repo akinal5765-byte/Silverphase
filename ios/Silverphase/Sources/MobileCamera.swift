@@ -1603,7 +1603,7 @@ struct MobileCameraView: View {
                     Button { setCameraPanel(.grid) } label: {
                         HStack(spacing: EditorDesign.unit * 2) {
                             Image(systemName: "chevron.left").font(EditorDesign.sectionTitle)
-                            Text(cameraPanelTitle).font(.headline)
+                            Text(cameraPanelTitle).font(EditorDesign.panelTitle).lineLimit(1)
                         }
                         .frame(minWidth: EditorDesign.hitSize, minHeight: EditorDesign.hitSize, alignment: .leading)
                         .contentShape(Rectangle())
@@ -1613,7 +1613,7 @@ struct MobileCameraView: View {
                     .accessibilityIdentifier("camera.quick.back")
                 } else {
                     Text(cameraPanelTitle)
-                        .font(.headline)
+                        .font(EditorDesign.panelTitle).lineLimit(1)
                         .accessibilityAddTraits(.isHeader)
                 }
                 Spacer(minLength: EditorDesign.unit)
@@ -1642,7 +1642,7 @@ struct MobileCameraView: View {
                     if panel.usesFinder && panel != .grid { detailContentHeight = $0 }
                 }
             }
-            .scrollIndicators(panel == .grid ? .automatic : .hidden)
+            .scrollIndicators(.automatic)
             .id(panel)
         }
         .buttonStyle(.plain)
@@ -1764,7 +1764,7 @@ struct MobileCameraView: View {
                                      title: @escaping (T) -> String,
                                      spokenTitle: ((T) -> String)? = nil,
                                      select: @escaping (T) -> Void) -> some View {
-        CameraSegmentStrip(options: choices, selection: selection) { option in
+        CameraSegmentStrip(options: choices) { option in
             CameraSegmentChoice(title: title(option), spokenTitle: spokenTitle?(option), selected: selection == option) {
                 select(option)
             }
@@ -1782,7 +1782,7 @@ struct MobileCameraView: View {
     }
 
     private var aspectRail: some View {
-        CameraSegmentStrip(options: MobileCameraAspect.allCases, selection: outputAspect) { aspect in
+        CameraSegmentStrip(options: MobileCameraAspect.allCases) { aspect in
             let title = aspect == .original ? T("Original", "原始", "原始") : aspect == .xpan ? "XPan 65:24" : aspect.rawValue
             let spoken = aspect == .original ? T("Original ratio", "原始比例", "原始比例") : aspect == .xpan ? "XPan · 65:24" : aspect.rawValue
             CameraRatioSegment(title: title, spokenTitle: spoken, ratio: aspect.ratio(for: viewfinderImageAspect),
@@ -1791,23 +1791,44 @@ struct MobileCameraView: View {
         .accessibilityIdentifier("camera.aspect.rail")
     }
 
+    // Match the inspector's documented group rhythm without changing the
+    // shared heading or ruler. The enclosing stack provides the first 8pt
+    // of a subsequent section's 24pt gap.
+    private func detailSection<Content: View>(_ title: String, separated: Bool = true,
+                                             @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: EditorDesign.sectionAfter) {
+            ToolSectionTitle(title: title, compact: true)
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, separated ? EditorDesign.sectionBefore - EditorDesign.parameterSpacing : 0)
+    }
+
+    private func detailHelp(_ title: String) -> some View {
+        Text(title).font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     // The same editor controls, typography and values are used in each
     // detail page, rather than an assortment of transient system menus.
     private var adjustmentPanel: some View {
-        VStack(alignment: .leading, spacing: EditorDesign.unit * 2) {
+        VStack(alignment: .leading, spacing: EditorDesign.parameterSpacing) {
             switch panel {
             case .filmSize:
                 choice(FilmFrame.all, selection: selectedFilmFrame, title: filmFrameTitle, select: selectFilmFrame)
                     .accessibilityIdentifier("camera.filmSize.frame")
-                ToolSectionTitle(title: T("Size Basis", "尺寸基准", "尺寸基準"), compact: true)
-                choice(FilmSide.allCases, selection: filmSide, title: {
-                    $0 == .short ? T("Short", "短边", "短邊") : T("Long", "长边", "長邊")
-                }) { filmSide = $0 }
-                    .accessibilityIdentifier("camera.filmSize.side")
-                ToolSectionTitle(title: T("Length Unit", "长度单位", "長度單位"), compact: true)
-                choice(MobileCameraFilmSize.Unit.allCases, selection: filmSizeUnit, title: { $0.rawValue }) {
-                    filmSizeUnit = $0
-                }.accessibilityIdentifier("camera.filmSize.unit")
+                detailSection(T("Size Basis", "尺寸基准", "尺寸基準")) {
+                    choice(FilmSide.allCases, selection: filmSide, title: {
+                        $0 == .short ? T("Short", "短边", "短邊") : T("Long", "长边", "長邊")
+                    }) { filmSide = $0 }
+                        .accessibilityIdentifier("camera.filmSize.side")
+                }
+                detailSection(T("Length Unit", "长度单位", "長度單位")) {
+                    choice(MobileCameraFilmSize.Unit.allCases, selection: filmSizeUnit, title: { $0.rawValue }) {
+                        filmSizeUnit = $0
+                    }.accessibilityIdentifier("camera.filmSize.unit")
+                }
                 let factor = filmSizeUnit.factor
                 let digits = filmSizeUnit == .inch ? 3 : 1
                 let title = T("Reference Size · ", "基准尺寸 · ", "基準尺寸 · ") + filmSizeUnit.rawValue
@@ -1826,9 +1847,8 @@ struct MobileCameraView: View {
                             .font(EditorDesign.numericValue).monospacedDigit()
                     }.frame(minHeight: EditorDesign.hitSize)
                 }
-                Text(T("Controls the physical scale of film effects, not the output aspect ratio.",
+                detailHelp(T("Controls the physical scale of film effects, not the output aspect ratio.",
                        "控制胶片效果的物理尺度，不改变直出比例。", "控制膠片效果的物理尺度，不改變直出比例。"))
-                    .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
             case .halation:
                 choice(MobileHalationMode.allCases, selection: selectedHalation, title: { $0.title }, select: selectHalation)
                 if halationEnabled {
@@ -1840,8 +1860,7 @@ struct MobileCameraView: View {
                     }
                     effectRuler(T("Scatter", "扩散", "擴散"), id: "camera.halation.scatter",
                                 value: $halationScatter, range: 0...1, step: 0.1)
-                    Text(T("Only native film preview shows halation.", "只有原生引擎预览显示光晕。", "只有原生引擎預覽顯示光暈。"))
-                        .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
+                    detailHelp(T("Only native film preview shows halation.", "只有原生引擎预览显示光晕。", "只有原生引擎預覽顯示光暈。"))
                 }
             case .grain:
                 choice([true, false], selection: grainEnabled, title: {
@@ -1858,8 +1877,7 @@ struct MobileCameraView: View {
                                 value: $grainSize, range: 0.5...2, step: 0.1)
                     effectRuler(T("Grain Softness · ×", "颗粒柔化 · 倍率", "顆粒柔化 · 倍率"), id: "camera.grain.softness",
                                 value: $grainSoftness, range: 0...2, step: 0.1)
-                    Text(T("Grain appears after development.", "颗粒在显影后可见。", "顆粒在顯影後可見。"))
-                        .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
+                    detailHelp(T("Grain appears after development.", "颗粒在显影后可见。", "顆粒在顯影後可見。"))
                 }
             case .diffusion:
                 choice(MobileDiffusionFilter.allCases, selection: diffusion, title: { $0.title }) { diffusion = $0 }
@@ -1896,10 +1914,9 @@ struct MobileCameraView: View {
                     if ready && availableFlashModes.contains(mode) { preferredFlash = MobileCameraFlashPreference(mode) }
                 }.disabled(!ready)
                 if flashTemporarilyUnavailable {
-                    Text(T("The flash is temporarily unavailable. Your preferred mode returns when it is ready.",
+                    detailHelp(T("The flash is temporarily unavailable. Your preferred mode returns when it is ready.",
                            "闪光灯暂时不可用，恢复后将自动使用上次选择的模式。",
                            "閃光燈暫時不可用，恢復後將自動使用上次選擇的模式。"))
-                        .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
                 }
             case .aspect:
                 aspectRail
@@ -1910,18 +1927,21 @@ struct MobileCameraView: View {
                     $0 ? T("Prefer RAW capture", "优先拍摄 RAW", "優先拍攝 RAW") : T("Standard capture", "标准照片", "標準照片")
                 }) { updateCapturePreferences(raw: $0, lowResolution: prefers12MP) }
                     .disabled(captureFormatChangesBlocked)
-                ToolSectionTitle(title: T("Capture resolution", "拍摄分辨率", "拍攝解析度"), compact: true)
-                choice([false, true], selection: prefers12MP, title: {
-                    $0 ? "12 MP" : T("Highest available", "最高可用", "最高可用")
-                }) { updateCapturePreferences(raw: prefersRAW, lowResolution: $0) }
-                    .disabled(captureFormatChangesBlocked)
+                detailSection(T("Capture resolution", "拍摄分辨率", "拍攝解析度")) {
+                    choice([false, true], selection: prefers12MP, title: {
+                        $0 ? "12 MP" : T("Highest available", "最高可用", "最高可用")
+                    }) { updateCapturePreferences(raw: prefersRAW, lowResolution: $0) }
+                        .disabled(captureFormatChangesBlocked)
+                }
             case .metering:
-                ToolSectionTitle(title: T("Exposure Reference", "曝光基准", "曝光基準"), compact: true)
-                choice([MobileMeteringMode.sourceBrightness, .custom], selection: metering,
-                       title: meterLabel, spokenTitle: { $0.title }) { metering = $0 }
-                ToolSectionTitle(title: T("Automatic Film Metering", "胶片自动测光", "膠片自動測光"), compact: true)
-                choice(MobileMeteringMode.allCases.filter(\.usesFilmMeter), selection: metering,
-                       title: meterLabel, spokenTitle: { $0.title }) { metering = $0 }
+                detailSection(T("Exposure Reference", "曝光基准", "曝光基準"), separated: false) {
+                    choice([MobileMeteringMode.sourceBrightness, .custom], selection: metering,
+                           title: meterLabel, spokenTitle: { $0.title }) { metering = $0 }
+                }
+                detailSection(T("Automatic Film Metering", "胶片自动测光", "膠片自動測光")) {
+                    choice(MobileMeteringMode.allCases.filter(\.usesFilmMeter), selection: metering,
+                           title: meterLabel, spokenTitle: { $0.title }) { metering = $0 }
+                }
                 if !metering.usesFilmMeter {
                     Button { showsFilmExposureHelp = true } label: {
                         Label(T("About the Exposure Reference", "关于曝光基准", "關於曝光基準"), systemImage: "info.circle")
@@ -1932,10 +1952,11 @@ struct MobileCameraView: View {
             case .composition:
                 ParameterFlagRow(title: T("Composition grid", "构图网格", "構圖網格"), value: $showsGoldenGrid)
                 if showsGoldenGrid {
-                    ToolSectionTitle(title: T("Grid style", "网格样式", "網格樣式"), compact: true)
-                    choice([false, true], selection: usesGoldenRatio, title: {
-                        $0 ? T("Golden ratio", "黄金分割", "黃金分割") : T("Rule of thirds", "三分网格", "三分網格")
-                    }) { usesGoldenRatio = $0 }
+                    detailSection(T("Grid style", "网格样式", "網格樣式"), separated: false) {
+                        choice([false, true], selection: usesGoldenRatio, title: {
+                            $0 ? T("Golden ratio", "黄金分割", "黃金分割") : T("Rule of thirds", "三分网格", "三分網格")
+                        }) { usesGoldenRatio = $0 }
+                    }
                 }
                 ParameterFlagRow(title: T("Level", "水平仪", "水平儀"), value: $showsLevel)
 #if SILVERPHASE_APP
@@ -1950,11 +1971,9 @@ struct MobileCameraView: View {
                     if canRunCamera { previewMode = $0 }
                 }.disabled(!canRunCamera)
                 if previewMode == .native {
-                    Text(T("Experimental", "实验功能", "實驗功能")).font(EditorDesign.help)
-                        .foregroundStyle(MobileStyle.secondaryText)
+                    detailHelp(T("Experimental", "实验功能", "實驗功能"))
                 } else if previewMode == .system {
-                    Text(T("No film effects in viewfinder.", "取景不显示胶片效果。", "取景不顯示膠片效果。")).font(EditorDesign.help)
-                        .foregroundStyle(MobileStyle.secondaryText)
+                    detailHelp(T("No film effects in viewfinder.", "取景不显示胶片效果。", "取景不顯示膠片效果。"))
                 }
 #endif
             default: EmptyView()

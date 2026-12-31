@@ -61,7 +61,7 @@ final class PhotoImportTests: XCTestCase {
             let rail = app.descendants(matching: .any)["camera.aspect.rail"]
             XCTAssertTrue(rail.waitForExistence(timeout: 3))
             for _ in 0..<3 where !choice.isHittable {
-                if label == "Original ratio" { rail.swipeRight() } else { rail.swipeLeft() }
+                if label == "Original ratio" { rail.swipeDown() } else { rail.swipeUp() }
             }
             XCTAssertTrue(choice.isHittable)
             choice.tap()
@@ -181,7 +181,7 @@ final class PhotoImportTests: XCTestCase {
         let ratio = app.buttons["XPan · 65:24"].firstMatch
         let aspectRail = app.descendants(matching: .any)["camera.aspect.rail"]
         XCTAssertTrue(aspectRail.waitForExistence(timeout: 4))
-        for _ in 0..<3 where !ratio.isHittable { aspectRail.swipeLeft() }
+        for _ in 0..<3 where !ratio.isHittable { aspectRail.swipeUp() }
         XCTAssertTrue(ratio.isHittable)
         ratio.tap()
         back.tap()
