@@ -688,6 +688,9 @@ struct MobileCameraView: View {
 
     private static let dockContentWidth: CGFloat = 420
     private static let dockHorizontalInset: CGFloat = 12
+    private static let controlDiameter = MobileCameraDockMetrics.controlDiameter
+    private static let controlRadius = MobileCameraDockMetrics.controlDiameter / 2
+    private static let shutterDiameter = MobileCameraDockMetrics.shutterDiameter
 
     // This is the one source of control order, spacing and control sizes,
     // including the lens row. The flat and tabletop grips re-use it as a unit.
@@ -1418,12 +1421,12 @@ struct MobileCameraView: View {
                 Image(systemName: "chevron.left")
                     .foregroundStyle(.white)
                     .modifier(controlOrientation)
-                    .frame(width: 44, height: 44)
+                    .frame(width: Self.controlDiameter, height: Self.controlDiameter)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(T("Back to Library", "返回图库", "返回圖庫"))
             .accessibilityIdentifier("camera.back")
-            .modifier(ChromeSurface(radius: 22, interactive: true))
+            .modifier(ChromeSurface(radius: Self.controlRadius, interactive: true))
             .disabled(libraryBusy)
             Spacer()
             ViewThatFits(in: .horizontal) {
@@ -1476,11 +1479,11 @@ struct MobileCameraView: View {
             }
             .foregroundStyle(.white)
             .modifier(controlOrientation)
-            .frame(width: 44, height: 44)
+            .frame(width: Self.controlDiameter, height: Self.controlDiameter)
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .modifier(ChromeSurface(radius: 22, interactive: true))
+        .modifier(ChromeSurface(radius: Self.controlRadius, interactive: true))
         .fixedSize(horizontal: true, vertical: true)
         .layoutPriority(1)
         .disabled(shotInProgress)
@@ -1653,12 +1656,34 @@ struct MobileCameraView: View {
     }
 
     private func choice<T: Hashable>(_ choices: [T], selection: T,
-                                     title: @escaping (T) -> String, select: @escaping (T) -> Void) -> some View {
-        CameraChoiceGrid {
-            ForEach(choices, id: \.self) { option in
-                CameraChoiceRow(title: title(option), selected: selection == option) { select(option) }
+                                     title: @escaping (T) -> String,
+                                     spokenTitle: ((T) -> String)? = nil,
+                                     select: @escaping (T) -> Void) -> some View {
+        CameraSegmentStrip(options: choices, selection: selection) { option in
+            CameraSegmentChoice(title: title(option), spokenTitle: spokenTitle?(option), selected: selection == option) {
+                select(option)
             }
-        }.accessibilityElement(children: .contain)
+        }
+    }
+
+    private func meterLabel(_ mode: MobileMeteringMode) -> String {
+        switch mode {
+        case .sourceBrightness: T("Original", "原片亮度", "原片亮度")
+        case .custom: T("Manual", "关闭自动测光", "關閉自動測光")
+        case .protect_highlights: T("Highlights", "保护高光", "保護高光")
+        case .protect_shadows: T("Shadows", "保护阴影", "保護陰影")
+        default: mode.title
+        }
+    }
+
+    private var aspectRail: some View {
+        CameraSegmentStrip(options: MobileCameraAspect.allCases, selection: outputAspect) { aspect in
+            let title = aspect == .original ? T("Original", "原始", "原始") : aspect == .xpan ? "XPan 65:24" : aspect.rawValue
+            let spoken = aspect == .original ? T("Original ratio", "原始比例", "原始比例") : aspect == .xpan ? "XPan · 65:24" : aspect.rawValue
+            CameraRatioSegment(title: title, spokenTitle: spoken, ratio: aspect.ratio(for: viewfinderImageAspect),
+                               selected: aspect == outputAspect) { outputAspect = aspect }
+        }
+        .accessibilityIdentifier("camera.aspect.rail")
     }
 
     // The same editor controls, typography and values are used in each
@@ -1668,55 +1693,55 @@ struct MobileCameraView: View {
             switch panel {
             case .halation:
                 choice(MobileHalationMode.allCases, selection: selectedHalation, title: { $0.title }, select: selectHalation)
-                Group {
+                if halationEnabled {
                     effectRuler(T("Halation Amount", "光晕强度", "光暈強度"), id: "camera.halation",
                                 value: $halationAmount, range: MobileCameraRecipe.halationRange, step: 0.1)
-                    if film?.id == "cinestill_800t" {
+                    if film?.id == "cinestill_800t", selectedHalation == .profile, halationAmount > 0 {
                         effectRuler(T("Highlight Headroom · EV", "高光余量 · EV", "高光餘量 · EV"), id: "camera.halation.headroom",
                                     value: $halationHeadroom, range: 0...8, step: 0.1, baseline: 4)
-                            .disabled(selectedHalation != .profile || halationAmount == 0)
                     }
                     effectRuler(T("Scatter", "扩散", "擴散"), id: "camera.halation.scatter",
                                 value: $halationScatter, range: 0...1, step: 0.1)
-                }.disabled(!halationEnabled)
-                Text(T("Only native film preview shows halation.", "只有原生引擎预览显示光晕。", "只有原生引擎預覽顯示光暈。"))
-                    .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
-            case .grain:
-                CameraChoiceGrid(spacing: EditorDesign.contentInset) {
-                    ParameterFlagRow(title: T("Enable grain", "启用颗粒", "啟用顆粒"), value: $grainEnabled)
-                        .accessibilityIdentifier("camera.grain.enabled")
-                    ParameterFlagRow(title: T("Sub-layers", "分层颗粒", "分層顆粒"), value: $grainSublayers)
-                        .disabled(!grainEnabled || !MobileCameraRecipe.supportsGrainSublayers(StockCatalog.canonicalID(film?.id ?? "")))
+                    Text(T("Only native film preview shows halation.", "只有原生引擎预览显示光晕。", "只有原生引擎預覽顯示光暈。"))
+                        .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
                 }
-                Group {
+            case .grain:
+                choice([true, false], selection: grainEnabled, title: {
+                    $0 ? T("On", "开启", "開啟") : T("Off", "关闭", "關閉")
+                }) { grainEnabled = $0 }
+                .accessibilityIdentifier("camera.grain.mode")
+                if grainEnabled {
+                    if MobileCameraRecipe.supportsGrainSublayers(StockCatalog.canonicalID(film?.id ?? "")) {
+                        ParameterFlagRow(title: T("Sub-layers", "分层颗粒", "分層顆粒"), value: $grainSublayers)
+                    }
                     effectRuler(T("Grain Amount · ×", "颗粒强度 · 倍率", "顆粒強度 · 倍率"), id: "camera.grain",
                                 value: $grainMultiplier, range: MobileCameraRecipe.grainRange, step: 0.1)
                     effectRuler(T("Grain Size · ×", "颗粒大小 · 倍率", "顆粒大小 · 倍率"), id: "camera.grain.size",
                                 value: $grainSize, range: 0.5...2, step: 0.1)
                     effectRuler(T("Grain Softness · ×", "颗粒柔化 · 倍率", "顆粒柔化 · 倍率"), id: "camera.grain.softness",
                                 value: $grainSoftness, range: 0...2, step: 0.1)
-                }.disabled(!grainEnabled)
-                Text(T("Grain appears after development.", "颗粒在显影后可见。", "顆粒在顯影後可見。"))
-                    .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
+                    Text(T("Grain appears after development.", "颗粒在显影后可见。", "顆粒在顯影後可見。"))
+                        .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
+                }
             case .diffusion:
                 choice(MobileDiffusionFilter.allCases, selection: diffusion, title: { $0.title }) { diffusion = $0 }
                     .accessibilityIdentifier("camera.diffusion.family")
-                Group {
+                if diffusion != .off {
                     effectRuler(T("Diffusion Strength", "柔光强度", "柔光強度"), id: "camera.diffusion",
                                 value: $diffusionStrength, range: MobileCameraRecipe.diffusionRange, step: 0.125, baseline: 0.5)
                     effectRuler(T("Diffusion Spread", "扩散范围", "擴散範圍"), id: "camera.diffusion.spread",
                                 value: $diffusionSpread, range: 0.5...2, step: 0.1)
-                }.disabled(diffusion == .off)
+                }
             case .aperture:
                 if let configuration, configuration.apertureStops.count >= 2 {
                     HStack {
-                        CameraChoiceRow(title: T("Auto", "自动", "自動"), selected: configuration.aperture == nil) {
+                        CameraSegmentChoice(title: T("Auto", "自动", "自動"), selected: configuration.aperture == nil) {
                             selectAperture(nil)
                         }
                         .fixedSize(horizontal: true, vertical: false)
                         .accessibilityIdentifier("camera.aperture.auto")
                         Spacer()
-                        Text(configuration.aperture.map(apertureTitle) ?? T("Auto", "自动", "自動"))
+                        Text((configuration.aperture ?? automaticAperture).map(apertureTitle) ?? "—")
                             .font(EditorDesign.numericValue)
                     }
                     apertureRuler(configuration)
@@ -1728,16 +1753,18 @@ struct MobileCameraView: View {
                 effectRuler(T("Compensation · EV", "补偿 · EV", "補償 · EV"), id: "camera.exposure", value: $exposure,
                             range: MobileCameraRecipe.exposureCompensationRange, step: 1.0 / 3, baseline: 0)
             case .flash:
-                choice(availableFlashModes, selection: flash, title: flashTitle) { mode in
+                choice([AVCaptureDevice.FlashMode.auto, .on, .off].filter { availableFlashModes.contains($0) },
+                       selection: flash, title: flashTitle) { mode in
                     if ready && availableFlashModes.contains(mode) { flash = mode }
                 }.disabled(!ready)
             case .aspect:
-                choice(MobileCameraAspect.allCases, selection: outputAspect, title: { aspect in
-                    aspect == .original ? T("Original ratio", "原始比例", "原始比例") : aspect == .xpan ? "XPan · 65:24" : aspect.rawValue
-                }) { outputAspect = $0 }
+                aspectRail
             case .format:
-                ParameterFlagRow(title: T("Prefer RAW capture", "优先拍摄 RAW", "優先拍攝 RAW"),
-                    value: Binding(get: { prefersRAW }, set: { updateCapturePreferences(raw: $0, lowResolution: prefers12MP) }))
+                choice([true, false], selection: prefersRAW, title: {
+                    $0 ? T("Prefer RAW", "优先 RAW", "優先 RAW") : T("Standard", "标准照片", "標準照片")
+                }, spokenTitle: {
+                    $0 ? T("Prefer RAW capture", "优先拍摄 RAW", "優先拍攝 RAW") : T("Standard capture", "标准照片", "標準照片")
+                }) { updateCapturePreferences(raw: $0, lowResolution: prefers12MP) }
                     .disabled(captureFormatChangesBlocked)
                 ToolSectionTitle(title: T("Capture resolution", "拍摄分辨率", "拍攝解析度"), compact: true)
                 choice([false, true], selection: prefers12MP, title: {
@@ -1746,9 +1773,11 @@ struct MobileCameraView: View {
                     .disabled(captureFormatChangesBlocked)
             case .metering:
                 ToolSectionTitle(title: T("Exposure Reference", "曝光基准", "曝光基準"), compact: true)
-                choice([MobileMeteringMode.sourceBrightness, .custom], selection: metering, title: { $0.title }) { metering = $0 }
+                choice([MobileMeteringMode.sourceBrightness, .custom], selection: metering,
+                       title: meterLabel, spokenTitle: { $0.title }) { metering = $0 }
                 ToolSectionTitle(title: T("Automatic Film Metering", "胶片自动测光", "膠片自動測光"), compact: true)
-                choice(MobileMeteringMode.allCases.filter(\.usesFilmMeter), selection: metering, title: { $0.title }) { metering = $0 }
+                choice(MobileMeteringMode.allCases.filter(\.usesFilmMeter), selection: metering,
+                       title: meterLabel, spokenTitle: { $0.title }) { metering = $0 }
                 if !metering.usesFilmMeter {
                     Button { showsFilmExposureHelp = true } label: {
                         Label(T("About the Exposure Reference", "关于曝光基准", "關於曝光基準"), systemImage: "info.circle")
@@ -1758,16 +1787,31 @@ struct MobileCameraView: View {
                 }
             case .composition:
                 ParameterFlagRow(title: T("Composition grid", "构图网格", "構圖網格"), value: $showsGoldenGrid)
-                ToolSectionTitle(title: T("Grid style", "网格样式", "網格樣式"), compact: true)
-                choice([false, true], selection: usesGoldenRatio, title: {
-                    $0 ? T("Golden ratio", "黄金分割", "黃金分割") : T("Rule of thirds", "三分网格", "三分網格")
-                }) { usesGoldenRatio = $0 }.disabled(!showsGoldenGrid)
+                if showsGoldenGrid {
+                    ToolSectionTitle(title: T("Grid style", "网格样式", "網格樣式"), compact: true)
+                    choice([false, true], selection: usesGoldenRatio, title: {
+                        $0 ? T("Golden ratio", "黄金分割", "黃金分割") : T("Rule of thirds", "三分网格", "三分網格")
+                    }) { usesGoldenRatio = $0 }
+                }
                 ParameterFlagRow(title: T("Level", "水平仪", "水平儀"), value: $showsLevel)
 #if SILVERPHASE_APP
             case .preview:
-                choice(MobileCameraPreviewMode.allCases, selection: previewMode, title: { $0.title }) {
+                choice(MobileCameraPreviewMode.allCases, selection: previewMode, title: { mode in
+                    switch mode {
+                    case .system: T("System", "系统取景", "系統取景")
+                    case .approximate: T("Approximate", "近似预览", "近似預覽")
+                    case .native: T("Native", "原生引擎", "原生引擎")
+                    }
+                }, spokenTitle: { $0.title }) {
                     if canRunCamera { previewMode = $0 }
                 }.disabled(!canRunCamera)
+                if previewMode == .native {
+                    Text(T("Experimental", "实验功能", "實驗功能")).font(EditorDesign.help)
+                        .foregroundStyle(MobileStyle.secondaryText)
+                } else if previewMode == .system {
+                    Text(T("No film effects in viewfinder.", "取景不显示胶片效果。", "取景不顯示膠片效果。")).font(EditorDesign.help)
+                        .foregroundStyle(MobileStyle.secondaryText)
+                }
 #endif
             default: EmptyView()
             }
@@ -1842,21 +1886,19 @@ struct MobileCameraView: View {
     }
 
     private func captureDock(compactBottomBank: Bool = false) -> some View {
-        HStack(spacing: compactBottomBank ? 4 : 8) {
-            galleryButton.frame(maxWidth: .infinity)
+        CameraCaptureDockLayout(preferredGap: compactBottomBank ? 4 : 12) {
+            galleryButton.fixedSize(horizontal: true, vertical: true)
             shutterButton
-            filmControls.frame(maxWidth: .infinity)
+            filmControls(compact: compactBottomBank).fixedSize(horizontal: true, vertical: true)
         }
-        // Shrink only insets on the narrow safe right lane, never the buttons.
-        .padding(.horizontal, compactBottomBank ? 4 : 8)
         .padding(.vertical, 8)
         .frame(maxWidth: Self.dockContentWidth)
         .padding(.horizontal, compactBottomBank ? 4 : Self.dockHorizontalInset)
         .padding(.bottom, 8)
     }
 
-    private var filmControls: some View {
-        HStack(alignment: .top, spacing: 4) {
+    private func filmControls(compact: Bool) -> some View {
+        HStack(alignment: .center, spacing: compact ? MobileCameraDockMetrics.compactGroupSpacing : MobileCameraDockMetrics.standardGroupSpacing) {
 #if SILVERPHASE_APP
             filmButton
 #endif
@@ -1879,7 +1921,7 @@ struct MobileCameraView: View {
                         lensControls(configuration).fixedSize(horizontal: true, vertical: false)
                     }
                     .scrollIndicators(.hidden)
-                    .frame(height: 44)
+                    .frame(height: Self.controlDiameter)
                 }
             } else {
                 lensControls(configuration)
@@ -1888,7 +1930,7 @@ struct MobileCameraView: View {
             if configuration.hasPortraitCamera || portraitMode {
                 portraitButton
             } else {
-                Color.clear.frame(width: 44, height: 44)
+                Color.clear.frame(width: Self.controlDiameter, height: Self.controlDiameter)
             }
         }
         .padding(.horizontal, compactBottomBank ? 4 : 12)
@@ -1900,10 +1942,10 @@ struct MobileCameraView: View {
                 .font(.body.weight(.semibold))
                 .foregroundStyle(portraitMode ? MobileStyle.accent : .white)
                 .modifier(controlOrientation)
-                .frame(width: 44, height: 44)
+                .frame(width: Self.controlDiameter, height: Self.controlDiameter)
         }
         .buttonStyle(.plain)
-        .modifier(ChromeSurface(radius: 22, interactive: true))
+        .modifier(ChromeSurface(radius: Self.controlRadius, interactive: true))
         .fixedSize(horizontal: true, vertical: true)
         .layoutPriority(1)
         .disabled(!ready)
@@ -1957,8 +1999,8 @@ struct MobileCameraView: View {
             Image(systemName: "photo.on.rectangle")
                 .foregroundStyle(.white)
                 .modifier(controlOrientation)
-                .frame(width: 48, height: 48)
-                .modifier(ChromeSurface(radius: 24, interactive: true))
+                .frame(width: Self.controlDiameter, height: Self.controlDiameter)
+                .modifier(ChromeSurface(radius: Self.controlRadius, interactive: true))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(T("Unlock and open the library", "解锁并打开图库", "解鎖並開啟圖庫"))
@@ -1975,10 +2017,10 @@ struct MobileCameraView: View {
                         ProgressView().tint(.black)
                     }
                 }
-                .frame(width: 68, height: 68)
+                .frame(width: Self.shutterDiameter, height: Self.shutterDiameter)
         }
         .buttonStyle(.plain)
-        .modifier(ChromeSurface(radius: 34, interactive: true))
+        .modifier(ChromeSurface(radius: Self.shutterDiameter / 2, interactive: true))
         .disabled(!ready)
         .opacity(cameraAvailable || capturing ? 1 : 0.45)
         .accessibilityLabel(T("Take Photo", "拍照", "拍照"))
@@ -2072,7 +2114,7 @@ struct MobileCameraView: View {
                 Rectangle().fill(.clear).contentShape(Rectangle()).onTapGesture {}
                     .accessibilityHidden(true)
             }
-            .modifier(ChromeSurface(radius: 30))
+            .modifier(ChromeSurface(radius: 30, containsGlass: true))
             .padding(.horizontal, 8)
             .padding(.bottom, 6)
             .accessibilityAddTraits(.isModal)
@@ -2107,8 +2149,8 @@ struct MobileCameraView: View {
             .font(.title3)
             .foregroundStyle(.white)
             .modifier(controlOrientation)
-            .frame(width: 44, height: 44)
-            .modifier(ChromeSurface(radius: 22, interactive: true))
+            .frame(width: Self.controlDiameter, height: Self.controlDiameter)
+            .modifier(ChromeSurface(radius: Self.controlRadius, interactive: true))
     }
 
     private var latestThumbnail: some View {
@@ -2127,8 +2169,9 @@ struct MobileCameraView: View {
                     .background(Color.white.opacity(0.12))
             }
         }
-        .frame(width: 48, height: 48)
+        .frame(width: Self.controlDiameter, height: Self.controlDiameter)
         .clipShape(Circle())
+        .overlay { Circle().strokeBorder(.white.opacity(0.15), lineWidth: 1) }
         .modifier(controlOrientation)
         .opacity(reveal == nil && finderPrint == nil ? 1 : 0)
     }
@@ -2369,7 +2412,7 @@ struct MobileCameraView: View {
                             Text(option.rawValue)
                                 .font(.subheadline.monospacedDigit().weight(.semibold))
                                 .modifier(controlOrientation)
-                                .frame(minWidth: 44, minHeight: 44)
+                                .frame(minWidth: Self.controlDiameter, minHeight: Self.controlDiameter)
                                 .contentShape(Rectangle())
                                 .foregroundStyle(selected ? MobileStyle.accent : .white)
                         }
@@ -2383,7 +2426,7 @@ struct MobileCameraView: View {
                         .modifier(AdjustmentNumberTransition(value: nil, label: title))
                         .foregroundStyle(MobileStyle.accent)
                         .modifier(controlOrientation)
-                        .padding(.horizontal, 14).frame(minHeight: 44)
+                        .padding(.horizontal, 14).frame(minHeight: Self.controlDiameter)
                 }
             } else {
                 ForEach(configuration.rearLenses) { option in
@@ -2406,7 +2449,7 @@ struct MobileCameraView: View {
                             }
                         }
                         .modifier(controlOrientation)
-                        .frame(minWidth: 44, minHeight: 44)
+                        .frame(minWidth: Self.controlDiameter, minHeight: Self.controlDiameter)
                         .contentShape(Rectangle())
                         .foregroundStyle(selected ? MobileStyle.accent : .white)
                     }
@@ -2417,7 +2460,7 @@ struct MobileCameraView: View {
                 }
             }
         }
-        .modifier(ChromeSurface(radius: 22, interactive: true))
+        .modifier(ChromeSurface(radius: Self.controlRadius, interactive: true))
         .disabled(!ready)
     }
 
@@ -2442,10 +2485,10 @@ struct MobileCameraView: View {
         } label: {
             Image(systemName: "camera.rotate")
                 .modifier(controlOrientation)
-                .frame(width: 44, height: 44)
+                .frame(width: Self.controlDiameter, height: Self.controlDiameter)
         }
         .buttonStyle(.plain)
-        .modifier(ChromeSurface(radius: 22, interactive: true))
+        .modifier(ChromeSurface(radius: Self.controlRadius, interactive: true))
         .fixedSize(horizontal: true, vertical: true)
         .layoutPriority(1)
         .accessibilityLabel(lens == .front ? T("Switch to the rear camera", "切换到后置相机", "切換到後置相機") : T("Switch to the front camera", "切换到前置相机", "切換到前置相機"))

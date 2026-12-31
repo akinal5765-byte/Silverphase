@@ -23,11 +23,20 @@ struct ChromeSurface: ViewModifier {
     var radius: CGFloat = MobileStyle.radius
     var topBar = false
     var interactive = false
+    // Only the two camera bottom panels contain the native effect in its
+    // own rounded boundary. Other editor chrome retains normal glass depth.
+    var containsGlass = false
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             let shape = Self.boundary(radius: radius, topBar: topBar)
             if reduceTransparency {
                 content.clipShape(shape).background(MobileStyle.canvas, in: shape)
+            } else if containsGlass {
+                // The native effect has no public shadow toggle. Contain its
+                // result in the existing glass boundary instead of clipping
+                // the cast shadow against the much larger camera viewport.
+                content.glassEffect(.regular.interactive(interactive), in: shape)
+                    .clipShape(shape)
             } else {
                 // No backing plate: the glass already carries the system's own
                 // scrim. A second dark layer is what made a tool panel read
@@ -120,49 +129,106 @@ struct CameraQuickTile: View {
     }
 }
 
-/// A compact, equal-column parameter group. Measure real localized labels
-/// before choosing a column count, and wrap only if the available width
-/// demands it. It keeps 44-point hit targets even on the narrow Duo panel.
-struct CameraChoiceGrid: Layout {
-    var spacing: CGFloat = EditorDesign.unit * 2
-
-    private func arrangement(_ proposal: ProposedViewSize, _ subviews: Subviews)
-        -> (width: CGFloat, columns: Int, cellWidth: CGFloat, rowHeights: [CGFloat]) {
-        let ideals = subviews.map { $0.sizeThatFits(.unspecified).width }
-        let widest = max(EditorDesign.hitSize, ideals.max() ?? EditorDesign.hitSize)
-        let count = max(1, subviews.count)
-        let idealWidth = widest * CGFloat(min(5, count)) + spacing * CGFloat(min(5, count) - 1)
-        let width = max(0, proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? idealWidth)
-        let columns = max(1, min(5, count, Int((width + spacing) / (widest + spacing))))
-        let cell = max(0, (width - spacing * CGFloat(columns - 1)) / CGFloat(columns))
-        var heights = Array(repeating: EditorDesign.hitSize, count: (subviews.count + columns - 1) / columns)
-        for (index, view) in subviews.enumerated() {
-            heights[index / columns] = max(heights[index / columns],
-                view.sizeThatFits(ProposedViewSize(width: cell, height: nil)).height)
-        }
-        return (width, columns, cell, heights)
-    }
+/// Leading and trailing controls use the same visual rails as the finder
+/// row. The shutter is centered independently of the unequal wing widths.
+struct CameraCaptureDockLayout: Layout {
+    var preferredGap: CGFloat = 12
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let plan = arrangement(proposal, subviews)
-        return CGSize(width: plan.width, height: plan.rowHeights.reduce(0, +) + spacing * CGFloat(max(0, plan.rowHeights.count - 1)))
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let required = sizes.map(\.width).reduce(0, +)
+        let width = max(required, proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? required)
+        return CGSize(width: width, height: sizes.map(\.height).max() ?? 0)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let plan = arrangement(ProposedViewSize(width: bounds.width, height: nil), subviews)
-        var y = bounds.minY
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        guard sizes.count == 3 else { return }
+        let positions = MobileCameraDockMetrics.origins(width: bounds.width, gallery: sizes[0].width,
+            shutter: sizes[1].width, rightGroup: sizes[2].width, preferredGap: preferredGap)
         for (index, view) in subviews.enumerated() {
-            let row = index / plan.columns, column = index % plan.columns
-            if column == 0 && row > 0 { y += plan.rowHeights[row - 1] + spacing }
-            view.place(at: CGPoint(x: bounds.minX + CGFloat(column) * (plan.cellWidth + spacing), y: y),
-                       anchor: .topLeading, proposal: ProposedViewSize(width: plan.cellWidth, height: plan.rowHeights[row]))
+            view.place(at: CGPoint(x: bounds.minX + positions[index], y: bounds.midY),
+                       anchor: .leading, proposal: ProposedViewSize(sizes[index]))
         }
     }
 }
 
-struct CameraChoiceRow: View {
+/// A single continuous horizontal control. Short choices use equal
+/// widths; long localized labels retain their intrinsic width. The caller
+/// switches to horizontal scrolling rather than shrinking text or wrapping.
+struct CameraSegmentLayout: Layout {
+    private func plan(_ proposal: ProposedViewSize, _ subviews: Subviews) -> (widths: [CGFloat], height: CGFloat) {
+        let minimum = subviews.map { max(EditorDesign.hitSize, $0.sizeThatFits(.unspecified).width) }
+        guard !minimum.isEmpty else { return ([], 0) }
+        let required = minimum.reduce(0, +)
+        let width = max(required, proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? required)
+        let equal = width / CGFloat(minimum.count)
+        let widths = equal >= (minimum.max() ?? 0)
+            ? minimum.map { _ in equal }
+            : minimum.map { $0 + (width - required) / CGFloat(minimum.count) }
+        let height = max(EditorDesign.hitSize, zip(subviews, widths).map { view, width in
+            view.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+        }.max() ?? 0)
+        return (widths, height)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let plan = plan(proposal, subviews)
+        return CGSize(width: plan.widths.reduce(0, +), height: plan.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let plan = plan(ProposedViewSize(width: bounds.width, height: nil), subviews)
+        var x = bounds.minX
+        for (view, width) in zip(subviews, plan.widths) {
+            view.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
+                       proposal: ProposedViewSize(width: width, height: plan.height))
+            x += width
+        }
+    }
+}
+
+/// Shared between short mode groups and the ratio rail. Keep the whole
+/// group on one line, including long translations and narrow fold states.
+struct CameraSegmentStrip<Option: Hashable, Cell: View>: View {
+    let options: [Option]
+    let selection: Option
+    @ViewBuilder var cell: (Option) -> Cell
+
+    private var rail: some View {
+        CameraSegmentLayout {
+            ForEach(options, id: \.self) { option in
+                cell(option).id(option)
+            }
+        }
+        .background(alignment: .bottom) {
+            Rectangle().fill(MobileStyle.rule).frame(height: 1)
+        }
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            rail
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) { rail }
+                    .scrollIndicators(.hidden)
+                    // On opening, and after a change, the chosen segment
+                    // remains in view; the selection itself never changes.
+                    .task(id: selection) {
+                        await Task.yield()
+                        proxy.scrollTo(selection, anchor: .center)
+                    }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+struct CameraSegmentChoice: View {
     @Environment(\.isEnabled) private var enabled
     let title: String
+    var spokenTitle: String? = nil
     var selected: Bool
     var action: () -> Void
 
@@ -171,21 +237,57 @@ struct CameraChoiceRow: View {
             Text(title)
                 .font(EditorDesign.selectedValue)
                 .foregroundStyle(selected ? MobileStyle.accent : Color.white)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, EditorDesign.unit * 2)
-                .padding(.vertical, EditorDesign.unit)
-                .frame(maxWidth: .infinity, minHeight: EditorDesign.hitSize)
-                .background(selected ? MobileStyle.accent.opacity(0.16) : MobileStyle.well,
-                            in: RoundedRectangle(cornerRadius: EditorDesign.unit * 2))
-                .overlay {
-                    RoundedRectangle(cornerRadius: EditorDesign.unit * 2)
-                        .strokeBorder(selected ? MobileStyle.accent.opacity(0.7) : .clear, lineWidth: 1)
+                .frame(minWidth: EditorDesign.hitSize, maxWidth: .infinity, minHeight: EditorDesign.hitSize)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(selected ? MobileStyle.accent : .clear)
+                        .frame(height: 2)
+                        .padding(.horizontal, EditorDesign.unit)
                 }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .opacity(enabled ? 1 : 0.45)
+        .opacity(enabled ? 1 : 0.4)
+        .accessibilityLabel(spokenTitle ?? title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct CameraRatioSegment: View {
+    let title: String
+    let spokenTitle: String
+    let ratio: Double
+    let selected: Bool
+    var action: () -> Void
+
+    var body: some View {
+        let safeRatio = ratio.isFinite && ratio > 0 ? max(ratio, 1 / ratio) : 1
+        let width = min(40.0, 26.0 * safeRatio)
+        let height = width / safeRatio
+        let tint = selected ? MobileStyle.accent : Color.white
+        Button(action: action) {
+            VStack(spacing: EditorDesign.unit * 2) {
+                RoundedRectangle(cornerRadius: 2)
+                    .strokeBorder(tint, lineWidth: selected ? 2 : 1.25)
+                    .frame(width: width, height: height)
+                    .frame(width: 44, height: 28)
+                Text(title)
+                    .font(EditorDesign.caption)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, EditorDesign.unit * 2)
+            .padding(.vertical, EditorDesign.unit)
+            .frame(minWidth: 56, maxWidth: .infinity, minHeight: 62)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(selected ? MobileStyle.accent : .clear)
+                    .frame(height: 2).padding(.horizontal, EditorDesign.unit)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(spokenTitle)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

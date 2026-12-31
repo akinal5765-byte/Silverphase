@@ -20,6 +20,14 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(shutter.isHittable && options.isHittable && status.exists)
         XCTAssertEqual(shutter.frame.midY, options.frame.midY, accuracy: 3)
         XCTAssertGreaterThan(options.frame.midX, shutter.frame.midX)
+        let gallery = app.buttons["camera.latest"], film = app.buttons["camera.film"]
+        for control in [gallery, film, options] {
+            XCTAssertEqual(control.frame.width, 44, accuracy: 2)
+            XCTAssertEqual(control.frame.height, 44, accuracy: 2)
+            XCTAssertEqual(control.frame.midY, shutter.frame.midY, accuracy: 3)
+        }
+        XCTAssertGreaterThanOrEqual(options.frame.minX - film.frame.maxX, 10)
+        XCTAssertEqual(shutter.frame.midX, app.frame.midX, accuracy: 2)
         XCTAssertLessThan(status.frame.midY, shutter.frame.midY)
         XCTAssertFalse(aspect.exists)
         XCTAssertFalse(app.buttons["camera.flash"].exists)
@@ -42,8 +50,12 @@ final class PhotoImportTests: XCTestCase {
         for (label, value, badge) in [("2.35:1", "2.35:1", "2.35:1"), ("XPan · 65:24", "XPan", "XPan"), ("Original ratio", "Original ratio", "4:3")] {
             aspect.tap()
             let choice = app.buttons[label].firstMatch
-            XCTAssertTrue(choice.waitForExistence(timeout: 3))
-            if !choice.isHittable { app.scrollViews.firstMatch.swipeUp() }
+            let rail = app.descendants(matching: .any)["camera.aspect.rail"]
+            XCTAssertTrue(rail.waitForExistence(timeout: 3))
+            for _ in 0..<3 where !choice.isHittable {
+                if label == "Original ratio" { rail.swipeRight() } else { rail.swipeLeft() }
+            }
+            XCTAssertTrue(choice.isHittable)
             choice.tap()
             app.buttons["camera.quick.back"].tap()
             let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: aspect)
@@ -123,9 +135,10 @@ final class PhotoImportTests: XCTestCase {
         grid.name = "Camera quick controls"; grid.lifetime = .keepAlways; add(grid)
         grain.tap()
         let amount = changeAmount("camera.grain")
-        let toggle = app.buttons["camera.grain.enabled"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 4))
-        toggle.tap()
+        let grainMode = app.descendants(matching: .any)["camera.grain.mode"]
+        XCTAssertTrue(grainMode.waitForExistence(timeout: 4))
+        grainMode.buttons["Off"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)["camera.grain.ruler"].exists)
         back.tap()
         XCTAssertEqual(grain.value as? String, "Off")
         halo.tap()
@@ -133,7 +146,10 @@ final class PhotoImportTests: XCTestCase {
         app.buttons["High"].tap()
         _ = changeAmount("camera.halation")
         app.descendants(matching: .any)["camera.halation.ruler"].doubleTap()
+        app.buttons["Off"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)["camera.halation.ruler"].exists)
         app.buttons["Follow film"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["camera.halation.ruler"].exists)
         back.tap()
         XCTAssertEqual(halo.value as? String, "Follow film")
 
@@ -151,8 +167,10 @@ final class PhotoImportTests: XCTestCase {
         back.tap()
         app.buttons["camera.outputAspect"].tap()
         let ratio = app.buttons["XPan · 65:24"].firstMatch
-        XCTAssertTrue(ratio.waitForExistence(timeout: 4))
-        if !ratio.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        let aspectRail = app.descendants(matching: .any)["camera.aspect.rail"]
+        XCTAssertTrue(aspectRail.waitForExistence(timeout: 4))
+        for _ in 0..<3 where !ratio.isHittable { aspectRail.swipeLeft() }
+        XCTAssertTrue(ratio.isHittable)
         ratio.tap()
         back.tap()
         app.buttons["camera.exposure"].tap()
@@ -182,7 +200,8 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertEqual(diffusion.value as? String, "Glimmerglass")
         XCTAssertEqual(app.buttons["camera.exposure"].value as? String, 0.0.formatted(.number.precision(.fractionLength(1))))
         grain.tap()
-        toggle.tap()
+        XCTAssertFalse(app.descendants(matching: .any)["camera.grain.ruler"].exists)
+        grainMode.buttons["On"].tap()
         let restored = app.descendants(matching: .any)["camera.grain.ruler"]
         XCTAssertEqual(restored.value as? String, amount)
         back.tap()
@@ -276,7 +295,8 @@ final class PhotoImportTests: XCTestCase {
             XCTAssertEqual(format.value as? String, initialFormat, "A stale format setter must not mutate preferences while recovery lacks headroom")
         } else {
             format.tap()
-            let raw = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Prefer RAW capture")).firstMatch
+            let desired = initialFormat == "ProRAW" ? "Standard capture" : "Prefer RAW capture"
+            let raw = app.buttons[desired].firstMatch
             XCTAssertTrue(raw.waitForExistence(timeout: 3))
             raw.tap()
             app.buttons["camera.quick.back"].tap()
@@ -356,7 +376,12 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(alert.waitForExistence(timeout: 4))
         XCTAssertTrue(alert.staticTexts.allElementsBoundByIndex.contains { $0.label.contains("RAW") })
         alert.buttons.firstMatch.tap()
-        if !other.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        if !other.isHittable {
+            for scroll in app.scrollViews.allElementsBoundByIndex.reversed() where !other.isHittable {
+                if scroll.frame.width > scroll.frame.height { scroll.swipeLeft() }
+                else { scroll.swipeUp() }
+            }
+        }
         other.tap()
         app.buttons["camera.quick.back"].tap()
         XCTAssertEqual(meter.value as? String, options[1])
@@ -1550,6 +1575,7 @@ final class PhotoImportTests: XCTestCase {
             XCTAssertGreaterThan(options.frame.midX, film.frame.midX, file: file, line: line)
             XCTAssertEqual(options.frame.midY, b.midY, accuracy: 3, file: file, line: line)
             XCTAssertEqual(film.frame.midY, b.midY, accuracy: 3, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(options.frame.minX - film.frame.maxX, 7, file: file, line: line)
         } else {
             XCTAssertGreaterThan(b.midX, app.frame.midX + app.frame.width * 0.12, file: file, line: line)
             XCTAssertEqual(b.midY, finder.midY, accuracy: isSplit ? 18 : 3, file: file, line: line)
@@ -1559,8 +1585,9 @@ final class PhotoImportTests: XCTestCase {
             XCTAssertLessThan(options.frame.midY, film.frame.midY, file: file, line: line)
             XCTAssertEqual(options.frame.midX, b.midX, accuracy: 3, file: file, line: line)
             XCTAssertEqual(film.frame.midX, b.midX, accuracy: 3, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(film.frame.minY - options.frame.maxY, 7, file: file, line: line)
         }
-        for button in [film, options] {
+        for button in [gallery, film, options] {
             XCTAssertEqual(button.frame.width, 44, accuracy: 2, file: file, line: line)
             XCTAssertEqual(button.frame.height, 44, accuracy: 2, file: file, line: line)
         }

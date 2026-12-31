@@ -66,6 +66,27 @@ struct MobileDuoLandscapeCameraLayout {
     }
 }
 
+/// The same round-button metrics apply in every camera orientation. Keep
+/// the center shutter exactly centered whenever the available width allows
+/// it; only the narrowest grip shifts it enough to avoid overlap.
+enum MobileCameraDockMetrics {
+    static let controlDiameter: CGFloat = 44
+    static let shutterDiameter: CGFloat = 68
+    static let standardGroupSpacing: CGFloat = 12
+    static let compactGroupSpacing: CGFloat = 8
+
+    static func origins(width: CGFloat, gallery: CGFloat, shutter: CGFloat, rightGroup: CGFloat,
+                        preferredGap: CGFloat) -> [CGFloat] {
+        let spare = max(0, width - gallery - shutter - rightGroup)
+        let gap = min(preferredGap, spare / 2)
+        let right = max(gallery + shutter, width - rightGroup)
+        let centered = (width - shutter) / 2
+        let earliest = gallery + gap
+        let latest = right - shutter - gap
+        return [0, min(max(centered, earliest), max(earliest, latest)), right]
+    }
+}
+
 /// Presentation-only mapping. Both angles must come from the connections that
 /// actually displayed/captured this exposure, not from the window's orientation.
 struct MobileCameraShutterPresentation {
