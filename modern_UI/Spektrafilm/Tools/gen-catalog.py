@@ -64,12 +64,14 @@ def main() -> None:
         if "derived_from" in doc:
             info = {**json.loads((PROFILES / f"{doc['derived_from']}.json").read_text())["info"], **info}
         sid = path.stem
-        if sid.endswith("_negs"):
+        if sid.endswith("_negs") and info["stage"] == "filming":
             NOMINAL_SPEEDS[sid] = doc["metadata"]["silverphase_nominal_speed"]
             STOCK_SPEED_SOURCES[sid] = doc["metadata"]["silverphase_speed_source"]
         stocks.append({
             "id": sid,
             "name": info.get("name", sid),
+            **({"support": info["support"], "hasHighlightExpansion": bool(doc["data"].get("edr_tone_map"))}
+               if info["stage"] == "printing" else {}),
             "stage": info.get("stage"),            # filming | printing
             "use": info.get("use", "still"),       # still | cine
             "type": info.get("type"),

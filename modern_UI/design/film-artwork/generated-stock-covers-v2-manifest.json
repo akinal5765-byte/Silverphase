@@ -69,6 +69,19 @@
       "speed_label": "ISO 160"
     },
     {
+      "id": "agfa_print_cp30_negs",
+      "file": "agfa_print_cp30_negs.jpg",
+      "sha256": "0d1e4afec8c543dc3b634b9634cb9597e11cf9800313d3073bd3d88ed158800e",
+      "source_sha256": "0b6e7c8a4e859d03d3e773ef4e56f681b40973f4b8300f51f85b9b6aac4ddb22",
+      "source_dimensions": [
+        1672,
+        941
+      ],
+      "prompt": "Design a single original 16:9 landscape full bleed flat graphic cover for a cinema release print stock swatch. Large exact typography \"Print CP30\" only, arranged on two lines with \"CP30\" dominant in bold Swiss sans, aligned left with ample padding. Palette and abstract graphics on right: saturated vermilion red, charcoal black and creamy white, rhythmic offset circular halftone forms. Elegant midcentury modernist print design with very subtle matte printed paper texture. Legible at thumbnail size. Keep bottom left clear for a UI badge. Square edges, no frame, no logos, no other text, no ISO, no mockup, no photography. 16:9 wide canvas, 1792x1024 or wider, aim for exact 16:9.",
+      "model_title": "Print CP30",
+      "speed_label": null
+    },
+    {
       "id": "cinestill_400d_fotufilm",
       "file": "cinestill_400d_fotufilm.jpg",
       "sha256": "4749d61011d7a7c1af34192c5c66fc95d87018c1fe997003daabeee658a7acf3",
@@ -204,6 +217,58 @@
         "path": "docs/site/covers/eterna-500.webp",
         "sha256": "fc904795c8b671e022b783d513a664793d1031895eac6bd1ef413f332b133cba"
       }
+    },
+    {
+      "id": "fujifilm_eterna_cp_3513di_negs",
+      "file": "fujifilm_eterna_cp_3513di_negs.jpg",
+      "sha256": "60f72cd12dd31e2496b4403d8476c4ed508f498e24ab1adbf1f8af225932072d",
+      "source_sha256": "dd2342ec58ca45c275d2dd259542c2c2cac40d35f4d230f695d2eeef6cb5596b",
+      "source_dimensions": [
+        1672,
+        941
+      ],
+      "prompt": "Design a single original 16:9 landscape full bleed flat graphic cover for a cinema release print stock swatch. Large exact typography \"Eterna-CP 3513DI\" only, arranged on two lines with \"3513DI\" dominant in bold Swiss sans, aligned left with ample padding. Palette and abstract graphics on right: dark pine green, mint and ivory, a fan of fine cyan nested arcs. Elegant midcentury modernist print design with very subtle matte printed paper texture. Legible at thumbnail size. Keep bottom left clear for a UI badge. Square edges, no frame, no logos, no other text, no ISO, no mockup, no photography. 16:9 wide canvas, 1792x1024 or wider, aim for exact 16:9.",
+      "model_title": "Eterna-CP 3513DI",
+      "speed_label": null
+    },
+    {
+      "id": "fujifilm_eterna_cp_3514di_negs",
+      "file": "fujifilm_eterna_cp_3514di_negs.jpg",
+      "sha256": "4fead4cee1d16f7ae87fe7bdf8650d8cac9f37dc5a9b2db0d9673b3f9349af28",
+      "source_sha256": "44f62f151fd0599d5b1024dda110a89d99db197a00a3e7c745a68652f123a676",
+      "source_dimensions": [
+        1672,
+        941
+      ],
+      "prompt": "Design a single original 16:9 landscape full bleed flat graphic cover for a cinema release print stock swatch. Large exact typography \"Eterna-CP 3514DI\" only, arranged on two lines with \"3514DI\" dominant in bold Swiss sans, aligned left with ample padding. Palette and abstract graphics on right: light warm ivory with emerald and tangerine sweeping concentric semicircles. Elegant midcentury modernist print design with very subtle matte printed paper texture. Legible at thumbnail size. Keep bottom left clear for a UI badge. Square edges, no frame, no logos, no other text, no ISO, no mockup, no photography. 16:9 wide canvas, 1792x1024 or wider, aim for exact 16:9.",
+      "model_title": "Eterna-CP 3514DI",
+      "speed_label": null
+    },
+    {
+      "id": "fujifilm_eterna_cp_3521xd_negs",
+      "file": "fujifilm_eterna_cp_3521xd_negs.jpg",
+      "sha256": "b18c958e12b6902251e819b2877a651eac97b46f9c2e24606c487dda550aa4f3",
+      "source_sha256": "1a6bcc523abe28af5a6570752c591ff37a081872060264366e300fb3e81b4196",
+      "source_dimensions": [
+        1672,
+        941
+      ],
+      "prompt": "Design a single original 16:9 landscape full bleed flat graphic cover for a cinema release print stock swatch. Large exact typography \"Eterna-CP 3521XD\" only, arranged on two lines with \"3521XD\" dominant in bold Swiss sans, aligned left with ample padding. Palette and abstract graphics on right: deep indigo blue with acid green, mint and aqua optical diagonal ribbons. Elegant midcentury modernist print design with very subtle matte printed paper texture. Legible at thumbnail size. Keep bottom left clear for a UI badge. Square edges, no frame, no logos, no other text, no ISO, no mockup, no photography. 16:9 wide canvas, 1792x1024 or wider, aim for exact 16:9.",
+      "model_title": "Eterna-CP 3521XD",
+      "speed_label": null
+    },
+    {
+      "id": "fujifilm_eterna_cp_3523xd_negs",
+      "file": "fujifilm_eterna_cp_3523xd_negs.jpg",
+      "sha256": "f76fa09cd1cfea74f40eae04047a1e983f5eaab4d33c834b53e8783c19924f86",
+      "source_sha256": "fb0cad63dd02ea3c2e211b91835f8af8991764baef04563ad51befd937c8542e",
+      "source_dimensions": [
+        1672,
+        941
+      ],
+      "prompt": "Design a single original 16:9 landscape full bleed flat graphic cover for a cinema release print stock swatch. Large exact typography \"Eterna-CP 3523XD\" only, arranged on two lines with \"3523XD\" dominant in bold Swiss sans, aligned left with ample padding. Palette and abstract graphics on right: dark forest green, magenta, peach, angular folded parallel stripes. Elegant midcentury modernist print design with very subtle matte printed paper texture. Legible at thumbnail size. Keep bottom left clear for a UI badge. Square edges, no frame, no logos, no other text, no ISO, no mockup, no photography. 16:9 wide canvas, 1792x1024 or wider, aim for exact 16:9.",
+      "model_title": "Eterna-CP 3523XD",
+      "speed_label": null
     },
     {
       "id": "fujifilm_eterna_vivid_160_negs",

@@ -23,7 +23,7 @@ def run(resources):
     pixels = np.tile(np.repeat(np.array(patches, dtype=np.float32), 24, axis=0)[None], (48, 1, 1))
     rows = []
     try:
-        for stock in (s for s in stocks if s["id"].endswith("_negs")):
+        for stock in (s for s in stocks if s["stage"] == "filming" and s["id"].endswith("_negs")):
             sid = stock["id"]
             positive = stock["type"] == "positive"
             recipe = dict(film_stock=sid, scan_film=positive, auto_exposure=False,

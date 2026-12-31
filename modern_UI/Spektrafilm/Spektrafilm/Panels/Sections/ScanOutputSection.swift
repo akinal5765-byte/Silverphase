@@ -43,14 +43,16 @@ struct ScanOutputSection: View {
                             range: EffectStrengths.glareRange, zero: 1, snap: 0.1,
                             format: { String(format: "%.1f×", $0) },
                             disabled: !session.params.glareActive || !optical)
-                ToggleRow(label: L(.printEDR),
-                          isOn: Binding(get: { !session.paperIsMonochrome && session.params.extendedDynamicRange },
-                                        set: { var p = session.params; p.extendedDynamicRange = $0; session.params = p }),
-                          labelFont: Theme.Font.edrLabel,
-                          enabled: optical && !session.paperIsMonochrome,
-                          reason: session.paperIsMonochrome ? T("The B&W paper has no calibrated highlight expansion.", "黑白相纸没有标定的高光扩展曲线。", "黑白相紙沒有標定的高光擴展曲線。") : L(.reasonEDRDisabledInScanFilm),
-                          sublabel: L(.statusEDRScope),
-                          help: L(.highlightExpansionHelp))
+                if session.catalog.stock(session.params.printStock)?.supportsHighlightExpansion != false || session.paperIsMonochrome {
+                    ToggleRow(label: L(.printEDR),
+                              isOn: Binding(get: { !session.paperIsMonochrome && session.params.extendedDynamicRange },
+                                            set: { var p = session.params; p.extendedDynamicRange = $0; session.params = p }),
+                              labelFont: Theme.Font.edrLabel,
+                              enabled: optical && !session.paperIsMonochrome,
+                              reason: session.paperIsMonochrome ? T("The B&W paper has no calibrated highlight expansion.", "黑白相纸没有标定的高光扩展曲线。", "黑白相紙沒有標定的高光擴展曲線。") : L(.reasonEDRDisabledInScanFilm),
+                              sublabel: L(.statusEDRScope),
+                              help: L(.highlightExpansionHelp))
+                }
             }
         }
     }

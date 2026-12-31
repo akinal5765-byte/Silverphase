@@ -114,6 +114,7 @@ enum MobileClipboardItem: String, CaseIterable, Identifiable, Sendable {
             if route != .paper { result.subtract(optical) }
             else if paper == "ilford_multigrade_iv_rc" { result.subtract([.yellow, .magenta, .highlightExpansion]) }
             else { result.remove(.paperGrade) }
+            if StockCatalog.shared.stock(paper)?.supportsHighlightExpansion == false { result.remove(.highlightExpansion) }
             if route != .digital { result.subtract(digital) }
             if stock?.isMonochrome == true { result.subtract([.scanWarmth, .scanTint, .dirEffect]) }
             if route == .cineon { result.subtract([.hsl, .wheels, .globalColour, .scannerSharpening, .scannerStrength]) }
@@ -496,6 +497,7 @@ struct MobileSettingsClip {
             else if paper?.isPaper != true { applicable.subtract(MobileClipboardItem.optical) }
             else if paper?.id == "ilford_multigrade_iv_rc" { applicable.subtract([.yellow, .magenta, .highlightExpansion]) }
             else { applicable.remove(.paperGrade) }
+            if paper?.supportsHighlightExpansion == false { applicable.remove(.highlightExpansion) }
             if route != .digital { applicable.subtract(MobileClipboardItem.digital) }
             if stock?.isMonochrome == true { applicable.subtract([.scanWarmth, .scanTint, .dirEffect]) }
             if route == .cineon { applicable.subtract([.hsl, .wheels, .globalColour, .scannerSharpening, .scannerStrength]) }
