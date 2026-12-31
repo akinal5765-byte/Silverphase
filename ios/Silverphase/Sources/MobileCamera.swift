@@ -44,7 +44,9 @@ struct MobileCameraPrintSurface<Content: View>: View {
 /// A ruler can send several changes before the system stores its first
 /// app context. Finish that write, then deliver only the newest snapshot.
 @MainActor final class CameraContextWriter {
-    static let shared = CameraContextWriter { snapshot in
+    static let shared = CameraContextWriter(write: writeSystemContext)
+
+    private static func writeSystemContext(_ snapshot: MobileCameraRecipe) async {
         do { try await SilverphaseCameraCaptureIntent.updateAppContext(snapshot) }
         catch {
             Logger(subsystem: "com.silverphase.editor", category: "Camera")
