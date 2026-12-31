@@ -8,6 +8,8 @@ struct DecodeKey: Hashable, Sendable {
     var useSystemRAWSharpening: Bool = false
     var useSystemRAWLocalContrast: Bool = false
     var decoderVersion: String? = nil
+    // Snapshot at decode, never a fresh stat when an old render completes.
+    var sourceIdentity: String? = nil
 
     var decoderStamp: String {
         ImageDecoder.decoderStamp(for: url, useSystemRAWLocalContrast: useSystemRAWLocalContrast,
@@ -27,9 +29,9 @@ struct DecodeKey: Hashable, Sendable {
     }
 
     func cameraMatchStamp(rawPreviewEdge: Int? = nil) -> String {
-        // v3 binds the canonical Original reference/materialized linear
-        // sample protocol; old per-pass fits must be rechecked once.
-        "desktop-camera-match-v3|" + decoderStamp + "|" +
+        // v4 keeps the v3 sample protocol and also binds the automatic
+        // baseline to the actual source file behind a reusable path.
+        "desktop-camera-match-v4|" + (sourceIdentity ?? "unknown") + "|" + decoderStamp + "|" +
             CacheKey.encodedConfiguration(cameraMatchSettings) + "|" +
             (rawPreviewEdge.map(String.init) ?? "full")
     }

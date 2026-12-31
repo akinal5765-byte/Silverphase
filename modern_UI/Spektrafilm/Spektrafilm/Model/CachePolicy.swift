@@ -43,25 +43,31 @@ struct CacheKey: Codable, Hashable, Sendable {
     /// File identity without the path, so a rename is a hit and modification
     /// elsewhere is a miss.
     static func sourceIdentity(for url: URL) -> String {
-        if let pair = HalfFramePair.load(url) {
-            let data = (try? Data(contentsOf: url)) ?? Data()
-            let dependencies = [pair.left, pair.right].compactMap { $0 }.map { sourceIdentity(for: $0.url) }
-            return SHA256.hash(data: data + Data(dependencies.joined(separator: "|").utf8)).map { String(format: "%02x", $0) }.joined()
+        verifiedSourceIdentity(for: url) ?? url.standardizedFileURL.path
+    }
+
+    /// A path is useful for indexing an absent source, but cannot certify
+    /// pixels. Read fresh attributes even when the URL was kept by Finder or
+    /// the filmstrip across an in-place edit or an atomic replacement.
+    static func verifiedSourceIdentity(for url: URL) -> String? {
+        if url.pathExtension.lowercased() == HalfFramePair.fileExtension {
+            guard let pair = HalfFramePair.load(url), let data = try? Data(contentsOf: url) else { return nil }
+            let holes = [pair.left, pair.right].compactMap { $0 }
+            let dependencies = holes.compactMap { verifiedSourceIdentity(for: $0.url) }
+            guard dependencies.count == holes.count else { return nil }
+            return SHA256.hash(data: data + Data(dependencies.joined(separator: "|").utf8))
+                .map { String(format: "%02x", $0) }.joined()
         }
-        let keys: Set<URLResourceKey> = [
-            .volumeIdentifierKey, .fileResourceIdentifierKey,
-            .fileSizeKey, .contentModificationDateKey,
-        ]
-        guard let values = try? url.resourceValues(forKeys: keys) else {
-            return url.standardizedFileURL.path
-        }
-        let modified = values.contentModificationDate?.timeIntervalSince1970 ?? 0
-        return [
-            String(describing: values.volumeIdentifier),
-            String(describing: values.fileResourceIdentifier),
-            String(values.fileSize ?? 0),
-            String(modified),
-        ].joined(separator: "|")
+        return fileIdentity(for: url)
+    }
+
+    static func fileIdentity(for url: URL) -> String? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path),
+              let volume = attributes[.systemNumber] as? NSNumber,
+              let file = attributes[.systemFileNumber] as? NSNumber,
+              let size = attributes[.size] as? NSNumber,
+              let modified = attributes[.modificationDate] as? Date else { return nil }
+        return "\(volume.uint64Value)|\(file.uint64Value)|\(size.uint64Value)|\(modified.timeIntervalSince1970)"
     }
 
     static func encodedConfiguration<T: Encodable>(_ value: T) -> String {

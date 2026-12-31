@@ -140,14 +140,23 @@ enum ImageDecoder {
         return await Task.detached(priority: .userInitiated) { expectedVersion(for: url) }.value
     }
 
-    static func expectedVersion(for url: URL) -> String? {
-        if rawExtensions.contains(url.pathExtension.lowercased()) { return RAWDecoder.version(for: url) }
+    static func expectedVersion(for url: URL, cachedOnly: Bool = false) -> String? {
+        func version(_ source: URL) -> String? {
+            cachedOnly ? RAWDecoder.knownVersion(for: source) : RAWDecoder.version(for: source)
+        }
+        if rawExtensions.contains(url.pathExtension.lowercased()) { return version(url) }
         guard url.pathExtension.lowercased() == HalfFramePair.fileExtension,
               let pair = HalfFramePair.load(url) else { return nil }
-        return HalfFramePair.Side.allCases.map { side -> String in
-            guard let hole = pair[side], hole.exists else { return "-" }
-            return rawExtensions.contains(hole.url.pathExtension.lowercased()) ? RAWDecoder.version(for: hole.url) : "-"
-        }.joined(separator: "/")
+        var versions: [String] = []
+        for side in HalfFramePair.Side.allCases {
+            guard let hole = pair[side], hole.exists, rawExtensions.contains(hole.url.pathExtension.lowercased()) else {
+                versions.append("-")
+                continue
+            }
+            guard let known = version(hole.url) else { return nil }
+            versions.append(known)
+        }
+        return versions.joined(separator: "/")
     }
 
     static func decoderStamp(for url: URL, useSystemRAWLocalContrast: Bool,
@@ -734,6 +743,7 @@ final class InteractiveRAWDecoder: @unchecked Sendable {
         let lensCorrection: Bool
         let sharpening: Bool
         let localContrast: Bool
+        var sourceIdentity: String? = nil
     }
 
     let key: Key
