@@ -242,28 +242,6 @@ private struct CameraPhotoBounds: PreferenceKey {
 
 #endif
 
-/// Keep the camera toolbar's concrete type shallow. Each menu is erased
-/// independently before constructing the tuple: erasing the completed HStack
-/// would still instantiate the deeply nested menu types on the main stack.
-struct MobileCameraSettingsStrip: View {
-    let compact: Bool
-    let flash: AnyView
-    let outputAspect: AnyView
-    let format: AnyView
-
-    var body: some View {
-        HStack(spacing: compact ? 0 : 4) {
-            Group {
-                flash
-                outputAspect
-                format
-            }
-            .frame(minWidth: compact ? 36 : 44)
-            .contentShape(Rectangle())
-        }
-    }
-}
-
 struct MobileCameraView: View {
 #if SILVERPHASE_APP
     let initialHingeClosed: Bool?
@@ -703,14 +681,7 @@ struct MobileCameraView: View {
         }
     }
 
-    private var cameraHeader: some View {
-        VStack(spacing: 8) {
-            topControls
-#if SILVERPHASE_APP
-            previewStatus
-#endif
-        }
-    }
+    private var cameraHeader: some View { topControls }
 
     private func standardCameraControls(headerLeading: CGFloat = 0, headerTrailing: CGFloat = 0) -> some View {
         VStack(spacing: 8) {
@@ -1394,29 +1365,8 @@ struct MobileCameraView: View {
         CameraControlOrientation(rotation: controlRotation, animated: !reduceMotion)
     }
 
-#if SILVERPHASE_APP
-    private var previewStatus: some View {
-        HStack {
-            if showsFilmPreview, !shotInProgress, !writes.restrictOverlap, recoveryHasHeadroom {
-                Text(lookUnavailable ? T("Raw viewfinder · preview unavailable", "原始取景 · 预览不可用", "原始取景 · 預覽不可用") : displayedLookFrame == nil ? T("Preparing the film preview…", "正在准备胶片预览…", "正在準備膠片預覽…") : (previewMode == .approximate ? T("Approximate preview", "近似预览", "近似預覽") : T("Native engine preview", "原生引擎预览", "原生引擎預覽")))
-                    .font(.caption2).lineLimit(1)
-                    .foregroundStyle(.white.opacity(0.85))
-                    .padding(.horizontal, 8).padding(.vertical, 5)
-                    .background(.black.opacity(0.35), in: Capsule())
-                    .accessibilityIdentifier("camera.look-status")
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 8)
-        .allowsHitTesting(false)
-    }
-#endif
-
-    // Retain the original header's leading-back/trailing-strip layout.
-    // Only the setting actions move to the quick-controls panel; these are
-    // read-only statuses, not duplicate editable entries.
     private var topControls: some View {
-        HStack {
+        HStack(spacing: EditorDesign.unit * 2) {
             Button(action: returnFromCamera) {
                 Image(systemName: "chevron.left")
                     .foregroundStyle(.white)
@@ -1427,16 +1377,14 @@ struct MobileCameraView: View {
             .accessibilityLabel(T("Back to Library", "返回图库", "返回圖庫"))
             .accessibilityIdentifier("camera.back")
             .modifier(ChromeSurface(radius: Self.controlRadius, interactive: true))
+            .fixedSize(horizontal: true, vertical: true)
+            .layoutPriority(1)
             .disabled(libraryBusy)
-            Spacer()
-            ViewThatFits(in: .horizontal) {
-                cameraSettings(compact: false)
-                cameraSettings(compact: true)
+            CameraStatusStrip(items: cameraStatusItems, rotation: controlRotation, animated: !reduceMotion) {
+                presentPanel($0)
             }
-            .allowsHitTesting(false)
-            .padding(4)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Self.dockHorizontalInset)
         .padding(.top, 4)
     }
 
@@ -1444,28 +1392,131 @@ struct MobileCameraView: View {
         flash == .off ? "bolt.slash" : flash == .auto ? "bolt.badge.automatic" : "bolt.fill"
     }
 
+    private var effectiveFlash: AVCaptureDevice.FlashMode {
+        availableFlashModes.contains(flash) ? flash : .off
+    }
+
     private var aspectStatus: String {
         outputAspect == .original ? nativeAspectLabel : outputAspect.rawValue
     }
 
-    private func cameraSettings(compact: Bool) -> MobileCameraSettingsStrip {
-        let format = updatedCaptureFormat ?? quickFormat
-        return MobileCameraSettingsStrip(compact: compact,
-            flash: AnyView(Image(systemName: flashIcon)
-                .foregroundStyle(flash == .off ? .white : MobileStyle.accent)
-                .accessibilityLabel(T("Flash", "闪光灯", "閃光燈") + " · " + flashTitle(flash))
-                .accessibilityIdentifier("camera.status.flash")
-                .modifier(controlOrientation)),
-            outputAspect: AnyView(Text(aspectStatus).font(.caption.monospaced().weight(.semibold))
-                .foregroundStyle(outputAspect == .original ? .white : MobileStyle.accent)
-                .accessibilityIdentifier("camera.status.aspect")
-                .modifier(controlOrientation)),
-            format: AnyView(Text(format?.rawValue ?? "—")
-                .font(.caption.monospaced().weight(.semibold))
-                .foregroundStyle(.white)
-                .accessibilityIdentifier("camera.status.format")
-                .modifier(controlOrientation)))
+    private var cameraStatusItems: [CameraStatusItem] {
+        var items: [CameraStatusItem] = []
+        let editable = !shotInProgress && !showingCameraModal
+        // Stable order: changed creative/development settings first, then
+        // live preview and the actual core capture statuses at the right.
+        // Defaults do not crowd the header; hidden settings remain in the
+        // same six-dot panel.
+        func altered(_ value: Double, _ baseline: Double) -> Bool { abs(value - baseline) > 0.0001 }
+        if !halationEnabled || selectedHalation != .profile || altered(halationAmount, 1) ||
+            altered(halationScatter, 1) || (film?.id == "cinestill_800t" && altered(halationHeadroom, 4)) {
+            items.append(.init(destination: .halation, identifier: "camera.status.halation",
+                               title: halationTitle, value: selectedHalation.title,
+                               glyph: .symbol("sun.haze", slash: !halationEnabled),
+                               active: true, enabled: editable))
+        }
+        let supportsSublayers = MobileCameraRecipe.supportsGrainSublayers(StockCatalog.canonicalID(film?.id ?? ""))
+        if !grainEnabled || altered(grainMultiplier, 1) || altered(grainSize, 1) ||
+            altered(grainSoftness, 1) || (supportsSublayers && !grainSublayers) {
+            items.append(.init(destination: .grain, identifier: "camera.status.grain",
+                               title: grainTitle, value: amountTitle(grainEnabled, grainMultiplier),
+                               glyph: .symbol("aqi.medium", slash: !grainEnabled), active: true, enabled: editable))
+        }
+        if diffusion != .off {
+            items.append(.init(destination: .diffusion, identifier: "camera.status.diffusion",
+                               title: diffusionTitle, value: diffusion.title,
+                               glyph: .symbol("camera.filters"), active: true, enabled: editable))
+        }
+        if metering != .sourceBrightness {
+            items.append(.init(destination: .metering, identifier: "camera.status.metering",
+                               title: T("Metering", "测光", "測光"), value: metering.title,
+                               glyph: .symbol("camera.metering.center.weighted", slash: metering == .custom),
+                               active: true, enabled: editable))
+        }
+        if altered(exposure, 0) {
+            let ev = exposure.formatted(.number.sign(strategy: .always(includingZero: false)).precision(.fractionLength(1)))
+            items.append(.init(destination: .exposure, identifier: "camera.status.exposure",
+                               title: exposureTitle, value: ev + " EV",
+                               glyph: .text(ev), detail: "EV", active: true, enabled: editable))
+        }
+        if let configuration, configuration.apertureStops.count >= 2, let aperture = configuration.aperture {
+            items.append(.init(destination: .aperture, identifier: "camera.status.aperture",
+                               title: T("Aperture", "光圈", "光圈"), value: apertureTitle(aperture),
+                               glyph: .text(apertureTitle(aperture)), active: true,
+                               enabled: editable && cameraAvailable && !focusLocked))
+        }
+        if !showsGoldenGrid || usesGoldenRatio || !showsLevel {
+            let grid = !showsGoldenGrid ? T("Grid off", "网格关闭", "網格關閉") :
+                usesGoldenRatio ? T("Golden ratio", "黄金分割", "黃金分割") : T("Rule of thirds", "三分网格", "三分網格")
+            let level = showsLevel ? T("Level on", "水平仪开启", "水平儀開啟") : T("Level off", "水平仪关闭", "水平儀關閉")
+            items.append(.init(destination: .composition, identifier: "camera.status.composition",
+                               title: T("Composition aids", "构图辅助", "構圖輔助"), value: grid + " · " + level,
+                               glyph: .symbol("grid", slash: !showsGoldenGrid && !showsLevel),
+                               active: true, enabled: editable))
+        }
+#if SILVERPHASE_APP
+        items.append(previewStatusItem(editable: editable))
+#endif
+        if availableFlashModes.count >= 2 {
+            let mode = effectiveFlash
+            let icon = mode == .off ? "bolt.slash" : mode == .auto ? "bolt.badge.automatic" : "bolt.fill"
+            items.append(.init(destination: .flash, identifier: "camera.status.flash",
+                               title: T("Flash", "闪光灯", "閃光燈"), value: flashTitle(mode),
+                               glyph: .symbol(icon), active: mode != .off, enabled: editable && ready))
+        }
+        items.append(.init(destination: .aspect, identifier: "camera.status.aspect",
+                           title: T("Output aspect ratio", "直出比例", "直出比例"), value: aspectStatus,
+                           glyph: .text(aspectStatus), active: outputAspect != .original, enabled: editable))
+        if let format = updatedCaptureFormat ?? quickFormat {
+            // The actual session format wins over the requested preference,
+            // e.g. portrait/unsupported RAW capability or memory fallback.
+            let raw = format == .proRAW || format == .bayer
+            let fallback = prefersRAW && !raw
+            let mp = updatedCaptureMegapixels ?? configuration?.photoMegapixels
+            let resolution = mp.flatMap { $0.isFinite && $0 > 0 ? String(Int($0.rounded())) + "MP" : nil }
+            let summary = format.rawValue + (resolution.map { " · " + $0 } ?? "")
+                + (fallback ? " · " + T("RAW unavailable", "RAW 不可用", "RAW 不可用") : "")
+                + (updatingCaptureMode ? " · " + T("Updating", "正在切换", "正在切換") : "")
+            items.append(.init(destination: .format, identifier: "camera.status.format",
+                               title: T("Capture format", "拍摄格式", "拍攝格式"), value: summary,
+                               glyph: .text(format.rawValue), detail: updatingCaptureMode ? "…" : resolution,
+                               active: fallback, enabled: editable && !captureFormatChangesBlocked))
+        }
+        return items
     }
+
+#if SILVERPHASE_APP
+    private func previewStatusItem(editable: Bool) -> CameraStatusItem {
+        let title = T("Live film preview", "实时胶片取景", "即時膠片取景")
+        let enabled = editable && canRunCamera
+        if previewMode == .system {
+            return .init(destination: .preview, identifier: "camera.look-status", title: title,
+                         value: previewMode.title, glyph: .symbol("viewfinder", slash: true), enabled: enabled)
+        }
+        if lookUnavailable {
+            return .init(destination: .preview, identifier: "camera.look-status", title: title,
+                         value: T("Raw viewfinder · preview unavailable", "原始取景 · 预览不可用", "原始取景 · 預覽不可用"),
+                         glyph: .symbol("exclamationmark.triangle"), active: true, enabled: enabled)
+        }
+        if shotInProgress || writes.restrictOverlap || !recoveryHasHeadroom {
+            return .init(destination: .preview, identifier: "camera.look-status", title: title,
+                         value: T("Film preview paused", "胶片预览暂停", "膠片預覽暫停"),
+                         glyph: .symbol("pause.circle"), enabled: enabled)
+        }
+        if displayedLookFrame == nil {
+            return .init(destination: .preview, identifier: "camera.look-status", title: title,
+                         value: T("Preparing the film preview…", "正在准备胶片预览…", "正在準備膠片預覽…"),
+                         glyph: .loading, active: true, enabled: enabled)
+        }
+        let isApproximate = previewMode == .approximate
+        return .init(destination: .preview, identifier: "camera.look-status", title: title,
+                     value: isApproximate ? T("Approximate preview", "近似预览", "近似預覽")
+                                          : T("Native engine preview", "原生引擎预览", "原生引擎預覽"),
+                     glyph: .symbol("viewfinder"),
+                     detail: isApproximate ? T("Approx.", "近似", "近似") : T("Native", "原生", "原生"),
+                     active: true, enabled: enabled)
+    }
+#endif
 
     private var quickButton: some View {
         Button { presentPanel(.grid) } label: {
@@ -3977,7 +4028,7 @@ private extension EnvironmentValues {
     @Entry var captureBankQuarterTurn: Double = 0
 }
 
-private struct CameraControlOrientation: ViewModifier {
+struct CameraControlOrientation: ViewModifier {
     @Environment(\.captureBankQuarterTurn) private var mountRotation
     let rotation: Double
     let animated: Bool

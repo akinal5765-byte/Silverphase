@@ -15,7 +15,7 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(camera.waitForExistence(timeout: 15)); camera.tap()
         let shutter = app.buttons["camera.shutter"], options = app.buttons["camera.options"]
         let aspect = app.buttons["camera.outputAspect"], close = app.buttons["camera.quick.close"]
-        let status = app.staticTexts["camera.status.aspect"]
+        let status = app.buttons["camera.status.aspect"]
         XCTAssertTrue(shutter.waitForExistence(timeout: 10))
         XCTAssertTrue(shutter.isHittable && options.isHittable && status.exists)
         XCTAssertEqual(shutter.frame.midY, options.frame.midY, accuracy: 3)
@@ -30,13 +30,18 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertEqual(shutter.frame.midX, app.frame.midX, accuracy: 2)
         XCTAssertLessThan(status.frame.midY, shutter.frame.midY)
         XCTAssertFalse(aspect.exists)
+        XCTAssertTrue(status.isHittable)
+        XCTAssertTrue(app.buttons["camera.status.flash"].exists)
         XCTAssertFalse(app.buttons["camera.flash"].exists)
         XCTAssertFalse(app.buttons["camera.diffusion"].exists)
         let closedImage = XCTAttachment(screenshot: app.screenshot())
         closedImage.name = "Camera reference layout - closed"
         closedImage.lifetime = .keepAlways; add(closedImage)
 
-        options.tap()
+        status.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["camera.aspect.rail"].waitForExistence(timeout: 6))
+        XCTAssertFalse(options.isHittable || shutter.isHittable)
+        app.buttons["camera.quick.back"].tap()
         XCTAssertTrue(aspect.waitForExistence(timeout: 6) && close.exists)
         XCTAssertFalse(options.isHittable || shutter.isHittable)
         XCTAssertEqual(app.buttons.matching(identifier: "camera.outputAspect").count, 1)
@@ -68,7 +73,7 @@ final class PhotoImportTests: XCTestCase {
             XCTAssertFalse(options.isEnabled)
             let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: options)
             XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 6), .completed)
-            XCTAssertEqual(status.label, badge)
+            XCTAssertEqual(status.value as? String, badge)
             options.tap()
             XCTAssertTrue(aspect.waitForExistence(timeout: 4))
             XCTAssertEqual(aspect.value as? String, value)
@@ -1464,7 +1469,7 @@ final class PhotoImportTests: XCTestCase {
         defer { app.terminate() }
         let camera = app.buttons["library.camera"]
         XCTAssertTrue(camera.waitForExistence(timeout: 15)); camera.tap()
-        let back = app.buttons["camera.back"], status = app.staticTexts["camera.look-status"]
+        let back = app.buttons["camera.back"], status = app.buttons["camera.look-status"]
         XCTAssertTrue(back.waitForExistence(timeout: 10)); XCTAssertTrue(status.waitForExistence(timeout: 5))
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft, .landscapeRight, .portraitUpsideDown] {
             XCUIDevice.shared.orientation = orientation
@@ -1493,10 +1498,10 @@ final class PhotoImportTests: XCTestCase {
         let film = app.buttons["camera.film"]
         let options = app.buttons["camera.options"]
         XCTAssertTrue(film.exists); XCTAssertTrue(options.exists)
-        let status = app.staticTexts["camera.look-status"]
+        let status = app.buttons["camera.look-status"]
         let back = app.buttons["camera.back"]
         XCTAssertTrue(status.waitForExistence(timeout: 5)); XCTAssertTrue(back.exists)
-        XCTAssertGreaterThanOrEqual(status.frame.minY, back.frame.maxY)
+        XCTAssertGreaterThanOrEqual(status.frame.minX, back.frame.maxX)
         XCTAssertFalse(status.frame.intersects(back.frame))
         XCTAssertGreaterThan(app.frame.height, app.frame.width)
         let controls = [shutter, film, options]

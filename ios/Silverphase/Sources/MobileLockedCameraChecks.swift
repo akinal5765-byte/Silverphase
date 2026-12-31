@@ -838,24 +838,30 @@ enum MobileLockedCameraChecks {
                 checks.append("camera landed snapshot uses selected aperture and matches still landmarks for all 8 EXIF directions/mirrors")
             }
 
-            // The production strip must keep a shallow concrete type on the main stack.
-            let sample = AnyView(Text("RAW").font(.caption2.monospaced()))
-            for compact in [false, true] {
-                let strip = MobileCameraSettingsStrip(compact: compact, flash: sample,
-                    outputAspect: AnyView(Text("2.35:1").font(.caption2.monospaced()).fixedSize()),
-                    format: sample)
-                let signature = String(reflecting: type(of: strip.body))
-                try require(signature.count < 1200 && signature.contains("AnyView"),
-                            "Settings strip type must remain bounded rather than nesting each menu type")
+            // Data-driven strip: render the actual interactive structure at
+            // both normal and narrow widths without altering the camera.
+            let statusItems: [CameraStatusItem] = [
+                .init(destination: .flash, identifier: "camera.status.flash", title: "Flash", value: "Auto",
+                      glyph: .symbol("bolt.badge.automatic"), active: true),
+                .init(destination: .aspect, identifier: "camera.status.aspect", title: "Ratio", value: "2.35:1",
+                      glyph: .text("2.35:1"), active: true),
+                .init(destination: .format, identifier: "camera.status.format", title: "Capture format", value: "ProRAW · 12MP",
+                      glyph: .text("ProRAW"), detail: "12MP")
+            ]
+            try require(Set(statusItems.map(\.id)).count == statusItems.count,
+                        "Status items must identify their existing destinations uniquely")
+            for width in [CGFloat(124), 320] {
+                let strip = CameraStatusStrip(items: statusItems, rotation: 0, animated: false, select: { _ in })
+                    .frame(width: width)
                 let renderer = ImageRenderer(content: strip)
                 renderer.scale = 1
                 guard let image = renderer.cgImage else {
-                    throw MobileFailure.message("Camera toolbar could not lay out all of its controls")
+                    throw MobileFailure.message("Camera status strip could not fit its viewport")
                 }
-                let minimum = 3 * (compact ? 36 : 44) + 2 * (compact ? 0 : 4)
-                try require(image.width >= minimum, "Camera toolbar lost its per-control minimum width")
+                try require(image.width == Int(width) && image.height == Int(MobileCameraDockMetrics.controlDiameter),
+                            "Camera status strip must remain one row in narrow and wide viewports")
             }
-            checks.append("camera toolbar: shallow metadata and minimum widths with read-only cinema ratio")
+            checks.append("camera status strip: stable panel destinations and one-row adaptive bounds")
 
             let legacy = try JSONDecoder().decode(MobileCameraRecipe.self,
                 from: Data(#"{"metering":"center_weighted","diffusion":"off"}"#.utf8))

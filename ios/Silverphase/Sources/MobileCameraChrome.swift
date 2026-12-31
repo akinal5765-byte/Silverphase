@@ -89,6 +89,86 @@ enum CameraPanel: Hashable {
     }
 }
 
+/// Camera status is a projection of the current capture state, not a
+/// second editor. Every item opens the same existing detail destination.
+struct CameraStatusItem: Identifiable {
+    enum Glyph {
+        case symbol(String, slash: Bool = false)
+        case text(String)
+        case loading
+    }
+
+    let destination: CameraPanel
+    let identifier: String
+    let title: String
+    let value: String
+    let glyph: Glyph
+    var detail: String? = nil
+    var active = false
+    var enabled = true
+    var id: CameraPanel { destination }
+}
+
+struct CameraStatusStrip: View {
+    let items: [CameraStatusItem]
+    let rotation: Double
+    let animated: Bool
+    let select: (CameraPanel) -> Void
+
+    private var row: some View {
+        HStack(spacing: EditorDesign.unit) {
+            ForEach(items) { item in
+                Button { select(item.destination) } label: {
+                    VStack(spacing: 2) {
+                        switch item.glyph {
+                        case let .symbol(name, slash):
+                            Image(systemName: name)
+                                .symbolVariant(slash ? .slash : .none)
+                                .font(.system(size: 17, weight: .semibold))
+                        case let .text(text):
+                            Text(text).font(.caption.monospaced().weight(.semibold))
+                        case .loading:
+                            ProgressView().controlSize(.mini).tint(item.active ? MobileStyle.accent : .white)
+                                .frame(width: 17, height: 17)
+                        }
+                        if let detail = item.detail {
+                            Text(detail).font(EditorDesign.caption.monospacedDigit())
+                        }
+                    }
+                    .foregroundStyle(item.active ? MobileStyle.accent : Color.white)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: true)
+                    .modifier(CameraControlOrientation(rotation: rotation, animated: animated))
+                    .frame(minWidth: MobileCameraDockMetrics.controlDiameter, minHeight: MobileCameraDockMetrics.controlDiameter)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!item.enabled)
+                .opacity(item.enabled ? 1 : 0.65)
+                .accessibilityLabel(item.title)
+                .accessibilityValue(item.value)
+                .accessibilityIdentifier(item.identifier)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row
+            ScrollView(.horizontal) {
+                row
+            }
+            .defaultScrollAnchor(.trailing)
+            .scrollIndicators(.hidden)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .frame(height: MobileCameraDockMetrics.controlDiameter)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("camera.status.strip")
+    }
+}
+
 struct CameraQuickTile: View {
     let icon: String
     let title: String
