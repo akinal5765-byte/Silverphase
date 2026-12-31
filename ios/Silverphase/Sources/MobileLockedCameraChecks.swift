@@ -909,6 +909,17 @@ enum MobileLockedCameraChecks {
                             next["grain_amount"]?.doubleValue == MobileProcessContract.ownGrain(id) * 0.5,
                             "The new shot lost the stock-relative multiplier or switches")
             }
+            var delivered: [MobileCameraRecipe] = []
+            let writer = CameraContextWriter { delivered.append($0) }
+            let firstChange = MobileCameraRecipe(grainMultiplier: 0.6)
+            let lastChange = MobileCameraRecipe(grainMultiplier: 1.4)
+            writer.submit(firstChange)
+            writer.submit(lastChange)
+            await writer.worker?.value
+            try require(delivered == [lastChange], "A stale ruler value reached the lock-screen context")
+            writer.submit(firstChange)
+            await writer.worker?.value
+            try require(delivered == [lastChange, firstChange], "The context writer did not restart")
             let invalid = MobileCameraRecipe(halationAmount: 100, grainMultiplier: -.infinity, diffusionStrength: -1)
             try require(invalid.resolvedHalation == 4 && invalid.resolvedGrain == 1 && invalid.resolvedDiffusion == 0.125,
                         "Invalid camera values reached the engine")

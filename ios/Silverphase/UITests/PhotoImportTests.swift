@@ -107,6 +107,12 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(halo.frame.maxX <= grain.frame.minX && grain.frame.maxX <= diffusion.frame.minX)
         XCTAssertEqual(halo.frame.midY, grain.frame.midY, accuracy: 4)
         XCTAssertTrue(shutter.isHittable && app.buttons["camera.outputAspect"].isHittable)
+        let flash = app.buttons["camera.flash"]
+        flash.tap()
+        let autoFlash = app.buttons["Auto"].firstMatch
+        XCTAssertTrue(autoFlash.waitForExistence(timeout: 4))
+        autoFlash.tap()
+        XCTAssertEqual(flash.value as? String, "Auto")
         let grid = XCTAttachment(screenshot: app.screenshot())
         grid.name = "Camera quick controls"; grid.lifetime = .keepAlways; add(grid)
         grain.tap()
@@ -131,6 +137,14 @@ final class PhotoImportTests: XCTestCase {
         glimmer.tap()
         let strength = changeAmount("camera.diffusion")
         back.tap()
+        app.buttons["camera.metering"].tap()
+        let balanced = app.buttons["Balanced"].firstMatch
+        XCTAssertTrue(balanced.waitForExistence(timeout: 4))
+        balanced.tap()
+        app.buttons["camera.outputAspect"].tap()
+        let ratio = app.buttons["XPan · 65:24"].firstMatch
+        XCTAssertTrue(ratio.waitForExistence(timeout: 4))
+        ratio.tap()
         app.buttons["camera.exposure"].tap()
         _ = changeAmount("camera.exposure")
         shutter.tap()
@@ -138,6 +152,17 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertFalse(options.isEnabled)
         let idle = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: options)
         XCTAssertEqual(XCTWaiter.wait(for: [idle], timeout: 5), .completed)
+        let json = try XCTUnwrap(shutter.value as? String)
+        let shot = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        XCTAssertEqual(shot["grainEnabled"] as? Bool, false)
+        XCTAssertGreaterThan(try XCTUnwrap(shot["grainMultiplier"] as? Double), 1)
+        XCTAssertEqual(shot["halationEnabled"] as? Bool, true)
+        XCTAssertEqual(shot["halationAmount"] as? Double, 1)
+        XCTAssertEqual(shot["diffusion"] as? String, "glimmerglass")
+        XCTAssertGreaterThan(try XCTUnwrap(shot["diffusionStrength"] as? Double), 0.5)
+        XCTAssertGreaterThan(try XCTUnwrap(shot["exposureCompensationEV"] as? Double), 0)
+        XCTAssertEqual(shot["metering"] as? String, "balanced")
+        XCTAssertEqual(shot["outputAspect"] as? String, "XPan")
 
         app.terminate()
         openCamera()
@@ -153,7 +178,7 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertEqual(app.descendants(matching: .any)["camera.diffusion.ruler"].value as? String, strength)
         app.buttons["camera.film"].tap()
         XCTAssertTrue(app.buttons["camera.film-picker-close"].waitForExistence(timeout: 4))
-        XCTAssertFalse(family.isHittable)
+        XCTAssertFalse(family.exists)
         app.buttons["camera.film-picker-close"].tap()
         XCTAssertTrue(options.waitForExistence(timeout: 5))
         XCTAssertFalse(grain.exists)
@@ -3052,6 +3077,12 @@ final class PhotoImportTests: XCTestCase {
         let fourStars = app.buttons["4 星"]
         XCTAssertTrue(fourStars.waitForExistence(timeout: 3))
         fourStars.tap()
+        let flash = app.buttons["camera.flash"]
+        flash.tap()
+        let autoFlash = app.buttons["Auto"].firstMatch
+        XCTAssertTrue(autoFlash.waitForExistence(timeout: 4))
+        autoFlash.tap()
+        XCTAssertEqual(flash.value as? String, "Auto")
         let grid = XCTAttachment(screenshot: app.screenshot()); grid.name = "Persistent library selection"; grid.lifetime = .keepAlways; add(grid)
         app.buttons["library.export-selected"].tap()
         XCTAssertTrue(app.staticTexts["export.selected-count"].waitForExistence(timeout: 3))

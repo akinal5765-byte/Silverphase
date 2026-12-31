@@ -41,6 +41,37 @@ struct MobileCameraPrintSurface<Content: View>: View {
     }
 }
 
+/// A ruler can send several changes before the system stores its first
+/// app context. Finish that write, then deliver only the newest snapshot.
+@MainActor final class CameraContextWriter {
+    static let shared = CameraContextWriter { snapshot in
+        do { try await SilverphaseCameraCaptureIntent.updateAppContext(snapshot) }
+        catch {
+            Logger(subsystem: "com.silverphase.editor", category: "Camera")
+                .notice("Could not update lock-screen camera preferences")
+        }
+    }
+    private let write: @MainActor (MobileCameraRecipe) async -> Void
+    private var pending: MobileCameraRecipe?
+    private(set) var worker: Task<Void, Never>?
+
+    init(write: @escaping @MainActor (MobileCameraRecipe) async -> Void) {
+        self.write = write
+    }
+
+    func submit(_ recipe: MobileCameraRecipe) {
+        pending = recipe
+        guard worker == nil else { return }
+        worker = Task {
+            while let next = pending {
+                pending = nil
+                await write(next)
+            }
+            worker = nil
+        }
+    }
+}
+
 /// Working-set allowance for another AVFoundation capture plus live look.
 enum CameraOverlapMemory {
     // Estimate only incremental work (RAW/ISP buffers and serialization).
@@ -547,6 +578,7 @@ struct MobileCameraView: View {
     }
 
 #if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
+    @State private var toolbarShot = ""
     private var isToolbarShutterCheck: Bool {
         isLayoutCheck && ProcessInfo.processInfo.arguments.contains("--camera-toolbar-shutter-check")
     }
@@ -959,13 +991,9 @@ struct MobileCameraView: View {
         .task(id: canRunCamera && recordsLocation) {
             if !isLayoutCheck { MobileCameraLocation.shared.setCameraActive(canRunCamera, enabled: recordsLocation) }
         }
-        .task(id: cameraContext) {
+        .onChange(of: cameraContext, initial: true) { _, context in
             guard !isLayoutCheck else { return }
-            do { try await SilverphaseCameraCaptureIntent.updateAppContext(cameraContext) }
-            catch {
-                Logger(subsystem: "com.silverphase.editor", category: "Camera")
-                    .notice("Could not update lock-screen camera preferences")
-            }
+            CameraContextWriter.shared.submit(context)
         }
         .task(id: writes.count > 0) {
             while writes.count > 0 && !Task.isCancelled {
@@ -1329,14 +1357,15 @@ struct MobileCameraView: View {
                 .accessibilityIdentifier("camera.back")
                 .modifier(ChromeSurface(radius: 22, interactive: true))
                 .disabled(libraryBusy)
-            if let film {
+            if let film, abs(controlRotation.remainder(dividingBy: 180)) < 45 {
                 Text(film.name)
+                    .modifier(controlOrientation)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white)
                     .shadow(radius: 2)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("camera.stock")
             } else {
                 Spacer(minLength: 0)
@@ -1363,7 +1392,19 @@ struct MobileCameraView: View {
         Button {
             presentPanel(panel.usesFinder ? .closed : .grid)
         } label: {
-            Image(systemName: panel.usesFinder ? "xmark" : "circle.grid.3x2.fill")
+            Group {
+                if panel.usesFinder {
+                    Image(systemName: "xmark")
+                } else {
+                    VStack(spacing: 4) {
+                        ForEach(0..<2, id: \.self) { _ in
+                            HStack(spacing: 4) {
+                                ForEach(0..<3, id: \.self) { _ in Circle().frame(width: 5, height: 5) }
+                            }
+                        }
+                    }
+                }
+            }
                 .font(.body.weight(.semibold))
                 .foregroundStyle(panel.usesFinder ? MobileStyle.accent : .white)
                 .modifier(controlOrientation)
@@ -1538,9 +1579,8 @@ struct MobileCameraView: View {
 
     private func formatMenu(_ format: MobileCaptureFormat) -> some View {
         let title = T("Capture format", "拍摄格式", "拍攝格式")
-        let status = updatingCaptureMode
-            ? pendingCaptureFormatStatus
-            : (updatedCaptureFormat ?? format).rawValue
+        let actual = updatedCaptureFormat ?? format
+        let status = updatingCaptureMode ? pendingCaptureFormatStatus : actual.rawValue
         return topMenu(title, id: "camera.format", value: status, rotatesLabel: false) {
             Group {
                 Toggle(T("Prefer RAW capture", "优先拍摄 RAW", "優先拍攝 RAW"),
@@ -1555,7 +1595,7 @@ struct MobileCameraView: View {
             }
             .disabled(captureFormatChangesBlocked)
         } label: {
-            CameraQuickTile(icon: "photo", title: title, value: status, active: prefersRAW)
+            CameraQuickTile(icon: "photo", title: title, value: status, active: actual == .proRAW || actual == .bayer)
         }
         .disabled(captureFormatChangesBlocked)
     }
@@ -1858,6 +1898,9 @@ struct MobileCameraView: View {
         .opacity(cameraAvailable || capturing ? 1 : 0.45)
         .accessibilityLabel(T("Take Photo", "拍照", "拍照"))
         .accessibilityIdentifier("camera.shutter")
+#if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
+        .accessibilityValue(toolbarShot)
+#endif
     }
 
 #if SILVERPHASE_APP
@@ -2501,22 +2544,30 @@ struct MobileCameraView: View {
         }
     }
 
+    private var availableFlashModes: [AVCaptureDevice.FlashMode] {
+#if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
+        if isToolbarShutterCheck { return [.off, .auto, .on] }
+#endif
+        return configuration?.flashModes ?? [.off]
+    }
+
     private var flashMenu: some View {
         let title = T("Flash", "闪光灯", "閃光燈")
         return topMenu(title, id: "camera.flash", value: flashTitle(flash)) {
             Picker(title, selection: Binding(get: { flash }, set: { mode in
-                guard ready, configuration?.flashModes.contains(mode) == true else { return }
+                guard ready, availableFlashModes.contains(mode) else { return }
                 flash = mode
             })) {
-                ForEach(configuration?.flashModes ?? [], id: \.rawValue) { mode in
+                ForEach(availableFlashModes, id: \.rawValue) { mode in
                     Text(flashTitle(mode)).tag(mode)
                 }
             }
+            .pickerStyle(.inline)
         } label: {
             Image(systemName: flash == .off ? "bolt.slash" : flash == .auto ? "bolt.badge.automatic" : "bolt.fill")
                 .foregroundStyle(flash == .off ? Color.white : MobileStyle.accent)
         }
-        .disabled(!ready || (configuration?.flashModes.count ?? 0) < 2)
+        .disabled(!ready || availableFlashModes.count < 2)
     }
 
     private func flashTitle(_ mode: AVCaptureDevice.FlashMode) -> String {
@@ -3056,6 +3107,15 @@ struct MobileCameraView: View {
 #endif
         guard ready, !showingFilms else { return }
         if panel.usesFinder { panel = .closed }
+#if SILVERPHASE_APP
+        // If the shutter interrupts browsing, use the last film actually
+        // shown, not a detent whose colour table has not finished rendering.
+        if followsQuickFilmPreview, filmPreviewSelection.browsingID != nil {
+            if let visibleID = displayedLookFrame?.recipe.filmID { filmID = visibleID }
+            filmPreviewSelection.reset()
+        }
+#endif
+        let intent = stillRecipe
 #if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
         if isCameraResumeCheck {
             // Drive the actual camera view/foreground handlers without a
@@ -3085,6 +3145,9 @@ struct MobileCameraView: View {
         if isToolbarShutterCheck {
             // Exercise the exact production toolbar disable/re-enable path
             // without requesting sensor capture or inserting a fake photo.
+            if let data = try? JSONEncoder().encode(intent) {
+                toolbarShot = String(decoding: data, as: UTF8.self)
+            }
             capturing = true
             Task {
                 try? await Task.sleep(for: .seconds(2))
@@ -3094,12 +3157,6 @@ struct MobileCameraView: View {
         }
 #endif
 #if SILVERPHASE_APP
-        // If the shutter interrupts browsing, use the last film actually
-        // shown, not a detent whose colour table has not finished rendering.
-        if followsQuickFilmPreview, filmPreviewSelection.browsingID != nil {
-            if let visibleID = displayedLookFrame?.recipe.filmID { filmID = visibleID }
-            filmPreviewSelection.reset()
-        }
         let selectedFilm = film
         let shutterTurn = followsInterface ? interfaceQuarterTurn
             : (shutterPose.map { Double($0.rawValue) } ?? deviceQuarterTurn)
@@ -3133,7 +3190,6 @@ struct MobileCameraView: View {
         let exposureFrame = camera.lookFrames.latest()
         let exposureGeometry = camera.lookGeometry()
 #endif
-        let intent = stillRecipe
         let finderAngle = previewAngle
         // For Duo, latch AVFoundation's display-aware capture angle before
         // freezing the finder. For the ordinary and locked cameras, retain
@@ -3145,7 +3201,7 @@ struct MobileCameraView: View {
         // also covers the ordinary fold-closed camera (not just rear selfies).
         let outerFinder = usesFullOuterAperture ? camera.lookGeometry() : nil
 #endif
-        let selectedFlash: AVCaptureDevice.FlashMode = configuration?.flashModes.contains(flash) == true ? flash : .off
+        let selectedFlash: AVCaptureDevice.FlashMode = availableFlashModes.contains(flash) ? flash : .off
         let selectedLens = lens
         let usesDepth = portraitMode
         let mirrored = lens == .front && mirrorsFrontCamera
