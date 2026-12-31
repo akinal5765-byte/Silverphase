@@ -214,22 +214,16 @@ private struct CameraPhotoBounds: PreferenceKey {
 /// would still instantiate the deeply nested menu types on the main stack.
 struct MobileCameraSettingsStrip: View {
     let compact: Bool
-    let format: AnyView?
-    let aperture: AnyView?
     let flash: AnyView
-    let metering: AnyView
     let outputAspect: AnyView
-    let composition: AnyView
+    let controls: AnyView
 
     var body: some View {
         HStack(spacing: compact ? 0 : 4) {
             Group {
-                if let format { format }
-                if let aperture { aperture }
                 flash
-                metering
                 outputAspect
-                composition
+                controls
             }
             .frame(minWidth: compact ? 36 : 44)
             .contentShape(Rectangle())
@@ -348,7 +342,9 @@ struct MobileCameraView: View {
     @State private var deviceQuarterTurn = 0.0
     @State private var updatedCaptureFormat: MobileCaptureFormat?
     @State private var updatedCaptureMegapixels: Double?
-    @State private var showingAperture = false
+    @State private var panel = CameraPanel.closed
+    private var showingAperture: Bool { panel == .aperture }
+    private var showingFilms: Bool { panel == .films }
     @State private var automaticAperture: Float?
     @State private var updatingAperture = false
     @State private var updatingCaptureMode = false
@@ -415,9 +411,6 @@ struct MobileCameraView: View {
         return controlRotation
     }
 
-#if SILVERPHASE_APP
-    @State private var showingFilms = false
-#endif
     @State private var capturing = false
 #if SILVERPHASE_APP
     @State private var writes = CameraWriteQueue()
@@ -544,7 +537,6 @@ struct MobileCameraView: View {
 #else
     private var shotInProgress: Bool { capturing }
     private var libraryBusy: Bool { capturing }
-    private let showingFilms = false
 #endif
     private var isLayoutCheck: Bool {
 #if DEBUG
@@ -683,7 +675,7 @@ struct MobileCameraView: View {
                     if centersStandardPhoneFinder { phoneHeaderBottom = $0 }
                 }
 #endif
-            Spacer(minLength: 0)
+            finderControlSpace
             captureControls
 #if SILVERPHASE_APP
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
@@ -740,6 +732,9 @@ struct MobileCameraView: View {
                     let isLandscapeRail = landscape != nil
                     quickFilmWheel(expandedDepth: isLandscapeRail, restingAxis: landscape?.wheelAxis)
                         .id(isLandscapeRail)
+                        .opacity(isLandscapeRail && self.panel.usesFinder ? 0 : 1)
+                        .allowsHitTesting(!self.panel.usesFinder)
+                        .accessibilityHidden(self.panel.usesFinder)
                         .frame(width: rail.width, height: rail.height)
                         .position(x: rail.midX, y: rail.midY)
                 }
@@ -792,27 +787,19 @@ struct MobileCameraView: View {
                         .position(x: size.width / 2, y: size.height / 2)
                 } else if !usesInnerCameraLayout {
                     standardCameraControls
-                } else if !tabletop {
-                    cameraHeader
                 }
             }
             .overlay(alignment: .trailing) {
                 if usesInnerCameraLayout {
                     let span = min(size.height, Self.dockContentWidth + 2 * Self.dockHorizontalInset)
-                    if tabletop {
-                        // The short lower panel brings the first grip buttons
-                        // up to header height. Keep the header's setting strip
-                        // left of the measured grip instead of laying two
-                        // independent, overlapping toolbars on top of the finder.
-                        HStack(spacing: 8) {
-                            VStack(spacing: 0) {
-                                cameraHeader
-                                Spacer(minLength: 0)
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            innerCameraGrip(span: span)
+                    // Measure against the actual sideways grip, even with the
+                    // lens row present. The panel never crosses the hinge.
+                    HStack(spacing: 8) {
+                        VStack(spacing: 0) {
+                            cameraHeader
+                            finderControlSpace
                         }
-                    } else {
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         innerCameraGrip(span: span)
                     }
                 }
@@ -847,13 +834,13 @@ struct MobileCameraView: View {
     @ViewBuilder private func quickFilmWheel(expandedDepth: Bool, restingAxis: CGFloat?) -> some View {
         if let film, !films.isEmpty {
             let generation = filmPreviewSelection.generation
-            MobileWaistFilmWheel(stocks: films, selectedID: film.id, enabled: !shotInProgress,
+            MobileWaistFilmWheel(stocks: films, selectedID: film.id, enabled: !shotInProgress && !panel.usesFinder,
                                  presentation: .wallet, expandedDepth: expandedDepth, restingAxis: restingAxis,
                                  previewGeneration: generation, preview: { id in
-                guard followsQuickFilmPreview, !shotInProgress, !showingFilms else { return }
+                guard followsQuickFilmPreview, !shotInProgress, !showingFilms, !panel.usesFinder else { return }
                 filmPreviewSelection.browse(id, from: generation)
             }) { id in
-                guard !shotInProgress, !showingFilms, filmPreviewSelection.accepts(generation),
+                guard !shotInProgress, !showingFilms, !panel.usesFinder, filmPreviewSelection.accepts(generation),
                       id != self.film?.id else { return }
                 filmID = id
             }
@@ -973,6 +960,7 @@ struct MobileCameraView: View {
             if !isLayoutCheck { MobileCameraLocation.shared.setCameraActive(canRunCamera, enabled: recordsLocation) }
         }
         .task(id: cameraContext) {
+            guard !isLayoutCheck else { return }
             do { try await SilverphaseCameraCaptureIntent.updateAppContext(cameraContext) }
             catch {
                 Logger(subsystem: "com.silverphase.editor", category: "Camera")
@@ -1235,6 +1223,12 @@ struct MobileCameraView: View {
             issue = nativeResumeError ?? T("The camera is not ready yet. Try again.", "相机尚未准备好，请重试。", "相機尚未準備好，請重試。")
         }
 #endif
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active && panel.usesFinder { panel = .closed }
+        }
+        .onChange(of: issue) { _, error in
+            if error != nil && panel.usesFinder { panel = .closed }
+        }
         .onDisappear { stopCamera() }
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureSession.wasInterruptedNotification, object: camera.session).receive(on: DispatchQueue.main)) { notification in
 #if SILVERPHASE_APP
@@ -1335,11 +1329,23 @@ struct MobileCameraView: View {
                 .accessibilityIdentifier("camera.back")
                 .modifier(ChromeSurface(radius: 22, interactive: true))
                 .disabled(libraryBusy)
-            Spacer()
+            if let film {
+                Text(film.name)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .shadow(radius: 2)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("camera.stock")
+            } else {
+                Spacer(minLength: 0)
+            }
             ViewThatFits(in: .horizontal) {
                 cameraSettings(compact: false)
                 cameraSettings(compact: true)
             }
+            .layoutPriority(1)
             .disabled(shotInProgress)
             .padding(4)
             .modifier(ChromeSurface(radius: 24, interactive: true))
@@ -1349,25 +1355,176 @@ struct MobileCameraView: View {
     }
 
     private func cameraSettings(compact: Bool) -> MobileCameraSettingsStrip {
-        var format = configuration?.format
-#if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
-        // Use the real format menu and bindings without requiring a sensor.
-        if isCameraResumeCheck { format = prefersRAW ? .proRAW : .jpeg }
+        MobileCameraSettingsStrip(compact: compact, flash: AnyView(flashMenu),
+                                  outputAspect: AnyView(outputAspectMenu), controls: AnyView(quickButton))
+    }
+
+    private var quickButton: some View {
+        Button {
+            presentPanel(panel.usesFinder ? .closed : .grid)
+        } label: {
+            Image(systemName: panel.usesFinder ? "xmark" : "circle.grid.3x2.fill")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(panel.usesFinder ? MobileStyle.accent : .white)
+                .modifier(controlOrientation)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(panel.usesFinder ? T("Done", "完成", "完成") : controlsTitle)
+        .accessibilityIdentifier("camera.options")
+    }
+
+    private func presentPanel(_ destination: CameraPanel) {
+        guard !shotInProgress, !showingFilms else { return }
+#if SILVERPHASE_APP
+        if destination.usesFinder { filmPreviewSelection.reset() }
 #endif
-        return MobileCameraSettingsStrip(compact: compact,
-            format: format.map { AnyView(formatMenu($0)) },
-            aperture: configuration.flatMap { $0.apertureStops.isEmpty ? nil : AnyView(apertureButton($0)) },
-            flash: AnyView(flashMenu), metering: AnyView(meteringMenu),
-            outputAspect: AnyView(outputAspectMenu), composition: AnyView(compositionMenu))
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { panel = destination }
+    }
+
+    private var finderControlSpace: some View {
+        Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                if panel.usesFinder {
+                    GeometryReader { proxy in
+                        let layout = MobileCameraCanvasGeometry(viewport: proxy.size, interfaceQuarterTurn: controlRotation)
+                        ZStack(alignment: .top) {
+                            Color.clear.contentShape(Rectangle()).onTapGesture { presentPanel(.closed) }
+                                .accessibilityHidden(true)
+                            quickPanel
+                                .frame(maxWidth: 400)
+                                .padding(.horizontal, 10)
+                        }
+                        .frame(width: layout.contentSize.width, height: layout.contentSize.height)
+                        .rotationEffect(.degrees(layout.rotation))
+                        .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .allowsHitTesting(panel.usesFinder)
+    }
+
+    private var quickPanel: some View {
+        let content = panel == .grid ? AnyView(quickGrid) : AnyView(adjustmentPanel)
+        return ViewThatFits(in: .vertical) {
+            content.padding(12).fixedSize(horizontal: false, vertical: true)
+            ScrollView { content.padding(12) }
+        }
+        .buttonStyle(.plain)
+        .tint(MobileStyle.accent)
+        .foregroundStyle(.white)
+        .modifier(ChromeSurface(radius: 28))
+        .disabled(shotInProgress)
+        .accessibilityAction(.escape) { presentPanel(.closed) }
+    }
+
+    private var controlsTitle: String { T("Camera controls", "拍摄控制", "拍攝控制") }
+    private var halationTitle: String { T("Halation", "光晕", "光暈") }
+    private var grainTitle: String { T("Grain", "颗粒", "顆粒") }
+    private var diffusionTitle: String { T("Diffusion", "柔光镜", "柔光鏡") }
+    private var exposureTitle: String { T("Film Exposure · EV", "胶片曝光 · EV", "膠片曝光 · EV") }
+    private var filmDefault: String { T("Follow film", "跟随胶片", "跟隨膠片") }
+    private var resetTitle: String { T("Reset", "重置", "重設") }
+
+    private func amountTitle(_ enabled: Bool, _ amount: Double) -> String {
+        if !enabled { return T("Off", "关闭", "關閉") }
+        return amount == 1 ? filmDefault : amount.formatted(.number.precision(.fractionLength(1))) + "×"
+    }
+
+    private var quickFormat: MobileCaptureFormat? {
+#if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
+        if isCameraResumeCheck || isToolbarShutterCheck { return prefersRAW ? .proRAW : .jpeg }
+#endif
+        return configuration?.format
+    }
+
+    private var quickGrid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 6, alignment: .top), count: 3), spacing: 10) {
+            effectButton(.halation, id: "camera.halation", icon: "sun.haze", title: halationTitle,
+                         value: amountTitle(halationEnabled, halationAmount), active: halationEnabled)
+            effectButton(.grain, id: "camera.grain", icon: "aqi.medium", title: grainTitle,
+                         value: amountTitle(grainEnabled, grainMultiplier), active: grainEnabled)
+            effectButton(.diffusion, id: "camera.quick.diffusion", icon: "camera.filters", title: diffusionTitle,
+                         value: diffusion.title, active: diffusion != .off)
+            AnyView(meteringMenu)
+            effectButton(.exposure, id: "camera.exposure", icon: "plusminus", title: "EV",
+                         value: exposure.formatted(.number.precision(.fractionLength(1))), active: exposure != 0)
+            if let format = quickFormat { AnyView(formatMenu(format)) }
+            AnyView(compositionMenu)
+#if SILVERPHASE_APP
+            AnyView(previewMenu)
+#endif
+            if let configuration, configuration.apertureStops.count >= 2 { AnyView(apertureButton(configuration)) }
+        }
+    }
+
+    private func effectButton(_ target: CameraPanel, id: String, icon: String, title: String,
+                              value: String, active: Bool) -> some View {
+        Button { presentPanel(target) } label: {
+            CameraQuickTile(icon: icon, title: title, value: value, active: active)
+        }
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
+        .accessibilityIdentifier(id)
+    }
+
+    private var adjustmentPanel: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 8) {
+                Button { presentPanel(.grid) } label: {
+                    Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(controlsTitle)
+                .accessibilityIdentifier("camera.quick.back")
+                switch panel {
+                case .halation:
+                    Toggle(halationTitle, isOn: $halationEnabled).accessibilityIdentifier("camera.halation.enabled")
+                case .grain:
+                    Toggle(grainTitle, isOn: $grainEnabled).accessibilityIdentifier("camera.grain.enabled")
+                case .diffusion:
+                    diffusionPicker
+                default:
+                    Text(exposureTitle)
+                    Spacer()
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            switch panel {
+            case .halation:
+                CameraEffectRuler(value: $halationAmount, title: halationTitle, id: "camera.halation",
+                                  range: MobileCameraRecipe.halationRange, step: 0.1, baseline: 1, suffix: "×", resetTitle: filmDefault)
+                    .disabled(!halationEnabled)
+            case .grain:
+                CameraEffectRuler(value: $grainMultiplier, title: grainTitle, id: "camera.grain",
+                                  range: MobileCameraRecipe.grainRange, step: 0.1, baseline: 1, suffix: "×", resetTitle: filmDefault)
+                    .disabled(!grainEnabled)
+            case .diffusion:
+                CameraEffectRuler(value: $diffusionStrength, title: diffusionTitle, id: "camera.diffusion",
+                                  range: MobileCameraRecipe.diffusionRange, step: 0.125, baseline: 0.5, suffix: "", resetTitle: resetTitle)
+                    .disabled(diffusion == .off)
+            case .exposure:
+                CameraEffectRuler(value: $exposure, title: exposureTitle, id: "camera.exposure",
+                                  range: MobileCameraRecipe.exposureCompensationRange, step: 0.1, baseline: 0, suffix: " EV", resetTitle: resetTitle)
+            default: EmptyView()
+            }
+            if panel == .halation || panel == .grain {
+                Text(T("Grain appears after development. Only native preview shows halation.",
+                       "颗粒在显影后可见。只有原生引擎预览显示光晕。", "顆粒在顯影後可見。只有原生引擎預覽顯示光暈。"))
+                    .font(.caption).foregroundStyle(.white.opacity(0.78)).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 6)
     }
 
     private func topMenu<Items: View, Label: View>(
-        _ title: String, id: String, value: String = "",
+        _ title: String, id: String, value: String = "", rotatesLabel: Bool = true,
         @ViewBuilder items: () -> Items, @ViewBuilder label: () -> Label
     ) -> some View {
         Menu(content: items) {
             label()
-                .modifier(controlOrientation)
+                .modifier(CameraControlOrientation(rotation: rotatesLabel ? controlRotation : 0, animated: !reduceMotion))
                 .frame(minWidth: 36, minHeight: 44)
                 .contentShape(Rectangle())
         }
@@ -1381,7 +1538,7 @@ struct MobileCameraView: View {
         let status = updatingCaptureMode
             ? pendingCaptureFormatStatus
             : (updatedCaptureFormat ?? format).rawValue
-        return topMenu(title, id: "camera.format", value: status) {
+        return topMenu(title, id: "camera.format", value: status, rotatesLabel: false) {
             Group {
                 Toggle(T("Prefer RAW capture", "优先拍摄 RAW", "優先拍攝 RAW"),
                        isOn: Binding(get: { prefersRAW }, set: { updateCapturePreferences(raw: $0, lowResolution: prefers12MP) }))
@@ -1395,23 +1552,17 @@ struct MobileCameraView: View {
             }
             .disabled(captureFormatChangesBlocked)
         } label: {
-            Text(status)
-                .font(.caption2.monospaced().weight(.semibold))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .padding(.horizontal, 6)
+            CameraQuickTile(icon: "photo", title: title, value: status, active: prefersRAW)
         }
-#if SILVERPHASE_APP
         .disabled(captureFormatChangesBlocked)
-#endif
     }
 
     private var captureFormatChangesBlocked: Bool {
 #if SILVERPHASE_APP
         if writes.restrictOverlap || !recoveryHasHeadroom { return true }
 #endif
-        return switching || updatingCaptureMode || portraitMode
+        return !canRunCamera || switching || switchFrame != nil || updatingCaptureMode || updatingAperture ||
+            shotInProgress || portraitMode || (!isLayoutCheck && !cameraAvailable)
     }
 
     private var pendingCaptureFormatStatus: String {
@@ -1421,7 +1572,7 @@ struct MobileCameraView: View {
 
     private var meteringMenu: some View {
         let title = T("Film Exposure", "胶片曝光", "膠片曝光")
-        return topMenu(title, id: "camera.metering", value: metering.title) {
+        return topMenu(title, id: "camera.metering", value: metering.title, rotatesLabel: false) {
             Section(T("Exposure Reference", "曝光基准", "曝光基準")) {
                 meteringChoice(.sourceBrightness)
                 meteringChoice(.custom)
@@ -1438,8 +1589,8 @@ struct MobileCameraView: View {
                 .accessibilityIdentifier("camera.exposure-reference-help")
             }
         } label: {
-            Image(systemName: "camera.metering.center.weighted")
-                .foregroundStyle(metering.usesFilmMeter ? MobileStyle.accent : .white)
+            CameraQuickTile(icon: "camera.metering.center.weighted", title: T("Metering", "测光", "測光"),
+                            value: metering.title, active: metering.usesFilmMeter)
         }
         .alert(title, isPresented: $showsFilmExposureHelp) {
             Button(T("OK", "好", "好"), role: .cancel) {}
@@ -1455,7 +1606,7 @@ struct MobileCameraView: View {
     }
 
     private func meteringChoice(_ mode: MobileMeteringMode) -> some View {
-        Button { metering = mode } label: {
+        Button { if panel == .grid && !shotInProgress { metering = mode } } label: {
             if metering == mode { Label(mode.title, systemImage: "checkmark") }
             else { Text(mode.title) }
         }.accessibilityAddTraits(metering == mode ? .isSelected : [])
@@ -1466,7 +1617,10 @@ struct MobileCameraView: View {
         let title = T("Output aspect ratio", "直出比例", "直出比例")
         let value = outputAspect == .original ? original : outputAspect.rawValue
         return topMenu(title, id: "camera.outputAspect", value: value) {
-            Picker(title, selection: $outputAspect) {
+            Picker(title, selection: Binding(get: { outputAspect }, set: { aspect in
+                guard !shotInProgress, !showingFilms else { return }
+                outputAspect = aspect
+            })) {
                 ForEach(MobileCameraAspect.allCases, id: \.self) { aspect in
                     Text(aspect == .original ? original : aspect == .xpan ? "XPan · 65:24" : aspect.rawValue)
                         .tag(aspect)
@@ -1495,7 +1649,8 @@ struct MobileCameraView: View {
     }
 
     private var compositionMenu: some View {
-        topMenu(T("Composition aids", "构图辅助", "構圖輔助"), id: "camera.options") {
+        let title = T("Composition aids", "构图辅助", "構圖輔助")
+        return topMenu(title, id: "camera.composition", rotatesLabel: false) {
             Toggle(T("Composition grid", "构图网格", "構圖網格"), isOn: $showsGoldenGrid)
             Picker(T("Grid style", "网格样式", "網格樣式"), selection: $usesGoldenRatio) {
                 Text(T("Rule of thirds", "三分网格", "三分網格")).tag(false)
@@ -1503,17 +1658,27 @@ struct MobileCameraView: View {
             }
             .disabled(!showsGoldenGrid)
             Toggle(T("Level", "水平仪", "水平儀"), isOn: $showsLevel)
-#if SILVERPHASE_APP
-            Divider()
-            Picker(T("Live film preview", "实时胶片取景", "即時膠片取景"), selection: $previewMode) {
-                ForEach(MobileCameraPreviewMode.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
-#endif
         } label: {
-            Image(systemName: "grid")
-                .foregroundStyle(showsGoldenGrid || showsLevel ? MobileStyle.accent : .white)
+            CameraQuickTile(icon: "grid", title: title, active: showsGoldenGrid || showsLevel)
         }
     }
+
+#if SILVERPHASE_APP
+    private var previewMenu: some View {
+        let title = T("Live film preview", "实时胶片取景", "即時膠片取景")
+        return topMenu(title, id: "camera.preview", value: previewMode.title, rotatesLabel: false) {
+            Picker(title, selection: Binding(get: { previewMode }, set: { mode in
+                guard panel == .grid, !shotInProgress, canRunCamera else { return }
+                previewMode = mode
+            })) {
+                ForEach(MobileCameraPreviewMode.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            CameraQuickTile(icon: "viewfinder", title: title, value: previewMode.title, active: showsFilmPreview)
+        }
+    }
+#endif
 
     private func returnFromCamera() {
 #if SILVERPHASE_APP
@@ -1545,14 +1710,35 @@ struct MobileCameraView: View {
         .disabled(shotInProgress)
     }
 
-    private var diffusionMenu: some View {
-        Menu {
-            Picker(T("Shooting diffusion filter", "拍摄柔光镜", "拍攝柔光鏡"), selection: $diffusion) {
+    private var diffusionPicker: some View {
+        let title = T("Shooting diffusion filter", "拍摄柔光镜", "拍攝柔光鏡")
+        return Menu {
+            Picker(title, selection: Binding(get: { diffusion }, set: { filter in
+                guard panel == .diffusion, !shotInProgress else { return }
+                diffusion = filter
+            })) {
                 ForEach(MobileDiffusionFilter.allCases, id: \.self) { filter in
                     Text(filter.title).tag(filter)
                 }
             }
+            .pickerStyle(.inline)
         } label: {
+            HStack {
+                Text(diffusionTitle)
+                Spacer()
+                Text(diffusion.title).foregroundStyle(MobileStyle.accent)
+                Image(systemName: "chevron.up.chevron.down")
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
+        .accessibilityValue(diffusion.title)
+        .accessibilityIdentifier("camera.diffusion.family")
+    }
+
+    private var diffusionMenu: some View {
+        Button { presentPanel(panel == .diffusion ? .closed : .diffusion) } label: {
             CameraDiffusionFilterGlyph()
                 .foregroundStyle(diffusion == .off ? .white : MobileStyle.accent)
                 // Rotate inside the original fixed label, before its frame and
@@ -1561,6 +1747,7 @@ struct MobileCameraView: View {
                 .frame(width: 44, height: 44)
                 .modifier(ChromeSurface(radius: 22, interactive: true))
         }
+        .buttonStyle(.plain)
         .accessibilityLabel(T("Shooting diffusion filter", "拍摄柔光镜", "拍攝柔光鏡"))
         .accessibilityValue(diffusion.title)
         .accessibilityIdentifier("camera.diffusion")
@@ -1615,6 +1802,7 @@ struct MobileCameraView: View {
 
     private var galleryButton: some View {
         Button {
+            panel = .closed
             if let id = reviewPhotoID { reviewPhoto(id) }
             else { dismiss() }
         } label: { latestThumbnail }
@@ -1720,9 +1908,8 @@ struct MobileCameraView: View {
     }
 
     private func setFilmPicker(_ visible: Bool) {
-        if visible { showingAperture = false }
         if visible != showingFilms { filmPreviewSelection.reset() }
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) { showingFilms = visible }
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) { panel = visible ? .films : .closed }
     }
 
     private func filmPicker(panelHeight: CGFloat) -> some View {
@@ -2179,22 +2366,12 @@ struct MobileCameraView: View {
 
     private func apertureButton(_ current: MobileCameraConfiguration) -> some View {
         Button {
-            showingAperture.toggle()
+            guard cameraAvailable, !focusLocked else { return }
+            presentPanel(.aperture)
         } label: {
-            Group {
-                if let stop = current.aperture {
-                    Text(apertureTitle(stop))
-                        .modifier(AdjustmentNumberTransition(value: Double(stop), fractionDigits: 2))
-                        .font(.caption2.monospaced().weight(.semibold))
-                        .lineLimit(1).minimumScaleFactor(0.75)
-                } else {
-                    Image(systemName: "camera.aperture")
-                }
-            }
-            .foregroundStyle(showingAperture || current.aperture != nil ? MobileStyle.accent : Color.white)
-            .modifier(controlOrientation)
-            .frame(minWidth: 36, minHeight: 44)
-            .contentShape(Rectangle())
+            CameraQuickTile(icon: "camera.aperture", title: T("Aperture", "光圈", "光圈"),
+                            value: current.aperture.map(apertureTitle) ?? T("Auto", "自动", "自動"),
+                            active: current.aperture != nil)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(T("Aperture", "光圈", "光圈"))
@@ -2225,7 +2402,7 @@ struct MobileCameraView: View {
                 .accessibilityLabel(T("Aperture", "光圈", "光圈"))
                 .accessibilityValue(current.aperture.map(apertureTitle) ?? automatic)
                 .accessibilityIdentifier("camera.aperture.ruler")
-            Button { showingAperture = false } label: {
+            Button { panel = .closed } label: {
                 Image(systemName: "checkmark")
                     .modifier(controlOrientation)
                     .frame(width: 44, height: 44)
@@ -2324,7 +2501,10 @@ struct MobileCameraView: View {
     private var flashMenu: some View {
         let title = T("Flash", "闪光灯", "閃光燈")
         return topMenu(title, id: "camera.flash", value: flashTitle(flash)) {
-            Picker(title, selection: $flash) {
+            Picker(title, selection: Binding(get: { flash }, set: { mode in
+                guard ready, configuration?.flashModes.contains(mode) == true else { return }
+                flash = mode
+            })) {
                 ForEach(configuration?.flashModes ?? [], id: \.rawValue) { mode in
                     Text(flashTitle(mode)).tag(mode)
                 }
@@ -2333,7 +2513,7 @@ struct MobileCameraView: View {
             Image(systemName: flash == .off ? "bolt.slash" : flash == .auto ? "bolt.badge.automatic" : "bolt.fill")
                 .foregroundStyle(flash == .off ? Color.white : MobileStyle.accent)
         }
-        .disabled(switching || (configuration?.flashModes.count ?? 0) < 2)
+        .disabled(!ready || (configuration?.flashModes.count ?? 0) < 2)
     }
 
     private func flashTitle(_ mode: AVCaptureDevice.FlashMode) -> String {
@@ -2361,30 +2541,32 @@ struct MobileCameraView: View {
 #if SILVERPHASE_APP
         guard canChangeCaptureFormat(raw: raw, lowResolution: lowResolution) else { return }
 #endif
-        guard !captureFormatChangesBlocked, !updatingAperture, !shotInProgress,
+        guard !captureFormatChangesBlocked,
               raw != prefersRAW || lowResolution != prefers12MP else { return }
+        let session = configuration?.apertureSession
         updatingCaptureMode = true
         Task {
+            defer { updatingCaptureMode = false }
+            guard canRunCamera, configuration?.apertureSession == session, !shotInProgress,
+                  isLayoutCheck || (previewing && camera.session.isRunning && !camera.session.isInterrupted) else { return }
 #if SILVERPHASE_APP
             // A foreground recovery may have been announced since the menu
             // action; don't commit preferences or prewarm the format if so.
-            guard canChangeCaptureFormat(raw: raw, lowResolution: lowResolution) else {
-                updatingCaptureMode = false
-                return
-            }
+            guard canChangeCaptureFormat(raw: raw, lowResolution: lowResolution) else { return }
 #endif
             if prefersRAW != raw { prefersRAW = raw }
             if prefers12MP != lowResolution { prefers12MP = lowResolution }
             let updated = await camera.updateCapturePreferences(prefersRAW: raw, prefers12MP: lowResolution)
+            guard canRunCamera, configuration?.apertureSession == session else { return }
             updatedCaptureFormat = updated?.format
             updatedCaptureMegapixels = updated?.megapixels
-            updatingCaptureMode = false
         }
     }
 
     private func selectFrontFraming(_ framing: MobileFrontFraming) {
         guard ready, lens == .front, configuration?.frontFraming != framing else { return }
         frontFraming = framing
+        panel = .closed
         switching = true
         clearFocus()
         retry += 1
@@ -2402,6 +2584,7 @@ struct MobileCameraView: View {
         let displayedFrame = displayedLookFrame?.image
         let oldGeneration = camera.lookFrames.currentGeneration()
 #endif
+        panel = .closed
         switching = true
         clearFocus()
         Task {
@@ -2540,7 +2723,7 @@ struct MobileCameraView: View {
         guard ready, !showingFilms else { return }
         focusDevicePoint = devicePoint
         focusPoint = point
-        if lock { showingAperture = false }
+        if lock || panel.usesFinder { panel = .closed }
         focusLocked = lock
         focusFeedbackID += 1
         camera.focus(at: devicePoint, lens: lens, lock: lock)
@@ -2551,7 +2734,7 @@ struct MobileCameraView: View {
             draggingExposure = false
             return
         }
-        guard ready, !showingFilms, focusPoint != nil else { return }
+        guard ready, !showingFilms, !panel.usesFinder, focusPoint != nil else { return }
         let range = MobileCameraRecipe.exposureCompensationRange
         draggingExposure = true
         let value = min(max(exposure - Double(movement) / 90, range.lowerBound), range.upperBound)
@@ -2672,7 +2855,7 @@ struct MobileCameraView: View {
 #endif
             let available = try await camera.start(lens: lens, portrait: portraitMode, prefersRAW: prefersRAW, prefers12MP: prefers12MP, frontFraming: frontFraming)
             guard !Task.isCancelled, canRunCamera else { return }
-            showingAperture = false
+            if showingAperture { panel = .closed }
             automaticAperture = nil
             configuration = available
             updatedCaptureFormat = nil
@@ -2869,6 +3052,7 @@ struct MobileCameraView: View {
         guard recoveryAdmitsCapture(memoryHeadroom, overlapReserve, writes.count) else { return }
 #endif
         guard ready, !showingFilms else { return }
+        if panel.usesFinder { panel = .closed }
 #if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
         if isCameraResumeCheck {
             // Drive the actual camera view/foreground handlers without a
@@ -2958,7 +3142,7 @@ struct MobileCameraView: View {
         // also covers the ordinary fold-closed camera (not just rear selfies).
         let outerFinder = usesFullOuterAperture ? camera.lookGeometry() : nil
 #endif
-        let selectedFlash = flash
+        let selectedFlash: AVCaptureDevice.FlashMode = configuration?.flashModes.contains(flash) == true ? flash : .off
         let selectedLens = lens
         let usesDepth = portraitMode
         let mirrored = lens == .front && mirrorsFrontCamera

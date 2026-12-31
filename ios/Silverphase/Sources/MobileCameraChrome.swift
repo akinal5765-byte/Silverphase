@@ -66,3 +66,78 @@ struct AdjustmentNumberTransition: ViewModifier {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: label)
     }
 }
+
+/// A single destination keeps the film picker, aperture bank and finder
+/// adjustments mutually exclusive, including hardware-shutter transitions.
+enum CameraPanel: Equatable {
+    case closed, films, aperture, grid, halation, grain, diffusion, exposure
+
+    var usesFinder: Bool {
+        switch self {
+        case .closed, .films, .aperture: false
+        case .grid, .halation, .grain, .diffusion, .exposure: true
+        }
+    }
+}
+
+struct CameraQuickTile: View {
+    let icon: String
+    let title: String
+    var value: String = ""
+    var active = false
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: icon)
+                .font(.system(size: 19, weight: .medium))
+                .frame(width: 40, height: 40)
+                .background(active ? MobileStyle.accent : MobileStyle.well, in: Circle())
+                .foregroundStyle(active ? Color.black : .white)
+            Text(title).font(.caption.weight(.medium)).lineLimit(2)
+            if !value.isEmpty {
+                Text(value).font(.caption2.monospacedDigit()).foregroundStyle(.white.opacity(0.78)).lineLimit(1)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .minimumScaleFactor(0.75)
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, minHeight: 76, alignment: .top)
+        .contentShape(Rectangle())
+    }
+}
+
+struct CameraEffectRuler: View {
+    @Binding var value: Double
+    let title: String
+    let id: String
+    let range: ClosedRange<Double>
+    let step: Double
+    let baseline: Double
+    let suffix: String
+    let resetTitle: String
+
+    var body: some View {
+        let readout = value.formatted(.number.precision(.fractionLength(0...3))) + suffix
+        VStack(spacing: 0) {
+            HStack {
+                Text(readout).monospacedDigit().font(.headline)
+                Spacer()
+                Button(resetTitle) { value = baseline }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(MobileStyle.accent)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier(id + ".reset")
+            }
+            ToolTickRuler(value: $value, range: range, keyMarks: [baseline], anchor: baseline,
+                          step: step, resolution: step, commitsWhileDragging: true,
+                          onPreview: { _ in }, onDragging: { _ in }, onEnd: {}, onReset: { value = baseline })
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(title)
+                .accessibilityValue(readout)
+                .accessibilityIdentifier(id + ".ruler")
+                .accessibilityAdjustableAction { direction in
+                    value = ToolRulerScale.advanced(value, forward: direction == .increment, range: range, resolution: step)
+                }
+        }
+    }
+}
