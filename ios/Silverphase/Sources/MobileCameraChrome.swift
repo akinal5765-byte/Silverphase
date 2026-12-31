@@ -357,6 +357,23 @@ struct CameraSegmentStrip<Option: Hashable, Cell: View>: View {
     }
 }
 
+/// Both choice geometries share the existing inspector's inset stroke
+/// treatment. Selection retains its orange fill, while the inactive
+/// appearance stays distinct from the disabled interaction state.
+private struct CameraChoiceSurface<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let selected: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .background(selected ? MobileStyle.accent.opacity(0.14) : .clear, in: shape)
+            .overlay {
+                shape.strokeBorder(selected ? MobileStyle.accent : MobileStyle.muted, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
 struct CameraSegmentChoice: View {
     @Environment(\.isEnabled) private var enabled
     let title: String
@@ -368,7 +385,7 @@ struct CameraSegmentChoice: View {
         Button(action: action) {
             Text(title)
                 .font(EditorDesign.selectedValue)
-                .foregroundStyle(selected ? MobileStyle.accent : Color.white)
+                .foregroundStyle(selected ? MobileStyle.accent : MobileStyle.secondaryText)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, EditorDesign.unit * 2)
@@ -376,7 +393,7 @@ struct CameraSegmentChoice: View {
                 // The selected fill follows the same intrinsic width as
                 // every chip; only the 44pt interaction height is larger.
                 .frame(minWidth: EditorDesign.hitSize, minHeight: EditorDesign.unit * 8)
-                .background(selected ? MobileStyle.accent.opacity(0.14) : .clear, in: Capsule())
+                .modifier(CameraChoiceSurface(shape: Capsule(), selected: selected))
                 .frame(minHeight: EditorDesign.hitSize)
                 .contentShape(Rectangle())
         }
@@ -398,7 +415,7 @@ struct CameraRatioSegment: View {
         let safeRatio = ratio.isFinite && ratio > 0 ? max(ratio, 1 / ratio) : 1
         let width = min(40.0, 26.0 * safeRatio)
         let height = width / safeRatio
-        let tint = selected ? MobileStyle.accent : Color.white
+        let tint = selected ? MobileStyle.accent : MobileStyle.secondaryText
         Button(action: action) {
             VStack(spacing: EditorDesign.unit * 2) {
                 RoundedRectangle(cornerRadius: 2)
@@ -414,8 +431,7 @@ struct CameraRatioSegment: View {
             .padding(.horizontal, EditorDesign.unit * 2)
             .padding(.vertical, EditorDesign.unit)
             .frame(minWidth: EditorDesign.hitSize + EditorDesign.unit * 4, minHeight: EditorDesign.unit * 16)
-            .background(selected ? MobileStyle.accent.opacity(0.14) : .clear,
-                        in: RoundedRectangle(cornerRadius: EditorDesign.gutter))
+            .modifier(CameraChoiceSurface(shape: RoundedRectangle(cornerRadius: EditorDesign.gutter), selected: selected))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
