@@ -349,9 +349,9 @@ struct MobileCameraView: View {
     @State private var updatingAperture = false
     @State private var updatingCaptureMode = false
     @State private var measuredCapturePose: MobileCameraCapturePose?
+    @State private var sceneQuarterTurn = 0.0
 #if SILVERPHASE_APP
     @State private var preparingUltraWidePreview: AVCaptureDevice?
-    @State private var sceneQuarterTurn = 0.0
     @State private var rearSelfieOnHostDisplay = false
     private var followsInterface: Bool {
         // Duo can move the same camera window to the other display while
@@ -861,7 +861,7 @@ struct MobileCameraView: View {
             if pickerUsesSceneCoordinates { cameraFilmPickerOverlay(useScenePanel: true) }
         }
 #else
-        MobileCameraCanvas { _ in cameraBody(safeInsets: EdgeInsets()) }
+        MobileCameraCanvas(interfaceChanged: { sceneQuarterTurn = $0 }) { _ in cameraBody(safeInsets: EdgeInsets()) }
 #endif
     }
 
@@ -1388,7 +1388,10 @@ struct MobileCameraView: View {
             .overlay {
                 if panel.usesFinder {
                     GeometryReader { proxy in
-                        let layout = MobileCameraCanvasGeometry(viewport: proxy.size, interfaceQuarterTurn: controlRotation)
+                        // The tablet canvas already compensates UIKit's scene rotation.
+                        // Undo it for this reading surface, including when motion is unavailable.
+                        let rotation = UIDevice.current.userInterfaceIdiom == .pad ? -sceneQuarterTurn : controlRotation
+                        let layout = MobileCameraCanvasGeometry(viewport: proxy.size, interfaceQuarterTurn: rotation)
                         ZStack(alignment: .top) {
                             Color.clear.contentShape(Rectangle()).onTapGesture { presentPanel(.closed) }
                                 .accessibilityHidden(true)
