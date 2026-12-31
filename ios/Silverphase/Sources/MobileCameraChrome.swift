@@ -233,8 +233,8 @@ struct CameraCaptureDockLayout: Layout {
     }
 }
 
-/// A single continuous horizontal control. Short choices use equal
-/// widths; long localized labels retain their intrinsic width. The caller
+/// A single-select horizontal group. Short choices use equal
+/// hit regions; long localized labels retain their intrinsic width. The caller
 /// switches to horizontal scrolling rather than shrinking text or wrapping.
 struct CameraSegmentLayout: Layout {
     private func plan(_ proposal: ProposedViewSize, _ subviews: Subviews) -> (widths: [CGFloat], height: CGFloat) {
@@ -281,9 +281,6 @@ struct CameraSegmentStrip<Option: Hashable, Cell: View>: View {
                 cell(option).id(option)
             }
         }
-        .background(alignment: .bottom) {
-            Rectangle().fill(MobileStyle.rule).frame(height: 1)
-        }
     }
 
     var body: some View {
@@ -319,12 +316,11 @@ struct CameraSegmentChoice: View {
                 .foregroundStyle(selected ? MobileStyle.accent : Color.white)
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, EditorDesign.unit * 2)
+                // The mark belongs only to the chosen value, not the
+                // whole layout cell. Its 44pt hit region stays unchanged.
+                .frame(minWidth: 32, minHeight: 32)
+                .background(selected ? MobileStyle.accent.opacity(0.14) : .clear, in: Capsule())
                 .frame(minWidth: EditorDesign.hitSize, maxWidth: .infinity, minHeight: EditorDesign.hitSize)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(selected ? MobileStyle.accent : .clear)
-                        .frame(height: 2)
-                        .padding(.horizontal, EditorDesign.unit)
-                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -359,11 +355,9 @@ struct CameraRatioSegment: View {
             .foregroundStyle(tint)
             .padding(.horizontal, EditorDesign.unit * 2)
             .padding(.vertical, EditorDesign.unit)
+            .background(selected ? MobileStyle.accent.opacity(0.14) : .clear,
+                        in: RoundedRectangle(cornerRadius: EditorDesign.gutter))
             .frame(minWidth: 56, maxWidth: .infinity, minHeight: 62)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(selected ? MobileStyle.accent : .clear)
-                    .frame(height: 2).padding(.horizontal, EditorDesign.unit)
-            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
