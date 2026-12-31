@@ -860,14 +860,15 @@ enum MobileLockedCameraChecks {
             ]
             try require(Set(statusItems.map(\.id)).count == statusItems.count,
                         "Status items must identify their existing destinations uniquely")
-            try require(CameraStatusItem.visible(statusItems, limit: 100).map(\.destination) == [.preview, .flash, .aspect, .format] &&
+            try require(CameraStatusItem.visible(statusItems, limit: 100).map(\.destination) == statusItems.map(\.destination) &&
+                        CameraStatusItem.visible(statusItems, limit: 6).map(\.destination) == [.halation, .exposure, .preview, .flash, .aspect, .format] &&
                         CameraStatusItem.visible(statusItems, limit: 2).map(\.destination) == [.aspect, .format] &&
                         CameraStatusItem.visible(statusItems, limit: 1).map(\.destination) == [.format],
-                        "Show at most four statuses, select by actual importance, retain stable display order")
+                        "Choose the fitting priority cutoff without a fixed item maximum; retain stable display order")
             let creativeStates = statusItems.filter { [.diffusion, .aperture, .halation, .aspect, .format].contains($0.destination) }
             try require(CameraStatusItem.visible(creativeStates, limit: 3).map(\.destination) == [.halation, .aspect, .format],
                         "Film halation should outrank optional aperture and diffusion while preserving ratio and format")
-            for width in [CGFloat(40), 100, 124, 235, 320] {
+            for width in [CGFloat(40), 100, 124, 235, 320, 500, 680] {
                 let strip = CameraStatusStrip(items: statusItems, rotation: 0, animated: false, select: { _ in })
                     .frame(width: width)
                 let renderer = ImageRenderer(content: strip)
@@ -878,7 +879,7 @@ enum MobileLockedCameraChecks {
                 try require(image.width == Int(width) && image.height == Int(MobileCameraDockMetrics.controlDiameter),
                             "Camera status strip must remain one row in narrow and wide viewports")
             }
-            checks.append("camera status strip: priority ordering, four-item maximum, adaptive one-row bounds")
+            checks.append("camera status strip: priority ordering, all fitting candidates, adaptive one-row bounds")
 
             let legacy = try JSONDecoder().decode(MobileCameraRecipe.self,
                 from: Data(#"{"metering":"center_weighted","diffusion":"off"}"#.utf8))

@@ -127,7 +127,6 @@ struct CameraStatusItem: Identifiable {
         case creative = 40, aperture = 50, previewPaused = 60, halationDefault = 65
         case exposure = 70, halationAdjusted = 75, flash = 80, previewFailure = 90, aspect = 95, format = 100
     }
-    static let maximumVisibleCount = 4
 
     let destination: CameraPanel
     let identifier: String
@@ -149,7 +148,7 @@ struct CameraStatusItem: Identifiable {
             }
             return $0.offset < $1.offset
         }
-        let chosen = Set(ranked.prefix(max(0, min(maximumVisibleCount, limit))).map(\.offset))
+        let chosen = Set(ranked.prefix(max(0, limit)).map(\.offset))
         return candidates.enumerated().filter { chosen.contains($0.offset) }.map(\.element)
     }
 }
@@ -203,10 +202,11 @@ struct CameraStatusStrip: View {
         // strip. If even its highest-ranked item cannot fit, the six-dot
         // controls remain the complete entry point.
         ViewThatFits(in: .horizontal) {
-            if items.count >= 4 { row(4) }
-            if items.count >= 3 { row(3) }
-            if items.count >= 2 { row(2) }
-            if !items.isEmpty { row(1) }
+            // Try every meaningful candidate first, not a fixed count.
+            // The actual proposed width decides which priority cutoff fits.
+            ForEach(Array(stride(from: items.count, through: 1, by: -1)), id: \.self) { count in
+                row(count)
+            }
             Color.clear.frame(width: 0, height: MobileCameraDockMetrics.controlDiameter)
                 .accessibilityHidden(true)
         }
