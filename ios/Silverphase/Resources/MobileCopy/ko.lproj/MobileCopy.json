@@ -151,7 +151,6 @@
   "MobileCamera|Switch to the rear camera": "후면 카메라로 전환",
   "MobileCamera|Take Photo": "사진 찍기",
   "MobileCamera|The camera is not ready yet. Try again.": "카메라가 아직 준비되지 않았습니다. 다시 시도해 주세요.",
-  "MobileCamera|The camera is unavailable right now": "지금은 카메라를 사용할 수 없습니다.",
   "MobileCamera|The camera stopped. Try again.": "카메라가 중단되었습니다. 다시 시도해 주세요.",
   "MobileCamera|The development preview failed: {1}": "현상 미리보기를 만들 수 없습니다: {1}",
   "MobileCamera|The original is saved in Silverphase.": "원본은 Silverphase에 저장되어 있습니다.",

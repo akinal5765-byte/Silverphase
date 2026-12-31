@@ -148,21 +148,29 @@ See [CONTROL-AUDIT.md](CONTROL-AUDIT.md) for every process control, default/rang
 
 ## Locked-camera film and orientation
 
-The secure capture extension has no film selection menu. It inherits film,
-meter and filter from `CameraCaptureIntent.appContext`; meter/filter changes
-inside the extension use session state rather than unavailable shared
-preferences. Its public film catalogue validates the inherited film ID. Every
-published original carries its own film ID in the existing camera sidecar.
-Import resolves that film and its target paper/direct-scan policy before the
-first render. Older sidecars without a film ID retain their existing policy;
-unknown film IDs fail visibly while leaving the session original intact.
+Open the camera from the library. Tap the ratio in the header to change framing,
+including XPan and 2.35:1. Flash stays beside it. The six dots open the camera
+controls. Tap a tile to choose an option or drag its ruler. The diffusion button
+beside the film picker opens the same filter and strength controls directly.
 
-Both in-app and locked cameras keep one device-relative portrait canvas on
-phones, tablets and Duo in either hinge state. The shutter and controls keep
-that layout while glyphs/labels follow gravity. The hinge selects only the
-full-bleed viewfinder treatment. Ordinary iPhones, iPad and the secure capture
-extension use the device-relative camera canvas. The in-app Duo camera follows
-its native scene instead. Leaving the camera restores the library/editor policy.
+Halation and grain start at **Follow film** (1×). Turn either off without losing
+its multiplier. Diffusion starts off and keeps the previous 0.5 strength when
+first enabled. Double-tap a ruler to reset it. The app remembers the effects
+for future shots. The EV ruler and focus slider share a film exposure offset
+for the current camera session. Changing these controls leaves earlier photos
+and original files intact. Grain appears after development. Only the native
+film preview shows spatial halation.
+
+The locked camera inherits the film, metering, effects, framing and format
+preferences through `CameraCaptureIntent.appContext`. The extension has no film
+picker. Adjustments there last for the session. Each locked original carries
+its own recipe. Import resolves the film and paper or direct scan before the
+first render. Older sidecars keep their defaults. An unknown film ID leaves
+the original intact and reports an error.
+
+Ordinary iPhones, iPad and the secure extension keep the shutter in device-relative
+coordinates. The in-app Duo camera follows its native scene. Leaving the camera
+restores the library or editor orientation policy.
 
 On the Duo inner display, the camera reuses the folded capture controls,
 including the lens row, as one measured group on the viewer's right. It preserves
@@ -209,7 +217,7 @@ rotation coordinator. No captured pixels receive an ad-hoc import rotation.
 
 Code/package checks cover the extension's orientation declaration, matching
 25-film public catalogue, camera-canvas sizes under four host orientations,
-camera-only policy acquisition/release, old/new sidecar compatibility,90 recipe
+camera-only policy acquisition/release, old/new sidecar compatibility, 105 recipe
 combinations and four TIFF/EXIF orientation representations through the real
 file reader and native engine. These are synthetic checks. They do not establish physical sensor
 mounting, locked-host rotation, folded/unfolded handoff, RAW orientation or
@@ -231,7 +239,7 @@ remain synthetic and do not grant real-camera/permission/export acceptance.
 
 ## Live film viewfinder
 
-Settings → 相机 → 实时胶片取景 and the camera composition menu share three
+Settings → Camera → Live film preview and the six-dot camera controls share three
 persisted modes. New/default selection is “流畅近似预览”. A one-time migration
 also moves previously saved experimental native selections to approximate;
 subsequent manual choices persist. An older explicit preview-off preference
@@ -370,7 +378,7 @@ first to avoid a duplicate.
 
 Explicit Debug flags run diagnostics inside this app without a phone automation service:
 
-- `--locked-camera-regression`: physical-pose normalization, phone/tablet/foldable camera-canvas invariance, camera-only orientation policy acquisition/release, legacy sidecars,90 film/meter/filter round trips, unknown-film rejection and actual native rendering of equivalent EXIF-tagged/physically rotated synthetic TIFF files. Writes `Documents/locked-camera-report.json`. It does not launch the lock-screen host or use a physical camera/RAW fixture.
+- `--locked-camera-regression`: physical-pose normalization, phone/tablet/foldable camera-canvas invariance, camera-only orientation policy acquisition/release, legacy sidecars, effect snapshots and 105 film/meter/filter round trips, unknown-film rejection and actual native rendering of equivalent EXIF-tagged/physically rotated synthetic TIFF files. Writes `Documents/locked-camera-report.json`. It does not launch the lock-screen host or use a physical camera/RAW fixture.
 - `--camera-exposure-regression`: synthetic Core Image encoded/linear input invariance and signed EV measurement; writes `Documents/camera-exposure-checks.json`. It does not calibrate the actual camera or collect RAW/video pairs.
 - `--camera-location-regression`: synthetic freshness/permission-off snapshot policy, AVCapture GPS dictionary, hemisphere/UTC/altitude, JPEG/HEIC/TIFF round trips through native rendering and the production JPEG encoder, metadata stripping and Photos-coordinate parsing. Writes `Documents/camera-location-report.json`. It requests no real location or Photos access and does not prove device authorization, GPS acquisition, captured RAW metadata or the large-export memory gate.
 - `--camera-save-recovery-regression`: configured memory budget, high- and low-headroom queue admission, bounded pre-write retries, durable Photos submission state, duplicate suppression, retained originals/output, background assertion completion/expiration, durable capture journal and serial foreground/relaunch recovery. Writes `Documents/camera-save-recovery-report.json`. It uses injected render/Photos callbacks, not a real sensor, device-memory stress or PhotoKit transaction.
