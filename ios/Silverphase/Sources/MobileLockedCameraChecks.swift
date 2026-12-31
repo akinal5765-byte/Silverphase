@@ -811,7 +811,7 @@ enum MobileLockedCameraChecks {
             for compact in [false, true] {
                 let strip = MobileCameraSettingsStrip(compact: compact, flash: sample,
                     outputAspect: AnyView(Text("2.35:1").font(.caption2.monospaced()).fixedSize()),
-                    controls: sample)
+                    format: sample)
                 let signature = String(reflecting: type(of: strip.body))
                 try require(signature.count < 1200 && signature.contains("AnyView"),
                             "Settings strip type must remain bounded rather than nesting each menu type")
@@ -820,10 +820,10 @@ enum MobileLockedCameraChecks {
                 guard let image = renderer.cgImage else {
                     throw MobileFailure.message("Camera toolbar could not lay out all of its controls")
                 }
-                let minimum = 3 * (compact ? 36 : 44) + 2 * (compact ? 0 : 4)
+                let minimum = 3 * (compact ? 36 : 44) + 2 * (compact ? 2 : 6)
                 try require(image.width >= minimum, "Camera toolbar lost its per-control minimum width")
             }
-            checks.append("camera toolbar: shallow metadata and minimum widths with direct cinema ratio")
+            checks.append("camera toolbar: shallow metadata and minimum widths with read-only cinema ratio")
 
             let legacy = try JSONDecoder().decode(MobileCameraRecipe.self,
                 from: Data(#"{"metering":"center_weighted","diffusion":"off"}"#.utf8))
