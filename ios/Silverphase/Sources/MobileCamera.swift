@@ -771,8 +771,8 @@ struct MobileCameraView: View {
             let rail = waist?.upperWheelFrame(leading: safeInsets.leading, trailing: safeInsets.trailing) ?? landscape?.rail
             ZStack {
                 cameraPanelContent(panel.size, previewSize: previewSize, outer: outer, tabletop: waist != nil,
-                                   landscapeFinder: landscape?.finder, phoneOffset: phoneOffset,
-                                   bottomCaptureFrame: bottomCaptureFrame)
+                                   landscapeFinder: landscape?.finder, landscapeChrome: landscape?.chrome,
+                                   phoneOffset: phoneOffset, bottomCaptureFrame: bottomCaptureFrame)
                     .position(x: panel.midX, y: panel.midY)
 
                 if let rail, film != nil {
@@ -795,7 +795,7 @@ struct MobileCameraView: View {
     }
 
     private func cameraPanelContent(_ size: CGSize, previewSize: CGSize, outer: CGRect?, tabletop: Bool,
-                                    landscapeFinder: CGRect?, phoneOffset: CGFloat,
+                                    landscapeFinder: CGRect?, landscapeChrome: CGRect?, phoneOffset: CGFloat,
                                     bottomCaptureFrame: CGRect?) -> some View {
         // Reposition the existing preview rather than remounting its layer.
         // In the right lane preserve aspect-fit unless it leaves only narrow horizontal strips.
@@ -840,6 +840,11 @@ struct MobileCameraView: View {
                         .position(x: chrome.midX, y: chrome.midY)
                 } else if !usesInnerCameraLayout {
                     standardCameraControls()
+                } else if let landscapeChrome {
+                    // Mirror the full-width finder layout horizontally; the
+                    // overlay's original top edge and gesture padding stay put.
+                    cameraHeader.frame(width: landscapeChrome.width)
+                        .offset(x: landscapeChrome.midX - size.width / 2)
                 } else if !tabletop {
                     cameraHeader
                 }
@@ -1510,20 +1515,25 @@ struct MobileCameraView: View {
             HStack(spacing: EditorDesign.unit * 2) {
                 if panel != .grid {
                     Button { setCameraPanel(.grid) } label: {
-                        Image(systemName: "chevron.left").font(EditorDesign.sectionTitle)
-                            .frame(width: EditorDesign.hitSize, height: EditorDesign.hitSize)
-                            .contentShape(Rectangle())
+                        HStack(spacing: EditorDesign.unit * 2) {
+                            Image(systemName: "chevron.left").font(EditorDesign.sectionTitle)
+                            Text(cameraPanelTitle).font(.headline)
+                        }
+                        .frame(minWidth: EditorDesign.hitSize, minHeight: EditorDesign.hitSize, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
                     .accessibilityLabel(controlsTitle)
+                    .accessibilityValue(cameraPanelTitle)
                     .accessibilityIdentifier("camera.quick.back")
+                } else {
+                    Text(cameraPanelTitle)
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
                 }
-                Text(cameraPanelTitle)
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: EditorDesign.unit)
                 Button { setCameraPanel(.closed) } label: {
                     Image(systemName: "xmark").font(EditorDesign.sectionTitle)
-                        .frame(width: EditorDesign.hitSize, height: EditorDesign.hitSize)
+                        .frame(width: EditorDesign.hitSize, height: EditorDesign.hitSize, alignment: .trailing)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1531,7 +1541,7 @@ struct MobileCameraView: View {
                 .accessibilityIdentifier("camera.quick.close")
             }
             .padding(.horizontal, EditorDesign.contentInset)
-            .padding(.top, EditorDesign.gutter)
+            .padding(.top, EditorDesign.unit * 2)
             .padding(.bottom, EditorDesign.unit * 2)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { quickHeaderHeight = $0 }
             ScrollView {
@@ -1539,9 +1549,9 @@ struct MobileCameraView: View {
                     if panel == .grid { AnyView(quickGrid) }
                     else { AnyView(adjustmentPanel) }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, EditorDesign.contentInset)
-                .padding(.bottom, EditorDesign.contentInset)
-                .frame(maxWidth: .infinity)
+                .padding(.bottom, EditorDesign.gutter)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                     if panel.usesFinder && panel != .grid { detailContentHeight = $0 }
                 }
@@ -1639,23 +1649,22 @@ struct MobileCameraView: View {
                              digits: Int = 2) -> some View {
         RulerParameterRow(title: title, value: value, range: range, defaultValue: baseline,
                           fractionDigits: digits, step: step, onInteraction: { _ in },
-                          identifier: id + ".ruler", onReset: { value.wrappedValue = baseline })
+                          identifier: id + ".ruler", bottomSpacing: 0, onReset: { value.wrappedValue = baseline })
     }
 
     private func choice<T: Hashable>(_ choices: [T], selection: T,
                                      title: @escaping (T) -> String, select: @escaping (T) -> Void) -> some View {
-        VStack(spacing: 0) {
+        CameraChoiceGrid {
             ForEach(choices, id: \.self) { option in
                 CameraChoiceRow(title: title(option), selected: selection == option) { select(option) }
-                if option != choices.last { Divider().overlay(.white.opacity(0.08)) }
             }
-        }
+        }.accessibilityElement(children: .contain)
     }
 
     // The same editor controls, typography and values are used in each
     // detail page, rather than an assortment of transient system menus.
     private var adjustmentPanel: some View {
-        VStack(alignment: .leading, spacing: EditorDesign.gutter) {
+        VStack(alignment: .leading, spacing: EditorDesign.unit * 2) {
             switch panel {
             case .halation:
                 choice(MobileHalationMode.allCases, selection: selectedHalation, title: { $0.title }, select: selectHalation)
@@ -1673,12 +1682,15 @@ struct MobileCameraView: View {
                 Text(T("Only native film preview shows halation.", "只有原生引擎预览显示光晕。", "只有原生引擎預覽顯示光暈。"))
                     .font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
             case .grain:
-                ParameterFlagRow(title: grainTitle, value: $grainEnabled).accessibilityIdentifier("camera.grain.enabled")
+                CameraChoiceGrid(spacing: EditorDesign.contentInset) {
+                    ParameterFlagRow(title: T("Enable grain", "启用颗粒", "啟用顆粒"), value: $grainEnabled)
+                        .accessibilityIdentifier("camera.grain.enabled")
+                    ParameterFlagRow(title: T("Sub-layers", "分层颗粒", "分層顆粒"), value: $grainSublayers)
+                        .disabled(!grainEnabled || !MobileCameraRecipe.supportsGrainSublayers(StockCatalog.canonicalID(film?.id ?? "")))
+                }
                 Group {
                     effectRuler(T("Grain Amount · ×", "颗粒强度 · 倍率", "顆粒強度 · 倍率"), id: "camera.grain",
                                 value: $grainMultiplier, range: MobileCameraRecipe.grainRange, step: 0.1)
-                    ParameterFlagRow(title: T("Sub-layers", "分层颗粒", "分層顆粒"), value: $grainSublayers)
-                        .disabled(!MobileCameraRecipe.supportsGrainSublayers(StockCatalog.canonicalID(film?.id ?? "")))
                     effectRuler(T("Grain Size · ×", "颗粒大小 · 倍率", "顆粒大小 · 倍率"), id: "camera.grain.size",
                                 value: $grainSize, range: 0.5...2, step: 0.1)
                     effectRuler(T("Grain Softness · ×", "颗粒柔化 · 倍率", "顆粒柔化 · 倍率"), id: "camera.grain.softness",
@@ -1697,12 +1709,12 @@ struct MobileCameraView: View {
                 }.disabled(diffusion == .off)
             case .aperture:
                 if let configuration, configuration.apertureStops.count >= 2 {
-                    CameraChoiceRow(title: T("Auto", "自动", "自動"), selected: configuration.aperture == nil) {
-                        selectAperture(nil)
-                    }.accessibilityIdentifier("camera.aperture.auto")
                     HStack {
-                        Text(T("Aperture", "光圈", "光圈")).font(EditorDesign.parameter)
-                            .foregroundStyle(MobileStyle.secondaryText)
+                        CameraChoiceRow(title: T("Auto", "自动", "自動"), selected: configuration.aperture == nil) {
+                            selectAperture(nil)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityIdentifier("camera.aperture.auto")
                         Spacer()
                         Text(configuration.aperture.map(apertureTitle) ?? T("Auto", "自动", "自動"))
                             .font(EditorDesign.numericValue)
@@ -1713,7 +1725,7 @@ struct MobileCameraView: View {
                         .accessibilityIdentifier("camera.aperture.ruler")
                 }
             case .exposure:
-                effectRuler(exposureTitle, id: "camera.exposure", value: $exposure,
+                effectRuler(T("Compensation · EV", "补偿 · EV", "補償 · EV"), id: "camera.exposure", value: $exposure,
                             range: MobileCameraRecipe.exposureCompensationRange, step: 1.0 / 3, baseline: 0)
             case .flash:
                 choice(availableFlashModes, selection: flash, title: flashTitle) { mode in
@@ -1727,15 +1739,15 @@ struct MobileCameraView: View {
                 ParameterFlagRow(title: T("Prefer RAW capture", "优先拍摄 RAW", "優先拍攝 RAW"),
                     value: Binding(get: { prefersRAW }, set: { updateCapturePreferences(raw: $0, lowResolution: prefers12MP) }))
                     .disabled(captureFormatChangesBlocked)
-                ToolSectionTitle(title: T("Capture resolution", "拍摄分辨率", "拍攝解析度"))
+                ToolSectionTitle(title: T("Capture resolution", "拍摄分辨率", "拍攝解析度"), compact: true)
                 choice([false, true], selection: prefers12MP, title: {
                     $0 ? "12 MP" : T("Highest available", "最高可用", "最高可用")
                 }) { updateCapturePreferences(raw: prefersRAW, lowResolution: $0) }
                     .disabled(captureFormatChangesBlocked)
             case .metering:
-                ToolSectionTitle(title: T("Exposure Reference", "曝光基准", "曝光基準"))
+                ToolSectionTitle(title: T("Exposure Reference", "曝光基准", "曝光基準"), compact: true)
                 choice([MobileMeteringMode.sourceBrightness, .custom], selection: metering, title: { $0.title }) { metering = $0 }
-                ToolSectionTitle(title: T("Automatic Film Metering", "胶片自动测光", "膠片自動測光"))
+                ToolSectionTitle(title: T("Automatic Film Metering", "胶片自动测光", "膠片自動測光"), compact: true)
                 choice(MobileMeteringMode.allCases.filter(\.usesFilmMeter), selection: metering, title: { $0.title }) { metering = $0 }
                 if !metering.usesFilmMeter {
                     Button { showsFilmExposureHelp = true } label: {
@@ -1746,7 +1758,7 @@ struct MobileCameraView: View {
                 }
             case .composition:
                 ParameterFlagRow(title: T("Composition grid", "构图网格", "構圖網格"), value: $showsGoldenGrid)
-                ToolSectionTitle(title: T("Grid style", "网格样式", "網格樣式"))
+                ToolSectionTitle(title: T("Grid style", "网格样式", "網格樣式"), compact: true)
                 choice([false, true], selection: usesGoldenRatio, title: {
                     $0 ? T("Golden ratio", "黄金分割", "黃金分割") : T("Rule of thirds", "三分网格", "三分網格")
                 }) { usesGoldenRatio = $0 }.disabled(!showsGoldenGrid)

@@ -199,6 +199,7 @@ struct BrowserCard<Artwork: View>: View {
 struct ToolSectionTitle: View {
     let title: String
     var status: String? = nil
+    var compact = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -210,7 +211,7 @@ struct ToolSectionTitle: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 24).padding(.bottom, 10)
+        .padding(.top, compact ? 0 : 24).padding(.bottom, compact ? 0 : 10)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }

@@ -12,6 +12,7 @@ struct RulerParameterRow: View {
     var referenceValue: Double? = nil
     var onInteraction: ((Bool) -> Void)? = nil
     var identifier: String? = nil
+    var bottomSpacing: CGFloat = 8
     let onReset: () -> Void
     @State private var preview: Double?
     @State private var entering = false
@@ -58,7 +59,7 @@ struct RulerParameterRow: View {
                     value = ToolRulerScale.advanced(value, forward: direction == .increment, range: range, resolution: resolution)
                 }
         }
-        .padding(.bottom, 8).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, bottomSpacing).frame(maxWidth: .infinity, alignment: .leading)
         .alert(T("Enter ", "输入", "輸入") + title, isPresented: $entering) {
             TextField(title, text: $entry).keyboardType(.numbersAndPunctuation)
             Button(T("Cancel", "取消", "取消"), role: .cancel) { entering = false }

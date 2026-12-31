@@ -383,7 +383,7 @@ enum MobileLockedCameraChecks {
                     continue
                 }
                 let rail = layout.rail
-                try require(panel.contains(rail) && rail.maxX < layout.finder.minX && rail.minY >= 60 &&
+                try require(layout.chrome.contains(rail) && rail.maxX < layout.finder.minX && rail.minY >= 60 &&
                             abs(layout.finder.minX - full.width * 0.48) < 0.00001 &&
                             layout.finder.maxX == full.maxX && layout.finder.height == full.height,
                             "Wallet and finder use separate lanes; the finder extends to the physical screen edges")
@@ -392,9 +392,25 @@ enum MobileLockedCameraChecks {
                     try require(false, "Fully unfolded landscape camera must have a bottom bank")
                     continue
                 }
-                try require(panel.contains(bank) && layout.finder.contains(bank) &&
-                            bank.minX > rail.maxX && bank.maxY == panel.maxY && bank.width >= 232,
-                            "Landscape bottom controls stay in the right safe finder lane without squeezing the shutter row")
+                try require(layout.chrome.contains(bank) && layout.finder.contains(bank) &&
+                            bank.minX == layout.finder.minX && bank.maxX == layout.finder.maxX &&
+                            bank.minX > rail.maxX && bank.minY == panel.minY && bank.maxY == panel.maxY && bank.width >= 232,
+                            "Landscape bottom controls use the whole finder lane with the original vertical system bounds")
+                for (leading, trailing) in [(48.0, 0.0), (24.0, 24.0)] {
+                    let mirrored = MobileCameraViewfinderGeometry.outerViewport(safeSize: viewport, top: 0,
+                        leading: leading, bottom: 16, trailing: trailing)
+                    guard let split = MobileDuoLandscapeCameraLayout(panel: panel, viewport: mirrored),
+                          let bank = MobileCameraViewfinderGeometry.unfoldedCaptureBankFrame(
+                            panel: panel, landscapeFinder: split.finder, isInner: true, hasDivision: false) else {
+                        try require(false, "Missing asymmetric landscape split")
+                        continue
+                    }
+                    try require(split.chrome.minX == mirrored.minX && split.chrome.maxX == mirrored.maxX &&
+                                split.rail.minX == mirrored.minX + 12 &&
+                                bank.minX == split.finder.minX && bank.maxX == mirrored.maxX &&
+                                bank.minY == panel.minY && bank.maxY == panel.maxY,
+                                "Swapping the sidebar must not shift the physical shutter/wallet layout")
+                }
                 for aspect in [CGFloat(3.0 / 4.0), 4.0 / 3.0] {
                     let image = MobileCameraViewfinderGeometry.imageSize(in: layout.finder.size, aspect: aspect, fillsPanel: false)
                     try require(image.width <= layout.finder.width + 0.00001 &&

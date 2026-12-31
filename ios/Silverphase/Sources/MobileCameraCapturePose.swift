@@ -43,10 +43,11 @@ struct MobileWaistCameraGeometry {
 
 
 /// The two lanes of the unfolded landscape camera. The right optical
-/// canvas may extend beyond the safe chrome; the capture bank uses its
-/// intersection with the safe panel.
+/// canvas extends to the physical edges; chrome uses the same horizontal
+/// width but retains the system-safe top and bottom.
 struct MobileDuoLandscapeCameraLayout {
     let finder: CGRect
+    let chrome: CGRect
     let rail: CGRect
     let wheelAxis: CGFloat
 
@@ -54,7 +55,10 @@ struct MobileDuoLandscapeCameraLayout {
         guard panel.width > panel.height, panel.width >= 540, panel.height >= 255 else { return nil }
         let split = viewport.minX + viewport.width * 0.48
         finder = CGRect(x: split, y: viewport.minY, width: viewport.maxX - split, height: viewport.height)
-        let left = panel.minX + 12
+        // The opened Duo camera uses the entire horizontal display, like
+        // the optical viewfinder. Keep the normal top/bottom system bounds.
+        chrome = CGRect(x: viewport.minX, y: panel.minY, width: viewport.width, height: panel.height)
+        let left = chrome.minX + 12
         let top = panel.minY + max(60, min(72, panel.height * 0.25))
         rail = CGRect(x: left, y: top, width: split - left - 14, height: panel.maxY - top - 12)
         guard rail.width >= 155, rail.height >= 150 else { return nil }
@@ -168,9 +172,13 @@ enum MobileCameraViewfinderGeometry {
     static func unfoldedCaptureBankFrame(panel: CGRect, landscapeFinder: CGRect?,
                                          isInner: Bool, hasDivision: Bool) -> CGRect? {
         guard isInner, !hasDivision else { return nil }
-        // The optical finder may extend under the display's safe edges.
-        // Touchable controls must remain both in the same lane and safe.
-        let safeLane = landscapeFinder.map { panel.intersection($0) } ?? panel
+        // The fully open landscape camera should not dodge the side bar:
+        // use the whole optical lane horizontally, but keep system-safe
+        // top/bottom edges. The lane starts at the physical split, so no
+        // controls can spill over the hinge into the film wallet.
+        let safeLane = landscapeFinder.map {
+            CGRect(x: $0.minX, y: panel.minY, width: $0.width, height: panel.height).intersection($0)
+        } ?? panel
         return safeLane.isNull || safeLane.isEmpty ? nil : safeLane
     }
 

@@ -120,25 +120,72 @@ struct CameraQuickTile: View {
     }
 }
 
+/// A compact, equal-column parameter group. Measure real localized labels
+/// before choosing a column count, and wrap only if the available width
+/// demands it. It keeps 44-point hit targets even on the narrow Duo panel.
+struct CameraChoiceGrid: Layout {
+    var spacing: CGFloat = EditorDesign.unit * 2
+
+    private func arrangement(_ proposal: ProposedViewSize, _ subviews: Subviews)
+        -> (width: CGFloat, columns: Int, cellWidth: CGFloat, rowHeights: [CGFloat]) {
+        let ideals = subviews.map { $0.sizeThatFits(.unspecified).width }
+        let widest = max(EditorDesign.hitSize, ideals.max() ?? EditorDesign.hitSize)
+        let count = max(1, subviews.count)
+        let idealWidth = widest * CGFloat(min(5, count)) + spacing * CGFloat(min(5, count) - 1)
+        let width = max(0, proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? idealWidth)
+        let columns = max(1, min(5, count, Int((width + spacing) / (widest + spacing))))
+        let cell = max(0, (width - spacing * CGFloat(columns - 1)) / CGFloat(columns))
+        var heights = Array(repeating: EditorDesign.hitSize, count: (subviews.count + columns - 1) / columns)
+        for (index, view) in subviews.enumerated() {
+            heights[index / columns] = max(heights[index / columns],
+                view.sizeThatFits(ProposedViewSize(width: cell, height: nil)).height)
+        }
+        return (width, columns, cell, heights)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let plan = arrangement(proposal, subviews)
+        return CGSize(width: plan.width, height: plan.rowHeights.reduce(0, +) + spacing * CGFloat(max(0, plan.rowHeights.count - 1)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let plan = arrangement(ProposedViewSize(width: bounds.width, height: nil), subviews)
+        var y = bounds.minY
+        for (index, view) in subviews.enumerated() {
+            let row = index / plan.columns, column = index % plan.columns
+            if column == 0 && row > 0 { y += plan.rowHeights[row - 1] + spacing }
+            view.place(at: CGPoint(x: bounds.minX + CGFloat(column) * (plan.cellWidth + spacing), y: y),
+                       anchor: .topLeading, proposal: ProposedViewSize(width: plan.cellWidth, height: plan.rowHeights[row]))
+        }
+    }
+}
+
 struct CameraChoiceRow: View {
+    @Environment(\.isEnabled) private var enabled
     let title: String
     var selected: Bool
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: EditorDesign.gutter) {
-                Text(title).font(EditorDesign.parameter)
-                    .foregroundStyle(selected ? .white : MobileStyle.secondaryText)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "checkmark").font(EditorDesign.sectionTitle)
-                    .foregroundStyle(MobileStyle.accent)
-                    .opacity(selected ? 1 : 0)
-            }
-            .frame(minHeight: EditorDesign.hitSize)
-            .contentShape(Rectangle())
+            Text(title)
+                .font(EditorDesign.selectedValue)
+                .foregroundStyle(selected ? MobileStyle.accent : Color.white)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, EditorDesign.unit * 2)
+                .padding(.vertical, EditorDesign.unit)
+                .frame(maxWidth: .infinity, minHeight: EditorDesign.hitSize)
+                .background(selected ? MobileStyle.accent.opacity(0.16) : MobileStyle.well,
+                            in: RoundedRectangle(cornerRadius: EditorDesign.unit * 2))
+                .overlay {
+                    RoundedRectangle(cornerRadius: EditorDesign.unit * 2)
+                        .strokeBorder(selected ? MobileStyle.accent.opacity(0.7) : .clear, lineWidth: 1)
+                }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.45)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
