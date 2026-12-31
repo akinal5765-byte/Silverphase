@@ -571,6 +571,50 @@ final class RealPhotoValidationTests: XCTestCase {
         }
     }
 
+    func testFailedNativeWBStopsAndExplicitRetryRecovers() async throws {
+        try isolateCameraMatchSidecars()
+        let (session, source, copy, record) = try await develop("train-clouds-portrait")
+        defer { session.flushSave(); session.endBatchExport() }
+        let initial = try XCTUnwrap(session.renderer.live)
+        session.parameterInteraction(true)
+        session.setTemperature(3400)
+        try await wait("matched WB draft") {
+            session.decoded?.rawPreviewEdge != nil && session.renderer.live !== initial &&
+                !session.busy && !session.scheduler.pending
+        }
+        let draft = try XCTUnwrap(session.renderer.live)
+        let beforeRelease = session.decodeCount
+        // Only take the disposable working copy offline. A decode failure
+        // after a successful draft used to start an unbounded reopen loop.
+        let offline = copy.appendingPathExtension("offline")
+        try FileManager.default.moveItem(at: copy, to: offline)
+        var completed = false
+        let export = Task {
+            session.parameterInteraction(false)
+            let id = await session.ensureDeveloped()
+            XCTAssertNil(id)
+            completed = true
+        }
+        defer { export.cancel() }
+        try await wait("export sees the failed native reopen") { completed }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(session.decodeCount, beforeRelease + 1)
+        XCTAssertNil(session.decoded)
+        XCTAssertNil(session.serviceSessionIDForExport)
+        XCTAssertTrue(session.renderer.live === draft)
+        XCTAssertNotNil(session.lastError)
+        XCTAssertEqual(session.decode.temperature, 3400)
+
+        try FileManager.default.moveItem(at: offline, to: copy)
+        let retried = await session.ensureDeveloped()
+        XCTAssertNotNil(retried)
+        XCTAssertEqual(retried, session.serviceSessionIDForExport)
+        XCTAssertNil(session.decoded?.rawPreviewEdge)
+        XCTAssertTrue(session.renderer.live !== draft)
+        XCTAssertEqual(session.sidecar.decode.temperature, 3400)
+        XCTAssertEqual(try digest(source), record.sha256)
+    }
+
     /// Force a new WB tick at the handoff to the engine, instead of relying
     /// on mouse speed or a fixed GPU timing threshold. Both matching modes
     /// must present a completed in-order draft while dragging and settle at

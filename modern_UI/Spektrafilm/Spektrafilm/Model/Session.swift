@@ -1156,7 +1156,11 @@ final class Session: CanvasHost {
     /// Approximate engine session footprint for a 45 MP frame (PRD/IMPL-RFC-019-memory.md §3.2);
     /// this is an accounting estimate, not a live measurement.
     private static let engineArenaEstimateBytes = 1_200_000_000
-    var serviceSessionIDForExport: String? { interactiveDecodeWanted == nil && decoded?.rawPreviewEdge == nil ? serviceSessionID : nil }
+    var serviceSessionIDForExport: String? {
+        guard interactiveDecodeWanted == nil, !decodeIsStale, !cameraBrightnessNeedsMatch,
+              let d = decoded, d.rawPreviewEdge == nil else { return nil }
+        return serviceSessionID
+    }
     var inputReopenPending: Bool { reopenTask != nil }
     private var serviceGeneration = 0
 
@@ -1608,6 +1612,7 @@ final class Session: CanvasHost {
     /// open frame is the one dropped.
     private func unloadSelection() {
         flushSave()
+        reopenTask?.cancel(); reopenTask = nil
         cancelInteractiveDecode()
         restoredPrintTask?.cancel(); restoredPrintTask = nil
         exifTask?.cancel(); exifTask = nil
@@ -1784,6 +1789,7 @@ final class Session: CanvasHost {
         let exifToken = exifGeneration
         restoredPrintTask?.cancel(); restoredPrintTask = nil
         flushSave()
+        reopenTask?.cancel(); reopenTask = nil
         cancelInteractiveDecode()
         renderer.store.dropIdleScratch()
         if let leaving = selection, leaving != url {
@@ -1921,7 +1927,8 @@ final class Session: CanvasHost {
             // on `loadTask`: a load that asked for its own develop would wait
             // on itself. This closure is about to end, so the develop it
             // spawns finds a task that finishes.
-            if wantsDevelop, selection == url {
+            if wantsDevelop, selection == url, !Task.isCancelled, pipeline.isCurrent(gen),
+               decoded != nil || displaySourceSize != nil {
                 if renderer.store.print(for: url) == nil {
                     requestPrint()
                 } else if serviceSessionID == nil {
@@ -2479,36 +2486,44 @@ final class Session: CanvasHost {
         // Decode and preview, and then the frame is *on the canvas* — that is
         // the whole of an open. The develop is `develop(_:_:clock:)`, below,
         // and it runs only if it has been asked for (`wantsDevelop`).
-        let decodedImage: DecodedImage?
+        let d: DecodedImage
         decodeCount += 1
-        if FeatureFlags.framePipeline {
-            let reusable = rawPreviewEdge == nil ? nil : interactiveRAWDecoder
-            decodedImage = try? await pipeline.run(generation: generation) { checkpoint in
-                if let reusable {
-                    return try reusable.decode(settings: settings, checkpoint: checkpoint)
+        do {
+            if FeatureFlags.framePipeline {
+                let reusable = rawPreviewEdge == nil ? nil : interactiveRAWDecoder
+                d = try await pipeline.run(generation: generation) { checkpoint in
+                    if let reusable {
+                        return try reusable.decode(settings: settings, checkpoint: checkpoint)
+                    }
+                    return try ImageDecoder.decode(url, settings: settings, rawPreviewEdge: rawPreviewEdge, useSystemRAWSharpening: sharpen, useSystemRAWLocalContrast: localContrast, checkpoint: checkpoint)
                 }
-                return try ImageDecoder.decode(url, settings: settings, rawPreviewEdge: rawPreviewEdge, useSystemRAWSharpening: sharpen, useSystemRAWLocalContrast: localContrast, checkpoint: checkpoint)
+            } else {
+                d = try ImageDecoder.decode(url, settings: settings, rawPreviewEdge: rawPreviewEdge, useSystemRAWSharpening: sharpen, useSystemRAWLocalContrast: localContrast)
             }
-        } else {
-            decodedImage = try? ImageDecoder.decode(url, settings: settings, rawPreviewEdge: rawPreviewEdge, useSystemRAWSharpening: sharpen, useSystemRAWLocalContrast: localContrast)
+        } catch {
+            guard !Task.isCancelled, selection == url, pipeline.isCurrent(generation),
+                  sidecar.decode == settings else {
+                noteOpen(clock, url: url, mode: "superseded", pixels: nil)
+                return
+            }
+            // Keep the last print on screen, but retire the old decode. It
+            // cannot satisfy a retry, a sample or an export of this request.
+            decodeResidency.clear()
+            decodedGeneration = 0
+            decodeIsStale = false
+            if rawPreviewEdge == nil {
+                noteFailure(error, operation: "decode", frame: url.lastPathComponent)
+            }
+            noteOpen(clock, url: url, mode: "decode-failed", pixels: nil)
+            return
         }
         clock.lap("decode")
         guard !Task.isCancelled, selection == url, pipeline.isCurrent(generation),
-              sidecar.decode == settings, let d = decodedImage else {
-            // A load that *failed* rather than being superseded must not leave
-            // `decodeIsStale` set: every later `ensureDeveloped` would refuse
-            // to develop this frame, and the frame would be undevelopable for
-            // the rest of the session. A superseded load was cancelled by the
-            // reopen that replaced it, and that one set the flag again for its
-            // own decode.
-            if !Task.isCancelled, selection == url, pipeline.isCurrent(generation),
-               sidecar.decode == settings { decodeIsStale = false }
-            // One record per click that did not land on the canvas: a
-            // superseded or cancelled decode used to drop silently, which is
-            // how the log showed frame switches and no decodes (IMP §3.6).
+              sidecar.decode == settings else {
             noteOpen(clock, url: url, mode: "superseded", pixels: nil)
             return
         }
+        clearMemoryRefusal(after: "decode")
         if sidecar.decode.whiteBalance == .asShot, let t = d.asShotTemperature,
            let tn = d.asShotTint,
            (sidecar.decode.temperature != t || sidecar.decode.tint != tn) {
@@ -2637,6 +2652,7 @@ final class Session: CanvasHost {
             )
             canvasLog("display-cache store \(Int(Date().timeIntervalSince(storeStarted) * 1000)) ms")
         }
+        guard !Task.isCancelled, pipeline.isCurrent(generation), currentDecode(d, for: url) else { return }
         guard wantsDevelop else {
             clock.lap("decode-only")
             canvasLog(clock.summary()
@@ -2675,8 +2691,8 @@ final class Session: CanvasHost {
     /// preview-only landing into a real decode.
     func ensureDecoded(waitForInteractiveDecode: Bool = true) async -> DecodedImage? {
         guard let url = selection else { return nil }
-        if waitForInteractiveDecode { await settleInteractiveDecode() }
-        guard selection == url else { return nil }
+        if waitForInteractiveDecode, !(await settleInteractiveDecode()) { return nil }
+        guard selection == url, !Task.isCancelled else { return nil }
 
         while true {
             if !decodeIsStale, decodeResidency.key?.url == url,
@@ -2685,7 +2701,7 @@ final class Session: CanvasHost {
             }
             guard let load = loadTask else { break }
             await load.value
-            guard selection == url else { return nil }
+            guard selection == url, !Task.isCancelled else { return nil }
             if !decodeIsStale, decodeResidency.key?.url == url,
                decodeResidency.key?.settings == sidecar.decode, let image = decoded {
                 return image
@@ -2718,14 +2734,21 @@ final class Session: CanvasHost {
     func ensureDeveloped(clock: LoadClock = LoadClock(), joiningInteractiveDecode: Bool = false) async -> String? {
         let requestedURL = selection
         if !joiningInteractiveDecode {
-            await settleInteractiveDecode()
+            guard await settleInteractiveDecode() else { return nil }
             while let task = reopenTask {
                 await task.value
                 guard selection == requestedURL, !Task.isCancelled else { return nil }
                 if reopenTask == task { break }
             }
         }
-        guard selection == requestedURL else { return nil }
+        guard selection == requestedURL, !Task.isCancelled else { return nil }
+        let result = await developCurrentFrame(clock: clock, requestedURL: requestedURL)
+        guard !Task.isCancelled, selection == requestedURL else { return nil }
+        if !joiningInteractiveDecode, result != serviceSessionIDForExport { return nil }
+        return result
+    }
+
+    private func developCurrentFrame(clock: LoadClock, requestedURL: URL?) async -> String? {
         // `load` is what produces a decodable frame, so waiting for it is what
         // makes Solve during an open mean the same thing as Solve a moment
         // later. It is a no-op once the frame is on the canvas, and `load`'s
@@ -3444,16 +3467,24 @@ final class Session: CanvasHost {
         return result
     }
 
-    private func settleInteractiveDecode() async {
+    private var needsInteractiveSettlement: Bool {
+        interactiveDecodeWanted != nil || interactiveDecodeTask != nil || decoded?.rawPreviewEdge != nil
+    }
+
+    private func settleInteractiveDecode() async -> Bool {
         if batchExporting { discardWhiteBalanceWorkspace() }
-        if decoded?.rawPreviewEdge != nil || interactiveDecodeTask != nil {
-            forceFullInteractiveDecode = true
-            cancelInFlightInteractivePreview()
-            discardWhiteBalanceWorkspace()
-            interactiveDecodeWanted = interactiveDecodeWanted ?? sidecar.decode
-            startInteractiveDecode()
-            await interactiveDecodeTask?.value
-        }
+        guard needsInteractiveSettlement else { return true }
+        forceFullInteractiveDecode = true
+        cancelInFlightInteractivePreview()
+        discardWhiteBalanceWorkspace()
+        interactiveDecodeWanted = interactiveDecodeWanted ?? sidecar.decode
+        startInteractiveDecode()
+        let token = interactiveDecodeToken
+        await interactiveDecodeTask?.value
+        // A caller joining a failed final decode must see the failure,
+        // without launching another decode in ensureDecoded.
+        return token == interactiveDecodeToken && !needsInteractiveSettlement &&
+            decoded != nil && !decodeIsStale && !Task.isCancelled
     }
 
     private func cancelInteractiveDecode() {
@@ -3514,7 +3545,7 @@ final class Session: CanvasHost {
                     }
                 } else { interactiveCameraMatchClient = nil }
                 interactivePreviewInFlight = previewEdge != nil
-                await reopenSelectedFrame(url, rawPreviewEdge: previewEdge)
+                let adopted = await reopenSelectedFrame(url, rawPreviewEdge: previewEdge)
                 guard !Task.isCancelled, interactiveDecodeToken == token, selection == url else { return }
                 interactivePreviewInFlight = false
                 if previewEdge != nil && (!parameterInteractionActive || forceFullInteractiveDecode) {
@@ -3523,11 +3554,14 @@ final class Session: CanvasHost {
                     continue
                 }
                 if interactiveDecodeWanted == target {
-                    if decoded?.rawPreviewEdge != nil && (!parameterInteractionActive || forceFullInteractiveDecode) { continue }
+                    // A failed draft still owes one native attempt on
+                    // release. A failed native attempt is terminal. Never
+                    // infer the next tier from a previous resident image.
+                    if !adopted, previewEdge != nil { return }
                     interactiveDecodeWanted = nil
                     forceFullInteractiveDecode = false
                     flushSave()
-                    if !parameterInteractionActive { scheduleFullRender() }
+                    if adopted, !parameterInteractionActive { scheduleFullRender() }
                     return
                 }
             }
@@ -3552,8 +3586,9 @@ final class Session: CanvasHost {
         }
     }
 
-    private func reopenSelectedFrame(_ url: URL, rawPreviewEdge: Int? = nil) async {
-        guard !Task.isCancelled, selection == url else { return }
+    @discardableResult
+    private func reopenSelectedFrame(_ url: URL, rawPreviewEdge: Int? = nil) async -> Bool {
+        guard !Task.isCancelled, selection == url else { return false }
         loadTask?.cancel()
         // A develop of the *previous* decode is not the develop of this
         // one: it would open the engine on a TIFF that is already
@@ -3605,8 +3640,12 @@ final class Session: CanvasHost {
         // tail would then keep that session as if it were the new one.
         decodeIsStale = true
         let gen = pipeline.supersede()
-        loadTask = Task { await load(url, generation: gen, rawPreviewEdge: rawPreviewEdge) }
-        await loadTask?.value
+        let task = Task { await load(url, generation: gen, requiresDecode: true, rawPreviewEdge: rawPreviewEdge) }
+        loadTask = task
+        await task.value
+        return !task.isCancelled && pipeline.isCurrent(gen) && decodedGeneration == gen &&
+            selection == url && !decodeIsStale && decoded != nil &&
+            (rawPreviewEdge != nil || decoded?.rawPreviewEdge == nil)
     }
 
     // MARK: - sidecar
@@ -4777,11 +4816,12 @@ final class Session: CanvasHost {
         if !active {
             cancelInFlightInteractivePreview()
             discardWhiteBalanceWorkspace()
-            if decoded?.rawPreviewEdge != nil || interactiveDecodeTask != nil {
+            lastUndoAt = .distantPast
+            if needsInteractiveSettlement {
                 interactiveDecodeWanted = interactiveDecodeWanted ?? sidecar.decode
                 startInteractiveDecode()
+                return // This reopen owns the final fit, print and detail render.
             }
-            lastUndoAt = .distantPast
             if cameraBrightnessNeedsMatch { requestPrint() }
             else if !scheduler.pending { scheduleFullRender() }
         }
@@ -5166,6 +5206,7 @@ final class Session: CanvasHost {
     /// restart is a stop and a reload from the sidecar (HANDOFF §5).
     func restartService() {
         flushSave()
+        reopenTask?.cancel(); reopenTask = nil
         cancelInteractiveDecode()
         loadTask?.cancel()
         // A develop in flight belongs to the engine that is being stopped.
