@@ -383,10 +383,39 @@ enum MobileLockedCameraChecks {
                     continue
                 }
                 let rail = layout.rail
-                try require(panel.contains(rail) && rail.maxX < layout.finder.minX && rail.minY >= 60 &&
+                try require(layout.chrome.contains(rail) && rail.maxX < layout.finder.minX && rail.minY >= 60 &&
                             abs(layout.finder.minX - full.width * 0.48) < 0.00001 &&
                             layout.finder.maxX == full.maxX && layout.finder.height == full.height,
                             "Wallet and finder use separate lanes; the finder extends to the physical screen edges")
+                try require(layout.statusTrailingInset == 48 &&
+                            layout.chrome.maxX - layout.statusTrailingInset == panel.maxX,
+                            "Only the right status rail must recover the actual side safe area")
+                guard let bank = MobileCameraViewfinderGeometry.unfoldedCaptureBankFrame(
+                    panel: panel, landscapeFinder: layout.finder, isInner: true, hasDivision: false) else {
+                    try require(false, "Fully unfolded landscape camera must have a bottom bank")
+                    continue
+                }
+                try require(layout.chrome.contains(bank) && layout.finder.contains(bank) &&
+                            bank.minX == layout.finder.minX && bank.maxX == layout.finder.maxX &&
+                            bank.minX > rail.maxX && bank.minY == panel.minY && bank.maxY == panel.maxY && bank.width >= 232,
+                            "Landscape bottom controls use the whole finder lane with the original vertical system bounds")
+                for (leading, trailing) in [(48.0, 0.0), (24.0, 24.0)] {
+                    let mirrored = MobileCameraViewfinderGeometry.outerViewport(safeSize: viewport, top: 0,
+                        leading: leading, bottom: 16, trailing: trailing)
+                    guard let split = MobileDuoLandscapeCameraLayout(panel: panel, viewport: mirrored),
+                          let bank = MobileCameraViewfinderGeometry.unfoldedCaptureBankFrame(
+                            panel: panel, landscapeFinder: split.finder, isInner: true, hasDivision: false) else {
+                        try require(false, "Missing asymmetric landscape split")
+                        continue
+                    }
+                    try require(split.chrome.minX == mirrored.minX && split.chrome.maxX == mirrored.maxX &&
+                                split.rail.minX == mirrored.minX + 12 &&
+                                split.statusTrailingInset == trailing &&
+                                split.chrome.maxX - split.statusTrailingInset == panel.maxX &&
+                                bank.minX == split.finder.minX && bank.maxX == mirrored.maxX &&
+                                bank.minY == panel.minY && bank.maxY == panel.maxY,
+                                "Swapping the sidebar must not shift the physical shutter/wallet layout")
+                }
                 for aspect in [CGFloat(3.0 / 4.0), 4.0 / 3.0] {
                     let image = MobileCameraViewfinderGeometry.imageSize(in: layout.finder.size, aspect: aspect, fillsPanel: false)
                     try require(image.width <= layout.finder.width + 0.00001 &&
@@ -431,6 +460,14 @@ enum MobileLockedCameraChecks {
             let portrait = CGRect(x: 0, y: 0, width: 514, height: 820)
             try require(MobileDuoLandscapeCameraLayout(panel: portrait, viewport: portrait) == nil,
                         "The split layout is not shown in portrait")
+            try require(MobileCameraViewfinderGeometry.unfoldedCaptureBankFrame(
+                panel: portrait, landscapeFinder: nil, isInner: true, hasDivision: false) == portrait,
+                "Fully unfolded portrait camera mounts its upright bottom bank across the safe screen")
+            try require(MobileCameraViewfinderGeometry.unfoldedCaptureBankFrame(
+                panel: portrait, landscapeFinder: nil, isInner: false, hasDivision: false) == nil &&
+                MobileCameraViewfinderGeometry.unfoldedCaptureBankFrame(
+                    panel: portrait, landscapeFinder: nil, isInner: true, hasDivision: true) == nil,
+                "Folded, standard, tabletop and book-fold layouts must retain their original controls")
             checks.append("landscape film lane and right finder geometry, including asymmetric safe areas")
 
             // Pixel dimensions transcribed from the reported right lane;
@@ -622,6 +659,22 @@ enum MobileLockedCameraChecks {
             }
             checks.append("folded Duo focus and EV share the shutter glyph direction in portrait and both landscape hosts")
 
+            let evRange = MobileCameraRecipe.exposureCompensationRange
+            var smallDeltas = MobileCameraExposureControl.Drag(exposure: 0)
+            var dragValue = 0.0
+            for _ in 0..<9 { dragValue = smallDeltas.advance(movement: -1, range: evRange) }
+            try require(dragValue == 0.1, "Sub-step pan motion must accumulate to a tenth")
+            for _ in 0..<9 { dragValue = smallDeltas.advance(movement: 1, range: evRange) }
+            try require(dragValue == 0, "Reversing the drag returns to exact zero")
+            var bound = MobileCameraExposureControl.Drag(exposure: 3.9)
+            try require(bound.advance(movement: -1000, range: evRange) == 4
+                        && bound.advance(movement: 9, range: evRange) == 3.9,
+                        "Reversing at the limit must not consume overscroll")
+            try require(MobileCameraExposureControl.fine(0.05, range: evRange) == 0.05
+                        && MobileCameraExposureControl.fine(-0.004, range: evRange) == 0,
+                        "Fine input retains hundredths but never hides sub-hundredth state")
+            checks.append("quick focus EV uses tenths, accumulates fractional gestures, clamps and reverses; ruler preserves hundredths")
+
             for device in [0.0, 90, -90, 180] {
                 for scene in [0.0, 90, -90] {
                     let chrome = MobileCameraViewfinderGeometry.outerControlRotation(scene: 0, device: device)
@@ -806,33 +859,48 @@ enum MobileLockedCameraChecks {
                 checks.append("camera landed snapshot uses selected aperture and matches still landmarks for all 8 EXIF directions/mirrors")
             }
 
-            // The production strip must instantiate a shallow type even
-            // with every optional camera setting mounted. This checks the
-            // boundary that prevents recursive menu metadata stack overflow.
-            let sample = AnyView(Text("RAW").font(.caption2.monospaced()))
-            for compact in [false, true] {
-                for optionalControls in [false, true] {
-                    let strip = MobileCameraSettingsStrip(compact: compact,
-                        format: optionalControls ? sample : nil,
-                        aperture: optionalControls ? sample : nil,
-                        flash: sample, metering: sample,
-                        outputAspect: AnyView(Text("2.35:1").font(.caption2.monospaced())),
-                        composition: sample)
-                    let signature = String(reflecting: type(of: strip.body))
-                    try require(signature.count < 1200 && signature.contains("AnyView"),
-                                "Settings strip type must remain bounded rather than nesting each menu type")
-                    let renderer = ImageRenderer(content: strip)
-                    renderer.scale = 1
-                    guard let image = renderer.cgImage else {
-                        throw MobileFailure.message("Camera toolbar could not lay out all of its controls")
-                    }
-                    let controlCount = optionalControls ? 6 : 4
-                    let minimum = controlCount * (compact ? 36 : 44) + (controlCount - 1) * (compact ? 0 : 4)
-                    try require(image.width >= minimum,
-                                "Camera toolbar lost its per-control minimum width")
+            // Data-driven strip: render the actual interactive structure at
+            // both normal and narrow widths without altering the camera.
+            let statusItems: [CameraStatusItem] = [
+                .init(destination: .diffusion, identifier: "camera.status.diffusion", title: "Diffusion", value: "Black Pro-Mist",
+                      glyph: .symbol("camera.filters"), active: true, priority: .creative),
+                .init(destination: .aperture, identifier: "camera.status.aperture", title: "Aperture", value: "ƒ/1.8",
+                      glyph: .text("ƒ/1.8"), active: true, priority: .aperture),
+                .init(destination: .halation, identifier: "camera.status.halation", title: "Halation", value: "Follow film",
+                      glyph: .halation(enabled: true), detail: "Film", priority: .halationDefault),
+                .init(destination: .exposure, identifier: "camera.status.exposure", title: "Exposure", value: "+1.0 EV",
+                      glyph: .text("+1.0"), detail: "EV", active: true, priority: .exposure),
+                .init(destination: .preview, identifier: "camera.look-status", title: "Preview", value: "Unavailable",
+                      glyph: .symbol("exclamationmark.triangle"), active: true, priority: .previewFailure),
+                .init(destination: .flash, identifier: "camera.status.flash", title: "Flash", value: "Auto",
+                      glyph: .symbol("bolt.badge.automatic"), active: true, priority: .flash),
+                .init(destination: .aspect, identifier: "camera.status.aspect", title: "Ratio", value: "2.35:1",
+                      glyph: .text("2.35:1"), active: true, priority: .aspect),
+                .init(destination: .format, identifier: "camera.status.format", title: "Capture format", value: "ProRAW · 12MP",
+                      glyph: .text("ProRAW"), detail: "12MP", priority: .format)
+            ]
+            try require(Set(statusItems.map(\.id)).count == statusItems.count,
+                        "Status items must identify their existing destinations uniquely")
+            try require(CameraStatusItem.visible(statusItems, limit: 100).map(\.destination) == statusItems.map(\.destination) &&
+                        CameraStatusItem.visible(statusItems, limit: 6).map(\.destination) == [.halation, .exposure, .preview, .flash, .aspect, .format] &&
+                        CameraStatusItem.visible(statusItems, limit: 2).map(\.destination) == [.aspect, .format] &&
+                        CameraStatusItem.visible(statusItems, limit: 1).map(\.destination) == [.format],
+                        "Choose the fitting priority cutoff without a fixed item maximum; retain stable display order")
+            let creativeStates = statusItems.filter { [.diffusion, .aperture, .halation, .aspect, .format].contains($0.destination) }
+            try require(CameraStatusItem.visible(creativeStates, limit: 3).map(\.destination) == [.halation, .aspect, .format],
+                        "Film halation should outrank optional aperture and diffusion while preserving ratio and format")
+            for width in [CGFloat(40), 100, 124, 235, 320, 500, 680] {
+                let strip = CameraStatusStrip(items: statusItems, rotation: 0, animated: false, select: { _ in })
+                    .frame(width: width)
+                let renderer = ImageRenderer(content: strip)
+                renderer.scale = 1
+                guard let image = renderer.cgImage else {
+                    throw MobileFailure.message("Camera status strip could not fit its viewport")
                 }
+                try require(image.width == Int(width) && image.height == Int(MobileCameraDockMetrics.controlDiameter),
+                            "Camera status strip must remain one row in narrow and wide viewports")
             }
-            checks.append("camera toolbar: shallow concrete strip metadata and per-item widths in all four compact/optional configurations")
+            checks.append("camera status strip: priority ordering, all fitting candidates, adaptive one-row bounds")
 
             let legacy = try JSONDecoder().decode(MobileCameraRecipe.self,
                 from: Data(#"{"metering":"center_weighted","diffusion":"off"}"#.utf8))
@@ -873,7 +941,66 @@ enum MobileLockedCameraChecks {
             try MobileDocument.applyCapturedRecipe(legacy, to: &legacyValues)
             try require(legacyValues["film_stock"]?.stringValue == "kodak_portra_400", "Legacy import changed its film")
             try require(legacyValues["exposure_compensation_ev"] == nil, "Legacy import invented an EV override")
+            try require(legacy.preferredFlash == nil, "Legacy contexts should inherit the off default")
+            for preferred in MobileCameraFlashPreference.allCases {
+                for supported in [[MobileCameraFlashPreference.off], [.off, .auto], [.off, .on], [.off, .auto, .on]] {
+                    for hardwareAvailable in [false, true] {
+                        let wanted = hardwareAvailable && supported.contains(preferred) ? preferred : .off
+                        try require(preferred.effective(supported: supported, hardwareAvailable: hardwareAvailable) == wanted,
+                                    "Flash capability fallback must never change the last explicit choice")
+                        // A newly attached compatible lens immediately restores it.
+                        try require(preferred.effective(supported: MobileCameraFlashPreference.allCases) == preferred,
+                                    "Flash preference did not recover after a temporary fallback")
+                    }
+                }
+                let context = MobileCameraRecipe(preferredFlash: preferred)
+                let imported = try JSONDecoder().decode(MobileCameraRecipe.self, from: JSONEncoder().encode(context))
+                try require(imported.preferredFlash == preferred && imported.viewfinderRecipe(native: true).preferredFlash == nil &&
+                            imported.viewfinderRecipe(native: false).preferredFlash == nil,
+                            "Lock-screen context must retain flash preference without invalidating live film previews")
+            }
+            checks.append("flash preference: old context compatibility, capability/thermal fallback and lock-screen context round-trips")
+            try require(legacyValues["halation_active"] == nil && legacyValues["_grainAmount"] == nil &&
+                        legacyValues["camera_diffusion_strength"]?.doubleValue == 0.5, "Legacy effects changed")
             checks.append("old lock-screen sidecars remain readable and preserve their original film policy")
+
+            let sharedFilmFrames = FilmFrame.all
+            try require(sharedFilmFrames.count == MobileProcessContract.frames.count &&
+                        zip(sharedFilmFrames, MobileProcessContract.frames).allSatisfy {
+                            $0.0.id == $0.1.id && $0.0.short == $0.1.short && $0.0.long == $0.1.long
+                        }, "Camera physical film presets must match the editor's desktop contract")
+            try require(legacy.filmSize == nil && legacyValues["_filmFrame"] == nil,
+                        "Legacy captures must retain their existing physical film defaults")
+            for frame in sharedFilmFrames {
+                for side in FilmSide.allCases {
+                    let size = MobileCameraFilmSize(frameID: frame.id, side: side.rawValue,
+                        lengthMM: frame.id == FilmFrame.custom.id ? 42 : frame.side(side), unit: .inch)
+                    var shot = MobileCameraRecipe(filmID: "kodak_portra_400", outputAspect: .xpan, filmSize: size)
+                    let frozen = try JSONDecoder().decode(MobileCameraRecipe.self, from: JSONEncoder().encode(shot))
+                    var values: [String: WireValue] = [:]
+                    try MobileDocument.applyCapturedRecipe(frozen, to: &values)
+                    try require(frozen.filmSize == size &&
+                                values["_filmFrame"]?.stringValue == frame.id &&
+                                values["_filmSide"]?.stringValue == side.rawValue &&
+                                values["_sideLengthMM"]?.doubleValue == size.lengthMM &&
+                                values["_sideUnit"]?.stringValue == "inch",
+                                "Captured physical size must use the editor's four recipe fields")
+                    for aspect in [4.0 / 3, 3.0 / 4, 1.0] {
+                        let wire = try MobileProcessContract.wire(values, aspect: aspect)
+                        let expected = min(200, max(4, size.lengthMM * (side == .short ? max(aspect, 1 / aspect) : 1)))
+                        try require(wire["film_format_mm"]?.doubleValue == expected,
+                                    "Physical emulsion size does not reach the engine")
+                    }
+                    let crop = shot.captureGeometry(sourceAspect: 4.0 / 3)
+                    shot.filmID = "kodak_ektachrome_100"
+                    shot.filmSize?.lengthMM = 18
+                    try require(frozen.filmSize == size && shot.captureGeometry(sourceAspect: 4.0 / 3) == crop &&
+                                frozen.viewfinderRecipe(native: true).filmSize?.unit == .mm &&
+                                frozen.viewfinderRecipe(native: false).filmSize == nil,
+                                "Film size must freeze independently of stock, crop, and display units")
+                }
+            }
+            checks.append("physical film size presets equal editor, legacy and locked handoff round-trip, engine reference size, independent output crop")
 
             try require(MobileCameraRecipe().metering == .sourceBrightness && legacy.metering == .center_weighted,
                         "Only fresh capture recipes default to original brightness")
@@ -888,6 +1015,50 @@ enum MobileLockedCameraChecks {
                 }
             }
             let films = ["kodak_portra_400", "ilford_hp5_plus_400", "kodak_ektachrome_100"]
+            for id in films {
+                var selection = MobileCameraRecipe(filmID: id, diffusion: .pro_mist, exposureCompensationEV: 1,
+                    outputAspect: .xpan, halationEnabled: true, halationAmount: 1.6,
+                    grainEnabled: false, grainMultiplier: 0.5, diffusionStrength: 0.75)
+                let shutter = selection
+                let context = try JSONEncoder().encode(selection.withoutExposureCompensation)
+                let locked = try JSONDecoder().decode(MobileCameraRecipe.self, from: context)
+                try require(context.count < 4096 && locked.exposureCompensationEV == nil &&
+                            locked == shutter.withoutExposureCompensation, "Lock-screen effect inheritance failed")
+                selection.grainEnabled = true
+                let native = shutter.viewfinderRecipe(native: true)
+                try require(selection.viewfinderRecipe(native: true) == native, "Grain restarted the native preview")
+                selection.halationEnabled = false
+                try require(selection.viewfinderRecipe(native: true) != native &&
+                            selection.viewfinderRecipe(native: false) == shutter.viewfinderRecipe(native: false),
+                            "A spatial effect changed the LUT request or missed the native preview")
+                let saved = try JSONDecoder().decode(MobileCameraRecipe.self, from: JSONEncoder().encode(shutter))
+                var values: [String: WireValue] = [:]
+                try MobileDocument.applyCapturedRecipe(saved, to: &values)
+                let wire = try MobileProcessContract.wire(values, aspect: 1)
+                try require(wire["grain_active"]?.boolValue == false && wire["halation_active"]?.boolValue == true &&
+                            wire["halation_amount"]?.doubleValue == 1.6 && wire["camera_diffusion_strength"]?.doubleValue == 0.75,
+                            "Later controls leaked into the captured sidecar")
+                let next = try MobileProcessContract.wire(selection.values.merging(["film_stock": .string(id)]) { _, v in v }, aspect: 1)
+                try require(next["grain_active"]?.boolValue == true && next["halation_active"]?.boolValue == false &&
+                            next["grain_amount"]?.doubleValue == MobileProcessContract.ownGrain(id) * 0.5,
+                            "The new shot lost the stock-relative multiplier or switches")
+            }
+            var delivered: [MobileCameraRecipe] = []
+            let writer = CameraContextWriter { delivered.append($0) }
+            let firstChange = MobileCameraRecipe(grainMultiplier: 0.6)
+            let lastChange = MobileCameraRecipe(grainMultiplier: 1.4)
+            writer.submit(firstChange)
+            writer.submit(lastChange)
+            await writer.worker?.value
+            try require(delivered == [lastChange], "A stale ruler value reached the lock-screen context")
+            writer.submit(firstChange)
+            await writer.worker?.value
+            try require(delivered == [lastChange, firstChange], "The context writer did not restart")
+            let invalid = MobileCameraRecipe(halationAmount: 100, grainMultiplier: -.infinity, diffusionStrength: -1)
+            try require(invalid.resolvedHalation == 4 && invalid.resolvedGrain == 1 && invalid.resolvedDiffusion == 0.125,
+                        "Invalid camera values reached the engine")
+            checks.append("per-shot effects, stock multipliers, lock-screen context and finder invalidation")
+
             var combinations = 0
             for id in films {
                 let stock = StockCatalog.shared.stock(id)!

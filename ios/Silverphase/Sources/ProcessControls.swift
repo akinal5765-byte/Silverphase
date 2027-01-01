@@ -148,7 +148,7 @@ struct ProcessControls: View {
                     number(T("Grain Size", "颗粒尺度", "顆粒尺度"), "grain_size_scale", 0.5...2)
                     number(T("Grain Softness · ×", "颗粒柔化 · 倍率", "顆粒柔化 · 倍率"), "_grainSoftness", 0...2)
                 }.disabled(document.value("grain_active")?.boolValue == false)
-                choice(Copy.halation, "_halation", [("profile", T("Follow film", "跟随胶片", "跟隨膠片")), ("none", T("High", "高", "高")), ("weak", T("Medium", "中", "中")), ("strong", T("Low", "低", "低")), ("off", T("Off", "关闭", "關閉"))])
+                choice(Copy.halation, "_halation", MobileHalationMode.allCases.map { ($0.rawValue, $0.title) })
                 Group {
                     number(T("Halation Strength", "光晕强度", "光暈強度"), "halation_amount", 0...4)
                     if document.value("film_stock")?.stringValue == "cinestill_800t" {
@@ -569,16 +569,8 @@ struct ProcessControls: View {
     }
     @ViewBuilder private func flag(_ title: String, _ key: String) -> some View {
         if let value = document.value(key)?.boolValue {
-            Button { document.setDiscrete(key, .bool(!value)) } label: {
-                HStack {
-                    Text(title).font(EditorDesign.parameter).foregroundStyle(MobileStyle.secondaryText)
-                    Spacer()
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 3).strokeBorder(value ? MobileStyle.accent : .white.opacity(0.3), lineWidth: 1)
-                        if value { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(MobileStyle.accent) }
-                    }.frame(width: 14, height: 14)
-                }.frame(height: MobileStyle.row).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(value ? T("On", "已开启", "已開啟") : T("Off", "已关闭", "已關閉"))
+            ParameterFlagRow(title: title, value: Binding(get: { document.value(key)?.boolValue ?? value },
+                set: { document.setDiscrete(key, .bool($0)) }))
         }
     }
     @ViewBuilder private func choice(_ title: String, _ key: String, _ options: [(String, String)], identifier: String? = nil) -> some View {

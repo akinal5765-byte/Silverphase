@@ -169,8 +169,8 @@ actor MobileCameraFastLookEngine {
                 case .pro_mist: strength = 0.55
                 case .cinebloom: strength = 0.7
                 }
-                image = image.clampedToExtent().applyingFilter("CIBloom", parameters: ["inputRadius": Double(max(width, height)) * 0.012,
-                                                                                      "inputIntensity": strength])
+                image = image.clampedToExtent().applyingFilter("CIBloom", parameters: ["inputRadius": Double(max(width, height)) * 0.012 * recipe.resolvedDiffusionSpread,
+                                                                                      "inputIntensity": strength * recipe.resolvedDiffusion / 0.5])
                     .cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
             }
             if input?.length != width * height * 16 { input = device.makeBuffer(length: width * height * 16, options: .storageModeShared) }

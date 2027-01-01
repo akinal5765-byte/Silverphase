@@ -109,6 +109,7 @@ enum MobileCameraLens: String, Identifiable, Sendable {
 struct MobileCameraConfiguration: @unchecked Sendable {
     // The view uses device only to create the system rotation coordinator.
     let device: AVCaptureDevice
+    let selectedLens: MobileCameraLens
     let format: MobileCaptureFormat
     let aspect: CGFloat
     let photoAspect: CGFloat
@@ -123,7 +124,7 @@ struct MobileCameraConfiguration: @unchecked Sendable {
     let apertureSession = UUID()
     let apertureStops: [Float]
     var aperture: Float?
-    let flashModes: [AVCaptureDevice.FlashMode]
+    var flashModes: [AVCaptureDevice.FlashMode]
 }
 
 // Session and output operations are serialized on queue. The main actor uses
@@ -252,34 +253,19 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
                     self.prefersRAW = prefersRAW
                     let rampsZoom = self.session.isRunning && !portrait && !self.portraitCapture &&
                         self.activeLens?.physicalLens == lens.physicalLens && self.activeLens != lens
-                    let device = try self.configure(lens: lens, portrait: portrait)
+                    let device: AVCaptureDevice
+                    if portrait {
+                        device = try self.startPortrait(lens: lens)
+                    } else {
+                        device = try self.configure(lens: lens, portrait: false)
+                        try self.startConfiguredDevice(lens: lens, device: device, frontFraming: frontFraming, rampsZoom: rampsZoom)
+                    }
 #if SILVERPHASE_APP
                     // Same queue as the video delegate. Old physical-output
                     // callbacks are rejected by output identity; zoom frames
                     // from this configuration remain live throughout the ramp.
                     self.lookFrames.beginConfiguration()
 #endif
-                    if portrait && !self.output.isDepthDataDeliveryEnabled {
-                        throw MobileFailure.message(TDetached("The current lens or capture configuration does not support portrait depth.", "当前镜头或拍摄配置不支持人像深度。", "目前鏡頭或拍攝設定檔不支援人像深度。"))
-                    }
-                    if lens == .front, !portrait {
-                        try self.configureFrontFraming(frontFraming, device: device)
-                    }
-                    if !self.session.isRunning {
-                        if !portrait, let dimensions = self.maximumImmediatePhotoDimensions(for: device) {
-                            self.output.maxPhotoDimensions = dimensions
-                        }
-#if !SILVERPHASE_APP
-                        let log = Logger(subsystem: "com.silverphase.editor", category: "LockedCamera")
-                        log.notice("Capture graph configured, starting session")
-#endif
-                        self.session.startRunning()
-#if !SILVERPHASE_APP
-                        log.notice("Session start returned, running: \(self.session.isRunning)")
-#endif
-                    }
-                    guard self.session.isRunning else { throw MobileFailure.message(TDetached("The camera could not be started", "无法启动相机", "無法啟動相機")) }
-                    try self.applyControls(lens: lens, device: device, rampsZoom: rampsZoom)
                     if rampsZoom {
                         self.finishZoom(lens: lens, request: self.focusRequest,
                                         attempts: 20, continuation: continuation)
@@ -293,7 +279,7 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         }
     }
 
-    func updateCapturePreferences(prefersRAW: Bool, prefers12MP: Bool) async -> (format: MobileCaptureFormat, megapixels: Double)? {
+    func updateCapturePreferences(prefersRAW: Bool, prefers12MP: Bool) async -> (format: MobileCaptureFormat, megapixels: Double, flashModes: [AVCaptureDevice.FlashMode])? {
         await withCheckedContinuation { continuation in
             queue.async {
                 self.prefersRAW = prefersRAW
@@ -303,7 +289,8 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
                     return
                 }
                 let format = self.captureFormat()
-                continuation.resume(returning: (format, self.estimatedCaptureMegapixels(device: device, format: format)))
+                continuation.resume(returning: (format, self.estimatedCaptureMegapixels(device: device, format: format),
+                                                self.supportedFlashModes(on: device)))
                 self.prepareHighResolutionCapture(on: device, format: format)
             }
         }
@@ -342,18 +329,65 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         }
     }
 
-    private func portraitDevice(for lens: MobileCameraLens) -> AVCaptureDevice? {
-        if lens == .front {
-            return AVCaptureDevice.default(.builtInTrueDepthCamera, for: .video, position: .front)
-        }
-        for type in [AVCaptureDevice.DeviceType.builtInDualCamera, .builtInTripleCamera, .builtInDualWideCamera] {
-            if let device = AVCaptureDevice.default(type, for: .video, position: .back) { return device }
-        }
-        return nil
+    private func portraitDevices(for lens: MobileCameraLens) -> [AVCaptureDevice] {
+        let position: AVCaptureDevice.Position = lens == .front ? .front : .back
+        let types: [AVCaptureDevice.DeviceType] = position == .front
+            ? [.builtInTrueDepthCamera]
+            : [.builtInTripleCamera, .builtInDualCamera, .builtInDualWideCamera]
+        return types.compactMap { AVCaptureDevice.default($0, for: .video, position: position) }
+            .filter { device in
+                position == .front || device.formats.contains { !$0.supportedVideoZoomRangesForDepthDataDelivery.isEmpty }
+            }
     }
 
-    private func configure(lens: MobileCameraLens, portrait: Bool) throws -> AVCaptureDevice {
-        guard let device = portrait ? portraitDevice(for: lens) : lens.physicalLens.findDevice() else {
+    private func startPortrait(lens: MobileCameraLens) throws -> AVCaptureDevice {
+        var candidates = portraitDevices(for: lens)
+        // Keep the current graph across zoom selections and session resumes.
+        // On first entry prefer the triple device, but preserve the old dual
+        // path on hardware where the triple photo configuration lacks depth.
+        if portraitCapture, let current = input?.device,
+           let index = candidates.firstIndex(where: { $0.uniqueID == current.uniqueID }) {
+            candidates.insert(candidates.remove(at: index), at: 0)
+        }
+        var lastError: Error = MobileFailure.message(TDetached(
+            "The current lens or capture configuration does not support portrait depth.",
+            "当前镜头或拍摄配置不支持人像深度。", "目前鏡頭或拍攝設定檔不支援人像深度。"))
+        for candidate in candidates {
+            do {
+                let device = try configure(lens: lens, portrait: true, portraitDevice: candidate)
+                guard output.isDepthDataDeliveryEnabled else { continue }
+                try startConfiguredDevice(lens: lens, device: device, frontFraming: .portrait, rampsZoom: false)
+                return device
+            } catch { lastError = error }
+        }
+        throw lastError
+    }
+
+    private func startConfiguredDevice(lens: MobileCameraLens, device: AVCaptureDevice,
+                                       frontFraming: MobileFrontFraming, rampsZoom: Bool) throws {
+        if lens == .front, !portraitCapture {
+            try configureFrontFraming(frontFraming, device: device)
+        }
+        if !session.isRunning {
+            if !portraitCapture, let dimensions = maximumImmediatePhotoDimensions(for: device) {
+                output.maxPhotoDimensions = dimensions
+            }
+#if !SILVERPHASE_APP
+            let log = Logger(subsystem: "com.silverphase.editor", category: "LockedCamera")
+            log.notice("Capture graph configured, starting session")
+#endif
+            session.startRunning()
+#if !SILVERPHASE_APP
+            log.notice("Session start returned, running: \(self.session.isRunning)")
+#endif
+        }
+        guard session.isRunning else { throw MobileFailure.message(TDetached("The camera could not be started", "无法启动相机", "無法啟動相機")) }
+        try applyControls(lens: lens, device: device, rampsZoom: rampsZoom)
+    }
+
+    private func configure(lens: MobileCameraLens, portrait: Bool,
+                           portraitDevice: AVCaptureDevice? = nil) throws -> AVCaptureDevice {
+        guard let device = portrait ? portraitDevice : lens.physicalLens.findDevice() else {
             throw MobileFailure.message(TDetached("This device has no lens of that kind", "此设备没有所选镜头", "此設備沒有所選鏡頭"))
         }
         if input?.device.uniqueID != device.uniqueID || portraitCapture != portrait {
@@ -424,11 +458,56 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         return device
     }
 
+    private typealias PortraitZoom = MobilePortraitZoomPolicy.Choice<MobileCameraLens>
+
+    private func portraitZoomChoices(on device: AVCaptureDevice) -> [PortraitZoom] {
+        guard portraitCapture, output.isDepthDataDeliveryEnabled, device.position == .back else { return [] }
+        let factors = [CGFloat(1)] + device.virtualDeviceSwitchOverVideoZoomFactors.map { CGFloat($0.doubleValue) }
+        let constituents = device.constituentDevices
+        guard factors.count == constituents.count else { return [] }
+        let native = zip(constituents, factors).compactMap { constituent, factor -> PortraitZoom? in
+            let lens: MobileCameraLens
+            switch constituent.deviceType {
+            case .builtInUltraWideCamera: lens = .ultraWide
+            case .builtInWideAngleCamera: lens = .wide
+            case .builtInTelephotoCamera: lens = .telephoto
+            default: return nil
+            }
+            return PortraitZoom(lens: lens, factor: factor)
+        }
+        guard native.count == constituents.count else { return [] }
+        return MobilePortraitZoomPolicy.choices(native: native, wide: .wide, wideCrop: .wideCrop,
+            minimum: device.minAvailableVideoZoomFactor, maximum: device.maxAvailableVideoZoomFactor,
+            depthRanges: device.activeFormat.supportedVideoZoomRangesForDepthDataDelivery)
+    }
+
+    private func validPortraitZoom(_ factor: CGFloat, device: AVCaptureDevice) -> Bool {
+        output.isDepthDataDeliveryEnabled && MobilePortraitZoomPolicy.supports(factor,
+            minimum: device.minAvailableVideoZoomFactor, maximum: device.maxAvailableVideoZoomFactor,
+            depthRanges: device.activeFormat.supportedVideoZoomRangesForDepthDataDelivery)
+    }
+
     private func applyControls(lens: MobileCameraLens, device: AVCaptureDevice, rampsZoom: Bool = false) throws {
         focusRequest += 1
         try device.lockForConfiguration()
         defer { device.unlockForConfiguration() }
-        if !portraitCapture {
+        var selectedLens = lens
+        if portraitCapture {
+            // Leave TrueDepth's existing front framing/zoom path unchanged.
+            if lens != .front {
+                guard let choice = MobilePortraitZoomPolicy.resolve(lens, preferred: .wide,
+                        choices: portraitZoomChoices(on: device)),
+                      validPortraitZoom(choice.factor, device: device) else {
+                    throw MobileFailure.message(TDetached("The current lens does not support that focal length", "当前镜头不支持该焦段", "目前鏡頭不支援該焦段"))
+                }
+                selectedLens = choice.lens
+                let zoom = choice.factor
+                if device.isRampingVideoZoom { device.cancelVideoZoomRamp() }
+                // AVFoundation can raise an Objective-C exception for factors
+                // between discrete supported intervals. Never ramp over a gap.
+                if device.videoZoomFactor != zoom { device.videoZoomFactor = zoom }
+            }
+        } else {
             if lens.physicalLens == .wide { supportsWideCrop = device.maxAvailableVideoZoomFactor >= 2 }
             let zoom: CGFloat?
             switch lens {
@@ -448,9 +527,9 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         }
         if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
         // Keep the selected stop across crops of the same physical camera.
-        if activeLens?.physicalLens != lens.physicalLens { aperture = nil }
+        if activeLens?.physicalLens != selectedLens.physicalLens { aperture = nil }
         applyExposure(on: device)
-        activeLens = lens
+        activeLens = selectedLens
     }
 
     private func zoomFor35mm(on device: AVCaptureDevice) -> CGFloat? {
@@ -516,13 +595,26 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
 
     private func currentConfiguration(device: AVCaptureDevice) -> MobileCameraConfiguration {
         let dimensions = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
-        let lenses: [MobileCameraLens] = [.ultraWide, .wide, .wideCrop, .telephoto]
-        let titles = lensTitles()
+        var lenses: [MobileCameraLens] = [.ultraWide, .wide, .wideCrop, .telephoto].filter {
+            $0 == .wideCrop ? supportsWideCrop : devices[$0] != nil
+        }
+        // Normal wide crop capability is initialized by applyControls; depth
+        // stops are a separate contract belonging only to the active virtual input.
+        var titles = lensTitles()
         var alternates: [MobileCameraLens: MobileCameraLens] = [:]
         if devices[.wide].flatMap(zoomFor35mm(on:)) != nil { alternates[.wide] = .wide35 }
         if supportsSensorCrop(devices[.wide], factor: 3) { alternates[.wideCrop] = .wideCrop3 }
         if titles[.telephoto] == "4×", supportsSensorCrop(devices[.telephoto], factor: 2) {
             alternates[.telephoto] = .telephotoCrop8
+        }
+        if portraitCapture {
+            let choices = portraitZoomChoices(on: device)
+            lenses = choices.map(\.lens)
+            titles = Dictionary(uniqueKeysWithValues: choices.map { choice in
+                let magnification = Double(choice.factor * device.displayVideoZoomFactorMultiplier)
+                return (choice.lens, magnification.formatted(.number.precision(.fractionLength(0...1))) + "×")
+            })
+            alternates = [:]
         }
         let format = captureFormat()
         prepareHighResolutionCapture(on: device, format: format)
@@ -546,16 +638,20 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             }
             frontFraming = availableFrontFramings.first { $0.deviceAspect == device.dynamicAspectRatio }
         }
-        return MobileCameraConfiguration(device: device, format: format, aspect: aspect, photoAspect: photoAspect,
+        return MobileCameraConfiguration(device: device, selectedLens: activeLens ?? .wide, format: format, aspect: aspect, photoAspect: photoAspect,
             photoMegapixels: estimatedCaptureMegapixels(device: device, format: format),
             frontFraming: frontFraming, availableFrontFramings: availableFrontFramings,
-            rearLenses: lenses.filter { $0 == .wideCrop ? supportsWideCrop : devices[$0] != nil },
+            rearLenses: lenses,
             lensTitles: titles,
             alternateLenses: alternates,
             hasFrontCamera: devices[.front] != nil,
-            hasPortraitCamera: activeLens.flatMap(portraitDevice(for:)) != nil,
+            hasPortraitCamera: activeLens.map { !portraitDevices(for: $0).isEmpty } == true,
             apertureStops: apertureStops(on: device), aperture: aperture,
-            flashModes: device.hasFlash ? [.off, .auto, .on].filter(output.supportedFlashModes.contains) : [.off])
+            flashModes: supportedFlashModes(on: device))
+    }
+
+    private func supportedFlashModes(on device: AVCaptureDevice) -> [AVCaptureDevice.FlashMode] {
+        device.hasFlash ? [.off, .auto, .on].filter(output.supportedFlashModes.contains) : [.off]
     }
 
     private func apertureStops(on device: AVCaptureDevice) -> [Float] {
@@ -772,7 +868,12 @@ final class MobileStillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
                       let device = self.input?.device, !device.isRampingVideoZoom,
                       let connection = self.output.connection(with: .video),
                       connection.isActive, self.captureDelegate == nil,
-                      self.portraitCapture == portrait, !portrait || self.output.isDepthDataDeliveryEnabled else {
+                      self.portraitCapture == portrait,
+                      !portrait || (self.output.isDepthDataDeliveryEnabled &&
+                        (lens == .front || (self.validPortraitZoom(device.videoZoomFactor, device: device) &&
+                            self.portraitZoomChoices(on: device).contains {
+                                $0.lens == lens && abs($0.factor - device.videoZoomFactor) < 0.00001
+                            }))) else {
                     continuation.resume(throwing: MobileFailure.message(TDetached("The camera is not ready", "相机尚未准备好", "相機尚未準備好")))
                     return
                 }

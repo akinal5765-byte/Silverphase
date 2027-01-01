@@ -999,6 +999,22 @@ enum MobileCameraLookChecks {
                     try require(maxDifference(off.image, on.image) > 16, "Approximate diffusion inactive: \(family)")
                 }
             }
+            // Strength affects both renderers. The fast path applies bloom
+            // before lookup, so changing it must not bake another table.
+            let lowStrength = MobileCameraRecipe(filmID: films[0], metering: .custom, diffusion: .black_pro_mist,
+                                          diffusionStrength: 0.125)
+            var highStrength = lowStrength
+            highStrength.diffusionStrength = 1.5
+            let fastLow = try await fast.render(brightScene, angle: 0, mirrored: false, recipe: lowStrength, longEdge: 480)
+            let tableCount = await fast.tableBuildCount
+            let fastHigh = try await fast.render(brightScene, angle: 0, mirrored: false, recipe: highStrength, longEdge: 480)
+            let afterStrength = await fast.tableBuildCount
+            try require(maxDifference(fastLow.image, fastHigh.image) > 16 && tableCount == afterStrength,
+                        "Approximate diffusion strength was ignored or rebuilt the film table")
+            let nativeLow = try await preview.render(brightScene, angle: 0, mirrored: false, recipe: lowStrength, longEdge: 480)
+            let nativeHigh = try await preview.render(brightScene, angle: 0, mirrored: false, recipe: highStrength, longEdge: 480)
+            try require(maxDifference(nativeLow.image, nativeHigh.image) > 16, "Native diffusion strength was ignored")
+            checks.append("diffusion strength changes native and approximate pixels without rebaking colour")
             var meterOutputs = Set<Data>()
             for mode in MobileMeteringMode.allCases {
                 let output = try await fast.render(small, angle: 0, mirrored: false,

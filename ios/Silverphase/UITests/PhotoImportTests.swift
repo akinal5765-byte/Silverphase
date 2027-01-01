@@ -3,7 +3,46 @@ import XCTest
 final class PhotoImportTests: XCTestCase {
     private typealias LocalizedCase = (String, String, String, String, String, String)
 
-    @MainActor func testCameraOutputAspectHasItsOwnToolbarMenu() throws {
+    @MainActor func testCameraApertureControlScreenshots() throws {
+#if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launchEnvironment["SILVERPHASE_TEST_CAMERA_PREFERENCES"] = UUID().uuidString
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--camera-layout-check",
+                               "--camera-toolbar-shutter-check", "--camera-aperture-layout-check",
+                               "-mobile.language", "simplifiedChinese"]
+        app.launch()
+        defer { app.terminate() }
+        func capture(_ name: String) {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+        }
+        let camera = app.buttons["library.camera"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20)); camera.tap()
+        let options = app.buttons["camera.options"]
+        let status = app.buttons["camera.status.aperture"]
+        XCTAssertTrue(options.waitForExistence(timeout: 10))
+        XCTAssertTrue(status.waitForExistence(timeout: 4) && status.isHittable)
+        XCTAssertTrue((status.value as? String)?.contains("1.8") == true)
+        capture("01-Capture")
+        options.tap()
+        let tile = app.buttons["camera.aperture"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 4) && tile.isHittable)
+        capture("02-Capture-Controls")
+        tile.tap()
+        let ruler = app.descendants(matching: .any)["camera.aperture.ruler"]
+        XCTAssertTrue(ruler.waitForExistence(timeout: 4))
+        capture("03-Aperture-Panel")
+        app.buttons["camera.quick.close"].tap()
+        XCTAssertTrue(status.waitForExistence(timeout: 4) && status.isHittable)
+        status.tap()
+        XCTAssertTrue(ruler.waitForExistence(timeout: 4), "Status and tile open the same aperture detail")
+#else
+        throw XCTSkip("Uses a simulated lens configuration, not real hardware.")
+#endif
+    }
+
+    @MainActor func testCameraOutputAspectHasOneSheetEntry() throws {
 #if targetEnvironment(simulator)
         let app = XCUIApplication()
         app.launchEnvironment["SILVERPHASE_TEST_CAMERA_PREFERENCES"] = UUID().uuidString
@@ -12,59 +51,320 @@ final class PhotoImportTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         let camera = app.buttons["library.camera"]
-        XCTAssertTrue(camera.waitForExistence(timeout: 15))
-        camera.tap()
-        let aspect = app.buttons["camera.outputAspect"]
-        let grid = app.buttons["camera.options"]
-        XCTAssertTrue(aspect.waitForExistence(timeout: 10))
-        XCTAssertTrue(aspect.isHittable && grid.isHittable)
-        XCTAssertEqual(aspect.frame.midY, grid.frame.midY, accuracy: 2)
-        XCTAssertLessThanOrEqual(aspect.frame.maxX, grid.frame.minX + 1)
+        XCTAssertTrue(camera.waitForExistence(timeout: 15)); camera.tap()
+        let shutter = app.buttons["camera.shutter"], options = app.buttons["camera.options"]
+        let aspect = app.buttons["camera.outputAspect"], close = app.buttons["camera.quick.close"]
+        let status = app.buttons["camera.status.aspect"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 10))
+        let format = app.buttons["camera.status.format"]
+        XCTAssertTrue(shutter.isHittable && options.isHittable && format.exists)
+        XCTAssertTrue(status.exists && status.isHittable, "Actual original ratio is a core shooting status")
+        XCTAssertEqual(status.value as? String, "Original ratio · 4:3")
+        XCTAssertEqual(shutter.frame.midY, options.frame.midY, accuracy: 3)
+        XCTAssertGreaterThan(options.frame.midX, shutter.frame.midX)
+        let gallery = app.buttons["camera.latest"], film = app.buttons["camera.film"]
+        for control in [gallery, film, options] {
+            XCTAssertEqual(control.frame.width, 44, accuracy: 2)
+            XCTAssertEqual(control.frame.height, 44, accuracy: 2)
+            XCTAssertEqual(control.frame.midY, shutter.frame.midY, accuracy: 3)
+        }
+        XCTAssertGreaterThanOrEqual(options.frame.minX - film.frame.maxX, 10)
+        XCTAssertEqual(shutter.frame.midX, app.frame.midX, accuracy: 2)
+        XCTAssertLessThan(format.frame.midY, shutter.frame.midY)
+        XCTAssertFalse(aspect.exists)
+        XCTAssertTrue(format.isHittable)
+        XCTAssertFalse(app.buttons["camera.status.flash"].exists, "Disabled flash need not occupy a status slot")
+        XCTAssertFalse(app.buttons["camera.flash"].exists)
+        XCTAssertFalse(app.buttons["camera.diffusion"].exists)
+        let closedImage = XCTAttachment(screenshot: app.screenshot())
+        closedImage.name = "Camera reference layout - closed"
+        closedImage.lifetime = .keepAlways; add(closedImage)
+
+        format.tap()
+        XCTAssertTrue(app.buttons["Prefer RAW capture"].waitForExistence(timeout: 6))
+        XCTAssertFalse(options.isHittable || shutter.isHittable)
+        app.buttons["camera.quick.back"].tap()
+        XCTAssertTrue(aspect.waitForExistence(timeout: 6) && close.exists)
+        XCTAssertFalse(options.isHittable || shutter.isHittable)
+        XCTAssertEqual(app.buttons.matching(identifier: "camera.outputAspect").count, 1)
+        XCTAssertEqual(app.buttons.matching(identifier: "camera.flash").count, 1)
+        XCTAssertFalse(app.buttons["camera.quick.diffusion"].exists)
         XCTAssertEqual(aspect.value as? String, "Original ratio")
-        let shutter = app.buttons["camera.shutter"]
-        let back = app.buttons["camera.back"]
-        let flash = app.buttons["camera.flash"]
-        let metering = app.buttons["camera.metering"]
-        XCTAssertTrue(shutter.isHittable && back.isHittable && flash.isHittable && metering.isHittable)
-        for (label, value) in [("2.35:1", "2.35:1"), ("XPan · 65:24", "XPan"), ("Original ratio", "Original ratio")] {
+        let openedImage = XCTAttachment(screenshot: app.screenshot())
+        openedImage.name = "Camera reference layout - open"
+        openedImage.lifetime = .keepAlways; add(openedImage)
+
+        for (label, value, badge) in [("2.35:1", "2.35:1", "2.35:1"), ("XPan · 65:24", "XPan", "XPan"), ("Original ratio", "Original ratio", "4:3")] {
             aspect.tap()
             let choice = app.buttons[label].firstMatch
-            XCTAssertTrue(choice.waitForExistence(timeout: 3))
+            let rail = app.descendants(matching: .any)["camera.aspect.rail"]
+            XCTAssertTrue(rail.waitForExistence(timeout: 3))
+            for _ in 0..<3 where !choice.isHittable {
+                if label == "Original ratio" { rail.swipeDown() } else { rail.swipeUp() }
+            }
+            XCTAssertTrue(choice.isHittable)
             choice.tap()
+            app.buttons["camera.quick.back"].tap()
             let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: aspect)
             XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 3), .completed)
-            XCTAssertTrue(aspect.isHittable && grid.isHittable)
-            XCTAssertLessThanOrEqual(aspect.frame.maxX, grid.frame.minX + 1)
-            XCTAssertGreaterThanOrEqual(aspect.frame.minX, app.buttons["camera.metering"].frame.maxX - 1)
-            if value != "Original ratio" {
-                let font = UIFont.monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .caption2).pointSize,
-                                                       weight: .semibold)
-                let textWidth = (value as NSString).size(withAttributes: [.font: font]).width
-                XCTAssertGreaterThanOrEqual(aspect.frame.width + 1, textWidth + 8,
-                                            "The hit area must contain the unscaled label and its horizontal insets")
-            }
-            let badge = XCTAttachment(screenshot: aspect.screenshot())
-            badge.name = "Camera aspect badge - " + value
-            badge.lifetime = .keepAlways
-            add(badge)
-
-            // No camera hardware in the simulator: the app's fixture toggles
-            // the real capturing state, rebuilding this same production strip.
+            XCTAssertGreaterThanOrEqual(aspect.frame.width, 62)
+            close.tap()
+            XCTAssertTrue(shutter.waitForExistence(timeout: 4) && shutter.isHittable)
+            XCTAssertFalse(aspect.exists)
             shutter.tap()
-            XCTAssertFalse(aspect.isEnabled, "The settings strip must disable while a shutter is in flight")
-            let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: aspect)
+            XCTAssertFalse(options.isEnabled)
+            let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: options)
             XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 6), .completed)
+            XCTAssertTrue(status.waitForExistence(timeout: 4) && status.isHittable)
+            XCTAssertEqual(status.value as? String, value == "Original ratio" ? "Original ratio · " + badge : badge)
+            status.tap()
+            XCTAssertTrue(rail.waitForExistence(timeout: 4))
+            app.buttons["camera.quick.back"].tap()
+            XCTAssertTrue(aspect.waitForExistence(timeout: 4))
             XCTAssertEqual(aspect.value as? String, value)
-            XCTAssertTrue(shutter.isHittable && back.isHittable && flash.isHittable && metering.isHittable && grid.isHittable)
         }
-        back.tap()
-        XCTAssertTrue(camera.waitForExistence(timeout: 5))
-        camera.tap()
-        XCTAssertTrue(aspect.waitForExistence(timeout: 10))
-        XCTAssertTrue(aspect.isHittable && shutter.isHittable && grid.isHittable)
-
+        close.tap()
+        app.buttons["camera.back"].tap()
+        XCTAssertTrue(camera.waitForExistence(timeout: 5)); camera.tap()
+        XCTAssertTrue(shutter.waitForExistence(timeout: 10))
+        XCTAssertTrue(options.isHittable && !aspect.exists)
 #else
         throw XCTSkip("This test uses simulator-only camera preference isolation.")
+#endif
+    }
+
+    @MainActor func testDuoFoldedPortraitControlModalReclaimsSidebarAndScrolls() throws {
+#if targetEnvironment(simulator)
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Phone simulator only") }
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["SILVERPHASE_TEST_CAMERA_PREFERENCES"] = UUID().uuidString
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--camera-layout-check",
+                               "--camera-toolbar-shutter-check", "--camera-folded-modal-layout-check",
+                               "-mobile.language", "english"]
+        app.launch()
+        defer { app.terminate() }
+        let camera = app.buttons["library.camera"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 15)); camera.tap()
+        let options = app.buttons["camera.options"]
+        XCTAssertTrue(options.waitForExistence(timeout: 8)); options.tap()
+        let sheet = app.descendants(matching: .any)["camera.quick.sheet"]
+        let close = app.buttons["camera.quick.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 6)); XCTAssertTrue(close.isHittable)
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            close.frame.maxX > app.frame.maxX - 40 && close.frame.minY > app.frame.minY + app.frame.height * 0.32
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed,
+                       "folded controls reclaim the side rail below the status area: \(close.frame), \(app.frame)")
+        XCTAssertFalse(app.buttons["camera.shutter"].isHittable)
+        XCTAssertTrue(sheet.exists)
+        let initialClose = close.frame
+        let gridShot = XCTAttachment(screenshot: app.screenshot())
+        gridShot.name = "Folded portrait camera controls, simulated right status rail"
+        gridShot.lifetime = .keepAlways; add(gridShot)
+        let scroll = app.scrollViews["camera.quick.scroll"]
+        XCTAssertTrue(scroll.exists)
+        let initialGridBottom = scroll.frame.maxY
+        let flash = app.buttons["camera.flash"]
+        let metering = app.buttons["camera.metering"]
+        XCTAssertTrue(flash.exists && metering.exists)
+        // 4 × 98pt tiles + 3 × 8pt gaps + 48pt outer/content insets.
+        if app.frame.width >= 464 {
+            XCTAssertEqual(flash.frame.minY, metering.frame.minY, accuracy: 4)
+            XCTAssertGreaterThan(metering.frame.midX, app.frame.midX)
+        } else {
+            XCTAssertGreaterThan(metering.frame.minY, flash.frame.minY + 40,
+                                 "Narrow folded hosts keep three columns")
+        }
+        let preview = app.buttons["camera.preview"]
+        // The bottom icon may already be partly hittable while its caption
+        // is clipped. Exercise a real scroll and require the full row inside.
+        scroll.swipeUp()
+        for _ in 0..<3 {
+            if preview.exists && preview.isHittable &&
+                preview.frame.height >= 96 && preview.frame.maxY <= scroll.frame.maxY + 1 { break }
+            scroll.swipeUp()
+        }
+        XCTAssertTrue(preview.isHittable, "last row must be reachable")
+        XCTAssertGreaterThanOrEqual(preview.frame.height, 96, "entire tile and caption are visible")
+        XCTAssertLessThanOrEqual(preview.frame.maxY, scroll.frame.maxY + 1, "last row fits inside scroll viewport")
+        let scrolledShot = XCTAttachment(screenshot: app.screenshot())
+        scrolledShot.name = "Folded portrait controls, scrolled last row"
+        scrolledShot.lifetime = .keepAlways; add(scrolledShot)
+        preview.tap()
+        let back = app.buttons["camera.quick.back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 4))
+        XCTAssertTrue(back.isHittable)
+        XCTAssertGreaterThan(close.frame.maxX, app.frame.maxX - 40)
+        XCTAssertGreaterThan(close.frame.minY, app.frame.height * 0.32)
+        back.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 4))
+        close.tap()
+        XCTAssertTrue(options.waitForExistence(timeout: 5))
+        let film = app.buttons["camera.film"]
+        XCTAssertTrue(film.isHittable); film.tap()
+        let filmClose = app.buttons["camera.film-picker-close"]
+        XCTAssertTrue(filmClose.waitForExistence(timeout: 4))
+        XCTAssertTrue(filmClose.isHittable)
+        let filmGrid = app.scrollViews["camera.film-picker-grid"]
+        XCTAssertTrue(filmGrid.waitForExistence(timeout: 4))
+        XCTAssertEqual(filmClose.frame.maxX, initialClose.maxX, accuracy: 6,
+                       "Both camera panels reclaim the same modal width")
+        XCTAssertEqual(filmClose.frame.minY, initialClose.minY, accuracy: 12,
+                       "Both primary camera panels use the same height cap")
+        XCTAssertEqual(filmGrid.frame.maxY, initialGridBottom, accuracy: 6,
+                       "Both scroll regions respect the same bottom boundary")
+        let choices = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "camera.film-picker-stock."))
+        let visibleBefore = choices.allElementsBoundByIndex.filter(\.isHittable).map(\.identifier)
+        filmGrid.swipeUp()
+        XCTAssertTrue(filmClose.isHittable)
+        XCTAssertNotEqual(choices.allElementsBoundByIndex.filter(\.isHittable).map(\.identifier), visibleBefore)
+        guard let stock = choices.allElementsBoundByIndex.first(where: \.isHittable) else {
+            return XCTFail("No selectable film after scrolling")
+        }
+        stock.tap()
+        XCTAssertTrue(options.waitForExistence(timeout: 5))
+#else
+        throw XCTSkip("Simulator-only folded safe-area fixture.")
+#endif
+    }
+
+    @MainActor func testCameraQuickControlsPersistAndReleaseTheShutter() throws {
+#if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launchEnvironment["SILVERPHASE_TEST_CAMERA_PREFERENCES"] = UUID().uuidString
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--camera-layout-check",
+                               "--camera-toolbar-shutter-check", "-mobile.language", "english"]
+        defer { app.terminate() }
+        let options = app.buttons["camera.options"], shutter = app.buttons["camera.shutter"]
+        let back = app.buttons["camera.quick.back"]
+        let grain = app.buttons["camera.grain"], halo = app.buttons["camera.halation"]
+        let diffusion = app.buttons["camera.diffusion"]
+        func openCamera() {
+            app.launch()
+            let camera = app.buttons["library.camera"]
+            XCTAssertTrue(camera.waitForExistence(timeout: 15))
+            camera.tap()
+            XCTAssertTrue(options.waitForExistence(timeout: 10))
+            XCTAssertFalse(grain.exists)
+            options.tap()
+            XCTAssertTrue(halo.waitForExistence(timeout: 4))
+        }
+        func changeAmount(_ id: String) -> String {
+            let ruler = app.descendants(matching: .any)[id + ".ruler"]
+            XCTAssertTrue(ruler.waitForExistence(timeout: 4))
+            let before = ruler.value as? String
+            let start = ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
+            let end = ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.5))
+            start.press(forDuration: 0.15, thenDragTo: end)
+            let after = ruler.value as? String
+            XCTAssertNotNil(after)
+            XCTAssertNotEqual(before, after)
+            return after ?? ""
+        }
+        openCamera()
+        XCTAssertEqual(grain.value as? String, "Follow film")
+        XCTAssertEqual(halo.value as? String, "Follow film")
+        XCTAssertTrue(halo.frame.maxX <= grain.frame.minX && grain.frame.maxX <= diffusion.frame.minX)
+        XCTAssertEqual(halo.frame.midY, grain.frame.midY, accuracy: 4)
+        XCTAssertFalse(shutter.isHittable)
+        XCTAssertTrue(app.buttons["camera.outputAspect"].isHittable)
+        XCTAssertEqual(app.buttons.matching(identifier: "camera.diffusion").count, 1)
+        let flash = app.buttons["camera.flash"]
+        flash.tap()
+        let autoFlash = app.buttons["Auto"].firstMatch
+        XCTAssertTrue(autoFlash.waitForExistence(timeout: 4))
+        autoFlash.tap()
+        XCTAssertTrue(autoFlash.isSelected)
+        back.tap()
+        XCTAssertEqual(flash.value as? String, "Auto")
+        let grid = XCTAttachment(screenshot: app.screenshot())
+        grid.name = "Camera quick controls"; grid.lifetime = .keepAlways; add(grid)
+        grain.tap()
+        let amount = changeAmount("camera.grain")
+        let grainMode = app.descendants(matching: .any)["camera.grain.mode"]
+        XCTAssertTrue(grainMode.waitForExistence(timeout: 4))
+        grainMode.buttons["Off"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)["camera.grain.ruler"].exists)
+        back.tap()
+        XCTAssertEqual(grain.value as? String, "Off")
+        halo.tap()
+        XCTAssertTrue(app.buttons["High"].exists && app.buttons["Medium"].exists && app.buttons["Low"].exists)
+        app.buttons["High"].tap()
+        _ = changeAmount("camera.halation")
+        app.descendants(matching: .any)["camera.halation.ruler"].doubleTap()
+        app.buttons["Off"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)["camera.halation.ruler"].exists)
+        app.buttons["Follow film"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["camera.halation.ruler"].exists)
+        back.tap()
+        XCTAssertEqual(halo.value as? String, "Follow film")
+
+        diffusion.tap()
+        let family = app.descendants(matching: .any)["camera.diffusion.family"]
+        let glimmer = app.buttons["Glimmerglass"].firstMatch
+        XCTAssertTrue(glimmer.waitForExistence(timeout: 4))
+        glimmer.tap()
+        let strength = changeAmount("camera.diffusion")
+        back.tap()
+        app.buttons["camera.metering"].tap()
+        let balanced = app.buttons["Balanced"].firstMatch
+        XCTAssertTrue(balanced.waitForExistence(timeout: 4))
+        balanced.tap()
+        back.tap()
+        app.buttons["camera.outputAspect"].tap()
+        let ratio = app.buttons["XPan · 65:24"].firstMatch
+        let aspectRail = app.descendants(matching: .any)["camera.aspect.rail"]
+        XCTAssertTrue(aspectRail.waitForExistence(timeout: 4))
+        for _ in 0..<3 where !ratio.isHittable { aspectRail.swipeUp() }
+        XCTAssertTrue(ratio.isHittable)
+        ratio.tap()
+        back.tap()
+        app.buttons["camera.exposure"].tap()
+        _ = changeAmount("camera.exposure")
+        app.buttons["camera.quick.close"].tap()
+        XCTAssertTrue(shutter.waitForExistence(timeout: 4) && shutter.isHittable)
+        shutter.tap()
+        XCTAssertFalse(back.exists)
+        XCTAssertFalse(options.isEnabled)
+        let idle = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: options)
+        XCTAssertEqual(XCTWaiter.wait(for: [idle], timeout: 5), .completed)
+        let json = try XCTUnwrap(shutter.value as? String)
+        let shot = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        XCTAssertEqual(shot["grainEnabled"] as? Bool, false)
+        XCTAssertGreaterThan(try XCTUnwrap(shot["grainMultiplier"] as? Double), 1)
+        XCTAssertEqual(shot["halationEnabled"] as? Bool, true)
+        XCTAssertEqual(shot["halationAmount"] as? Double, 1)
+        XCTAssertEqual(shot["diffusion"] as? String, "glimmerglass")
+        XCTAssertGreaterThan(try XCTUnwrap(shot["diffusionStrength"] as? Double), 0.5)
+        XCTAssertGreaterThan(try XCTUnwrap(shot["exposureCompensationEV"] as? Double), 0)
+        XCTAssertEqual(shot["metering"] as? String, "balanced")
+        XCTAssertEqual(shot["outputAspect"] as? String, "XPan")
+
+        app.terminate()
+        openCamera()
+        XCTAssertEqual(flash.value as? String, "Auto", "An explicit flash mode survives a full app relaunch")
+        XCTAssertEqual(grain.value as? String, "Off")
+        XCTAssertEqual(diffusion.value as? String, "Glimmerglass")
+        XCTAssertEqual(app.buttons["camera.exposure"].value as? String, 0.0.formatted(.number.precision(.fractionLength(1))))
+        grain.tap()
+        XCTAssertFalse(app.descendants(matching: .any)["camera.grain.ruler"].exists)
+        grainMode.buttons["On"].tap()
+        let restored = app.descendants(matching: .any)["camera.grain.ruler"]
+        XCTAssertEqual(restored.value as? String, amount)
+        back.tap()
+        diffusion.tap()
+        XCTAssertTrue(family.waitForExistence(timeout: 4))
+        XCTAssertEqual(app.descendants(matching: .any)["camera.diffusion.ruler"].value as? String, strength)
+        app.buttons["camera.quick.close"].tap()
+        app.buttons["camera.film"].tap()
+        XCTAssertTrue(app.buttons["camera.film-picker-close"].waitForExistence(timeout: 4))
+        XCTAssertFalse(family.exists)
+        app.buttons["camera.film-picker-close"].tap()
+        XCTAssertTrue(options.waitForExistence(timeout: 5))
+        XCTAssertFalse(grain.exists)
+#else
+        throw XCTSkip("Uses simulator-only isolated preferences and shutter state.")
 #endif
     }
 
@@ -117,9 +417,11 @@ final class PhotoImportTests: XCTestCase {
         let shutter = app.buttons["camera.shutter"], latest = app.buttons["camera.latest"]
         let format = app.buttons["camera.format"], aspect = app.buttons["camera.outputAspect"]
         XCTAssertTrue(shutter.waitForExistence(timeout: 10)); XCTAssertTrue(shutter.isEnabled)
-        XCTAssertTrue(format.exists && format.isEnabled)
+        app.buttons["camera.options"].tap()
+        XCTAssertTrue(format.waitForExistence(timeout: 4) && format.isEnabled)
         let initialFormat = format.value as? String
         XCTAssertNotNil(initialFormat)
+        app.buttons["camera.quick.close"].tap()
         shutter.tap()
         let saving = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Saving to Photos…"), object: latest)
         XCTAssertEqual(XCTWaiter.wait(for: [saving], timeout: 3), .completed, "Recovery belongs on the thumbnail")
@@ -130,26 +432,31 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertFalse(app.buttons["Retry"].exists, "Normal foreground recovery is not a camera failure")
         XCTAssertFalse(app.staticTexts["Saving to Photos…"].exists, "Do not duplicate thumbnail progress over the finder")
         XCTAssertEqual(shutter.isEnabled, !lowHeadroom, "Shutter availability follows real headroom, not the presence of a recovery job")
+        app.buttons["camera.options"].tap()
+        XCTAssertTrue(format.waitForExistence(timeout: 4))
         XCTAssertEqual(format.isEnabled, !lowHeadroom, "The RAW/12MP/highest-resolution menu must not prewarm a format during memory pressure")
         XCTAssertTrue(aspect.isEnabled, "Unrelated settings must remain available")
-        XCTAssertFalse(latest.isEnabled, "The library review remains protected while the save is in flight")
+        XCTAssertFalse(latest.isHittable, "The sheet owns interaction while the save is in flight")
         if lowHeadroom {
             // The fixture also submits a stale preference binding after the
             // budget falls, exercising the guard inside the real action.
             XCTAssertEqual(format.value as? String, initialFormat, "A stale format setter must not mutate preferences while recovery lacks headroom")
         } else {
             format.tap()
-            let raw = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Prefer RAW capture")).firstMatch
+            let desired = initialFormat == "ProRAW" ? "Standard capture" : "Prefer RAW capture"
+            let raw = app.buttons[desired].firstMatch
             XCTAssertTrue(raw.waitForExistence(timeout: 3))
             raw.tap()
+            app.buttons["camera.quick.back"].tap()
             let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 let value = format.value as? String
                 return value == (initialFormat == "ProRAW" ? "JPEG" : "ProRAW")
             }, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed, "High-headroom format preference must change")
         }
+        app.buttons["camera.quick.close"].tap()
         let done = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            shutter.isEnabled && format.isEnabled && latest.isEnabled && (latest.value as? String) != "Saving to Photos…"
+            shutter.isEnabled && latest.isEnabled && (latest.value as? String) != "Saving to Photos…"
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: 20), .completed)
 #else
@@ -200,6 +507,8 @@ final class PhotoImportTests: XCTestCase {
         let camera = app.buttons["library.camera"]
         XCTAssertTrue(camera.waitForExistence(timeout: 20)); camera.tap()
         let meter = app.buttons["camera.metering"]
+        XCTAssertTrue(app.buttons["camera.options"].waitForExistence(timeout: 10))
+        app.buttons["camera.options"].tap()
         XCTAssertTrue(meter.waitForExistence(timeout: 12))
         XCTAssertEqual(meter.value as? String, options[0], "An unset preference starts on original brightness")
         meter.tap()
@@ -208,16 +517,28 @@ final class PhotoImportTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.7)) // Wait for the native glass menu animation in the evidence.
         let evidence = XCTAttachment(screenshot: app.screenshot()); evidence.name = "Camera film exposure"; evidence.lifetime = .keepAlways; add(evidence)
         let help = app.buttons["camera.exposure-reference-help"].firstMatch
-        XCTAssertTrue(help.exists); help.tap()
+        XCTAssertTrue(help.exists)
+        if !help.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        help.tap()
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 4))
         XCTAssertTrue(alert.staticTexts.allElementsBoundByIndex.contains { $0.label.contains("RAW") })
-        alert.buttons.firstMatch.tap(); meter.tap(); other.tap()
+        alert.buttons.firstMatch.tap()
+        if !other.isHittable {
+            for scroll in app.scrollViews.allElementsBoundByIndex.reversed() where !other.isHittable {
+                if scroll.frame.width > scroll.frame.height { scroll.swipeLeft() }
+                else { scroll.swipeUp() }
+            }
+        }
+        other.tap()
+        app.buttons["camera.quick.back"].tap()
         XCTAssertEqual(meter.value as? String, options[1])
         // The second launch uses the same test-only suite and must honor the
         // manual choice, without setting or "resetting" any normal app preference.
         app.terminate(); app.launch()
         XCTAssertTrue(camera.waitForExistence(timeout: 20)); camera.tap()
+        XCTAssertTrue(app.buttons["camera.options"].waitForExistence(timeout: 10))
+        app.buttons["camera.options"].tap()
         XCTAssertTrue(meter.waitForExistence(timeout: 12))
         XCTAssertEqual(meter.value as? String, options[1])
 #else
@@ -1291,17 +1612,12 @@ final class PhotoImportTests: XCTestCase {
         defer { app.terminate() }
         let camera = app.buttons["library.camera"]
         XCTAssertTrue(camera.waitForExistence(timeout: 15)); camera.tap()
-        let back = app.buttons["camera.back"], status = app.staticTexts["camera.look-status"]
-        XCTAssertTrue(back.waitForExistence(timeout: 10)); XCTAssertTrue(status.waitForExistence(timeout: 5))
+        let back = app.buttons["camera.back"], status = app.buttons["camera.look-status"]
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft, .landscapeRight, .portraitUpsideDown] {
             XCUIDevice.shared.orientation = orientation
-            let overlap = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                status.frame.intersects(back.frame) || status.frame.isEmpty ||
-                    !app.frame.insetBy(dx: -2, dy: -2).contains(status.frame)
-            }, object: nil)
-            overlap.isInverted = true
-            XCTAssertEqual(XCTWaiter.wait(for: [overlap], timeout: 2), .completed,
-                           "Status must remain inside the camera and clear of navigation")
+            XCTAssertFalse(status.exists, "Routine preview startup must not crowd the status area")
+            XCTAssertTrue(app.frame.insetBy(dx: -2, dy: -2).contains(back.frame))
         }
     }
 
@@ -1318,20 +1634,19 @@ final class PhotoImportTests: XCTestCase {
         let shutter = app.buttons["camera.shutter"]
         XCTAssertTrue(shutter.waitForExistence(timeout: 10))
         let film = app.buttons["camera.film"]
-        let diffusion = app.buttons["camera.diffusion"]
-        XCTAssertTrue(film.exists); XCTAssertTrue(diffusion.exists)
-        let status = app.staticTexts["camera.look-status"]
+        let options = app.buttons["camera.options"]
+        XCTAssertTrue(film.exists); XCTAssertTrue(options.exists)
+        let status = app.buttons["camera.look-status"]
         let back = app.buttons["camera.back"]
-        XCTAssertTrue(status.waitForExistence(timeout: 5)); XCTAssertTrue(back.exists)
-        XCTAssertGreaterThanOrEqual(status.frame.minY, back.frame.maxY)
-        XCTAssertFalse(status.frame.intersects(back.frame))
+        XCTAssertTrue(back.exists)
+        XCTAssertFalse(status.exists, "Routine preview must stay out of the status strip")
         XCTAssertGreaterThan(app.frame.height, app.frame.width)
-        let controls = [shutter, film, diffusion]
+        let controls = [shutter, film, options]
         let original = controls.map(\.frame)
         XCTAssertGreaterThan(original[0].midY, app.frame.height * 0.6)
         for orientation in [UIDeviceOrientation.landscapeLeft, .landscapeRight, .portraitUpsideDown, .portrait] {
             XCUIDevice.shared.orientation = orientation
-            XCTAssertFalse(status.frame.intersects(back.frame), "Preview status must not overlap the return button")
+            XCTAssertFalse(status.exists, "Routine preview must not consume a status slot after rotation")
             let moved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 zip(controls, original).contains { control, frame in
                     abs(control.frame.midX - frame.midX) > 2 || abs(control.frame.midY - frame.midY) > 2 ||
@@ -1360,12 +1675,12 @@ final class PhotoImportTests: XCTestCase {
         return CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
     }
 
-    @MainActor private func assertDuoGrip(_ app: XCUIApplication, splitFinder: Bool? = nil,
+    @MainActor private func assertDuoGrip(_ app: XCUIApplication, splitFinder: Bool? = nil, bottom: Bool = false,
                                           file: StaticString = #filePath, line: UInt = #line) {
         let shutter = app.buttons["camera.shutter"], gallery = app.buttons["camera.latest"]
-        let film = app.buttons["camera.film"], diffusion = app.buttons["camera.diffusion"]
-        let grip = app.otherElements["camera.side-grip"]
-        for control in [shutter, gallery, film, diffusion, grip] {
+        let film = app.buttons["camera.film"], options = app.buttons["camera.options"]
+        let grip = app.otherElements[bottom ? "camera.bottom-grip" : "camera.side-grip"]
+        for control in [shutter, gallery, film, options, grip] {
             XCTAssertTrue(control.waitForExistence(timeout: 5), file: file, line: line)
         }
         let geometry = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -1381,7 +1696,7 @@ final class PhotoImportTests: XCTestCase {
         snapshot.name = "Duo capture grip"
         snapshot.lifetime = .keepAlways
         add(snapshot)
-        print("Duo grip: finder=\(finder) bank=\(grip.frame) shutter=\(b) gallery=\(gallery.frame) film=\(film.frame) diffusion=\(diffusion.frame)")
+        print("Duo grip: finder=\(finder) bank=\(grip.frame) shutter=\(b) gallery=\(gallery.frame) film=\(film.frame) options=\(options.frame)")
         let isSplit = splitFinder ?? app.descendants(matching: .any)["camera.landscape-film-wheel"].exists
         if isSplit {
             XCTAssertEqual(finder.width / app.frame.width, 0.52, accuracy: 0.04, file: file, line: line)
@@ -1392,23 +1707,43 @@ final class PhotoImportTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(finder.width, app.frame.width * 0.75, file: file, line: line)
         }
         XCTAssertTrue(finder.insetBy(dx: -2, dy: -2).contains(b), file: file, line: line)
-        XCTAssertGreaterThan(b.midX, app.frame.midX + app.frame.width * 0.12, file: file, line: line)
-        XCTAssertEqual(b.midY, finder.midY, accuracy: isSplit ? 18 : 3, file: file, line: line)
         XCTAssertEqual(b.width, 68, accuracy: 2, file: file, line: line)
         XCTAssertEqual(b.height, 68, accuracy: 2, file: file, line: line)
-        // The one quarter-turn maps folded leading to bottom, trailing to top.
-        XCTAssertGreaterThan(gallery.frame.midY, b.midY, file: file, line: line)
-        XCTAssertLessThan(film.frame.midY, b.midY, file: file, line: line)
-        XCTAssertLessThan(diffusion.frame.midY, film.frame.midY, file: file, line: line)
-        for button in [gallery, shutter, film, diffusion] {
+        if bottom {
+            XCTAssertGreaterThan(b.midY, finder.midY, file: file, line: line)
+            XCTAssertLessThan(finder.maxY - b.midY, 100, file: file, line: line)
+            XCTAssertLessThan(gallery.frame.midX, b.midX, file: file, line: line)
+            XCTAssertGreaterThan(film.frame.midX, b.midX, file: file, line: line)
+            XCTAssertGreaterThan(options.frame.midX, film.frame.midX, file: file, line: line)
+            XCTAssertEqual(options.frame.midY, b.midY, accuracy: 3, file: file, line: line)
+            XCTAssertEqual(film.frame.midY, b.midY, accuracy: 3, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(options.frame.minX - film.frame.maxX, 7, file: file, line: line)
+        } else {
+            XCTAssertGreaterThan(b.midX, app.frame.midX + app.frame.width * 0.12, file: file, line: line)
+            XCTAssertEqual(b.midY, finder.midY, accuracy: isSplit ? 18 : 3, file: file, line: line)
+            // The one quarter-turn maps folded leading to bottom, trailing to top.
+            XCTAssertGreaterThan(gallery.frame.midY, b.midY, file: file, line: line)
+            XCTAssertLessThan(film.frame.midY, b.midY, file: file, line: line)
+            XCTAssertLessThan(options.frame.midY, film.frame.midY, file: file, line: line)
+            XCTAssertEqual(options.frame.midX, b.midX, accuracy: 3, file: file, line: line)
+            XCTAssertEqual(film.frame.midX, b.midX, accuracy: 3, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(film.frame.minY - options.frame.maxY, 7, file: file, line: line)
+        }
+        for button in [gallery, film, options] {
+            XCTAssertEqual(button.frame.width, 44, accuracy: 2, file: file, line: line)
+            XCTAssertEqual(button.frame.height, 44, accuracy: 2, file: file, line: line)
+        }
+        for button in [gallery, shutter, film, options] {
             XCTAssertTrue(grip.frame.insetBy(dx: -2, dy: -2).contains(button.frame), file: file, line: line)
         }
         for id in ["camera.flip", "camera.portrait"] where app.buttons[id].exists {
             XCTAssertGreaterThanOrEqual(app.buttons[id].frame.minX, grip.frame.minX - 2, file: file, line: line)
+            XCTAssertEqual(app.buttons[id].frame.width, 44, accuracy: 2, file: file, line: line)
+            XCTAssertEqual(app.buttons[id].frame.height, 44, accuracy: 2, file: file, line: line)
         }
     }
 
-    @MainActor func testDuoKeepsTheFoldedShutterGroupTogetherOnTheRight() {
+    @MainActor func testDuoUnfoldedShutterGroupAtFinderBottom() {
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
@@ -1420,7 +1755,13 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(camera.waitForExistence(timeout: 15)); camera.tap()
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft, .landscapeRight] {
             XCUIDevice.shared.orientation = orientation
-            assertDuoGrip(app)
+            assertDuoGrip(app, bottom: true)
+            app.buttons["camera.options"].tap()
+            let flash = app.buttons["camera.flash"]
+            XCTAssertTrue(flash.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["camera.shutter"].isHittable)
+            app.buttons["camera.quick.close"].tap()
+            XCTAssertTrue(app.buttons["camera.shutter"].waitForExistence(timeout: 4))
         }
     }
 
@@ -1436,21 +1777,20 @@ final class PhotoImportTests: XCTestCase {
         assertDuoGrip(app)
         let lower = duoFinderBounds(app.otherElements["camera.side-grip"]) ?? .null
         XCTAssertGreaterThan(lower.minY, app.frame.height * 0.45)
-        for id in ["camera.back", "camera.options", "camera.latest", "camera.shutter", "camera.film", "camera.diffusion"] {
+        for id in ["camera.back", "camera.options", "camera.latest", "camera.shutter", "camera.film"] {
             let item = app.buttons[id]
             XCTAssertTrue(item.exists)
             XCTAssertGreaterThanOrEqual(item.frame.minY, lower.minY - 2)
         }
-        let grip = app.otherElements["camera.side-grip"].frame
-        for id in ["camera.format", "camera.flash", "camera.metering", "camera.outputAspect", "camera.options"] {
-            let setting = app.buttons[id]
-            if setting.exists {
-                XCTAssertLessThanOrEqual(setting.frame.maxX, grip.minX - 4,
-                                         "\(id) must stay left of the grip on the shorter tabletop panel")
-            }
-        }
-        XCTAssertLessThanOrEqual(app.buttons["camera.options"].frame.maxX,
-                                 app.buttons["camera.diffusion"].frame.minX - 4)
+        app.buttons["camera.options"].tap()
+        let closeSheet = app.buttons["camera.quick.close"]
+        XCTAssertTrue(closeSheet.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(closeSheet.frame.minY, lower.minY - 2)
+        XCTAssertLessThanOrEqual(closeSheet.frame.maxY, lower.maxY + 2)
+        XCTAssertFalse(app.buttons["camera.shutter"].isHittable)
+        XCTAssertTrue(app.buttons["camera.flash"].exists)
+        closeSheet.tap()
+        XCTAssertTrue(app.buttons["camera.shutter"].waitForExistence(timeout: 4))
         let centerFilm = app.buttons["camera.waist-film.0"]
         let backFilm = app.buttons["camera.waist-film.-1"]
         let wheel = app.descendants(matching: .any)["camera.waist-film-wheel"]
@@ -1541,7 +1881,7 @@ final class PhotoImportTests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         let wheel = app.descendants(matching: .any)["camera.landscape-film-wheel"]
         let front = app.buttons["camera.landscape-film.0"]
-        let grip = app.otherElements["camera.side-grip"]
+        let grip = app.otherElements["camera.bottom-grip"]
         let shutter = app.buttons["camera.shutter"]
         let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             app.frame.width > app.frame.height && app.frame.width >= 540 && self.duoFinderBounds(grip) != nil
@@ -1551,7 +1891,7 @@ final class PhotoImportTests: XCTestCase {
         }
         XCTAssertTrue(wheel.waitForExistence(timeout: 8))
         XCTAssertTrue(front.exists)
-        assertDuoGrip(app, splitFinder: true)
+        assertDuoGrip(app, splitFinder: true, bottom: true)
         guard let finder = duoFinderBounds(grip) else { return XCTFail("Missing right finder bounds") }
         XCTAssertLessThanOrEqual(wheel.frame.maxX, finder.minX)
         XCTAssertGreaterThan(front.frame.width, wheel.frame.width * 0.65)
@@ -1681,7 +2021,13 @@ final class PhotoImportTests: XCTestCase {
             default: XCTAssertGreaterThan(button.midY, frame.height * 0.6)
             }
             XCTAssertTrue(app.buttons["camera.film"].exists)
-            XCTAssertTrue(app.buttons["camera.diffusion"].exists)
+            XCTAssertFalse(app.buttons["camera.diffusion"].exists)
+            app.buttons["camera.options"].tap()
+            let flash = app.buttons["camera.flash"], aspect = app.buttons["camera.outputAspect"]
+            XCTAssertTrue(flash.waitForExistence(timeout: 4) && aspect.exists)
+            XCTAssertEqual(flash.frame.midY, aspect.frame.midY, accuracy: 4)
+            XCTAssertFalse(shutter.isHittable)
+            app.buttons["camera.quick.close"].tap()
         }
         for orientation in [UIDeviceOrientation.landscapeLeft, .landscapeRight, .portrait] {
             XCUIDevice.shared.orientation = orientation
@@ -2475,6 +2821,44 @@ final class PhotoImportTests: XCTestCase {
         guard let tile = visible.first(where: { $0.isHittable }) else { return XCTFail("No reusable photo cell is hittable") }
         tile.tap()
         XCTAssertTrue(app.buttons["photo-detail.info"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor func testOrdinaryPhoneLibraryHeadingBesideImport() throws {
+        let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? ""
+        guard UIDevice.current.userInterfaceIdiom == .phone, !model.isEmpty, model != "iPhone19,4" else {
+            throw XCTSkip("Requires an ordinary non-foldable iPhone simulator.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "-mobile.library.newestFirst", "NO", "-mobile.language", "simplifiedChinese"]
+        app.launch()
+        defer { app.terminate() }
+        let grid = app.collectionViews["library.native-grid"]
+        let plus = app.buttons["library.import"]
+        let title = app.staticTexts["library.brand"]
+        let date = app.staticTexts["library.visible-date"]
+        let menu = app.buttons["library.menu"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 20))
+        XCTAssertTrue(title.waitForExistence(timeout: 5) && date.waitForExistence(timeout: 5))
+        XCTAssertTrue(plus.isHittable && menu.isHittable)
+        XCTAssertGreaterThanOrEqual(title.frame.minX, plus.frame.maxX - 1)
+        XCTAssertLessThan(title.frame.midY, date.frame.midY)
+        XCTAssertLessThanOrEqual(date.frame.maxY, plus.frame.maxY + 6)
+        XCTAssertLessThan(date.frame.maxX, menu.frame.minX)
+        XCTAssertGreaterThanOrEqual(app.buttons["library.photo.Frame 000"].frame.minY, date.frame.maxY)
+        let initial = date.label
+        grid.swipeUp(velocity: .fast)
+        grid.swipeUp(velocity: .fast)
+        XCTAssertNotEqual(date.label, initial)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Inline library title and date"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["library.select"].tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 4))
+        XCTAssertFalse(date.exists)
+        app.buttons["library.select"].tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 4) && date.exists)
     }
 
     @MainActor func testOriginalRatioGalleryEdgesAndLiveDate() {

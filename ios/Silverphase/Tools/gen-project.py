@@ -99,7 +99,7 @@ config_list = obj('configs', f'isa = XCConfigurationList; buildConfigurations = 
 extension_targets, extension_dependencies, extension_phases = [], [], []
 for name, suffix, extra_sources, extensionkit in [
     ('CameraControl', 'camera-control', [], False),
-    ('LockedCamera', 'locked-camera', ['MobileCameraCanvas', 'MobileCameraCapturePose', 'MobileCaptureLocation', 'MobileCamera', 'MobileCameraCapture', 'MobileCameraChrome', 'MobileDevelopment', 'MobileFailure', 'EditorDesign', 'ToolRulerScale', 'ToolTickRuler'], True),
+    ('LockedCamera', 'locked-camera', ['MobileCameraCanvas', 'MobileCameraCapturePose', 'MobileCameraModalGeometry', 'MobileCaptureLocation', 'MobileCamera', 'MobileCameraCapture', 'MobilePortraitZoomPolicy', 'MobileCameraChrome', 'MobileDevelopment', 'MobileFailure', 'EditorDesign', 'ToolRulerScale', 'ToolTickRuler', 'RulerParameterRow'], True),
 ]:
     entry = f'CameraExtensions/{name}.swift'
     ref = obj(entry, f'isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = {quote(entry)}; sourceTree = SOURCE_ROOT;')

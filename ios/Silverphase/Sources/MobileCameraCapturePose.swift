@@ -42,22 +42,55 @@ struct MobileWaistCameraGeometry {
 }
 
 
-/// The two lanes of the unfolded landscape camera. Only the optical canvas
-/// moves: the safe-area header and right-hand shutter bank remain overlays.
+/// The two lanes of the unfolded landscape camera. The right optical
+/// canvas extends to the physical edges; chrome uses the same horizontal
+/// width but retains the system-safe top and bottom.
 struct MobileDuoLandscapeCameraLayout {
     let finder: CGRect
+    let chrome: CGRect
     let rail: CGRect
     let wheelAxis: CGFloat
+    let statusTrailingInset: CGFloat
 
     init?(panel: CGRect, viewport: CGRect) {
         guard panel.width > panel.height, panel.width >= 540, panel.height >= 255 else { return nil }
         let split = viewport.minX + viewport.width * 0.48
         finder = CGRect(x: split, y: viewport.minY, width: viewport.maxX - split, height: viewport.height)
-        let left = panel.minX + 12
+        // The opened Duo camera uses the entire horizontal display, like
+        // the optical viewfinder. Keep the normal top/bottom system bounds.
+        chrome = CGRect(x: viewport.minX, y: panel.minY, width: viewport.width, height: panel.height)
+        // The physical camera canvas deliberately extends under both sides.
+        // Only the right-aligned status rail occupies the system-safe region;
+        // measure its trailing intrusion in the same actual scene coordinates.
+        // If the sidebar moves left, this becomes zero without moving Back,
+        // the film wallet, finder, shutter bank, or modal.
+        statusTrailingInset = max(0, chrome.maxX - panel.maxX)
+        let left = chrome.minX + 12
         let top = panel.minY + max(60, min(72, panel.height * 0.25))
         rail = CGRect(x: left, y: top, width: split - left - 14, height: panel.maxY - top - 12)
         guard rail.width >= 155, rail.height >= 150 else { return nil }
         wheelAxis = viewport.midY - rail.minY
+    }
+}
+
+/// The same round-button metrics apply in every camera orientation. Keep
+/// the center shutter exactly centered whenever the available width allows
+/// it; only the narrowest grip shifts it enough to avoid overlap.
+enum MobileCameraDockMetrics {
+    static let controlDiameter: CGFloat = 44
+    static let shutterDiameter: CGFloat = 68
+    static let standardGroupSpacing: CGFloat = 12
+    static let compactGroupSpacing: CGFloat = 8
+
+    static func origins(width: CGFloat, gallery: CGFloat, shutter: CGFloat, rightGroup: CGFloat,
+                        preferredGap: CGFloat) -> [CGFloat] {
+        let spare = max(0, width - gallery - shutter - rightGroup)
+        let gap = min(preferredGap, spare / 2)
+        let right = max(gallery + shutter, width - rightGroup)
+        let centered = (width - shutter) / 2
+        let earliest = gallery + gap
+        let latest = right - shutter - gap
+        return [0, min(max(centered, earliest), max(earliest, latest)), right]
     }
 }
 
@@ -111,6 +144,33 @@ enum MobileCameraFocusOrientation {
     }
 }
 
+/// The focus drag commits only tenths of an EV, but retains fractional
+/// gesture movement so small UIKit pan deltas never get discarded.
+enum MobileCameraExposureControl {
+    static func quantized(_ value: Double, scale: Double, range: ClosedRange<Double>) -> Double {
+        guard value.isFinite else { return 0 }
+        let bounded = min(range.upperBound, max(range.lowerBound, value))
+        let result = min(range.upperBound, max(range.lowerBound, (bounded * scale).rounded() / scale))
+        return result == 0 ? 0 : result
+    }
+
+    static func fine(_ value: Double, range: ClosedRange<Double>) -> Double {
+        quantized(value, scale: 100, range: range)
+    }
+
+    struct Drag {
+        private var raw: Double
+        init(exposure: Double) { raw = exposure }
+
+        mutating func advance(movement: CGFloat, range: ClosedRange<Double>) -> Double {
+            if movement.isFinite {
+                raw = min(range.upperBound, max(range.lowerBound, raw - Double(movement) / 90))
+            }
+            return MobileCameraExposureControl.quantized(raw, scale: 10, range: range)
+        }
+    }
+}
+
 /// The rotating viewfinder level uses the same window-space pose
 /// as its focus tools. Its moving needle represents tilt in that pose,
 /// so crossing the quarter-turn hysteresis threshold does not add a turn.
@@ -159,6 +219,22 @@ enum MobileCameraViewfinderGeometry {
 
     static func usesFullOuterAperture(isInner: Bool, hingeClosed: Bool, rearSelfie: Bool) -> Bool {
         !isInner && (hingeClosed || rearSelfie)
+    }
+
+    /// Only the fully unfolded inner display mounts an upright capture bank
+    /// at the bottom. Keep the existing side grip for any active hinge
+    /// division, including tabletop and book-fold, and all outer layouts.
+    static func unfoldedCaptureBankFrame(panel: CGRect, landscapeFinder: CGRect?,
+                                         isInner: Bool, hasDivision: Bool) -> CGRect? {
+        guard isInner, !hasDivision else { return nil }
+        // The fully open landscape camera should not dodge the side bar:
+        // use the whole optical lane horizontally, but keep system-safe
+        // top/bottom edges. The lane starts at the physical split, so no
+        // controls can spill over the hinge into the film wallet.
+        let safeLane = landscapeFinder.map {
+            CGRect(x: $0.minX, y: panel.minY, width: $0.width, height: panel.height).intersection($0)
+        } ?? panel
+        return safeLane.isNull || safeLane.isEmpty ? nil : safeLane
     }
 
     static func previewCanvas(panel: CGSize, bottomSafeArea: CGFloat, isInner: Bool, isTabletop: Bool) -> CGSize {

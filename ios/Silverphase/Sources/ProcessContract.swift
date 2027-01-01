@@ -77,13 +77,7 @@ enum MobileProcessContract {
     ]
 
     static func ownGrain(_ id: String) -> Double {
-        switch StockCatalog.canonicalID(id) {
-        case "kodak_tri_x_400": 1.70
-        case "ilford_hp5_plus_400": 1.49
-        case "kodak_tmax_100": 0.74
-        case "fujifilm_neopan_acros_100_ii": 0.64
-        default: 1
-        }
+        MobileCameraRecipe.ownGrain(StockCatalog.canonicalID(id))
     }
     static func scanSharpeningEnabled(_ recipe: [String: WireValue]) -> Bool {
         if let enabled = recipe["_scannerActive"]?.boolValue { return enabled }

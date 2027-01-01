@@ -22,6 +22,9 @@ enum EditorDesign {
     static let browserHeight: CGFloat = cardInset * 2 + panelHeader + browserGap + cardHeight
     static let labelWidth: CGFloat = 92
     static let valueWidth: CGFloat = 48
+    static let parameterSpacing: CGFloat = unit * 2
+    static let sectionBefore: CGFloat = unit * 6
+    static let sectionAfter: CGFloat = 10
     static let label = Font.system(size: 12)
     static let caption = Font.system(size: 11)
     static let badge = Font.system(size: 10, weight: .semibold)
@@ -103,13 +106,23 @@ enum MobilePhotoPan {
     }
 }
 
-struct ToolbarGlyph: View {
+/// Shared optical symbol box, independent of a control's touch target.
+struct EditorSymbolGlyph: View {
     let symbol: String
     var size: CGFloat = EditorDesign.glyphSize
+
     var body: some View {
         Image(systemName: symbol).resizable().font(.system(size: size, weight: .regular)).scaledToFit()
             .symbolRenderingMode(.monochrome)
             .frame(width: size, height: size)
+    }
+}
+
+struct ToolbarGlyph: View {
+    let symbol: String
+    var size: CGFloat = EditorDesign.glyphSize
+    var body: some View {
+        EditorSymbolGlyph(symbol: symbol, size: size)
             // The arrow raises the export glyph's bounds above its square body.
             // Align the visual mass with the comparison rectangle, not its bounds.
             .offset(y: symbol == "square.and.arrow.up" ? -2 : 0)
@@ -199,10 +212,14 @@ struct BrowserCard<Artwork: View>: View {
 struct ToolSectionTitle: View {
     let title: String
     var status: String? = nil
+    var compact = false
+    var cameraGroup = false
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(title).font(EditorDesign.sectionTitle).foregroundStyle(.primary)
+            Text(title)
+                .font(cameraGroup ? EditorDesign.panelTitle : EditorDesign.sectionTitle)
+                .foregroundStyle(Color.primary)
             if let status {
                 Text(status).font(EditorDesign.help).foregroundStyle(MobileStyle.secondaryText)
                     .padding(.horizontal, 8).padding(.vertical, 3)
@@ -210,7 +227,7 @@ struct ToolSectionTitle: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 24).padding(.bottom, 10)
+        .padding(.top, compact ? 0 : EditorDesign.sectionBefore).padding(.bottom, compact ? 0 : EditorDesign.sectionAfter)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
