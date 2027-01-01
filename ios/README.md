@@ -119,7 +119,7 @@ python3 modern_UI/Spektrafilm/Tools/gen-project.py
 python3 ios/Silverphase/Tools/gen-project.py --check
 ```
 
-The source version is **1.5.3 (32)** for the app, control widget, and locked camera extension. The [App Store](https://apps.apple.com/app/id6829987567) and [TestFlight](https://testflight.apple.com/join/uwY3ZYJp) show the builds available to install; a source tag is not an App Store release. [Current download guide](../docs/BINARY-RELEASES.md) · [1.5.3 source notes](releases/1.5.3.md) · [1.5.2 source notes](releases/1.5.2.md) · [1.4.5 source notes](releases/1.4.5.md) · [1.4.0 history](releases/1.4.0.md) · [1.3.1 history](releases/1.3.1.md) · [1.3.0 history](releases/1.3.0.md)
+The source version is **1.5.4 (33)** for the app, control widget, and locked camera extension. The [App Store](https://apps.apple.com/app/id6829987567) and [TestFlight](https://testflight.apple.com/join/uwY3ZYJp) show the builds available to install; a source tag is not an App Store release. [Current download guide](../docs/BINARY-RELEASES.md) · [1.5.4 source notes](releases/1.5.4.md) · [1.5.3 source notes](releases/1.5.3.md) · [1.5.2 source notes](releases/1.5.2.md) · [1.4.5 source notes](releases/1.4.5.md) · [1.4.0 history](releases/1.4.0.md) · [1.3.1 history](releases/1.3.1.md) · [1.3.0 history](releases/1.3.0.md)
 
 Before bumping the app version, add a new entry at the top of the in-app
 Version History in `SilverphaseApp.swift` and update the locale catalogs.
@@ -148,17 +148,24 @@ See [CONTROL-AUDIT.md](CONTROL-AUDIT.md) for every process control, default/rang
 
 ## Locked-camera film and orientation
 
-Open the camera from the library. Tap the ratio in the header to change framing,
-including XPan and 2.35:1. Flash stays beside it. The six dots open the camera
-controls. Tap a tile to choose an option or drag its ruler. The diffusion button
-beside the film picker opens the same filter and strength controls directly.
+Open the camera from the library. The interactive top status strip fits the
+most important current capture settings into the available width; tap a status
+to open its control. The horizontal six-dot button opens the full capture
+controls for flash, output aspect (including XPan and 2.35:1), file format,
+metering, film exposure, composition aids, physical film format, film halation,
+grain, diffusion and live preview. Supported hardware aperture appears in the
+same panel. Choose a tile to reach its options or ruler; flash preferences are
+remembered by the main app. A rear portrait camera offers only the focal lengths
+supported by its current depth-delivery format.
 
-Halation and grain start at **Follow film** (1×). Turn either off without losing
-its multiplier. Diffusion starts off and keeps the previous 0.5 strength when
-first enabled. Double-tap a ruler to reset it. The app remembers the effects
-for future shots. The EV ruler and focus slider share a film exposure offset
-for the current camera session. Changing these controls leaves earlier photos
-and original files intact. Grain appears after development. Only the native
+Halation starts at **Follow film** (1×), with High, Medium, Low and Off choices;
+grain starts enabled at 1×. Turn either off without losing its multiplier.
+Diffusion starts off and keeps its previous strength (initially 0.5).
+Double-tap a ruler to reset it. The app remembers effects for future shots.
+The focus-reticle EV drag adjusts the same film exposure offset in 0.1 EV steps;
+the ruler supports finer 0.01 EV adjustment. Physical film format sets the
+effect scale independently of output aspect ratio. Changes leave earlier
+photos and originals intact. Grain appears after development. Only the native
 film preview shows spatial halation.
 
 The locked camera inherits the film, metering, effects, framing and format
@@ -172,18 +179,23 @@ Ordinary iPhones, iPad and the secure extension keep the shutter in device-relat
 coordinates. The in-app Duo camera follows its native scene. Leaving the camera
 restores the library or editor orientation policy.
 
-On the Duo inner display, the camera reuses the folded capture controls,
-including the lens row, as one measured group on the viewer's right. It preserves
-their relative order and spacing in portrait and landscape. On the inner
-display, the viewfinder fits the still-photo aspect ratio and stays centered; it may leave
+On the flat, unfolded Duo display, the camera reuses the folded capture controls
+and lens row as one measured group at the bottom, using the viewfinder side in
+landscape. In tabletop mode the grip remains on the lower panel's right.
+In folded portrait, the camera controls and film catalogue share a full-width
+bottom panel below the upper system status region. Their contents scroll and
+adapt to the available width; short control details follow content height.
+On the inner display, the viewfinder fits the still-photo aspect ratio and stays centered; it may leave
 margins rather than crop the framing to the shape of the screen. The controls
 float above it. In inner landscape and tabletop, only the photographic canvas
 extends behind the bottom system area; camera controls still respect it.
 AVFoundation supplies separate, display-aware preview and capture angles;
 a processed preview frame from the previous angle is discarded. The folded
 and rear-selfie viewfinders and their development previews fill the outer display
-with a center crop, including behind the system insets. The controls stay in the safe
-area. This is presentation only: it doesn't crop or rotate the saved file. AVKit's
+with a center crop, including behind the system insets. The folded portrait
+controls use the available width, while the status strip respects the system’s
+occupied area as needed. This is presentation only: it doesn’t crop or rotate
+the saved file. AVKit’s
 direction coordinator identifies the physical rear camera facing an open
 Duo's outer display. In this mode only, the live finder and film preview use
 the still orientation with the relative display offset reversed. At shutter,
@@ -200,7 +212,7 @@ group so its buttons do not overlap. The upper panel shows a vertical,
 wallet-style stack of film sleeves. Drag vertically to browse; the stack
 closes at rest and the selected sleeve lifts up and right. The lower film
 button still opens the full catalogue. Unfolded landscape splits into two lanes: a larger 16:9 film stack on the left, and the
-viewfinder with the same right-hand grip on the right. A shallow top/bottom
+viewfinder with the capture grip at its bottom on the right. A shallow top/bottom
 gap in this lane may use up to 4% center fill, with the development animation
 using the same frame; other feeds still aspect-fit. The stack
 uses more travel between films and opens deeper while moving. With approximate preview enabled,

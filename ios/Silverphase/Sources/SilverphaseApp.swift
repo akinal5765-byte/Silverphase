@@ -1377,6 +1377,23 @@ struct MobileAbout: View {
     // New versions belong at the top. Keep earlier release notes as history.
     private var releaseHistory: [ReleaseEntry] {
         [
+            ReleaseEntry(version: "1.5.4", notes: [
+                T("Redesigned camera controls and interactive capture status, with remembered flash settings.",
+                  "重新设计拍摄控制与可交互的拍摄状态栏，支持记忆闪光灯设置。",
+                  "重新設計拍攝控制與可互動的拍攝狀態列，支援記憶閃光燈設定。"),
+                T("Refined iPhone Duo camera layouts, rear portrait focal length selection, and hardware aperture controls.",
+                  "优化 iPhone Duo 相机布局、后置人像焦段选择及硬件光圈控制。",
+                  "最佳化 iPhone Duo 相機佈局、後置人像焦段選擇與硬體光圈控制。"),
+                T("Added five experimental Negs cinema print stocks under Optical Print.",
+                  "光学印放新增五款 Negs 实验电影印片。",
+                  "光學印放新增五款 Negs 實驗電影印片。"),
+                T("Improved RAW white-balance previews and camera-preview brightness matching.",
+                  "优化 RAW 白平衡预览及相机原片亮度匹配。",
+                  "最佳化 RAW 白平衡預覽及相機原片亮度匹配。"),
+                T("Refined the iPhone library toolbar and camera stability.",
+                  "调整 iPhone 图库标题栏并改善相机稳定性。",
+                  "調整 iPhone 圖庫標題列並改善相機穩定性。")
+            ]),
             ReleaseEntry(version: "1.5.3", notes: [
                 T("Improved camera auto-save and memory management for more reliable capture.",
                   "优化相机自动保存与内存调度，提高拍摄稳定性。",

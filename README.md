@@ -17,7 +17,7 @@
 
 Silverphase 是一间在设备上运行的**开源数字暗房**，适用于 **macOS、iPhone 和 iPad**。
 
-**macOS 1.5.1 · iOS／iPadOS 1.5.3。** 桌面版实验分类新增 23 款 Negs 胶片及封面；移动版优化相机自动保存、拍摄与中断保存的恢复。[macOS 1.5.1](modern_UI/Spektrafilm/releases/1.5.1.md) · [iOS 1.5.3](ios/releases/1.5.3.md)
+**macOS 1.5.2 · iOS／iPadOS 1.5.4。** 双端新增 5 款 Negs 实验电影印片并优化 RAW 白平衡预览与原片亮度匹配；桌面版支持拖入照片追加当前序列，移动版重新设计拍摄控制和状态栏。[macOS 1.5.2](modern_UI/Spektrafilm/releases/1.5.2.md) · [iOS 1.5.4](ios/releases/1.5.4.md)
 
 ### 同一张底片，两种相纸
 
@@ -29,7 +29,7 @@ Silverphase 是一间在设备上运行的**开源数字暗房**，适用于 **m
 
 | 平台 | 下载入口 | 系统要求 |
 |---|---|---|
-| macOS | [1.5.1（构建 12）](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.1) · Apple Silicon DMG | macOS 15 或更高 |
+| macOS | [1.5.2（构建 13）](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.2) · Apple Silicon DMG | macOS 15 或更高 |
 | iPhone／iPad | [App Store](https://apps.apple.com/app/id6829987567) · [TestFlight 测试版](https://testflight.apple.com/join/uwY3ZYJp) | iOS／iPadOS 18 或更高 |
 
 macOS 可在「设置 → 软件更新」检查新版。GitHub DMG 使用 ad-hoc 签名，未经 Apple 公证。[安装与校验指南](docs/BINARY-RELEASES.zh-CN.md)
@@ -152,6 +152,8 @@ CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素*
 
 | 版本 | 平台 | 构建 | 主要改动 | 说明 |
 |---|---|---:|---|---|
+| 1.5.4 | iOS / iPadOS | 33 | 拍摄控制与状态栏重设计、Duo 布局优化、Negs 实验电影印片、RAW 白平衡预览及亮度匹配优化。 | [版本说明](ios/releases/1.5.4.md) |
+| 1.5.2 | macOS | 13 | 拖入照片追加当前序列、RAW 白平衡预览与亮度匹配修复、5 款 Negs 实验电影印片。 | [版本说明](modern_UI/Spektrafilm/releases/1.5.2.md) |
 | 1.5.3 | iOS / iPadOS | 32 | 相机自动保存、内存调度、切回前台及中断保存恢复优化。 | [版本说明](ios/releases/1.5.3.md) |
 | 1.5.2 | iOS / iPadOS | 31 | 新增 23 款 Negs 实验胶片；修复旧版 iOS 启动闪退。 | [版本说明](ios/releases/1.5.2.md) |
 | 1.5.1 | macOS | 12 | 新增 23 款 Negs 实验胶片及封面、RAW 解码兼容性优化。 | [版本说明](modern_UI/Spektrafilm/releases/1.5.1.md) |

@@ -17,7 +17,7 @@
 
 Silverphase is an **open-source, on-device darkroom** for **macOS, iPhone and iPad**.
 
-**macOS 1.5.1 · iOS/iPadOS 1.5.3.** The desktop editor adds 23 Negs film stocks and cover artwork in Experimental; the mobile update improves camera auto-save, capture stability, and recovery of interrupted saves. [macOS 1.5.1](modern_UI/Spektrafilm/releases/1.5.1.md) · [iOS 1.5.3](ios/releases/1.5.3.md)
+**macOS 1.5.2 · iOS/iPadOS 1.5.4.** Both platforms add five experimental Negs cinema print stocks and improve RAW white-balance previews and brightness matching. The desktop editor appends dropped photos to the current sequence; the mobile camera has redesigned controls and an interactive status bar. [macOS 1.5.2](modern_UI/Spektrafilm/releases/1.5.2.md) · [iOS 1.5.4](ios/releases/1.5.4.md)
 
 ### Same negative, two papers
 
@@ -29,7 +29,7 @@ One Portra 400 negative, two simulated prints: **Portra Endura** and **Supra End
 
 | Platform | Download | Requirements |
 |---|---|---|
-| macOS | [1.5.1 (build 12)](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.1) · Apple silicon DMG | macOS 15 or later |
+| macOS | [1.5.2 (build 13)](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.2) · Apple silicon DMG | macOS 15 or later |
 | iPhone and iPad | [App Store](https://apps.apple.com/app/id6829987567) · [TestFlight beta](https://testflight.apple.com/join/uwY3ZYJp) | iOS or iPadOS 18 or later |
 
 On macOS, check for updates in Settings → Software Update. The GitHub DMG uses an ad-hoc signature and has no Apple notarization. [Installation and checksum guide](docs/BINARY-RELEASES.md)
@@ -152,6 +152,8 @@ The [1.5.0 release notes](docs/development/RELEASE-1.5.0.md#english) covers the 
 
 | Version | Platform | Build | Highlights | Details |
 |---|---|---:|---|---|
+| 1.5.4 | iOS / iPadOS | 33 | Redesigned camera controls and status bar, refined Duo layouts, experimental Negs cinema prints, and improved RAW white-balance previews and brightness matching. | [Release notes](ios/releases/1.5.4.md) |
+| 1.5.2 | macOS | 13 | Append dropped photos, improved RAW white-balance previews and brightness matching fixes, five experimental Negs cinema prints. | [Release notes](modern_UI/Spektrafilm/releases/1.5.2.md) |
 | 1.5.3 | iOS / iPadOS | 32 | Camera auto-save, memory management, foreground recovery and recovery of interrupted saves. | [Release notes](ios/releases/1.5.3.md) |
 | 1.5.2 | iOS / iPadOS | 31 | Added 23 experimental Negs films; fixed a launch crash on older iOS versions. | [Release notes](ios/releases/1.5.2.md) |
 | 1.5.1 | macOS | 12 | Added 23 experimental Negs films and cover artwork; improved RAW decoder compatibility. | [Release notes](modern_UI/Spektrafilm/releases/1.5.1.md) |

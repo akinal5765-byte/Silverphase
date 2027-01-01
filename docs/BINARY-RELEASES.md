@@ -9,7 +9,7 @@ signing state and validation scope. Release builds may have incomplete features.
 
 The platforms maintain independent versions and build numbers. GitHub Releases lists source milestones and macOS installers. The App Store and TestFlight show the iOS builds available for installation. Historical GitHub iOS packages are unsigned.
 
-The Mac installer is 1.5.1 (build 12). The iOS/iPadOS source version is 1.5.3 (32); see the [release notes](../ios/releases/1.5.3.md). Check the App Store or TestFlight for each channel’s installable version.
+The current source versions are macOS 1.5.2 (build 13) and iOS/iPadOS 1.5.4 (33). See the [macOS notes](../modern_UI/Spektrafilm/releases/1.5.2.md) and [iOS notes](../ios/releases/1.5.4.md). Check GitHub Releases, the App Store or TestFlight for each channel’s installable version.
 
 ## macOS
 
@@ -25,7 +25,7 @@ update checker also recognizes older unprefixed tags that carry a macOS DMG.
   Gatekeeper disablement is needed. Apple's [opening-app guidance](https://support.apple.com/102445)
   describes the system controls; local security policies may restrict them.
 
-Download **macOS 1.5.1 (build 12)** from its [GitHub Release](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.1). The [1.5.0 installer](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.0) is still available.
+Download **macOS 1.5.2 (build 13)** from its [GitHub Release](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.2). The [1.5.1 installer](https://github.com/akinal5765-byte/Silverphase/releases/tag/macos-v1.5.1) is also available.
 
 The 1.4.0 release uses Silverphase's own bundle identifier and keeps desktop data separate from SpektraLab. Edits and preferences from 1.3.1 or earlier are not automatically adopted. Before replacing the old app, follow [the macOS upgrade guide](MACOS-IDENTITY-UPGRADE.md) to back up and selectively copy your edits and export recipes. The published 1.3.1 package is unchanged.
 
@@ -36,7 +36,7 @@ external editor settings; no separate `.lrplugin` is needed. See the
 
 ## iPhone and iPad
 
-Install the public version through the [App Store](https://apps.apple.com/app/id6829987567). The iOS 1.5.3 (build 32) [GitHub Release](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.3) is a source milestone, not an installer.
+Install the public version through the [App Store](https://apps.apple.com/app/id6829987567). The iOS 1.5.4 (build 33) [GitHub Release](https://github.com/akinal5765-byte/Silverphase/releases/tag/v1.5.4) identifies a source milestone, not an installer.
 
 Install the beta through [TestFlight](https://testflight.apple.com/join/uwY3ZYJp).
 Open the invitation on your iPhone/iPad, install Apple’s TestFlight app if prompted,
