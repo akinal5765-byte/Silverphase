@@ -308,6 +308,7 @@ struct MobileCameraView: View {
     @State private var quickFilmWheelMounted = false
     @State private var filmPreviewSelection = MobileCameraFilmPreviewSelection()
     @AppStorage(MobileCameraFlashPreference.preferenceKey) private var preferredFlash = MobileCameraFlashPreference.off
+    @AppStorage("mobile.camera.portraitRearLens") private var portraitRearLensRaw = ""
     @AppStorage("mobile.camera.metering") private var metering = MobileMeteringMode.sourceBrightness
     @AppStorage("mobile.camera.diffusion") private var diffusion = MobileDiffusionFilter.off
     @AppStorage("mobile.camera.filmFrame") private var filmFrameID = "135"
@@ -335,6 +336,7 @@ struct MobileCameraView: View {
     // in session state, seeded from CameraCaptureIntent.appContext below.
     @State private var filmID = ""
     @State private var preferredFlash = MobileCameraFlashPreference.off
+    @State private var portraitRearLensRaw = ""
     @State private var metering = MobileMeteringMode.sourceBrightness
     @State private var diffusion = MobileDiffusionFilter.off
     @State private var filmFrameID = "135"
@@ -1595,9 +1597,9 @@ struct MobileCameraView: View {
         Button { presentPanel(.grid) } label: {
             // Six dots on the same horizontal axis as the shutter.
             VStack(spacing: 4) {
-                ForEach(0..<3, id: \.self) { _ in
+                ForEach(0..<2, id: \.self) { _ in
                     HStack(spacing: 4) {
-                        ForEach(0..<2, id: \.self) { _ in Circle().frame(width: 5, height: 5) }
+                        ForEach(0..<3, id: \.self) { _ in Circle().frame(width: 5, height: 5) }
                     }
                 }
             }
@@ -2116,7 +2118,7 @@ struct MobileCameraView: View {
         HStack(spacing: 4) {
             flipButton(configuration)
             Spacer(minLength: 0)
-            if compactBottomBank {
+            if compactBottomBank || portraitMode {
                 // A short right lane must not squash or overrun its fixed-size
                 // endpoint buttons if a device exposes additional focal lengths.
                 ViewThatFits(in: .horizontal) {
@@ -2152,7 +2154,7 @@ struct MobileCameraView: View {
         .modifier(ChromeSurface(radius: Self.controlRadius, interactive: true))
         .fixedSize(horizontal: true, vertical: true)
         .layoutPriority(1)
-        .disabled(!ready)
+        .disabled(!ready || focusLocked)
         .accessibilityLabel(T("Portrait mode", "人像模式", "人像模式"))
         .accessibilityAddTraits(portraitMode ? .isSelected : [])
         .accessibilityIdentifier("camera.portrait")
@@ -2605,7 +2607,7 @@ struct MobileCameraView: View {
 
     private func lensControls(_ configuration: MobileCameraConfiguration) -> some View {
         HStack(spacing: 2) {
-            if portraitMode || lens == .front {
+            if lens == .front {
                 let title = portraitMode ? T("Portrait", "人像", "人像") : T("Front", "前置", "前置")
                 if let framing = configuration.frontFraming, configuration.availableFrontFramings.count > 1 {
                     ForEach(configuration.availableFrontFramings, id: \.self) { option in
@@ -2665,7 +2667,7 @@ struct MobileCameraView: View {
             }
         }
         .modifier(ChromeSurface(radius: Self.controlRadius, interactive: true))
-        .disabled(!ready)
+        .disabled(!ready || (portraitMode && focusLocked))
     }
 
     private func focalLengthIndicator(selected: Bool, usesAlternate: Bool) -> some View {
@@ -2701,8 +2703,11 @@ struct MobileCameraView: View {
     }
 
     private func setPortraitMode(_ enabled: Bool) {
-        guard ready, portraitMode != enabled else { return }
-        switchCamera(to: lens, portrait: enabled, changesInput: true)
+        guard ready, !focusLocked, portraitMode != enabled else { return }
+        let saved = MobileCameraLens(rawValue: portraitRearLensRaw)
+        let preferred = saved == .front ? nil : saved
+        let option = lens == .front ? .front : (enabled ? preferred ?? lens : rearLens)
+        switchCamera(to: option, portrait: enabled, changesInput: true)
     }
 
     private func levelPresentation(for roll: Double) -> MobileCameraLevelPresentation {
@@ -2980,7 +2985,14 @@ struct MobileCameraView: View {
 
     private func selectLens(_ option: MobileCameraLens) {
         guard ready, lens != option else { return }
-        switchCamera(to: option, portrait: portraitMode, changesInput: lens.physicalLens != option.physicalLens)
+        if portraitMode {
+            guard !focusLocked, lens != .front, option != .front,
+                  configuration?.rearLenses.contains(option) == true else { return }
+            // Zoom requests stay in the same rear depth-capable virtual input.
+            switchCamera(to: option, portrait: true, changesInput: false)
+        } else {
+            switchCamera(to: option, portrait: false, changesInput: lens.physicalLens != option.physicalLens)
+        }
     }
 
     private func switchCamera(to option: MobileCameraLens, portrait: Bool, changesInput: Bool) {
@@ -3020,8 +3032,8 @@ struct MobileCameraView: View {
                 changingPhysicalLens = true
             }
             lens = option
-            if option != .front { rearLens = option }
-            else if changesInput { frontFraming = .portrait }
+            if option != .front && !portrait { rearLens = option }
+            else if option == .front && changesInput { frontFraming = .portrait }
             portraitMode = portrait
             retry += 1
         }
@@ -3262,6 +3274,11 @@ struct MobileCameraView: View {
             guard !Task.isCancelled, canRunCamera else { return }
             if panel == .aperture { panel = .closed }
             automaticAperture = nil
+            // The depth device may have selected a supported fallback when
+            // entering portrait, restoring the session, or changing formats.
+            // Keep shutter/focus identity in sync with the actual selection.
+            lens = available.selectedLens
+            if portraitMode && lens != .front { portraitRearLensRaw = lens.rawValue }
             configuration = available
             updatedCaptureFormat = nil
             updatedCaptureMegapixels = nil
@@ -3297,6 +3314,7 @@ struct MobileCameraView: View {
             if !camera.session.isRunning, recoverLockedCameraOnce() { return }
 #endif
             if portraitMode {
+                if lens != .front { lens = rearLens }
                 portraitMode = false
                 failure = error.localizedDescription
                 retry += 1
