@@ -385,7 +385,7 @@ struct CameraSegmentChoice: View {
         Button(action: action) {
             Text(title)
                 .font(EditorDesign.selectedValue)
-                .foregroundStyle(selected ? MobileStyle.accent : MobileStyle.secondaryText)
+                .foregroundStyle(selected ? Color.white : MobileStyle.secondaryText)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, EditorDesign.unit * 2)
@@ -424,6 +424,7 @@ struct CameraRatioSegment: View {
                     .frame(width: EditorDesign.hitSize, height: EditorDesign.unit * 7)
                 Text(title)
                     .font(EditorDesign.caption)
+                    .foregroundStyle(selected ? Color.white : MobileStyle.secondaryText)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
