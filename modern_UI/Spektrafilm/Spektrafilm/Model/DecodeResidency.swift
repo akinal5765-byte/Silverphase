@@ -13,6 +13,24 @@ struct DecodeKey: Hashable, Sendable {
         ImageDecoder.decoderStamp(for: url, useSystemRAWLocalContrast: useSystemRAWLocalContrast,
                                   sharpening: useSystemRAWSharpening, version: decoderVersion)
     }
+
+    /// A camera-preview fit belongs to these actual decoded pixels, not just
+    /// to the RAW SDK version. As-shot Kelvin/tint are readouts, not inputs.
+    /// A quick interactive RAW decode cannot certify the full RAW decode.
+    var cameraMatchSettings: DecodeSettings {
+        var canonical = settings
+        if canonical.whiteBalance == .asShot {
+            canonical.temperature = 0
+            canonical.tint = 0
+        }
+        return canonical
+    }
+
+    func cameraMatchStamp(rawPreviewEdge: Int? = nil) -> String {
+        "desktop-camera-match-v2|" + decoderStamp + "|" +
+            CacheKey.encodedConfiguration(cameraMatchSettings) + "|" +
+            (rawPreviewEdge.map(String.init) ?? "full")
+    }
 }
 
 /// A one-shot handoff for work that may be queued behind another job. The

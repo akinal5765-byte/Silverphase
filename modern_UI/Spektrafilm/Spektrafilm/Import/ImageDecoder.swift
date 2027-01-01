@@ -335,7 +335,11 @@ enum ImageDecoder {
         let decoded = try RAWDecoder.decode(url, useSystemLocalContrast: useSystemRAWLocalContrast) { raw -> DecodedImage? in
             guard raw.nativeSize.width > 0, raw.nativeSize.height > 0 else { return nil }
             _ = rawFilter(raw, look: .linear, settings: settings, useSystemRAWSharpening: useSystemRAWSharpening)
-            let nativeEdge = max(raw.nativeSize.width, raw.nativeSize.height)
+            // CIRAWFilter can report scale-dependent nativeSize after
+            // evaluating its output. Pin the native geometry before setting
+            // scaleFactor so WB preview and settled RAW have the same frame.
+            let nativeSize = raw.nativeSize
+            let nativeEdge = max(nativeSize.width, nativeSize.height)
             let scale = rawPreviewEdge.map { min(1, CGFloat($0) / max(nativeEdge, 1)) } ?? 1
             try checkpoint()
             guard let linearSmall = RAWDecoder.output(raw, scale: scale) else { return nil }
@@ -347,7 +351,7 @@ enum ImageDecoder {
             guard let displaySmall = RAWDecoder.output(other, scale: scale) else { return nil }
             // Keep source/geometry coordinates native. The affine lift is lazy;
             // engineFrame and the display preview evaluate at the requested edge.
-            var logical = raw.nativeSize
+            var logical = nativeSize
             if (logical.width >= logical.height) != (linearSmall.extent.width >= linearSmall.extent.height) {
                 logical = CGSize(width: logical.height, height: logical.width)
             }
