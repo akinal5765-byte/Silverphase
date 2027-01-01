@@ -145,7 +145,7 @@ import OSLog
                 }
             }
             if !pending.isEmpty {
-                await document.importFiles(pending, capturedRecipes: recipes, announceSuccess: false).value
+                await document.importFiles(pending, capturedRecipes: recipes, announceSuccess: false, lockedCaptureHandoff: true).value
             }
             let importedNames = copiedNames()
             guard importedNames == filenames, document.save() else {
@@ -262,6 +262,8 @@ import OSLog
             await MobileSmokeChecks.flatImportRegression()
         } else if ProcessInfo.processInfo.arguments.contains("--raw-import-regression") {
             await MobileSmokeChecks.rawImportRegression()
+        } else if ProcessInfo.processInfo.arguments.contains("--raw-import-preflight-regression") {
+            await MobileSmokeChecks.rawImportPreflightRegression()
         } else if ProcessInfo.processInfo.arguments.contains("--grading-regression") || ProcessInfo.processInfo.arguments.contains("--smoke-test") || ProcessInfo.processInfo.arguments.contains("--cinestill-regression") || ProcessInfo.processInfo.arguments.contains("--camera-prep-regression") {
             do { document.importFiles([try await MobileSmokeChecks.run()]) }
             catch { document.error = error.localizedDescription }
@@ -523,12 +525,9 @@ struct MobileEditor: View {
                                    onStart: { document.beginPhotoImport(total: $0) },
                                    onProgress: { document.photoImportProgress(index: $0, total: $1, name: $2) }) { files, skipped, errors in
                     Task {
-                        if !files.isEmpty {
-                            let names = Dictionary(uniqueKeysWithValues: files.map { ($0.url, $0.name) })
-                            await document.importFiles(files.map(\.url), displayNames: names, removeSourcesAfterImport: true, continuingPhotoSelection: true).value
-                        } else { document.finishPhotoImportWithoutFiles() }
-                        if skipped > 0 { document.postNotification(T("Skipped \(skipped) unsupported or unreadable photos", "已跳过 \(skipped) 张不支持或无法读取的照片", "已跳過 \(skipped) 張不支援或無法讀取的照片"), style: .warning) }
-                        if !errors.isEmpty { document.error = errors.joined(separator: "\n") }
+                        let names = Dictionary(uniqueKeysWithValues: files.map { ($0.url, $0.name) })
+                        await document.importFiles(files.map(\.url), displayNames: names, removeSourcesAfterImport: true,
+                                                   continuingPhotoSelection: true, pickerSkipped: skipped, pickerErrors: errors).value
                     }
                 }
             }

@@ -72,9 +72,24 @@ struct MobileImageMetadata: Sendable {
     var fileExtension: String? { typeIdentifier.flatMap(UTType.init)?.preferredFilenameExtension }
 
     static func read(_ url: URL, hint: UTType? = nil) -> Self {
-        autoreleasepool { readInPool(url, hint: hint) }
+        autoreleasepool { readInPool(url, hint: hint, validateRaw: false) }
     }
-    private static func readInPool(_ url: URL, hint: UTType?) -> Self {
+
+    /// External imports must have a readable RAW frame, not only a recognised
+    /// file type or an embedded JPEG. Capture persistence deliberately continues
+    /// to use read(_:hint:) without this preflight.
+    static func readExternalImport(_ url: URL) throws -> Self {
+        let metadata = autoreleasepool { readInPool(url, hint: nil, validateRaw: true) }
+        guard !metadata.isRaw || metadata.megapixels > 0 else {
+            throw MobileFailure.message(TDetached(
+                "The system RAW decoder could not read this file's RAW data. This encoding may be unsupported or the file damaged. If possible, use uncompressed RAW or convert the original to DNG.",
+                "系统 RAW 解码器无法读取此文件的 RAW 数据。可能不支持该编码，或文件已损坏。请尝试未压缩 RAW，或将原片转换为 DNG。",
+                "系統 RAW 解碼器無法讀取此檔案的 RAW 資料。可能不支援該編碼，或檔案已損毀。請嘗試未壓縮 RAW，或將原片轉換為 DNG。"))
+        }
+        return metadata
+    }
+
+    private static func readInPool(_ url: URL, hint: UTType?, validateRaw: Bool) -> Self {
         func source(_ type: UTType?) -> CGImageSource? {
             let options = type.map { [kCGImageSourceTypeIdentifierHint: $0.identifier] as CFDictionary }
             return CGImageSourceCreateWithURL(url as CFURL, options)
@@ -106,10 +121,16 @@ struct MobileImageMetadata: Sendable {
         }
         // RAW ImageIO dimensions may describe its embedded JPEG, not sensor data.
         // Budget/export from the decoder's native frame, never that preview.
-        if result.isRaw, let size = RAWDecoder.nativeSize(url) {
-            result.megapixels = size.width * size.height / 1_000_000
-            result.aspect = size.width / size.height
-            if let orientation = properties?[kCGImagePropertyOrientation as String] as? NSNumber, (5...8).contains(orientation.intValue) { result.aspect = 1 / result.aspect }
+        if result.isRaw {
+            let size = validateRaw ? RAWDecoder.externalImportSize(url) : RAWDecoder.nativeSize(url)
+            if let size {
+                result.megapixels = size.width * size.height / 1_000_000
+                result.aspect = size.width / size.height
+                if let orientation = properties?[kCGImagePropertyOrientation as String] as? NSNumber, (5...8).contains(orientation.intValue) { result.aspect = 1 / result.aspect }
+            } else if validateRaw {
+                // Do not treat ImageIO's embedded preview pixels as RAW.
+                result.megapixels = 0
+            }
         }
         let exif = properties?[kCGImagePropertyExifDictionary as String] as? [String: Any] ?? [:]
         result.captureDay = captureDay(in: exif)

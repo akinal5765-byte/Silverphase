@@ -211,6 +211,40 @@ enum RAWDecoder {
         }
     }
 
+    /// Validate the real RAW path before enrolling an external source, rather
+    /// than trusting ImageIO's embedded JPEG dimensions. Use the same selected
+    /// decoder and stock fallback as development. Probe a small pixel region:
+    /// asking for a native-sized render on every import would compete with the
+    /// editor and camera, and merely constructing a lazy CIImage proves little.
+    static func externalImportSize(_ url: URL) -> CGSize? {
+        let context = CIContext(options: [.cacheIntermediates: false])
+        return decode(url) { raw in
+            let native = raw.nativeSize
+            let version = raw.decoderVersion.rawValue
+            guard native.width.isFinite, native.height.isFinite,
+                  native.width > 0, native.height > 0,
+                  !version.isEmpty, version != "None",
+                  raw.supportedDecoderVersions.contains(raw.decoderVersion) else { return nil }
+            // Only test decodability, not the frame or colour of a developed
+            // preview. RAW 9 DNG's reduced-scale framing defect is handled
+            // separately in output(_:scale:) during actual development.
+            raw.scaleFactor = Float(min(1, 256 / max(native.width, native.height)))
+            guard let image = raw.outputImage else { return nil }
+            let extent = image.extent
+            guard !extent.isNull, !extent.isInfinite, !extent.isEmpty,
+                  extent.width.isFinite, extent.height.isFinite else { return nil }
+            let width = min(32, extent.width), height = min(32, extent.height)
+            let sample = CGRect(x: extent.midX - width / 2, y: extent.midY - height / 2,
+                                width: width, height: height)
+            guard let rendered = context.createCGImage(image, from: sample, format: .RGBA8,
+                                                        colorSpace: CGColorSpace(name: CGColorSpace.sRGB), deferred: false),
+                  rendered.width > 0, rendered.height > 0 else { return nil }
+            // Some decoder implementations mutate nativeSize after output; keep
+            // the original sensor dimensions for budgets, aspect and metadata.
+            return native
+        }
+    }
+
     static func neutral(at point: CGPoint, in url: URL, useSystemLocalContrast: Bool) -> (Double, Double)? {
         decode(url, useSystemLocalContrast: useSystemLocalContrast) { raw in
             guard let extent = raw.outputImage?.extent else { return nil }
