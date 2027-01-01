@@ -644,7 +644,7 @@ struct FilmParams: Codable, Equatable, Sendable {
     /// change direct film scanning.
     var effectiveExtendedDynamicRange: Bool {
         extendedDynamicRange && darkroomRoute == .paper &&
-            StockCatalog.shared.stock(printStock)?.isMonochrome != true
+            StockCatalog.shared.stock(printStock)?.supportsHighlightExpansion != false
     }
 
     /// Defaults adopted from SpektraLab 1.3.3 (Hanze Qiu). These stocks use

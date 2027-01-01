@@ -10,6 +10,7 @@ Silverphase 是 **Hanze Qiu** 的 [SpektraLab](https://github.com/JamesQiu2005/S
 |---|---|
 | 应用代码、共用的 C++/Metal 引擎、开发工具和 Silverphase 的代码改动 | GPL-3.0-or-later。全文见 [COPYING](COPYING)，与 [license/LICENSE](license/LICENSE) 相同。请保留各文件中的声明。 |
 | Andrea Volpato 的原始胶片与相纸配置及其直接衍生物，包括预先生成的印相预览 LUT | CC BY-SA 4.0。上游前言原样保存在 [license/SPEKTRAFILM_LICENSE.txt](license/SPEKTRAFILM_LICENSE.txt)。署名与改动见[随应用分发的变更记录](modern_UI/Spektrafilm/Spektrafilm/Resources/Licenses/Profiles-and-LUTs-CHANGELOG.txt)。 |
+| Negs 实验拍摄胶片、电影印片配置与滤色数据 | CC BY-SA 4.0。见[署名、校准及改动说明](engine/resources_product/NEGS-PROFILES-NOTICE.md)。 |
 | 经 Negs 改编的 Fotufilm 实验胶片配置与相关数据 | CC BY-SA 4.0。见[随应用分发的 Fotufilm 声明](engine/resources_product/FOTUFILM_LICENSE.txt)和[数据来源](license/DATA-SOURCES.md#experimental-fotufilm-profiles)。 |
 | Hanze Qiu 独立构建的产品黑白配置与反差等级、滤色数据包 | 本项目采用的上游版本在 [README 许可表](https://github.com/JamesQiu2005/SpektraLab/blob/01d32a2b767fbdb447bbc3ab156dfa1f2388580c/README.md#credits-and-licence)中将胶片与相纸配置列为 CC BY-SA 4.0。请原样保留 Hanze Qiu 的 [NOTICE](engine/resources_product/NOTICE.md)及 [UPSTREAM.json](engine/resources_product/UPSTREAM.json) 中的准确提交和哈希。这些配置独立创作，并非 Andrea Volpato 的实测数组。拟合得到的等级与滤色数据包随配置按相同上游 CC BY-SA 条款分发，且保留衍生记录。 |
 | 随项目引入的 Apple metal-cpp | Apache-2.0；全文及版权声明见 [engine/third_party/metal-cpp](engine/third_party/metal-cpp/LICENSE.txt)。 |

@@ -8,10 +8,32 @@ struct DecodeKey: Hashable, Sendable {
     var useSystemRAWSharpening: Bool = false
     var useSystemRAWLocalContrast: Bool = false
     var decoderVersion: String? = nil
+    // Snapshot at decode, never a fresh stat when an old render completes.
+    var sourceIdentity: String? = nil
 
     var decoderStamp: String {
         ImageDecoder.decoderStamp(for: url, useSystemRAWLocalContrast: useSystemRAWLocalContrast,
                                   sharpening: useSystemRAWSharpening, version: decoderVersion)
+    }
+
+    /// A camera-preview fit belongs to these actual decoded pixels, not just
+    /// to the RAW SDK version. As-shot Kelvin/tint are readouts, not inputs.
+    /// A quick interactive RAW decode cannot certify the full RAW decode.
+    var cameraMatchSettings: DecodeSettings {
+        var canonical = settings
+        if canonical.whiteBalance == .asShot {
+            canonical.temperature = 0
+            canonical.tint = 0
+        }
+        return canonical
+    }
+
+    func cameraMatchStamp(rawPreviewEdge: Int? = nil) -> String {
+        // v4 keeps the v3 sample protocol and also binds the automatic
+        // baseline to the actual source file behind a reusable path.
+        "desktop-camera-match-v4|" + (sourceIdentity ?? "unknown") + "|" + decoderStamp + "|" +
+            CacheKey.encodedConfiguration(cameraMatchSettings) + "|" +
+            (rawPreviewEdge.map(String.init) ?? "full")
     }
 }
 

@@ -171,3 +171,10 @@ table hash and the calibration scope.
 23 new colour film profiles prepared by Noah Haasis for Negs using Andrea Volpato's spektrafilm method, CC BY-SA 4.0.
 The pinned revision, input/output hashes, authorship, adaptations and engine differences are recorded in
 `engine/resources_product/UPSTREAM.json` and `engine/resources_product/NEGS-PROFILES-NOTICE.md`.
+
+## Negs cinema print films (experimental)
+
+Four Fujifilm Eterna-CP print films and Agfa Print CP30 are separate printing
+choices on both platforms. Noah Haasis prepared the data using Andrea Volpato’s
+spektrafilm method. See the [CC BY-SA 4.0 attribution and adaptation notes](../engine/resources_product/NEGS-PROFILES-NOTICE.md#experimental-cinema-print-films)
+for the reference illuminant, per-negative calibration, limitations and reproduction steps.

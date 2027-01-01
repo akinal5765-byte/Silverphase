@@ -113,7 +113,7 @@ enum MobileProcessContract {
         let film = values["film_stock"]?.stringValue ?? "kodak_portra_400"
         let positive = StockCatalog.shared.stock(film)?.isPositive == true
         let paper = values["print_stock"]?.stringValue ?? "kodak_supra_endura"
-        let monoPaper = StockCatalog.shared.stock(paper)?.isMonochrome == true
+        let calibrated = StockCatalog.shared.stock(paper)?.supportsHighlightExpansion != false
         let upstreamBW = ownGrain(film) != 1
         let scan = positive || values["scan_film"]?.boolValue == true
         values["film_colour_active"] = .bool(rendersFilmColour(recipe))
@@ -146,7 +146,7 @@ enum MobileProcessContract {
         let effects = bool("_printEffects", true)
         values["glare_active"] = .bool(!scan && !di && !digital && effects && values["glare_active"]?.boolValue == true)
         if !effects { values["preflash_exposure"] = .double(0) }
-        values["extended_dynamic_range"] = .bool(!scan && !di && !digital && !monoPaper && values["extended_dynamic_range"]?.boolValue == true)
+        values["extended_dynamic_range"] = .bool(!scan && !di && !digital && calibrated && values["extended_dynamic_range"]?.boolValue == true)
         if scan || di || digital { values["enlarger_diffusion_active"] = .bool(false) }
         if di || digital { values["scene_latitude_active"] = .bool(false) }
         if recipe["film_format_mm"] == nil || recipe["_filmFrame"] != nil || recipe["_filmSide"] != nil {
@@ -181,13 +181,21 @@ enum MobileCameraPrep {
     static let decodeStamp = "_matchedCameraDecode"
     static let resultKeys = [baseline, limited, failure, decodeStamp]
 
-    static func invalidateDecode(_ stamp: String, in recipe: inout [String: WireValue]) {
-        guard enabled(recipe), recipe[decodeStamp]?.stringValue != stamp else { return }
+    static func invalidateDecode(_ stamp: String, in recipe: inout [String: WireValue],
+                                 holdingFrom start: [String: WireValue]? = nil) {
+        guard enabled(recipe),
+              recipe[decodeStamp]?.stringValue != MobileRAWInput.matchStamp(stamp, recipe: start ?? recipe) else { return }
         for key in resultKeys { recipe[key] = nil }
     }
     static let range = -CameraBrightnessFit.limit...CameraBrightnessFit.limit
 
     static func enabled(_ recipe: [String: WireValue]) -> Bool { recipe[match]?.boolValue == true }
+
+    static func needsMatch(_ recipe: [String: WireValue]) -> Bool {
+        MobileProcessContract.rendersFilmColour(recipe) && enabled(recipe)
+            && recipe["digital_intermediate"]?.boolValue != true
+            && recipe[baseline] == nil && recipe[failure] == nil
+    }
 
     static func selectMeter(_ id: String, in recipe: inout [String: WireValue]) {
         guard id != EditorMeter.legacy else { return }

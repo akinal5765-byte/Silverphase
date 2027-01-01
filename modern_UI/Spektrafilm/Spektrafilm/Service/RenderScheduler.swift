@@ -169,7 +169,12 @@ final class RenderScheduler {
         while !Task.isCancelled, gen == generation, let sid = sessionID {
             guard pending else { return }
             let (delta, layers) = wanted.delta(from: sent)
-            if delta.isEmpty && desiredPreviewEdge == renderedPreviewEdge { return }
+            if delta.isEmpty && desiredPreviewEdge == renderedPreviewEdge {
+                // Non-rendering metadata (e.g. fit provenance at exactly
+                // zero EV) changed. No pixels are owed; settle the request.
+                sent = wanted
+                return
+            }
             let shoot = layers.contains(.shoot)
             let window = interacting ? min(debounce.print, .milliseconds(16)) : (shoot ? debounce.shoot : debounce.print)
             // Only what is left of the window since the last edit: a lone
@@ -198,7 +203,11 @@ final class RenderScheduler {
             if targetEdge != renderedPreviewEdge, let targetEdge {
                 d2["preview_long_edge"] = .double(Double(targetEdge))
             }
-            if d2.isEmpty { continue }
+            if d2.isEmpty {
+                sent = target
+                renderedPreviewEdge = targetEdge
+                continue
+            }
             onBusy?(true)
             do {
                 let trace = PerformanceTrace.begin("Interactive Render")

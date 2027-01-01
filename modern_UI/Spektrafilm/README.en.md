@@ -25,6 +25,8 @@ Use **Presets…** to save the current edit locally and apply it to one photo or
 
 **Grading** has three tools with independent bypass and copy settings. **HSL** adjusts hue, saturation and lightness in eight colour bands. In **Colour Wheels**, select shadows, midtones or highlights. Drag around the wheel to choose a hue and outwards to add colour, or use the rulers for fine control. Double-click the wheel handle to reset only its hue and saturation, keeping lightness and the other wheels. Increase Balance to extend the highlights and Blending to soften transitions. In **Global Colour**, Vibrance favours muted colours and Saturation affects the whole image. Bypass keeps your values. Grading acts on the finished ProPhoto image and skips Cineon DI. See the [current UI specification](../design/UI-SPEC.md).
 
+Drop photos or folders onto the editor window to add them to its current sequence. New photos follow the existing sequence in drop order; the open image, current multi-selection and its edits are unchanged. Repeated paths are ignored. Use File → Open (⌘O) to replace the sequence. Lightroom external editing and an active batch export do not accept drops.
+
 ## Build
 
 Requires Apple silicon, macOS 15 or later, and Xcode with the Metal toolchain (Xcode 27.1 in the documented setup). If Command Line Tools is selected, set `DEVELOPER_DIR=/Applications/Xcode-27.1.app/Contents/Developer` for the commands below. Run from the repository root:

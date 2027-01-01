@@ -355,6 +355,40 @@ final class StockListTests: XCTestCase {
         XCTAssertEqual(StockCatalog(stocks: [mono, neutral]).defaultPaper(for: mono)?.id, neutral.id)
     }
 
+    func testNegsPrintFilmsUseOnlyThePrintSlotAndPreservePairings() throws {
+        let catalog = StockCatalog.shared
+        let ids = ["agfa_print_cp30_negs", "fujifilm_eterna_cp_3513di_negs",
+                   "fujifilm_eterna_cp_3514di_negs", "fujifilm_eterna_cp_3521xd_negs",
+                   "fujifilm_eterna_cp_3523xd_negs"]
+        let choices = MaterialBrowserChoice.choices(catalog: catalog, tab: .paper, filter: .experimental,
+                                                    query: "Negs", favorites: [], recent: [])
+        XCTAssertEqual(choices.map(\.id), ids)
+        for id in ids {
+            let print = try XCTUnwrap(catalog.stock(id))
+            XCTAssertTrue(print.isPrintFilm && print.isCine && print.isExperimental && !print.isFilm)
+            XCTAssertEqual(print.sourceBadgeTitle, "Negs")
+            XCTAssertEqual(print.materialKind, .printFilm)
+            XCTAssertNil(print.speedLabel)
+            XCTAssertNil(print.pairedFilm)
+            var recipe = FilmParams.default
+            recipe.printStock = id
+            XCTAssertFalse(recipe.effectiveExtendedDynamicRange)
+            XCTAssertFalse(ClipboardItem.supported(in: recipe).contains(.hdr))
+            XCTAssertTrue(recipe.extendedDynamicRange)
+            recipe.printStock = "kodak_2383"
+            XCTAssertTrue(recipe.effectiveExtendedDynamicRange)
+            XCTAssertFalse(print.hasPreviewLUT)
+            XCTAssertFalse(catalog.films.contains(print))
+            XCTAssertFalse(catalog.films.contains { $0.targetPrint == id })
+        }
+        for film in catalog.films where film.id.hasPrefix("fujifilm_eterna_") && film.isNegs {
+            XCTAssertEqual(catalog.defaultPaper(for: film)?.id, "kodak_2383")
+        }
+        XCTAssertEqual(catalog.stock("kodak_2383")?.materialKind, .printFilm)
+        XCTAssertEqual(catalog.stock("silverphase_neutral_bw_print_experimental")?.id, "ilford_multigrade_iv_rc")
+        XCTAssertNil(catalog.stock("fujifilm_eterna_cp_3512_negs"))
+    }
+
     func testNegsFilmsAreSelectableOnlyInExperimentalAndKeepTheirSource() throws {
         let catalog = StockCatalog.shared
         let imported = catalog.films.filter(\.isNegs)
@@ -386,7 +420,7 @@ final class StockListTests: XCTestCase {
     func testAllMaterialPackagingArtworkDecodesFromBundle() throws {
         let catalog = StockCatalog.shared
         let publicStocks = catalog.stocks.filter { !$0.isLocalExperimental }
-        XCTAssertEqual(publicStocks.count, 86)
+        XCTAssertEqual(publicStocks.count, 91)
         var artworkURLs = Set<URL>()
         for stock in publicStocks {
             let url = try XCTUnwrap(stock.packagingArtworkURL, stock.id)
@@ -403,7 +437,7 @@ final class StockListTests: XCTestCase {
                 kCGImageSourceThumbnailMaxPixelSize: 224,
             ] as CFDictionary), stock.id)
         }
-        XCTAssertEqual(artworkURLs.count, 80)
+        XCTAssertEqual(artworkURLs.count, 85)
         for id in [MaterialBrowserChoice.scanID, MaterialBrowserChoice.diID] {
             let choice = MaterialBrowserChoice(id: id, stock: nil)
             let url = try XCTUnwrap(choice.artworkURL, id)

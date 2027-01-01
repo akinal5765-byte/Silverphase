@@ -37,6 +37,112 @@ final class SessionDisplayCacheTests: XCTestCase {
         }
     }
 
+    func testFileIdentitySurvivesRenameButRejectsReplacementAndMissingFiles() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let original = directory.appending(path: "a.arw")
+        let renamed = directory.appending(path: "b.arw")
+        try Data([1, 2, 3]).write(to: original)
+        let initial = try XCTUnwrap(CacheKey.fileIdentity(for: original))
+        try FileManager.default.moveItem(at: original, to: renamed)
+        XCTAssertEqual(CacheKey.fileIdentity(for: renamed), initial)
+        XCTAssertNil(CacheKey.fileIdentity(for: original))
+        try Data([4, 5, 6]).write(to: renamed, options: .atomic)
+        let replacement = try XCTUnwrap(CacheKey.fileIdentity(for: renamed))
+        XCTAssertNotEqual(replacement, initial)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 100)], ofItemAtPath: renamed.path)
+        XCTAssertNotEqual(CacheKey.fileIdentity(for: renamed), replacement)
+    }
+
+    func testPrintIdentityKeepsExactWireValuesAndEngineFraming() {
+        var a = FilmParams.default
+        a.exposureCompensationEV = 1.23401
+        var b = a
+        b.exposureCompensationEV = 1.23402
+        XCTAssertNotEqual(Session.printStamp(a), Session.printStamp(b))
+        a.filmEdge.active = true
+        b = a
+        b.filmEdge.framing = "different-cut"
+        XCTAssertNotEqual(Session.printStamp(a), Session.printStamp(b))
+    }
+
+    func testSelectOnlyPublishesVerifiedResidentPrintAndOriginal() throws {
+        let directory = cacheRoot()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let previous = Sidecar.storeDirectory
+        Sidecar.useStore(at: directory)
+        defer { Sidecar.useStore(at: previous); try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "a.tif")
+        let second = directory.appending(path: "b.tif")
+        try PortTestFrame.write(to: url)
+        try PortTestFrame.write(to: second, highContrast: true)
+        let session = Session(diagnostics: try freshDiagnostics())
+        session.diagnostics.noteCapabilities(json: nil, version: "test")
+        let store = session.renderer.store
+        let original = try XCTUnwrap(store.makeWritable(width: 16, height: 12))
+        let print = try XCTUnwrap(store.makeWritable(width: 16, height: 12))
+        let saved = Sidecar()
+        try saved.save(for: url)
+        let source = Session.displayCacheKey(url: url, settings: saved.decode,
+            previewLongEdge: session.previewLongEdge, engineVersion: "test")
+        let key = Session.printCacheKey(url: url, params: saved.params, decode: saved.decode, tier: .live,
+            previewLongEdge: session.previewLongEdge, engineVersion: "test")
+        store.setSource(original, for: url, cacheKey: source)
+        store.setPrint(print, for: url, cacheKey: key)
+        // All assertions inspect the synchronous first picture, before the
+        // queued decoder can hide an incorrect resident restoration.
+        session.select(url)
+        XCTAssertTrue(session.renderer.live === print)
+        XCTAssertTrue(session.renderer.original === original)
+        session.setTemperature(7100)
+        session.select(second)
+        session.select(url)
+        XCTAssertEqual(session.sidecar.decode.temperature, 7100)
+        XCTAssertNil(session.renderer.live)
+        XCTAssertNil(session.renderer.original)
+        XCTAssertNil(store.print(for: url))
+
+        session.select(second)
+        try saved.save(for: url)
+        store.setPrint(print, for: url) // unkeyed interactive draft
+        store.setSource(original, for: url)
+        session.select(url)
+        XCTAssertNil(session.renderer.live)
+        XCTAssertNil(session.renderer.original)
+
+        session.select(second)
+        store.setPrint(print, for: url, cacheKey: key)
+        store.setSource(original, for: url, cacheKey: source)
+        try Data(contentsOf: second).write(to: url, options: .atomic)
+        session.select(url)
+        XCTAssertNil(session.renderer.live)
+        XCTAssertNil(session.renderer.original)
+        XCTAssertEqual(session.decodeCount, 0)
+        session.remove(url)
+    }
+
+    func testCameraFitStampBindsWBAndReturnsOnlyToFullMatchingDecode() {
+        let url = URL(fileURLWithPath: "/nonexistent/case.ARW")
+        let original = DecodeKey(url: url, settings: DecodeSettings(), decoderVersion: "9")
+        var replaced = original
+        replaced.sourceIdentity = "first"
+        let firstFit = replaced.cameraMatchStamp()
+        replaced.sourceIdentity = "replacement"
+        XCTAssertNotEqual(firstFit, replaced.cameraMatchStamp())
+        var changed = original.settings
+        changed.temperature = 6500 // readout only while as-shot
+        let asShot = DecodeKey(url: url, settings: changed, decoderVersion: "9")
+        XCTAssertEqual(asShot.cameraMatchStamp(), original.cameraMatchStamp())
+        changed.whiteBalance = .custom
+        let warmer = DecodeKey(url: url, settings: changed, decoderVersion: "9")
+        XCTAssertNotEqual(warmer.cameraMatchStamp(), original.cameraMatchStamp())
+        XCTAssertNotEqual(warmer.cameraMatchStamp(rawPreviewEdge: 1600), warmer.cameraMatchStamp())
+        changed.tint = 15
+        let tinted = DecodeKey(url: url, settings: changed, decoderVersion: "9")
+        XCTAssertNotEqual(warmer.cameraMatchStamp(), tinted.cameraMatchStamp())
+    }
+
     func testDecodeChangeReplacesOnlyAutomaticCameraExposure() {
         var tone = CameraTone()
         tone.matchesCameraBrightness = true

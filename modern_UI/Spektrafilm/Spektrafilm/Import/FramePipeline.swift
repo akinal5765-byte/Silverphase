@@ -130,3 +130,55 @@ final class FramePipeline: @unchecked Sendable {
     private func recordRun() { lock.withLock { _jobsRun += 1 } }
     private func recordSkipped() { lock.withLock { _jobsSkipped += 1 } }
 }
+
+/// One rendezvous per adopted RAW decode. A caller such as Export can
+/// enter develop while load is still rendering Original. Joining load
+/// itself here would deadlock, since its tail joins the same develop.
+@MainActor
+final class RAWPreparation {
+    /// Optional throughput optimization, never a memory refusal. Two
+    /// simultaneous independent RAW looks need temporary buffers. A 33 MP
+    /// real-photo probe measured ~1.10 GB incremental peak in parallel versus
+    /// ~0.97 GB serial; allow a conservative 48 B/native pixel + 256 MB and
+    /// leave the user's live memory reserve intact.
+    nonisolated static func allowsParallel(size: CGSize, freeBytes: UInt64, reserveBytes: UInt64) -> Bool {
+        let pixels = Double(size.width * size.height)
+        guard size.width > 0, size.height > 0, pixels.isFinite, pixels <= 96_000_000 else { return false }
+        let extra = UInt64(pixels * 48) + 256_000_000
+        return freeBytes >= reserveBytes && freeBytes - reserveBytes >= extra
+    }
+
+    private let admitted: Bool
+    private var result: Bool?
+    private var waiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
+
+    init(admitted: Bool) {
+        self.admitted = admitted
+    }
+
+    /// Only independent linear work can bypass the display barrier.
+    /// Recheck geometry and pressure when the develop actually starts.
+    func mayOverlap(independent: Bool, withinBudget: @autoclosure () -> Bool) -> Bool {
+        result == nil && admitted && independent && withinBudget()
+    }
+
+    func finishDisplay(accepted: Bool) {
+        guard result == nil else { return }
+        result = accepted
+        for waiter in waiters.values { waiter.resume(returning: accepted) }
+        waiters.removeAll()
+    }
+
+    func waitForDisplay() async -> Bool {
+        guard !Task.isCancelled else { return false }
+        if let result { return result }
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { waiter in
+                waiters[id] = waiter
+            }
+        } onCancel: {
+            Task { @MainActor in self.waiters.removeValue(forKey: id)?.resume(returning: false) }
+        }
+    }
+}

@@ -75,7 +75,7 @@ struct PrintProfileSection: View {
             out.append(StockList.Row(id: "__group_" + group.title,
                                      name: L(paperGroup: group.title), isHeader: true))
             out += group.papers.map {
-                StockList.Row(id: $0.id, name: MaterialBrowserChoice(id: $0.id, stock: $0).title, isCine: $0.isCine,
+                StockList.Row(id: $0.id, name: $0.name, isCine: $0.isCine,
                               help: filmIsPositive ? "" : helpFor($0.id),
                               enabled: !filmIsPositive,
                               disabledReason: filmIsPositive ? Self.positiveOnlyReason : "")

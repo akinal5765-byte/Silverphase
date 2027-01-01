@@ -82,7 +82,7 @@ enum CameraBrightnessFit {
         }
     }
 
-    static func fit(_ reference: Sample, isolation: isolated (any Actor)? = #isolation, trial: (Double) async throws -> Sample) async throws -> Fit {
+    static func fit(_ reference: Sample, previewSeed: Double? = nil, isolation: isolated (any Actor)? = #isolation, trial: (Double) async throws -> Sample) async throws -> Fit {
         // The target determines which ranks count. A dark scene never gets
         // pushed to a generic middle grey.
         let usable = reference.quantiles.indices.filter { (0.020...0.692).contains(reference.quantiles[$0]) }
@@ -98,6 +98,33 @@ enum CameraBrightnessFit {
         let initialError = error(baseline)
         if abs(initialError) < 0.025 { return Fit(exposure: 0, highlightLimited: false) }
         let budget = max(baseline.nearWhite, reference.nearWhite) + 0.01
+        // A previously fitted neighbouring WB is often close. Only accept the
+        // hint after evaluating this decode, with the same convergence and
+        // highlight limits as the ordinary binary search. The settled/native
+        // call supplies no hint and follows the original exact path.
+        if let hint = previewSeed, hint.isFinite, hint != 0, abs(hint) <= limit,
+           (hint > 0) == (initialError < 0) {
+            let sample = try await trial(hint)
+            let residual = error(sample)
+            if abs(residual) < 0.025, hint <= 0 || sample.nearWhite <= budget {
+                return Fit(exposure: hint, highlightLimited: false)
+            }
+            // Estimate a neighbouring root from the two actual trials. This
+            // is only a candidate, not a new error tolerance or highlight rule.
+            // A nonlinear or clipped result simply falls back to the same
+            // bounded search, which the native path always uses.
+            let slope = (residual - initialError) / hint
+            if slope.isFinite, slope > 0.05 {
+                let candidate = hint - residual / slope
+                if candidate.isFinite, abs(candidate) <= limit, abs(candidate - hint) > 0.01,
+                   (candidate > 0) == (initialError < 0) {
+                    let corrected = try await trial(candidate)
+                    if abs(error(corrected)) < 0.025, candidate <= 0 || corrected.nearWhite <= budget {
+                        return Fit(exposure: candidate, highlightLimited: false)
+                    }
+                }
+            }
+        }
         let boundary = initialError < 0 ? limit : -limit
         let endpoint = try await trial(boundary)
         let endpointError = error(endpoint)

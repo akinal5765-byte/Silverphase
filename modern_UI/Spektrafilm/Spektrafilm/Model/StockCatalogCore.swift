@@ -85,6 +85,11 @@ struct Stock: Codable, Identifiable, Hashable, Sendable {
     let speedUnit: String?
     let speedSource: String?
     var channelModel: String? = nil
+    var support: String? = nil
+    var hasHighlightExpansion: Bool? = nil
+
+    // Legacy catalogs lacked this field. Preserve their monochrome rule.
+    var supportsHighlightExpansion: Bool { hasHighlightExpansion ?? !isMonochrome }
 
     var speedLabel: String? {
         guard isFilm, let nominalSpeed else { return nil }
@@ -92,7 +97,9 @@ struct Stock: Codable, Identifiable, Hashable, Sendable {
     }
 
     var isFilm: Bool { stage == "filming" }
+    /// Legacy picker/recipe slot includes paper and release print film.
     var isPaper: Bool { stage == "printing" }
+    var isPrintFilm: Bool { isPaper && support == "film" }
     var isMonochrome: Bool { channelModel == "bw" || channelModel == "monochrome" || channelModel == "chromogenic_monochrome" }
     var isCine: Bool { use == "cine" }
     /// A reversal (slide) film: Provia, Velvia, Ektachrome, Kodachrome.
@@ -106,7 +113,7 @@ struct Stock: Codable, Identifiable, Hashable, Sendable {
     /// Stable catalog identity, independent of localized display names.
     var isLocalExperimental: Bool { isFilm && id.hasSuffix("_experimental") }
     var isFotufilm: Bool { isFilm && id.hasSuffix("_fotufilm") }
-    var isNegs: Bool { isFilm && id.hasSuffix("_negs") }
+    var isNegs: Bool { (isFilm || isPrintFilm) && id.hasSuffix("_negs") }
     var sourceBadgeTitle: String? { isNegs ? "Negs" : isFotufilm ? "Fotufilm" : nil }
     var accessibilitySourceSuffix: String { sourceBadgeTitle.map { ", " + $0 } ?? "" }
     var isExperimental: Bool { isLocalExperimental || sourceBadgeTitle != nil }
@@ -136,10 +143,11 @@ struct Stock: Codable, Identifiable, Hashable, Sendable {
     }
 
     enum MaterialKind: String, Sendable {
-        case positive, negative, blackWhitePositive, blackWhiteNegative, paper, blackWhitePaper
+        case positive, negative, blackWhitePositive, blackWhiteNegative, paper, blackWhitePaper, printFilm
     }
 
     var materialKind: MaterialKind {
+        if isPrintFilm { return .printFilm }
         if isPaper { return isMonochrome ? .blackWhitePaper : .paper }
         if isPositive { return isMonochrome ? .blackWhitePositive : .positive }
         return isMonochrome ? .blackWhiteNegative : .negative

@@ -75,9 +75,9 @@ final class MobileWorkGate: @unchecked Sendable {
 /// calibrated linear ProPhoto primaries rather than interpreting video as RAW.
 enum MobileInputColor {
     struct DecoderChanged: Error {}
-    static let rawVersionKey = "_rawRequestedVersion"
-    static let rawDecodeLocalContrastKey = "_rawDecodeLocalContrast"
-    static let rawDecodeSharpeningKey = "_rawDecodeSharpening"
+    static let rawVersionKey = MobileRAWInput.versionKey
+    static let rawDecodeLocalContrastKey = MobileRAWInput.contrastKey
+    static let rawDecodeSharpeningKey = MobileRAWInput.sharpeningKey
     static func applyRAWDecodeSharpening(_ raw: CIRAWFilter, recipe: [String: WireValue]) {
         RAWDecodeSharpening.apply(to: raw, useSystemDefault: recipe[rawDecodeSharpeningKey]?.boolValue == true)
     }
@@ -170,12 +170,35 @@ actor MobileEngine {
     private var appliedRecipe: [String: WireValue] = [:]
     private var appliedWire: [String: WireValue] = [:]
     private let device = MTLCreateSystemDefaultDevice()
-    // Reuse CI setup, never a mutable RAW filter or a previous frame's pixels.
+    // Actor-confined. Only synchronous render(toBitmap:) consumes the draft
+    // graph. No lazy CIImage can escape a tick and observe a later mutation.
+    private struct LiveRAW {
+        let key: MobileRAWInput.LiveKey
+        let filter: CIRAWFilter
+        let extent: CGRect
+        let info: [String: WireValue]
+    }
+    private var liveRAW: LiveRAW?
     private var liveRAWContext: CIContext?
+
+    // One 256px unframed scene-linear input plus the display quantiles.
+    // spk_open_device borrows its buffer synchronously and never mutates it.
+    private struct Meter {
+        let key: MobileRAWInput
+        let reference: CameraBrightnessFit.Sample
+        var linear: (buffer: MTLBuffer, width: Int, height: Int, info: [String: WireValue])?
+    }
+    private var meter: Meter?
+#if DEBUG
+    private(set) var meterReferenceHits = 0
+    private(set) var meterLinearHits = 0
+    private(set) var liveFilterHits = 0
+    private(set) var liveReplacements = 0
+#endif
     private var outputPipeline: MobileColorPipeline?
     private var progressHandler: (@Sendable (String) -> Void)?
-    // Imported URLs are immutable, app-owned copies. Keep only small metadata,
-    // never a RAW filter/decoded frame, across interactive parameter changes.
+    // Metadata includes native dimensions and therefore follows decoder changes.
+    private var metadataVersion: String?
     private var metadataURL: URL?
     private var metadataCache: MobileImageMetadata?
     private var captureURL: URL?
@@ -201,23 +224,73 @@ actor MobileEngine {
         if let session { spk_session_release(session) }
         session = nil; sourceURL = nil; original = nil; openedMP = 0; appliedRecipe = [:]; appliedWire = [:]
     }
-    func close() {
-        releaseSession()
+    private func discardDraft() {
+        liveRAW = nil
         liveRAWContext?.clearCaches()
         liveRAWContext = nil
+    }
+
+    private func resetEngine() {
+        releaseSession()
+        discardDraft()
         if let engine { spk_engine_destroy(engine) }
         engine = nil
     }
 
+    func close() {
+        resetEngine()
+        meter = nil
+    }
+
+    private func cachedMetadata(_ url: URL) -> MobileImageMetadata? {
+        guard metadataURL == url, let metadataCache,
+              !metadataCache.isRaw || metadataVersion == RAWDecoder.knownVersion(for: url) else { return nil }
+        return metadataCache
+    }
+
+    private func checkDecoder(_ url: URL, recipe: [String: WireValue]) throws {
+        try Task.checkCancellation()
+        try workGate.check()
+        if let requested = recipe[MobileInputColor.rawVersionKey]?.stringValue,
+           RAWDecoder.knownVersion(for: url) != requested { throw MobileInputColor.DecoderChanged() }
+    }
+
+    private func cameraReference(_ url: URL, recipe: [String: WireValue], space: CGColorSpace) throws -> CameraBrightnessFit.Sample {
+        try checkDecoder(url, recipe: recipe)
+        let key = MobileRAWInput(url: url, recipe: recipe, knownVersion: RAWDecoder.knownVersion(for: url))
+        if let meter, meter.key == key {
+#if DEBUG
+            meterReferenceHits += 1
+#endif
+            return meter.reference
+        }
+        meter = nil
+        // Drain the display graph before materializing the linear probe. Never
+        // retain a full RAW or evaluate both looks in parallel on a phone.
+        let reference = try autoreleasepool {
+            guard let device, let image = MobileInputColor.displayRAW(url, recipe: recipe, maxEdge: 1024) else {
+                throw CameraBrightnessFit.Failure.reference
+            }
+            try checkDecoder(url, recipe: recipe)
+            let context = MobileInputColor.context(device: device)
+            defer { context.clearCaches() }
+            return try CameraBrightnessFit.reference(display: image, context: context, space: space)
+        }
+        try checkDecoder(url, recipe: recipe)
+        if let key { meter = Meter(key: key, reference: reference) }
+        return reference
+    }
+
     func matchCameraBrightness(url: URL, recipe: [String: WireValue]) async throws -> CameraBrightnessFit.Fit {
-        let metadata = MobileImageMetadata.read(url)
+        try checkDecoder(url, recipe: recipe)
+        discardDraft()
+        // Release a large editor arena before checking native DNG headroom.
+        if sourceURL != url || openedMP > Self.liveReopenLimitMP { resetEngine() }
+        let metadata = cachedMetadata(url) ?? MobileImageMetadata.read(url)
         guard metadata.isRaw, let space = CGColorSpace(name: CGColorSpace.sRGB) else {
             throw CameraBrightnessFit.Failure.reference
         }
-        guard let device, let image = MobileInputColor.displayRAW(url, recipe: recipe, maxEdge: 1024) else {
-            throw CameraBrightnessFit.Failure.reference
-        }
-        let reference = try CameraBrightnessFit.reference(display: image, context: MobileInputColor.context(device: device), space: space)
+        let reference = try cameraReference(url, recipe: recipe, space: space)
         var neutral = recipe.filter { key, _ in
             !MobileProcessContract.cameraToneKeys.contains(key) &&
                 ![MobileCameraPrep.match, MobileSimulationSize.key, "_printBrightnessStops", "print_exposure",
@@ -233,12 +306,15 @@ actor MobileEngine {
         neutral["film_concentration"] = .double(100)
         let settings = neutral
         let mp = MobilePreviewPolicy.megapixels(edge: CameraBrightnessFit.edge, aspect: metadata.aspect)
-        return try await CameraBrightnessFit.fit(reference) { ev in
+        let fit = try await CameraBrightnessFit.fit(reference) { ev in
+            try self.checkDecoder(url, recipe: settings)
             var trial = settings
             trial[MobileCameraPrep.exposure] = .double(ev)
             let result = try self.render(url: url, recipe: trial, megapixels: mp, inputMetadata: metadata, purpose: .brightnessProbe)
             return try CameraBrightnessFit.Sample(result.image, space: space)
         }
+        try checkDecoder(url, recipe: recipe)
+        return fit
     }
 
     // These consumers never display a before/after comparison. Do not use
@@ -248,8 +324,9 @@ actor MobileEngine {
     func render(url: URL, recipe: [String: WireValue], megapixels: Double = 2, geometry: MobileGeometry = MobileGeometry(), inputMetadata: MobileImageMetadata? = nil, purpose: RenderPurpose = .standard,
                 galleryTrace: GalleryRenderTrace? = nil) throws -> MobileRender {
         try autoreleasepool {
-            try Task.checkCancellation()
-            try workGate.check()
+            try checkDecoder(url, recipe: recipe)
+            if meter?.key.url != url { meter = nil }
+            if recipe["_interactivePreview"]?.boolValue != true { discardDraft() }
             let brightnessProbe = purpose == .brightnessProbe
             var suppliedMetadata = inputMetadata
 #if DEBUG
@@ -260,12 +337,13 @@ actor MobileEngine {
             if ProcessInfo.processInfo.arguments.contains("--audit-export-legacy-work") {
                 metadata = MobileImageMetadata.read(url)
             } else {
-                metadata = suppliedMetadata ?? (metadataURL == url ? metadataCache : nil) ?? MobileImageMetadata.read(url)
+                metadata = suppliedMetadata ?? cachedMetadata(url) ?? MobileImageMetadata.read(url)
             }
 #else
-            metadata = suppliedMetadata ?? (metadataURL == url ? metadataCache : nil) ?? MobileImageMetadata.read(url)
+            metadata = suppliedMetadata ?? cachedMetadata(url) ?? MobileImageMetadata.read(url)
 #endif
             metadataURL = url; metadataCache = metadata
+            metadataVersion = metadata.isRaw ? RAWDecoder.knownVersion(for: url) : nil
             galleryTrace?.mark("metadata ready; RAW=\(metadata.isRaw)")
             let aspect = sourceURL == url ? decodeInfo["_sourceAspect"]?.doubleValue ?? metadata.aspect : metadata.aspect
             var delta = try processWire(recipe, aspect: aspect, orientedAspect: metadata.aspect, geometry: geometry)
@@ -331,13 +409,24 @@ actor MobileEngine {
             let filmChanged = appliedRecipe["film_stock"] != recipe["film_stock"]
             let decodeChanged = MobileProcessContract.mixesFilm(appliedRecipe) != MobileProcessContract.mixesFilm(recipe) || MobileProcessContract.rendersFilmColour(appliedRecipe) != MobileProcessContract.rendersFilmColour(recipe) || [MobileInputColor.rawVersionKey, MobileInputColor.rawDecodeSharpeningKey, MobileInputColor.rawDecodeLocalContrastKey, "_temperature", "_tint", "_lens", "overscan_active", "overscan_format", "date_imprint_active", "date_imprint_style", "date_imprint_placement", MobileSimulationSize.key].contains { appliedRecipe[$0] != recipe[$0] } || (decodeInfo["_draft"]?.boolValue == true && recipe["_interactivePreview"]?.boolValue != true)
             if appliedPurpose != purpose || sourceURL != url || openedMP != megapixels || session == nil || removedOverride || filmChanged || decodeChanged || ((presentation || recipe[MobileSimulationSize.key] != nil) && appliedGeometry != geometry) {
-                // Like gallery renders, a camera print can reuse the Metal
-                // pipelines after releasing the same shot's brightness probe.
-                let fromProbe = purpose == .cameraPreview && appliedPurpose == .brightnessProbe && sourceURL == url
-                let keepKernels = fromProbe || (recipe["_galleryPreview"]?.boolValue == true && engine != nil)
-                    || (recipe["_interactivePreview"]?.boolValue == true && sourceURL == url
-                        && openedMP == megapixels && megapixels <= Self.liveReopenLimitMP)
-                if keepKernels { releaseSession() } else { close() }
+                let sameLiveTier = recipe["_interactivePreview"]?.boolValue == true && sourceURL == url
+                    && openedMP == megapixels && megapixels <= Self.liveReopenLimitMP
+                // Only the source changes. The native streaming API invalidates
+                // all negative/meter state, retaining the material setup.
+                let replaceFrame = sameLiveTier && purpose == .standard && appliedPurpose == purpose
+                    && metadata.isRaw && decodeInfo["_draft"]?.boolValue == true
+                    && !MobileProcessContract.mixesFilm(recipe) && delta == appliedWire
+                    && appliedGeometry == geometry && !removedOverride && !filmChanged
+                    && appliedRecipe["_lens"] == recipe["_lens"]
+                    && (appliedRecipe["_temperature"] != recipe["_temperature"] || appliedRecipe["_tint"] != recipe["_tint"])
+                let probeTransition = sourceURL == url && recipe["_exporting"]?.boolValue != true &&
+                    (appliedPurpose == .brightnessProbe || (brightnessProbe && openedMP <= Self.liveReopenLimitMP))
+                let keepKernels = probeTransition || sameLiveTier || recipe["_galleryPreview"]?.boolValue == true
+                if !keepKernels { resetEngine() } else if !replaceFrame { releaseSession() }
+                // A cancelled decode may already have updated decodeInfo. Never
+                // leave the previous source paired with the next frame's info.
+                var installed = false
+                defer { if !installed { releaseSession(); discardDraft() } }
                 guard let device,
                       let resources = Bundle.main.url(forResource: "engine", withExtension: nil, subdirectory: StockCatalog.resourceDirectory) else {
                     throw MobileFailure.message(TDetached("No Metal device, or the bundled engine resources are missing", "缺少 Metal 设备或随包引擎资源", "缺少 Metal 設備或隨包引擎資源"))
@@ -351,11 +440,11 @@ actor MobileEngine {
                 try Task.checkCancellation()
                 traceExport("before-decode")
                 galleryTrace?.mark("decode start")
-                let decoded = try decode(url: url, megapixels: megapixels, device: device, recipe: recipe,
-                                         geometry: geometry, metadata: metadata, purpose: purpose, galleryTrace: galleryTrace)
+                let decoded = try sessionInput(url: url, megapixels: megapixels, device: device, recipe: recipe,
+                                               geometry: geometry, metadata: metadata, purpose: purpose, galleryTrace: galleryTrace)
                 galleryTrace?.mark("decode end \(decoded.width)x\(decoded.height)")
                 traceExport("decoded")
-                try Task.checkCancellation()
+                try checkDecoder(url, recipe: recipe)
                 // Decode can refine the sensor aspect. Only the uncropped auto
                 // format depends on it. The crop override uses the oriented aspect.
                 if let sensorAspect = decodeInfo["_sourceAspect"]?.doubleValue, sensorAspect != aspect,
@@ -366,12 +455,20 @@ actor MobileEngine {
                 }
                 var input = spk_device_image(buffer: Unmanaged.passUnretained(decoded.buffer as AnyObject).toOpaque(),
                                              width: UInt32(decoded.width), height: UInt32(decoded.height), channels: 4)
-                var openingDelta = delta
-                openingDelta["product_defaults"] = .bool(true)
-                let openingJSON = String(decoding: try JSONEncoder().encode(openingDelta), as: UTF8.self)
-                galleryTrace?.mark("open session start")
-                session = spk_open_device(engine, &input, openingJSON, nil)
-                galleryTrace?.mark("open session end")
+                if replaceFrame, let session, decoded.neutral == nil, delta == appliedWire,
+                   withExtendedLifetime(decoded.buffer, { spk_replace_device_frame(session, &input) }) == SPK_OK {
+#if DEBUG
+                    liveReplacements += 1
+#endif
+                } else {
+                    if replaceFrame { releaseSession() } // e.g. decoder changed the dimensions
+                    var openingDelta = delta
+                    openingDelta["product_defaults"] = .bool(true)
+                    let openingJSON = String(decoding: try JSONEncoder().encode(openingDelta), as: UTF8.self)
+                    galleryTrace?.mark("open session start")
+                    session = withExtendedLifetime(decoded.buffer) { spk_open_device(engine, &input, openingJSON, nil) }
+                    galleryTrace?.mark("open session end")
+                }
                 guard session != nil else { close(); throw MobileFailure.message(TDetached("The image engine session could not be opened", "无法打开图像引擎会话", "無法開啟影像引擎會話")) }
                 if let base = decoded.neutral {
                     input.buffer = Unmanaged.passUnretained(base as AnyObject).toOpaque()
@@ -383,6 +480,7 @@ actor MobileEngine {
                 }
                 workGate.register(session)
                 sourceURL = url; openedMP = megapixels; original = decoded.original
+                installed = true
             } else if let session {
                 let changed = delta.filter { appliedWire[$0.key] != $0.value }
                 if !changed.isEmpty {
@@ -497,6 +595,7 @@ actor MobileEngine {
                                       decode: nil, shouldInterpolate: true, intent: .relativeColorimetric) else {
                 throw MobileFailure.message(TDetached("The colour-managed image could not be created", "无法创建带颜色配置的图像", "無法創建帶顏色設定檔的影像"))
             }
+            try checkDecoder(url, recipe: recipe)
             resolved.merge(decodeInfo) { _, new in new }
             let viewed = delta["digital_intermediate"]?.boolValue == true ? try colorPipeline().cineonView(image) : image
             return MobileRender(image: viewed, original: original, resolved: resolved, latitude: latitude, negativeWasCached: result.negative_was_cached != 0)
@@ -723,7 +822,17 @@ actor MobileEngine {
                     "數位中間片需要模擬負片。請用 TIFF 或 JPEG 匯出目前畫面。"))
             }
         }
+        try checkDecoder(url, recipe: recipe)
         let metadata = MobileImageMetadata.read(url)
+        try checkDecoder(url, recipe: recipe)
+        if metadata.isRaw, let version = recipe[MobileInputColor.rawVersionKey]?.stringValue {
+            var checked = recipe
+            let stamp = RAWDecoder.cacheStamp(version: version,
+                useSystemLocalContrast: recipe[MobileInputColor.rawDecodeLocalContrastKey]?.boolValue == true,
+                sharpening: recipe[MobileInputColor.rawDecodeSharpeningKey]?.boolValue == true)
+            MobileCameraPrep.invalidateDecode(stamp, in: &checked)
+            guard !MobileCameraPrep.needsMatch(checked) else { throw MobileInputColor.DecoderChanged() }
+        }
         let simulationSize = try MobileSimulationSize.workingSize(in: recipe, geometry: geometry, aspect: metadata.aspect)
         let mp = simulationSize.map(MobileSimulationSize.megapixels)
             ?? options.megapixels(sourceMP: metadata.megapixels, aspect: metadata.aspect, geometry: geometry)
@@ -781,6 +890,7 @@ actor MobileEngine {
                     let destination = folder.appendingPathComponent(name + ".cube")
                     try FileManager.default.copyItem(at: lut, to: destination); files.append(destination)
                 }
+                try checkDecoder(url, recipe: recipe)
                 return files
             }
             guard let renderedImage = rendered?.image else { throw MobileFailure.message(TDetached("No image was exported", "没有导出图像", "沒有匯出影像")) }
@@ -790,6 +900,7 @@ actor MobileEngine {
             rendered = nil
             try writeStandardOutput(cropped, source: url, output: output, options: options, rating: rating,
                                     recipe: recipe, wire: wire, sourceSize: sourceSize, geometry: geometry)
+            try checkDecoder(url, recipe: recipe)
             return [output]
         } catch {
             try? FileManager.default.removeItem(at: folder)
@@ -981,7 +1092,54 @@ actor MobileEngine {
         return image
     }
 
-    private func decode(url: URL, megapixels: Double, device: MTLDevice, recipe: [String: WireValue], geometry: MobileGeometry, metadata: MobileImageMetadata? = nil, purpose: RenderPurpose = .standard, galleryTrace: GalleryRenderTrace? = nil) throws -> (buffer: MTLBuffer, width: Int, height: Int, original: CGImage, neutral: MTLBuffer?) {
+    private typealias Input = (buffer: MTLBuffer, width: Int, height: Int, original: CGImage, neutral: MTLBuffer?)
+
+    private func sessionInput(url: URL, megapixels: Double, device: MTLDevice, recipe: [String: WireValue],
+                              geometry: MobileGeometry, metadata: MobileImageMetadata, purpose: RenderPurpose,
+                              galleryTrace: GalleryRenderTrace?) throws -> Input {
+        let probe = purpose == .brightnessProbe && metadata.isRaw && geometry.value.isIdentity &&
+            megapixels == MobilePreviewPolicy.megapixels(edge: CameraBrightnessFit.edge, aspect: metadata.aspect) &&
+            recipe[MobileSimulationSize.key] == nil && !MobileFilmGate.presents(recipe) &&
+            !MobileProcessContract.mixesFilm(recipe) && MobileProcessContract.rendersFilmColour(recipe) &&
+            recipe["_interactivePreview"] == nil && recipe["_galleryPreview"] == nil && recipe["_exporting"] == nil
+        let key = probe ? MobileRAWInput(url: url, recipe: recipe, knownVersion: RAWDecoder.knownVersion(for: url)) : nil
+        if let key, meter?.key == key, let linear = meter?.linear,
+           let original = Self.unusedComparison {
+            // Reuse only when the non-optional render payload is valid.
+            // A missing placeholder follows the normal decode/error path.
+            decodeInfo = linear.info
+#if DEBUG
+            meterLinearHits += 1
+#endif
+            return (linear.buffer, linear.width, linear.height, original, nil)
+        }
+        let input = try decode(url: url, megapixels: megapixels, device: device, recipe: recipe,
+                               geometry: geometry, metadata: metadata, purpose: purpose, galleryTrace: galleryTrace)
+        try checkDecoder(url, recipe: recipe)
+        if let key, meter?.key == key, input.neutral == nil, input.buffer.length <= 1_100_000 {
+            meter?.linear = (input.buffer, input.width, input.height, decodeInfo)
+        }
+        return input
+    }
+
+    private typealias RAWImages = (CIImage, CIImage?, [String: WireValue])
+
+    private func draftImage(key: MobileRAWInput.LiveKey?, recipe: [String: WireValue]) -> RAWImages? {
+        guard let key, let liveRAW, liveRAW.key == key,
+              liveRAW.filter.decoderVersion.rawValue == key.version else { return nil }
+        let raw = liveRAW.filter
+        // The key includes which axes are explicit. Clearing either axis
+        // requires a fresh as-shot filter, never the last tick's neutral.
+        if let t = recipe["_temperature"]?.doubleValue { raw.neutralTemperature = Float(t) }
+        if let t = recipe["_tint"]?.doubleValue { raw.neutralTint = Float(t) }
+        guard let image = raw.outputImage, image.extent == liveRAW.extent else { return nil }
+#if DEBUG
+        liveFilterHits += 1
+#endif
+        return (image, nil, liveRAW.info)
+    }
+
+    private func decode(url: URL, megapixels: Double, device: MTLDevice, recipe: [String: WireValue], geometry: MobileGeometry, metadata: MobileImageMetadata? = nil, purpose: RenderPurpose = .standard, galleryTrace: GalleryRenderTrace? = nil) throws -> Input {
         try autoreleasepool {
         var image: CIImage
         var comparison: CIImage?
@@ -1003,22 +1161,34 @@ actor MobileEngine {
         if isRaw {
             galleryTrace?.mark("RAW filter open start")
             let localContrast = recipe[MobileInputColor.rawDecodeLocalContrastKey]?.boolValue == true
-            let decoded = try RAWDecoder.decode(url, useSystemLocalContrast: localContrast) { raw -> (CIImage, CIImage?, [String: WireValue])? in
+            let useFilm = MobileProcessContract.rendersFilmColour(recipe)
+            let allowDraft = liveRAW && purpose == .standard && useFilm && !MobileProcessContract.mixesFilm(recipe)
+                && recipe["_exporting"] == nil && recipe["_lens"]?.boolValue != true
+                && (recipe["_temperature"] != nil || recipe["_tint"] != nil)
+            let key = allowDraft ? MobileRAWInput(url: url, recipe: recipe, knownVersion: RAWDecoder.knownVersion(for: url))?
+                .liveKey(megapixels: inputMP, nativeMP: inputMetadata.megapixels,
+                         availableBytes: Double(os_proc_available_memory()),
+                         lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                         isDNG: type?.preferredFilenameExtension?.lowercased() == "dng") : nil
+            let reused = draftImage(key: key, recipe: recipe)
+            if reused == nil { self.liveRAW = nil }
+            let decoded: RAWImages? = try reused ?? RAWDecoder.decode(url, useSystemLocalContrast: localContrast) { raw -> RAWImages? in
                 try Task.checkCancellation()
                 guard raw.nativeSize.width > 0, raw.nativeSize.height > 0 else { return nil }
                 galleryTrace?.mark("RAW filter open end decoder=\(raw.decoderVersion.rawValue)")
                 var comparison: CIImage?
                 MobileInputColor.applyRAWDecodeSharpening(raw, recipe: recipe)
-                let scale = min(1, sqrt(inputMP * 1_000_000 / (raw.nativeSize.width * raw.nativeSize.height)))
-                let useFilm = MobileProcessContract.rendersFilmColour(recipe)
-                raw.isDraftModeEnabled = useFilm && recipe["_interactivePreview"]?.boolValue == true
+                // Some decoders change nativeSize after scaleFactor or outputImage.
+                let native = raw.nativeSize
+                let scale = min(1, sqrt(inputMP * 1_000_000 / (native.width * native.height)))
+                raw.isDraftModeEnabled = useFilm && liveRAW && raw.decoderVersion.rawValue != "9.dng"
                 let info: [String: WireValue] = [
                     "_temperature": .double(Double(raw.neutralTemperature)), "_tint": .double(Double(raw.neutralTint)),
                     "_asShotTemperature": .double(Double(raw.neutralTemperature)), "_asShotTint": .double(Double(raw.neutralTint)),
                     MobileInputColor.rawVersionKey: .string(raw.decoderVersion.rawValue),
                     "_draft": .bool(recipe["_interactivePreview"]?.boolValue == true),
                     "_raw": .bool(true), "_lensSupported": .bool(raw.isLensCorrectionSupported),
-                    "_sourceAspect": .double(raw.nativeSize.width / raw.nativeSize.height)
+                    "_sourceAspect": .double(native.width / native.height)
                 ]
                 raw.isLensCorrectionEnabled = recipe["_lens"]?.boolValue ?? false
                 if let temperature = recipe["_temperature"]?.doubleValue { raw.neutralTemperature = Float(temperature) }
@@ -1035,6 +1205,10 @@ actor MobileEngine {
                 }
                 if useFilm { MobileInputColor.prepareSceneLinearRAW(raw) }
                 guard let output = RAWDecoder.output(raw, scale: scale) else { return nil }
+                if let key, key.version == raw.decoderVersion.rawValue, scale < 1,
+                   RAWDecoder.fitsNativeDNGBudget(native, availableBytes: Double(os_proc_available_memory())) {
+                    self.liveRAW = LiveRAW(key: key, filter: raw, extent: output.extent, info: info)
+                }
                 // Repair scaled preview edges only, never touch export.
                 let image = preview && scale < 1 ? Self.stabilizeScaledRAWPreview(output) : output
                 return (image, comparison, info)

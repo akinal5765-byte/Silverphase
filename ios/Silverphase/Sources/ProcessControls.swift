@@ -192,7 +192,9 @@ struct ProcessControls: View {
                         flag(Copy.paperGlare, "glare_active")
                         number(Copy.paperGlareStrength, "glare_amount", 0...4)
                             .disabled(document.value("glare_active")?.boolValue == false)
-                        flag(Copy.highlightExpansion, "extended_dynamic_range").disabled(paperIsMonochrome)
+                        if paper?.supportsHighlightExpansion != false || paper?.isMonochrome == true {
+                            flag(Copy.highlightExpansion, "extended_dynamic_range").disabled(paper?.isMonochrome == true)
+                        }
                     }
                     if !diActive {
                         section(T("Scan Rendering", "扫描呈现", "掃描呈現"))
@@ -525,7 +527,7 @@ struct ProcessControls: View {
         }
     }
     private var printBypassed: Bool { !document.darkroomRoute.usesPaper }
-    private var paperIsMonochrome: Bool { document.value("print_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) }?.isMonochrome == true }
+    private var paper: Stock? { document.value("print_stock")?.stringValue.flatMap { StockCatalog.shared.stock($0) } }
     private var sideLength: some View {
         let unit = document.value("_sideUnit")?.stringValue ?? "mm"
         let factor = unit == "inch" ? 25.4 : unit == "cm" ? 10.0 : 1.0

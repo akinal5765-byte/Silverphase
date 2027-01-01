@@ -19,6 +19,69 @@ import XCTest
 
 final class FramePipelineTests: XCTestCase {
 
+    func testParallelRAWBudgetUsesNativePixelsAndPreservesReserve() {
+        let size = CGSize(width: 7000, height: 5000)
+        let reserve: UInt64 = 1_000_000_000
+        let threshold: UInt64 = reserve + 35_000_000 * 48 + 256_000_000
+        XCTAssertTrue(RAWPreparation.allowsParallel(size: size, freeBytes: threshold, reserveBytes: reserve))
+        XCTAssertFalse(RAWPreparation.allowsParallel(size: size, freeBytes: threshold - 1, reserveBytes: reserve))
+        XCTAssertFalse(RAWPreparation.allowsParallel(size: size, freeBytes: 0, reserveBytes: reserve))
+        XCTAssertFalse(RAWPreparation.allowsParallel(size: size, freeBytes: threshold, reserveBytes: .max))
+        for invalid in [CGSize.zero, CGSize(width: -1, height: -1),
+                        CGSize(width: CGFloat.nan, height: 10), CGSize(width: 12000, height: 8001)] {
+            XCTAssertFalse(RAWPreparation.allowsParallel(size: invalid, freeBytes: .max, reserveBytes: 0))
+        }
+    }
+
+    @MainActor
+    func testRAWOverlapNeedsBothInitialAdmissionAndCurrentIndependentBudget() {
+        let denied = RAWPreparation(admitted: false)
+        XCTAssertFalse(denied.mayOverlap(independent: true, withinBudget: true))
+        let warm = RAWPreparation(admitted: true)
+        XCTAssertTrue(warm.mayOverlap(independent: true, withinBudget: true))
+        XCTAssertFalse(warm.mayOverlap(independent: false, withinBudget: true))
+        XCTAssertFalse(warm.mayOverlap(independent: true, withinBudget: false))
+        warm.finishDisplay(accepted: true)
+        XCTAssertFalse(warm.mayOverlap(independent: true, withinBudget: true))
+    }
+
+    @MainActor
+    func testCancelledRAWConsumerDoesNotReleaseOthersOrWaitForTheLoadTail() async {
+        let preparation = RAWPreparation(admitted: false)
+        var finished = false
+        let consumer = Task {
+            let accepted = await preparation.waitForDisplay()
+            finished = true
+            return accepted
+        }
+        let cancelled = Task { await preparation.waitForDisplay() }
+        await Task.yield()
+        cancelled.cancel()
+        let cancelledResult = await cancelled.value
+        XCTAssertFalse(cancelledResult)
+        XCTAssertFalse(finished)
+        preparation.finishDisplay(accepted: true)
+        let accepted = await consumer.value
+        XCTAssertTrue(accepted)
+        let late = await preparation.waitForDisplay()
+        XCTAssertTrue(late)
+    }
+
+    @MainActor
+    func testSupersededRAWDisplayCannotCertifyANewerGeneration() async {
+        let old = RAWPreparation(admitted: true)
+        let current = RAWPreparation(admitted: false)
+        let waiter = Task { await old.waitForDisplay() }
+        await Task.yield()
+        old.finishDisplay(accepted: false)
+        current.finishDisplay(accepted: true)
+        old.finishDisplay(accepted: true)
+        let stale = await waiter.value
+        let next = await current.waitForDisplay()
+        XCTAssertFalse(stale)
+        XCTAssertTrue(next)
+    }
+
     /// A lock-protected Bool the test thread reads while the work runs on the
     /// pipeline's own queue.
     private final class LockedFlag: @unchecked Sendable {

@@ -61,7 +61,9 @@ for f in "SpektraLab DI view, Cineon to ProPhoto RGB.cube" "SpektraLab DI view, 
 done
 
 # The product overlay is mandatory; an old bundle must not silently omit it.
-for stock in cinestill_800t kodak_tri_x_400 ilford_hp5_plus_400 kodak_tmax_100 fujifilm_neopan_acros_100_ii ilford_multigrade_iv_rc; do
+for stock in cinestill_800t kodak_tri_x_400 ilford_hp5_plus_400 kodak_tmax_100 fujifilm_neopan_acros_100_ii ilford_multigrade_iv_rc \
+             agfa_print_cp30_negs fujifilm_eterna_cp_3513di_negs fujifilm_eterna_cp_3514di_negs \
+             fujifilm_eterna_cp_3521xd_negs fujifilm_eterna_cp_3523xd_negs; do
   [ -s "$res/engine/profiles/$stock.json" ] || { echo "error: missing product profile: $stock; run engine/build.sh bundle" >&2; exit 1; }
 done
 

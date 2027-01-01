@@ -58,12 +58,12 @@ adopted = set(adoption['profiles'])
 adopted_ids = {Path(name).stem for name in adopted}
 require(len(adopted_ids) == 29 and adopted_ids == {s['id'] for s in stocks if s['id'].endswith(adoption['id_suffix'])},
         'Experimental imports and catalog differ')
-negs = provenance['negs_datasheet_films']
-negs_ids = {Path(name).stem for name in negs['upstream_profile_sha256']}
-require(len(negs_ids) == 23 and negs_ids == {s['id'] for s in stocks if s['id'].endswith('_negs')},
-        'Negs import and catalog differ')
-require(all(name in provenance['sha256'] for name in negs['upstream_profile_sha256']),
-        'Missing adapted Negs profile hash')
+for stage, group, count in [('filming', 'negs_datasheet_films', 23), ('printing', 'negs_datasheet_prints', 5)]:
+    profiles = provenance[group]['upstream_profile_sha256']
+    ids = {Path(name).stem for name in profiles}
+    require(len(ids) == count and ids == {s['id'] for s in stocks if s['id'].endswith('_negs') and s['stage'] == stage},
+            f'Negs import and catalog differ for {stage}')
+    require(all(name in provenance['sha256'] for name in profiles), 'Missing adapted Negs profile hash')
 cover_directory = resources / 'FilmCovers'
 artwork_files = json.loads((cover_directory / 'StockArtwork.json').read_text())['files']
 adopted_covers = {str((cover_directory / artwork_files[sid]).relative_to(ROOT)) for sid in adopted_ids}

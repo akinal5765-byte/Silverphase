@@ -28,6 +28,7 @@ extension ClipboardItem {
             supported.subtract([.printYellow, .printMagenta, .hdr])
         } else {
             supported.remove(.paperGrade)
+            if paper?.supportsHighlightExpansion == false { supported.remove(.hdr) }
         }
         if route != .digital { supported.subtract(scanTuning) }
         if route == .cineon { supported.subtract([.scannerSharpening, .hsl, .wheels, .globalColour]) }

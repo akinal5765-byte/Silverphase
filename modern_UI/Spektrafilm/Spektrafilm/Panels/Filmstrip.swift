@@ -604,7 +604,7 @@ struct FilmChoiceStrip: View {
             : session.digitalIntermediateActive ? MaterialBrowserChoice.diID : session.params.printStock
     }
     private var filters: [MaterialBrowserFilter] {
-        tab == .film ? MaterialBrowserFilter.filmTabs : [.all, .blackwhite, .favorites, .recent]
+        tab == .film ? MaterialBrowserFilter.filmTabs : [.all, .blackwhite, .experimental, .favorites, .recent]
     }
 
     var body: some View {

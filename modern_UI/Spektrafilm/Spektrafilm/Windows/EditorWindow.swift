@@ -53,15 +53,7 @@ struct EditorWindow: View {
             CopySettingsDialog(session: session, request: request)
         }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            Task { @MainActor in
-                var urls: [URL] = []
-                for p in providers {
-                    if let u = try? await p.loadItem(forTypeIdentifier: UTType.fileURL.identifier) as? Data,
-                       let url = URL(dataRepresentation: u, relativeTo: nil) { urls.append(url) }
-                }
-                if !urls.isEmpty && !session.isLightroomEditing { session.open(urls: urls) }
-            }
-            return true
+            session.acceptPhotoDrop(providers) != nil
         }
         // The export page is this window's right-hand inspector (), so `⌘E`
         // toggles a rail rather than opening a scene. `ExportWindow` and its
