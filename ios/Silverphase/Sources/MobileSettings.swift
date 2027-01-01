@@ -201,6 +201,7 @@ struct MobileSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showsIntroduction = false
 #if DEBUG
+    @State private var outsideFrameLab = false
     @State private var availableMemory: UInt64 = 0
 #endif
     @State private var originalBytes: Int64?
@@ -377,6 +378,13 @@ struct MobileSettingsView: View {
                     Button(T("Release render cache", "释放渲染缓存", "釋放渲染快取")) { document.releaseMemory(); document.schedule() }.disabled(document.delivering)
                 }
                 Section(T("Diagnostics", "诊断", "診斷")) {
+                    if UIDevice.current.userInterfaceIdiom == .phone {
+                        Button(T("Outside-frame camera lab", "框外取景实验", "框外取景實驗")) { outsideFrameLab = true }
+                            .accessibilityIdentifier("settings.outsideFrameLab")
+                            .fullScreenCover(isPresented: $outsideFrameLab) {
+                                OutsideFrameLab { outsideFrameLab = false }
+                            }
+                    }
                     LabeledContent(T("Render engine", "渲染引擎", "渲染引擎"), value: "Native Metal")
                     LabeledContent(T("Colour working space", "色彩工作空间", "色彩工作空間"), value: "ProPhoto RGB")
                 }

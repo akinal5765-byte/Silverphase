@@ -3,6 +3,31 @@ import XCTest
 final class PhotoImportTests: XCTestCase {
     private typealias LocalizedCase = (String, String, String, String, String, String)
 
+    @MainActor func testOutsideFrameLabRefusesSimulatorAndReturnsToSettings() throws {
+#if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "-mobile.language", "english"]
+        app.launch()
+        defer { app.terminate() }
+        let menu = app.buttons["library.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 20)); menu.tap()
+        app.buttons["Settings"].tap()
+        let entry = app.buttons["settings.outsideFrameLab"]
+        for _ in 0..<14 { if entry.exists && entry.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(entry.isHittable); entry.tap()
+        let start = app.buttons["outsideFrameStart"]
+        XCTAssertTrue(start.waitForExistence(timeout: 6)); start.tap()
+        let status = app.staticTexts["outsideFrameStatus"]
+        let message = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "模拟器没有后置双摄"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [message], timeout: 4), .completed, status.debugDescription)
+        XCTAssertFalse(app.images["outsideFrameLive"].exists)
+        app.buttons["outsideFrameExit"].tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 6))
+#else
+        throw XCTSkip("Simulator fallback only; real cameras must be tested on hardware.")
+#endif
+    }
+
     @MainActor func testCameraApertureControlScreenshots() throws {
 #if targetEnvironment(simulator)
         let app = XCUIApplication()
