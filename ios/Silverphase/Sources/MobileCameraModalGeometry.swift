@@ -1,17 +1,29 @@
 import CoreGraphics
 import Foundation
 
-/// The folded portrait *control* panel has its own bottom-safe geometry:
-/// reclaim the rail horizontally below its upper busy region, while keeping
-/// the native film picker and other device/rotation presentations unchanged.
+/// Both camera modal destinations share the same folded portrait bottom-safe
+/// geometry: reclaim the rail horizontally below its upper occupied region,
+/// without changing other device/rotation presentations.
 enum MobileCameraModalGeometry {
     static func fillsFoldedPortraitWidth(folded: Bool, inner: Bool, rearSelfie: Bool,
-                                         finderControls: Bool, scenePanel: Bool, sceneTurn: Double,
+                                         scenePanel: Bool, sceneTurn: Double,
                                          pickerTurn: Double) -> Bool {
-        folded && !inner && !rearSelfie && finderControls && scenePanel &&
+        folded && !inner && !rearSelfie && scenePanel &&
             sceneTurn.isFinite && pickerTurn.isFinite &&
             (sceneTurn / 90).rounded().truncatingRemainder(dividingBy: 4) == 0 &&
             (pickerTurn / 90).rounded().truncatingRemainder(dividingBy: 4) == 0
+    }
+
+    /// The existing film picker has a 98pt material-card minimum. At the
+    /// same effective content width, the folded camera controls can add a
+    /// fourth column without shrinking the 62pt glyph wells or 44pt targets.
+    /// Larger Dynamic Type increases the supplied minimum; other layouts
+    /// keep their existing three-column rhythm.
+    static func quickControlColumns(usableWidth: CGFloat, adaptive: Bool,
+                                    minimumTileWidth: CGFloat, gap: CGFloat) -> Int {
+        guard adaptive, usableWidth.isFinite, minimumTileWidth.isFinite,
+              minimumTileWidth > 0, gap.isFinite, gap >= 0 else { return 3 }
+        return usableWidth >= 4 * minimumTileWidth + 3 * gap ? 4 : 3
     }
 
     static func maximumHeight(in viewport: CGSize, fillsFoldedWidth: Bool,

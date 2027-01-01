@@ -996,7 +996,7 @@ struct MobileCameraView: View {
         }
 #if DEBUG && targetEnvironment(simulator)
         // Give the actual camera modal entry a simulated folded safe rail.
-        // The production geometry must reclaim it only for finder controls.
+        // Both camera modal destinations must reclaim this rail.
         .safeAreaInset(edge: .trailing, spacing: 0) {
             if isFoldedModalLayoutCheck { Color.clear.frame(width: 72).accessibilityHidden(true) }
         }
@@ -1656,8 +1656,9 @@ struct MobileCameraView: View {
 
     @State private var detailContentHeight: CGFloat = 0
     @State private var quickHeaderHeight: CGFloat = 0
+    @ScaledMetric(relativeTo: .subheadline) private var quickTileMinimumWidth: CGFloat = 98
 
-    private var quickPanel: some View {
+    private func quickPanel(columns: Int) -> some View {
         VStack(spacing: 0) {
             // Match the film picker's own heading and close button layout.
             HStack(spacing: EditorDesign.unit * 2) {
@@ -1694,7 +1695,7 @@ struct MobileCameraView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { quickHeaderHeight = $0 }
             ScrollView {
                 Group {
-                    if panel == .grid { AnyView(quickGrid) }
+                    if panel == .grid { AnyView(quickGrid(columns: columns)) }
                     else { AnyView(adjustmentPanel) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1776,8 +1777,9 @@ struct MobileCameraView: View {
         return configuration?.format
     }
 
-    private var quickGrid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8, alignment: .top), count: 3), spacing: 22) {
+    private func quickGrid(columns: Int) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: EditorDesign.unit * 2,
+                                                   alignment: .top), count: columns), spacing: 22) {
             // Capture settings first, then the creative controls. Use the
             // same tile and circle hierarchy across all supported features.
             AnyView(flashMenu)
@@ -2278,11 +2280,11 @@ struct MobileCameraView: View {
 #endif
     }
 
-    private func fillsFoldedControlPanelWidth(useScenePanel: Bool) -> Bool {
+    private func fillsFoldedModalWidth(useScenePanel: Bool) -> Bool {
 #if SILVERPHASE_APP
         MobileCameraModalGeometry.fillsFoldedPortraitWidth(folded: fillsPanel,
             inner: usesInnerCameraLayout, rearSelfie: rearSelfieOnHostDisplay,
-            finderControls: panel.usesFinder, scenePanel: useScenePanel,
+            scenePanel: useScenePanel,
             sceneTurn: sceneQuarterTurn, pickerTurn: pickerSceneRotation)
 #else
         false
@@ -2306,7 +2308,7 @@ struct MobileCameraView: View {
     // The original film picker is the one presentation system for both panels.
     // Keep the same scene-vs-inner selection, rotation, clipping and hinge bounds.
     private func cameraModalOverlay(useScenePanel: Bool) -> some View {
-        let fillsFoldedWidth = fillsFoldedControlPanelWidth(useScenePanel: useScenePanel)
+        let fillsFoldedWidth = fillsFoldedModalWidth(useScenePanel: useScenePanel)
         return ZStack {
             if showingCameraModal {
                 Rectangle()
@@ -2325,6 +2327,10 @@ struct MobileCameraView: View {
 #endif
                 let layout = MobileCameraCanvasGeometry(viewport: panel.size,
                     interfaceQuarterTurn: useScenePanel ? pickerSceneRotation : 0)
+                let columns = MobileCameraModalGeometry.quickControlColumns(
+                    usableWidth: layout.contentSize.width - 2 * (Self.modalHorizontalInset + EditorDesign.contentInset),
+                    adaptive: fillsFoldedWidth, minimumTileWidth: max(98, quickTileMinimumWidth),
+                    gap: EditorDesign.unit * 2)
 #if SILVERPHASE_APP
                 let statusOcclusions = fillsFoldedWidth ? foldedPanelTopOcclusions(geometry) : []
 #else
@@ -2336,9 +2342,9 @@ struct MobileCameraView: View {
                                            topOcclusions: statusOcclusions) {
 #if SILVERPHASE_APP
                             if showingFilms { AnyView(filmPicker) }
-                            else { AnyView(quickPanel) }
+                            else { AnyView(quickPanel(columns: columns)) }
 #else
-                            AnyView(quickPanel)
+                            AnyView(quickPanel(columns: columns))
 #endif
                         }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -2356,8 +2362,10 @@ struct MobileCameraView: View {
         .allowsHitTesting(showingCameraModal)
     }
 
-    // The existing shared glass, motion and hit testing remain identical.
-    // Only the folded upright finder-control surface reclaims the side rail.
+    private static let modalHorizontalInset = EditorDesign.unit * 2
+
+    // Both camera modal destinations use the same glass, motion, maximum
+    // height and side-rail policy. Detail pages retain their fitted height.
     private func cameraModalSurface<Content: View>(viewport: CGSize, fillsFoldedWidth: Bool,
                                                     topOcclusions: [CGRect],
                                                     @ViewBuilder content: () -> Content) -> some View {
@@ -2375,7 +2383,7 @@ struct MobileCameraView: View {
                     .accessibilityHidden(true)
             }
             .modifier(ChromeSurface(radius: 30, containsGlass: true))
-            .padding(.horizontal, 8)
+            .padding(.horizontal, Self.modalHorizontalInset)
             .padding(.bottom, 6)
             .accessibilityAddTraits(.isModal)
             .accessibilityAction(.escape) { setCameraPanel(.closed) }

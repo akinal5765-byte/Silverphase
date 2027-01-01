@@ -4,23 +4,24 @@ import Foundation
 @main enum FoldedCameraModalGeometryChecks {
     static func main() {
         func fills(_ folded: Bool = true, _ inner: Bool = false, _ selfie: Bool = false,
-                   _ control: Bool = true, _ scene: Bool = true,
+                   _ scene: Bool = true,
                    _ sceneTurn: Double = 0, _ pickerTurn: Double = 0) -> Bool {
             MobileCameraModalGeometry.fillsFoldedPortraitWidth(folded: folded, inner: inner,
-                rearSelfie: selfie, finderControls: control, scenePanel: scene,
+                rearSelfie: selfie, scenePanel: scene,
                 sceneTurn: sceneTurn, pickerTurn: pickerTurn)
         }
         precondition(fills())
         precondition(!fills(false)) // ordinary phone
         precondition(!fills(true, true)) // Duo open
         precondition(!fills(true, false, true)) // rear selfie
-        precondition(!fills(true, false, false, false)) // film selection
-        precondition(!fills(true, false, false, true, false)) // inner/waist
-        precondition(!fills(true, false, false, true, true, 90))
-        precondition(!fills(true, false, false, true, true, 0, -90))
-        precondition(!fills(true, false, false, true, true, 180, 180))
-        precondition(!fills(true, false, false, true, true, .nan))
-        precondition(fills(true, false, false, true, true, 360, -360))
+        // No destination-specific parameter: film and control panels use the
+        // same safe-area policy and maximum height, including dismissal.
+        precondition(!fills(true, false, false, false)) // inner/waist
+        precondition(!fills(true, false, false, true, 90))
+        precondition(!fills(true, false, false, true, 0, -90))
+        precondition(!fills(true, false, false, true, 180, 180))
+        precondition(!fills(true, false, false, true, .nan))
+        precondition(fills(true, false, false, true, 360, -360))
 
         // From the reported 1398 x 2034 screenshot at 3x. The safe
         // bottom is ~643 pt; the top occupied side area ends at ~183 pt.
@@ -44,6 +45,18 @@ import Foundation
         let compact = CGSize(width: 180, height: 260)
         precondition(height(compact, true, []) == compact.height * 0.65)
         precondition(height(CGSize(width: 0, height: 0), true, []) == 0)
-        print("PASS 20 folded modal checks: width scope, height cap, status clearance, rail exclusion and unchanged other modes")
+        func columns(_ usableWidth: CGFloat, _ expanded: Bool = true, _ minimum: CGFloat = 98) -> Int {
+            MobileCameraModalGeometry.quickControlColumns(usableWidth: usableWidth,
+                adaptive: expanded, minimumTileWidth: minimum, gap: 8)
+        }
+        precondition(columns(folded.width - 16 - 32) == 4) // 466pt real fold: 98.5pt tiles
+        precondition(columns(416) == 4)
+        precondition(columns(415.99) == 3)
+        precondition(columns(354) == 3) // narrow simulator fixture / rail not reclaimed
+        precondition(columns(418, false) == 3) // existing other device layouts
+        precondition(columns(418, true, 110) == 3) // larger Dynamic Type
+        precondition(columns(.nan) == 3)
+        precondition(columns(800) == 4) // never introduce fifth column
+        print("PASS 27 folded modal checks: common width/height, status clearance, adaptive 3/4 columns and unchanged other modes")
     }
 }

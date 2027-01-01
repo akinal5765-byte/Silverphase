@@ -158,11 +158,24 @@ final class PhotoImportTests: XCTestCase {
                        "folded controls reclaim the side rail below the status area: \(close.frame), \(app.frame)")
         XCTAssertFalse(app.buttons["camera.shutter"].isHittable)
         XCTAssertTrue(sheet.exists)
+        let initialClose = close.frame
         let gridShot = XCTAttachment(screenshot: app.screenshot())
         gridShot.name = "Folded portrait camera controls, simulated right status rail"
         gridShot.lifetime = .keepAlways; add(gridShot)
         let scroll = app.scrollViews["camera.quick.scroll"]
         XCTAssertTrue(scroll.exists)
+        let initialGridBottom = scroll.frame.maxY
+        let flash = app.buttons["camera.flash"]
+        let metering = app.buttons["camera.metering"]
+        XCTAssertTrue(flash.exists && metering.exists)
+        // 4 × 98pt tiles + 3 × 8pt gaps + 48pt outer/content insets.
+        if app.frame.width >= 464 {
+            XCTAssertEqual(flash.frame.minY, metering.frame.minY, accuracy: 4)
+            XCTAssertGreaterThan(metering.frame.midX, app.frame.midX)
+        } else {
+            XCTAssertGreaterThan(metering.frame.minY, flash.frame.minY + 40,
+                                 "Narrow folded hosts keep three columns")
+        }
         let preview = app.buttons["camera.preview"]
         // The bottom icon may already be partly hittable while its caption
         // is clipped. Exercise a real scroll and require the full row inside.
@@ -193,9 +206,23 @@ final class PhotoImportTests: XCTestCase {
         let filmClose = app.buttons["camera.film-picker-close"]
         XCTAssertTrue(filmClose.waitForExistence(timeout: 4))
         XCTAssertTrue(filmClose.isHittable)
-        XCTAssertLessThan(filmClose.frame.maxX, app.frame.maxX - 48,
-                          "film picker keeps original safe rail avoidance")
-        filmClose.tap()
+        let filmGrid = app.scrollViews["camera.film-picker-grid"]
+        XCTAssertTrue(filmGrid.waitForExistence(timeout: 4))
+        XCTAssertEqual(filmClose.frame.maxX, initialClose.maxX, accuracy: 6,
+                       "Both camera panels reclaim the same modal width")
+        XCTAssertEqual(filmClose.frame.minY, initialClose.minY, accuracy: 12,
+                       "Both primary camera panels use the same height cap")
+        XCTAssertEqual(filmGrid.frame.maxY, initialGridBottom, accuracy: 6,
+                       "Both scroll regions respect the same bottom boundary")
+        let choices = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "camera.film-picker-stock."))
+        let visibleBefore = choices.allElementsBoundByIndex.filter(\.isHittable).map(\.identifier)
+        filmGrid.swipeUp()
+        XCTAssertTrue(filmClose.isHittable)
+        XCTAssertNotEqual(choices.allElementsBoundByIndex.filter(\.isHittable).map(\.identifier), visibleBefore)
+        guard let stock = choices.allElementsBoundByIndex.first(where: \.isHittable) else {
+            return XCTFail("No selectable film after scrolling")
+        }
+        stock.tap()
         XCTAssertTrue(options.waitForExistence(timeout: 5))
 #else
         throw XCTSkip("Simulator-only folded safe-area fixture.")
