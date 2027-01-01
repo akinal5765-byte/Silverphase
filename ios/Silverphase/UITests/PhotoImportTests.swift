@@ -3,6 +3,45 @@ import XCTest
 final class PhotoImportTests: XCTestCase {
     private typealias LocalizedCase = (String, String, String, String, String, String)
 
+    @MainActor func testCameraApertureControlScreenshots() throws {
+#if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launchEnvironment["SILVERPHASE_TEST_CAMERA_PREFERENCES"] = UUID().uuidString
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--camera-layout-check",
+                               "--camera-toolbar-shutter-check", "--camera-aperture-layout-check",
+                               "-mobile.language", "simplifiedChinese"]
+        app.launch()
+        defer { app.terminate() }
+        func capture(_ name: String) {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+        }
+        let camera = app.buttons["library.camera"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20)); camera.tap()
+        let options = app.buttons["camera.options"]
+        let status = app.buttons["camera.status.aperture"]
+        XCTAssertTrue(options.waitForExistence(timeout: 10))
+        XCTAssertTrue(status.waitForExistence(timeout: 4) && status.isHittable)
+        XCTAssertTrue((status.value as? String)?.contains("1.8") == true)
+        capture("01-Capture")
+        options.tap()
+        let tile = app.buttons["camera.aperture"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 4) && tile.isHittable)
+        capture("02-Capture-Controls")
+        tile.tap()
+        let ruler = app.descendants(matching: .any)["camera.aperture.ruler"]
+        XCTAssertTrue(ruler.waitForExistence(timeout: 4))
+        capture("03-Aperture-Panel")
+        app.buttons["camera.quick.close"].tap()
+        XCTAssertTrue(status.waitForExistence(timeout: 4) && status.isHittable)
+        status.tap()
+        XCTAssertTrue(ruler.waitForExistence(timeout: 4), "Status and tile open the same aperture detail")
+#else
+        throw XCTSkip("Uses a simulated lens configuration, not real hardware.")
+#endif
+    }
+
     @MainActor func testCameraOutputAspectHasOneSheetEntry() throws {
 #if targetEnvironment(simulator)
         let app = XCUIApplication()

@@ -387,7 +387,8 @@ struct MobileCameraView: View {
     @State private var focusPoint: CGPoint?
     @State private var focusLocked = false
     @State private var focusFeedbackID = 0
-    @State private var draggingExposure = false
+    @State private var exposureDrag: MobileCameraExposureControl.Drag?
+    private var draggingExposure: Bool { exposureDrag != nil }
     @State private var previewAngle: CGFloat = 90
     @State private var frontFraming: MobileFrontFraming = .portrait
     @State private var portraitMode = false
@@ -608,6 +609,10 @@ struct MobileCameraView: View {
     private var isToolbarShutterCheck: Bool {
         isLayoutCheck && ProcessInfo.processInfo.arguments.contains("--camera-toolbar-shutter-check")
     }
+    private var isApertureLayoutCheck: Bool {
+        isToolbarShutterCheck && ProcessInfo.processInfo.arguments.contains("--camera-aperture-layout-check")
+    }
+    @State private var simulatedAperture: Float?
     private var isMemoryPressureCheck: Bool {
         isLayoutCheck && ProcessInfo.processInfo.arguments.contains("--camera-memory-pressure-check")
     }
@@ -616,6 +621,29 @@ struct MobileCameraView: View {
     }
     @State private var simulatedRecoveryBudget: CameraRecoveryOverlapBudget?
 #endif
+
+    // Only the simulator's explicit UI test fixture can substitute sample
+    // stops. Release and real devices always take capability from AVFoundation.
+    private var cameraApertureStops: [Float] {
+#if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
+        if isApertureLayoutCheck { return [1.4, 2, 2.8, 4] }
+#endif
+        return configuration?.apertureStops ?? []
+    }
+
+    private var selectedCameraAperture: Float? {
+#if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
+        if isApertureLayoutCheck { return simulatedAperture }
+#endif
+        return configuration?.aperture
+    }
+
+    private var observedCameraAperture: Float? {
+#if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
+        if isApertureLayoutCheck { return 1.8 }
+#endif
+        return automaticAperture
+    }
 
     private var canRunCamera: Bool {
 #if SILVERPHASE_APP
@@ -1215,6 +1243,9 @@ struct MobileCameraView: View {
         .task(id: configuration?.apertureSession) {
             if !isLayoutCheck { await observeFlashAvailability() }
         }
+        .task(id: configuration?.apertureSession) {
+            if !isLayoutCheck { await observeLensAperture() }
+        }
         .task(id: canRunCamera) {
             if canRunCamera && !isLayoutCheck { await trackDeviceOrientation() }
         }
@@ -1462,10 +1493,15 @@ struct MobileCameraView: View {
                                title: diffusionTitle, value: diffusion.title,
                                glyph: .symbol("camera.filters"), active: true, enabled: editable, priority: .creative))
         }
-        if let configuration, configuration.apertureStops.count >= 2, let aperture = configuration.aperture {
+        if cameraApertureStops.count >= 2 {
+            let manual = selectedCameraAperture != nil
+            let number = (selectedCameraAperture ?? observedCameraAperture).map(apertureTitle)
+            let auto = T("Auto", "自动", "自動")
+            let glyph: CameraStatusItem.Glyph = number.map { .text($0) } ?? .symbol("camera.aperture")
             items.append(.init(destination: .aperture, identifier: "camera.status.aperture",
-                               title: T("Aperture", "光圈", "光圈"), value: apertureTitle(aperture),
-                               glyph: .text(apertureTitle(aperture)), active: true,
+                               title: T("Aperture", "光圈", "光圈"),
+                               value: manual ? (number ?? auto) : auto + (number.map { " · " + $0 } ?? ""),
+                               glyph: glyph, detail: manual ? nil : auto, active: manual,
                                enabled: editable && cameraAvailable && !focusLocked, priority: .aperture))
         }
         if film != nil {
@@ -1481,8 +1517,10 @@ struct MobileCameraView: View {
                                active: customized, enabled: editable,
                                priority: customized ? .halationAdjusted : .halationDefault))
         }
-        if abs(exposure) > 0.0001 {
-            let ev = exposure.formatted(.number.sign(strategy: .always(includingZero: false)).precision(.fractionLength(1)))
+        if exposure != 0 {
+            // Retain hundredths only when the fine ruler actually set them.
+            // A nonzero chip can never display as zero.
+            let ev = exposure.formatted(.number.sign(strategy: .always(includingZero: false)).precision(.fractionLength(1...2)))
             items.append(.init(destination: .exposure, identifier: "camera.status.exposure",
                                title: exposureTitle, value: ev + " EV",
                                glyph: .text(ev), detail: "EV", active: true, enabled: editable, priority: .exposure))
@@ -1723,9 +1761,10 @@ struct MobileCameraView: View {
             AnyView(flashMenu)
             AnyView(outputAspectMenu)
             if let format = quickFormat { AnyView(formatMenu(format)) }
+            if cameraApertureStops.count >= 2 { AnyView(apertureButton) }
             AnyView(meteringMenu)
             effectButton(.exposure, id: "camera.exposure", icon: "plusminus", title: T("Film EV", "胶片曝光", "膠片曝光"),
-                         value: exposure.formatted(.number.precision(.fractionLength(1))), active: exposure != 0)
+                         value: exposure.formatted(.number.precision(.fractionLength(1...2))), active: exposure != 0)
             AnyView(compositionMenu)
             effectButton(.filmSize, id: "camera.filmSize", icon: "ruler", title: filmSizeTitle,
                          value: filmFrameTitle(selectedFilmFrame), active: selectedFilmFrame.id != "135" || filmSide != .short)
@@ -1738,9 +1777,6 @@ struct MobileCameraView: View {
 #if SILVERPHASE_APP
             AnyView(previewMenu)
 #endif
-            if let configuration {
-                if configuration.apertureStops.count >= 2 { AnyView(apertureButton(configuration)) }
-            }
         }
     }
 
@@ -1892,25 +1928,27 @@ struct MobileCameraView: View {
                                 value: $diffusionSpread, range: 0.5...2, step: 0.1)
                 }
             case .aperture:
-                if let configuration, configuration.apertureStops.count >= 2 {
+                if cameraApertureStops.count >= 2 {
                     HStack {
-                        CameraSegmentChoice(title: T("Auto", "自动", "自動"), selected: configuration.aperture == nil) {
+                        CameraSegmentChoice(title: T("Auto", "自动", "自動"), selected: selectedCameraAperture == nil) {
                             selectAperture(nil)
                         }
                         .fixedSize(horizontal: true, vertical: false)
                         .accessibilityIdentifier("camera.aperture.auto")
                         Spacer()
-                        Text((configuration.aperture ?? automaticAperture).map(apertureTitle) ?? "—")
+                        Text((selectedCameraAperture ?? observedCameraAperture).map(apertureTitle) ?? "—")
                             .font(EditorDesign.numericValue)
                     }
-                    apertureRuler(configuration)
+                    apertureRuler(cameraApertureStops)
                         .accessibilityLabel(T("Aperture", "光圈", "光圈"))
-                        .accessibilityValue(configuration.aperture.map(apertureTitle) ?? T("Auto", "自动", "自動"))
+                        .accessibilityValue(selectedCameraAperture.map(apertureTitle) ?? T("Auto", "自动", "自動"))
                         .accessibilityIdentifier("camera.aperture.ruler")
                 }
             case .exposure:
-                effectRuler(T("Compensation · EV", "补偿 · EV", "補償 · EV"), id: "camera.exposure", value: $exposure,
-                            range: MobileCameraRecipe.exposureCompensationRange, step: 1.0 / 3, baseline: 0)
+                effectRuler(T("Compensation · EV", "补偿 · EV", "補償 · EV"), id: "camera.exposure",
+                            value: Binding(get: { exposure }, set: {
+                                exposure = MobileCameraExposureControl.fine($0, range: MobileCameraRecipe.exposureCompensationRange)
+                            }), range: MobileCameraRecipe.exposureCompensationRange, step: 1.0 / 3, baseline: 0)
             case .flash:
                 choice([AVCaptureDevice.FlashMode.auto, .on, .off].filter { availableFlashModes.contains($0) },
                        selection: effectiveFlash, title: flashTitle) { mode in
@@ -2734,18 +2772,18 @@ struct MobileCameraView: View {
         }
     }
 
-    private func apertureButton(_ current: MobileCameraConfiguration) -> some View {
+    private var apertureButton: some View {
         Button {
             guard cameraAvailable, !focusLocked else { return }
             presentPanel(.aperture)
         } label: {
             CameraQuickTile(icon: "camera.aperture", title: T("Aperture", "光圈", "光圈"),
-                            value: current.aperture.map(apertureTitle) ?? T("Auto", "自动", "自動"),
-                            active: current.aperture != nil)
+                            value: selectedCameraAperture.map(apertureTitle) ?? T("Auto", "自动", "自動"),
+                            active: selectedCameraAperture != nil)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(T("Aperture", "光圈", "光圈"))
-        .accessibilityValue(current.aperture.map(apertureTitle) ?? T("Auto", "自动", "自動"))
+        .accessibilityValue(selectedCameraAperture.map(apertureTitle) ?? T("Auto", "自动", "自動"))
         .accessibilityIdentifier("camera.aperture")
         .disabled(!cameraAvailable || focusLocked || showingFilms)
     }
@@ -2754,8 +2792,7 @@ struct MobileCameraView: View {
         "ƒ/" + stop.formatted(.number.precision(.fractionLength(1...2)))
     }
 
-    private func apertureRuler(_ current: MobileCameraConfiguration) -> some View {
-        let stops = current.apertureStops
+    private func apertureRuler(_ stops: [Float]) -> some View {
         let low = stops[0], high = stops[stops.count - 1]
         // Interpolate logarithmically between nominal full stops. Using a single
         // sqrt(2) ratio would put the pointer at f/2.83 instead of f/2.8.
@@ -2779,7 +2816,7 @@ struct MobileCameraView: View {
             selectAperture(min(high, max(low, Float(n))))
         }
         let binding = Binding<Double>(get: {
-            position(configuration?.aperture ?? automaticAperture ?? low)
+            position(selectedCameraAperture ?? observedCameraAperture ?? low)
         }, set: apply)
 
         return ToolTickRuler(value: binding, range: position(low)...position(high), keyMarks: [],
@@ -2790,18 +2827,9 @@ struct MobileCameraView: View {
             .visualEffect { content, proxy in
                 content.offset(y: (22 - proxy.size.height) / 2)
             }
-            .task(id: current.aperture == nil && !updatingAperture) {
-                // Start the relative drag at the camera's automatic setting.
-                guard current.aperture == nil, !updatingAperture else { return }
-                let number = await camera.currentLensAperture()
-                guard !Task.isCancelled, let number, number.isFinite, number > 0 else { return }
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                    automaticAperture = number
-                }
-            }
             .accessibilityElement(children: .ignore)
             .accessibilityAdjustableAction { direction in
-                let number = current.aperture ?? automaticAperture ?? low
+                let number = selectedCameraAperture ?? observedCameraAperture ?? low
                 switch direction {
                 case .increment: selectAperture(min(high, number + 0.01))
                 case .decrement: selectAperture(max(low, number - 0.01))
@@ -2810,7 +2838,22 @@ struct MobileCameraView: View {
             }
     }
 
+    @MainActor private func observeLensAperture() async {
+        guard let current = configuration, current.apertureStops.count >= 2 else { return }
+        // Apple's lensAperture is KVO-observable. Keep one session-scoped
+        // observer for both the status strip and the existing detail ruler.
+        for await number in current.device.publisher(for: \.lensAperture, options: [.initial, .new]).values {
+            guard !Task.isCancelled, configuration?.apertureSession == current.apertureSession else { return }
+            guard number.isFinite, number > 0 else { continue }
+            let rounded = (number * 100).rounded() / 100
+            if automaticAperture != rounded { automaticAperture = rounded }
+        }
+    }
+
     private func selectAperture(_ stop: Float?) {
+#if DEBUG && SILVERPHASE_APP && targetEnvironment(simulator)
+        if isApertureLayoutCheck { simulatedAperture = stop; return }
+#endif
         guard cameraAvailable, !focusLocked, let current = configuration, current.aperture != stop else { return }
         // Update the indicator immediately. Keep one hardware request in flight
         // and read only the newest target when its first frame has arrived.
@@ -3073,13 +3116,13 @@ struct MobileCameraView: View {
         focusDevicePoint = nil
         focusPoint = nil
         focusLocked = false
-        draggingExposure = false
+        exposureDrag = nil
     }
 
     private func updateFocusProjection(devicePoint: CGPoint, projected: CGPoint?) {
         guard focusDevicePoint == devicePoint, focusPoint != projected else { return }
         focusPoint = projected
-        if projected == nil { draggingExposure = false }
+        if projected == nil { exposureDrag = nil }
     }
 
     private func focus(at point: CGPoint, devicePoint: CGPoint, lock: Bool) {
@@ -3093,16 +3136,15 @@ struct MobileCameraView: View {
     }
 
     private func dragExposure(_ movement: CGFloat?) {
-        guard let movement else {
-            draggingExposure = false
+        guard let movement, ready, !showingFilms, !panel.usesFinder,
+              focusPoint != nil, !focusLocked else {
+            exposureDrag = nil
             return
         }
-        guard ready, !showingFilms, !panel.usesFinder, focusPoint != nil else { return }
-        let range = MobileCameraRecipe.exposureCompensationRange
-        draggingExposure = true
-        let value = min(max(exposure - Double(movement) / 90, range.lowerBound), range.upperBound)
-        guard value != exposure else { return }
-        exposure = value
+        var drag = exposureDrag ?? MobileCameraExposureControl.Drag(exposure: exposure)
+        let value = drag.advance(movement: movement, range: MobileCameraRecipe.exposureCompensationRange)
+        exposureDrag = drag
+        if value != exposure { exposure = value }
     }
 
 #if SILVERPHASE_APP

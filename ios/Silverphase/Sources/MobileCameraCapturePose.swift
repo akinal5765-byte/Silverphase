@@ -144,6 +144,33 @@ enum MobileCameraFocusOrientation {
     }
 }
 
+/// The focus drag commits only tenths of an EV, but retains fractional
+/// gesture movement so small UIKit pan deltas never get discarded.
+enum MobileCameraExposureControl {
+    static func quantized(_ value: Double, scale: Double, range: ClosedRange<Double>) -> Double {
+        guard value.isFinite else { return 0 }
+        let bounded = min(range.upperBound, max(range.lowerBound, value))
+        let result = min(range.upperBound, max(range.lowerBound, (bounded * scale).rounded() / scale))
+        return result == 0 ? 0 : result
+    }
+
+    static func fine(_ value: Double, range: ClosedRange<Double>) -> Double {
+        quantized(value, scale: 100, range: range)
+    }
+
+    struct Drag {
+        private var raw: Double
+        init(exposure: Double) { raw = exposure }
+
+        mutating func advance(movement: CGFloat, range: ClosedRange<Double>) -> Double {
+            if movement.isFinite {
+                raw = min(range.upperBound, max(range.lowerBound, raw - Double(movement) / 90))
+            }
+            return MobileCameraExposureControl.quantized(raw, scale: 10, range: range)
+        }
+    }
+}
+
 /// The rotating viewfinder level uses the same window-space pose
 /// as its focus tools. Its moving needle represents tilt in that pose,
 /// so crossing the quarter-turn hysteresis threshold does not add a turn.

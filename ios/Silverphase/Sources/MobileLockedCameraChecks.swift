@@ -659,6 +659,22 @@ enum MobileLockedCameraChecks {
             }
             checks.append("folded Duo focus and EV share the shutter glyph direction in portrait and both landscape hosts")
 
+            let evRange = MobileCameraRecipe.exposureCompensationRange
+            var smallDeltas = MobileCameraExposureControl.Drag(exposure: 0)
+            var dragValue = 0.0
+            for _ in 0..<9 { dragValue = smallDeltas.advance(movement: -1, range: evRange) }
+            try require(dragValue == 0.1, "Sub-step pan motion must accumulate to a tenth")
+            for _ in 0..<9 { dragValue = smallDeltas.advance(movement: 1, range: evRange) }
+            try require(dragValue == 0, "Reversing the drag returns to exact zero")
+            var bound = MobileCameraExposureControl.Drag(exposure: 3.9)
+            try require(bound.advance(movement: -1000, range: evRange) == 4
+                        && bound.advance(movement: 9, range: evRange) == 3.9,
+                        "Reversing at the limit must not consume overscroll")
+            try require(MobileCameraExposureControl.fine(0.05, range: evRange) == 0.05
+                        && MobileCameraExposureControl.fine(-0.004, range: evRange) == 0,
+                        "Fine input retains hundredths but never hides sub-hundredth state")
+            checks.append("quick focus EV uses tenths, accumulates fractional gestures, clamps and reverses; ruler preserves hundredths")
+
             for device in [0.0, 90, -90, 180] {
                 for scene in [0.0, 90, -90] {
                     let chrome = MobileCameraViewfinderGeometry.outerControlRotation(scene: 0, device: device)
