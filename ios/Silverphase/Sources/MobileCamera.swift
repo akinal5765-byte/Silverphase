@@ -412,15 +412,27 @@ struct MobileCameraView: View {
     private var followsInterface: Bool {
         // Duo can move the same camera window to the other display while
         // open. In both cases UIKit already puts the controls upright.
-        isDuoLayoutCheck || rearSelfieOnHostDisplay || hasObservedHinge || initialHingeClosed != nil
+        isDuoLayoutCheck || rearSelfieOnHostDisplay || hasObservedHinge || effectiveHingeClosed != nil
     }
     private var usesInnerCameraLayout: Bool {
-        isDuoLayoutCheck || (!rearSelfieOnHostDisplay && (hingeClosed ?? initialHingeClosed) == false)
+        isDuoLayoutCheck || (!rearSelfieOnHostDisplay && effectiveHingeClosed == false)
     }
 
     private var pinsFoldedControls: Bool {
         MobileCameraViewfinderGeometry.pinsFoldedControls(isInner: usesInnerCameraLayout,
-            hingeClosed: hingeClosed ?? initialHingeClosed, rearSelfie: rearSelfieOnHostDisplay)
+            hingeClosed: effectiveHingeClosed, rearSelfie: rearSelfieOnHostDisplay)
+    }
+
+    private var effectiveHingeClosed: Bool? {
+        isFoldedModalLayoutCheck ? true : hingeClosed ?? initialHingeClosed
+    }
+
+    private var isFoldedModalLayoutCheck: Bool {
+#if DEBUG && targetEnvironment(simulator)
+        isLayoutCheck && ProcessInfo.processInfo.arguments.contains("--camera-folded-modal-layout-check")
+#else
+        false
+#endif
     }
 
     private var isDuoLayoutCheck: Bool {
@@ -678,9 +690,9 @@ struct MobileCameraView: View {
     @State private var phoneCaptureTop: CGFloat?
     private var centersStandardPhoneFinder: Bool {
         UIDevice.current.userInterfaceIdiom == .phone && !usesInnerCameraLayout &&
-            !rearSelfieOnHostDisplay && (hingeClosed ?? initialHingeClosed) == nil
+            !rearSelfieOnHostDisplay && effectiveHingeClosed == nil
     }
-    private var fillsPanel: Bool { (hingeClosed ?? initialHingeClosed) == true }
+    private var fillsPanel: Bool { effectiveHingeClosed == true }
     private var usesFullOuterAperture: Bool {
         MobileCameraViewfinderGeometry.usesFullOuterAperture(
             isInner: usesInnerCameraLayout, hingeClosed: fillsPanel, rearSelfie: rearSelfieOnHostDisplay
@@ -982,6 +994,13 @@ struct MobileCameraView: View {
             // as the camera controls rather than inheriting the canvas transform.
             if pickerUsesSceneCoordinates { cameraModalOverlay(useScenePanel: true) }
         }
+#if DEBUG && targetEnvironment(simulator)
+        // Give the actual camera modal entry a simulated folded safe rail.
+        // The production geometry must reclaim it only for finder controls.
+        .safeAreaInset(edge: .trailing, spacing: 0) {
+            if isFoldedModalLayoutCheck { Color.clear.frame(width: 72).accessibilityHidden(true) }
+        }
+#endif
 #else
         MobileCameraCanvas(interfaceChanged: { sceneQuarterTurn = $0 }) { _ in cameraBody(safeInsets: EdgeInsets()) }
             .allowsHitTesting(!showingCameraModal)
@@ -1686,6 +1705,7 @@ struct MobileCameraView: View {
                 }
             }
             .scrollIndicators(.automatic)
+            .accessibilityIdentifier("camera.quick.scroll")
             .id(panel)
         }
         .buttonStyle(.plain)
@@ -2258,10 +2278,36 @@ struct MobileCameraView: View {
 #endif
     }
 
+    private func fillsFoldedControlPanelWidth(useScenePanel: Bool) -> Bool {
+#if SILVERPHASE_APP
+        MobileCameraModalGeometry.fillsFoldedPortraitWidth(folded: fillsPanel,
+            inner: usesInnerCameraLayout, rearSelfie: rearSelfieOnHostDisplay,
+            finderControls: panel.usesFinder, scenePanel: useScenePanel,
+            sceneTurn: sceneQuarterTurn, pickerTurn: pickerSceneRotation)
+#else
+        false
+#endif
+    }
+
+#if SILVERPHASE_APP
+    private func foldedPanelTopOcclusions(_ geometry: GeometryProxy) -> [CGRect] {
+#if DEBUG && targetEnvironment(simulator)
+        if isFoldedModalLayoutCheck {
+            // Emulate the occupied upper portion of the folded status rail,
+            // not the full-height excluded safe-area strip.
+            return [CGRect(x: max(0, geometry.size.width - 72), y: 0,
+                           width: 72, height: geometry.size.height * 0.30)]
+        }
+#endif
+        return workspaceExclusions(geometry)
+    }
+#endif
+
     // The original film picker is the one presentation system for both panels.
     // Keep the same scene-vs-inner selection, rotation, clipping and hinge bounds.
     private func cameraModalOverlay(useScenePanel: Bool) -> some View {
-        ZStack {
+        let fillsFoldedWidth = fillsFoldedControlPanelWidth(useScenePanel: useScenePanel)
+        return ZStack {
             if showingCameraModal {
                 Rectangle()
                     .fill(.clear)
@@ -2279,9 +2325,15 @@ struct MobileCameraView: View {
 #endif
                 let layout = MobileCameraCanvasGeometry(viewport: panel.size,
                     interfaceQuarterTurn: useScenePanel ? pickerSceneRotation : 0)
+#if SILVERPHASE_APP
+                let statusOcclusions = fillsFoldedWidth ? foldedPanelTopOcclusions(geometry) : []
+#else
+                let statusOcclusions: [CGRect] = []
+#endif
                 ZStack(alignment: .bottom) {
                     if showingCameraModal {
-                        cameraModalSurface(panelHeight: layout.contentSize.height) {
+                        cameraModalSurface(viewport: layout.contentSize, fillsFoldedWidth: fillsFoldedWidth,
+                                           topOcclusions: statusOcclusions) {
 #if SILVERPHASE_APP
                             if showingFilms { AnyView(filmPicker) }
                             else { AnyView(quickPanel) }
@@ -2297,23 +2349,25 @@ struct MobileCameraView: View {
                 .rotationEffect(.degrees(layout.rotation))
                 .position(x: panel.midX, y: panel.midY)
             }
-            .ignoresSafeArea(.container, edges: !useScenePanel && fillsPanel ? .horizontal : [])
+            .ignoresSafeArea(.container, edges: fillsFoldedWidth || (!useScenePanel && fillsPanel) ? .horizontal : [])
         }
         // During dismissal the visual transition may remain briefly, but
         // neither the old picker nor its backdrop should accept touches.
         .allowsHitTesting(showingCameraModal)
     }
 
-    // Extracted verbatim from the film picker so both panels have identical
-    // size policy, chrome, padding and hit testing.
-    private func cameraModalSurface<Content: View>(panelHeight: CGFloat,
+    // The existing shared glass, motion and hit testing remain identical.
+    // Only the folded upright finder-control surface reclaims the side rail.
+    private func cameraModalSurface<Content: View>(viewport: CGSize, fillsFoldedWidth: Bool,
+                                                    topOcclusions: [CGRect],
                                                     @ViewBuilder content: () -> Content) -> some View {
-        let maximum = min(max(0, panelHeight - 12), max(300, panelHeight * 0.80))
+        let maximum = MobileCameraModalGeometry.maximumHeight(in: viewport,
+            fillsFoldedWidth: fillsFoldedWidth, topOcclusions: topOcclusions)
         let measured = detailContentHeight + quickHeaderHeight
         let fitted = panel.usesFinder && panel != .grid && measured > quickHeaderHeight && quickHeaderHeight > 0
             ? min(maximum, measured) : maximum
         return content()
-            .frame(maxWidth: 470)
+            .frame(maxWidth: fillsFoldedWidth ? .infinity : 470)
             .frame(height: fitted)
             .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: fitted)
             .background {

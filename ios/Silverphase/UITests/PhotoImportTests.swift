@@ -133,6 +133,75 @@ final class PhotoImportTests: XCTestCase {
 #endif
     }
 
+    @MainActor func testDuoFoldedPortraitControlModalReclaimsSidebarAndScrolls() throws {
+#if targetEnvironment(simulator)
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Phone simulator only") }
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["SILVERPHASE_TEST_CAMERA_PREFERENCES"] = UUID().uuidString
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--camera-layout-check",
+                               "--camera-toolbar-shutter-check", "--camera-folded-modal-layout-check",
+                               "-mobile.language", "english"]
+        app.launch()
+        defer { app.terminate() }
+        let camera = app.buttons["library.camera"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 15)); camera.tap()
+        let options = app.buttons["camera.options"]
+        XCTAssertTrue(options.waitForExistence(timeout: 8)); options.tap()
+        let sheet = app.descendants(matching: .any)["camera.quick.sheet"]
+        let close = app.buttons["camera.quick.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 6)); XCTAssertTrue(close.isHittable)
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            close.frame.maxX > app.frame.maxX - 40 && close.frame.minY > app.frame.minY + app.frame.height * 0.32
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed,
+                       "folded controls reclaim the side rail below the status area: \(close.frame), \(app.frame)")
+        XCTAssertFalse(app.buttons["camera.shutter"].isHittable)
+        XCTAssertTrue(sheet.exists)
+        let gridShot = XCTAttachment(screenshot: app.screenshot())
+        gridShot.name = "Folded portrait camera controls, simulated right status rail"
+        gridShot.lifetime = .keepAlways; add(gridShot)
+        let scroll = app.scrollViews["camera.quick.scroll"]
+        XCTAssertTrue(scroll.exists)
+        let preview = app.buttons["camera.preview"]
+        // The bottom icon may already be partly hittable while its caption
+        // is clipped. Exercise a real scroll and require the full row inside.
+        scroll.swipeUp()
+        for _ in 0..<3 {
+            if preview.exists && preview.isHittable &&
+                preview.frame.height >= 96 && preview.frame.maxY <= scroll.frame.maxY + 1 { break }
+            scroll.swipeUp()
+        }
+        XCTAssertTrue(preview.isHittable, "last row must be reachable")
+        XCTAssertGreaterThanOrEqual(preview.frame.height, 96, "entire tile and caption are visible")
+        XCTAssertLessThanOrEqual(preview.frame.maxY, scroll.frame.maxY + 1, "last row fits inside scroll viewport")
+        let scrolledShot = XCTAttachment(screenshot: app.screenshot())
+        scrolledShot.name = "Folded portrait controls, scrolled last row"
+        scrolledShot.lifetime = .keepAlways; add(scrolledShot)
+        preview.tap()
+        let back = app.buttons["camera.quick.back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 4))
+        XCTAssertTrue(back.isHittable)
+        XCTAssertGreaterThan(close.frame.maxX, app.frame.maxX - 40)
+        XCTAssertGreaterThan(close.frame.minY, app.frame.height * 0.32)
+        back.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 4))
+        close.tap()
+        XCTAssertTrue(options.waitForExistence(timeout: 5))
+        let film = app.buttons["camera.film"]
+        XCTAssertTrue(film.isHittable); film.tap()
+        let filmClose = app.buttons["camera.film-picker-close"]
+        XCTAssertTrue(filmClose.waitForExistence(timeout: 4))
+        XCTAssertTrue(filmClose.isHittable)
+        XCTAssertLessThan(filmClose.frame.maxX, app.frame.maxX - 48,
+                          "film picker keeps original safe rail avoidance")
+        filmClose.tap()
+        XCTAssertTrue(options.waitForExistence(timeout: 5))
+#else
+        throw XCTSkip("Simulator-only folded safe-area fixture.")
+#endif
+    }
+
     @MainActor func testCameraQuickControlsPersistAndReleaseTheShutter() throws {
 #if targetEnvironment(simulator)
         let app = XCUIApplication()
