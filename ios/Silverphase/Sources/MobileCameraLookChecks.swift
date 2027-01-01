@@ -540,6 +540,7 @@ enum MobileCameraLookChecks {
                             "Zoom fallback did not rebuild the fit once with manual EV intact")
                 _ = try await document.checkedDetail(ready) { _ in tile }
             }
+            evidence["editor"] = try await checkEditorBrightness(source: source, directory: temp.appendingPathComponent("editor"))
             evidence["passed"] = true
         } catch {
             evidence["passed"] = false
@@ -547,6 +548,95 @@ enum MobileCameraLookChecks {
         }
         evidence["scope"] = "synthetic Bayer DNG, Metal reveal assets, finished file via actual Photos encoder, no physical sensor, PhotoKit write or personal data"
         try? JSONSerialization.data(withJSONObject: evidence, options: [.prettyPrinted, .sortedKeys]).write(to: report, options: .atomic)
+    }
+
+    /// Drive the editor through its file import, meter menu, ruler, clipboard,
+    /// history and share export entry points. No PhotoKit writes.
+    @MainActor private static func checkEditorBrightness(source: URL, directory: URL) async throws -> [String: Any] {
+        let editor = MobileDocument(directory: directory)
+        defer { editor.clearExport(); editor.closeEditor() }
+        func require(_ condition: Bool, _ reason: String) throws {
+            guard condition else { throw MobileFailure.message(reason) }
+        }
+        func settled(_ stage: String) async throws -> MobilePhoto {
+            let deadline = ContinuousClock.now + .seconds(20)
+            while editor.busy && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            guard !editor.busy, editor.error == nil, editor.image != nil, let photo = editor.current,
+                  editor.resolved["_draft"]?.boolValue != true, !editor.needsCameraBrightnessMatch(photo) else {
+                throw MobileFailure.message("Unsettled editor at \(stage): \(editor.error ?? editor.previewStatus)")
+            }
+            return photo
+        }
+        await editor.importFiles([source, source], announceSuccess: false).value
+        let first = try await settled("import")
+        guard let baseline = first.recipe[MobileCameraPrep.baseline], let second = editor.photos.last,
+              second.id != first.id else { throw MobileFailure.message("Missing fresh editor match or second import") }
+        editor.setValues(["grain_active": .bool(false), "glare_active": .bool(false)])
+        _ = try await settled("disable stochastic effects")
+        guard let pixels = editor.image?.dataProvider?.data else { throw MobileFailure.message("Missing matched print") }
+        editor.setDiscrete("_meter", .string(EditorMeter.original))
+        let repeated = try await settled("reselect")
+        let hits = await editor.meterCacheHits()
+        try require(repeated.recipe[MobileCameraPrep.baseline] == baseline && hits.reference > 0 && hits.linear > 0,
+                    "Re-selecting Original did not refit the same prepared inputs")
+
+        guard let repeatedPixels = editor.image?.dataProvider?.data, (pixels as Data) == (repeatedPixels as Data) else {
+            throw MobileFailure.message("Re-selecting Original changed the deterministic print")
+        }
+        let fits = editor.captureBrightnessFitAttempts
+        editor.compareCanvas(true)
+        try require(editor.showOriginal, "Comparison did not latch before WB")
+        editor.beginParameterInteraction()
+        for index in 0..<20 {
+            editor.set("_temperature", .double(5410 + Double(index) * 10))
+            try await Task.sleep(for: .milliseconds(8))
+        }
+        try require(!editor.showOriginal && editor.captureBrightnessFitAttempts == fits,
+                    "WB invoked a transient fit or retained an obsolete comparison")
+        editor.endParameterInteraction()
+        let edited = try await settled("WB release")
+        try require(editor.captureBrightnessFitAttempts == fits + 1 && edited.recipe["_temperature"] == .double(5600)
+                    && edited.recipe[MobileCameraPrep.baseline] != nil && editor.original != nil,
+                    "WB release must resolve exactly one final fit and comparison")
+        editor.undo()
+        let undone = try await settled("undo")
+        try require(undone.recipe == repeated.recipe, "Undo did not restore the photo-local baseline")
+        editor.redo()
+        let restored = try await settled("redo")
+        try require(restored.recipe == edited.recipe, "Redo changed the settled WB fit")
+
+        editor.copySettings(edited, groups: [.camera])
+        editor.select(second.id)
+        try require(editor.pasteSettings() == 1, "Could not paste WB during a selection change")
+        try require(editor.current?.recipe[MobileCameraPrep.baseline] == nil, "Paste transferred the source fit")
+        editor.select(first.id)
+        editor.select(second.id)
+        let pasted = try await settled("rapid selection")
+        try require(pasted.id == second.id && pasted.recipe["_temperature"] == .double(5600)
+                    && pasted.recipe[MobileCameraPrep.baseline] == edited.recipe[MobileCameraPrep.baseline],
+                    "Paste or rapid selection published another recipe")
+        editor.setDiscrete("_meter", .string(EditorMeter.manual))
+        let manualFits = editor.captureBrightnessFitAttempts
+        editor.beginParameterInteraction()
+        editor.set("_tint", .double(2))
+        editor.endParameterInteraction()
+        let manual = try await settled("manual WB")
+        try require(manual.recipe[MobileCameraPrep.baseline] == nil && editor.captureBrightnessFitAttempts == manualFits,
+                    "Manual metering unexpectedly fitted a WB edit")
+        editor.setDiscrete("_meter", .string(EditorMeter.original))
+        _ = try await settled("restore original meter")
+        editor.beginParameterInteraction()
+        editor.set("_tint", .double(3))
+        editor.export(.jpeg)
+        let exported = try await settled("export during gesture")
+        guard exported.recipe["_tint"] == .double(3), exported.recipe[MobileCameraPrep.baseline] != nil,
+              let output = editor.exportedFiles.first, let file = CGImageSourceCreateWithURL(output as CFURL, nil),
+              CGImageSourceCreateImageAtIndex(file, 0, nil) != nil else {
+            throw MobileFailure.message("Export lost the final WB edit or did not produce a JPEG")
+        }
+        return ["referenceHits": hits.reference, "linearHits": hits.linear,
+                "decoder": editor.resolved[MobileInputColor.rawVersionKey]?.stringValue ?? "unknown",
+                "fitAttempts": editor.captureBrightnessFitAttempts]
     }
 
     /// A 384×256 Bayer mosaic with a deliberate baseline-exposure offset.

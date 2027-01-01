@@ -187,13 +187,21 @@ enum MobileCameraPrep {
     static let decodeStamp = "_matchedCameraDecode"
     static let resultKeys = [baseline, limited, failure, decodeStamp]
 
-    static func invalidateDecode(_ stamp: String, in recipe: inout [String: WireValue]) {
-        guard enabled(recipe), recipe[decodeStamp]?.stringValue != stamp else { return }
+    static func invalidateDecode(_ stamp: String, in recipe: inout [String: WireValue],
+                                 holdingFrom start: [String: WireValue]? = nil) {
+        guard enabled(recipe),
+              recipe[decodeStamp]?.stringValue != MobileRAWInput.matchStamp(stamp, recipe: start ?? recipe) else { return }
         for key in resultKeys { recipe[key] = nil }
     }
     static let range = -CameraBrightnessFit.limit...CameraBrightnessFit.limit
 
     static func enabled(_ recipe: [String: WireValue]) -> Bool { recipe[match]?.boolValue == true }
+
+    static func needsMatch(_ recipe: [String: WireValue]) -> Bool {
+        MobileProcessContract.rendersFilmColour(recipe) && enabled(recipe)
+            && recipe["digital_intermediate"]?.boolValue != true
+            && recipe[baseline] == nil && recipe[failure] == nil
+    }
 
     static func selectMeter(_ id: String, in recipe: inout [String: WireValue]) {
         guard id != EditorMeter.legacy else { return }
