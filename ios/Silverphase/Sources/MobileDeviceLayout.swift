@@ -20,6 +20,7 @@ import UIKit
         return hasHinge == true ? .all : .portrait
     }
 #if DEBUG
+    static var isOrdinaryPhoneForOutsideFrameLab: Bool { UIDevice.current.userInterfaceIdiom == .phone && hasHinge == false }
     static var cameraPresentationForChecks: Bool { cameraPresented }
 #endif
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
