@@ -253,7 +253,9 @@ struct CameraQuickTile: View {
                 }
             }
             .frame(width: 62, height: 62)
-            .background(.black.opacity(0.48), in: Circle())
+            // The shared modal already supplies Liquid Glass. Keep the
+            // inner controls translucent instead of layering a dark plate.
+            .background(MobileStyle.well, in: Circle())
             .foregroundStyle(active ? MobileStyle.accent : .white)
             VStack(spacing: 2) {
                 Text(title).font(.subheadline).lineLimit(2)
