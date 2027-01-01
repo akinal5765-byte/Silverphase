@@ -248,12 +248,9 @@ struct MobileLibrary: View {
                 onStart: { document.beginPhotoImport(total: $0) },
                 onProgress: { document.photoImportProgress(index: $0, total: $1, name: $2) }) { files, skipped, errors in
                 Task {
-                    if !files.isEmpty {
-                        await document.importFiles(files.map(\.url), displayNames: Dictionary(uniqueKeysWithValues: files.map { ($0.url, $0.name) }),
-                                                   removeSourcesAfterImport: true, continuingPhotoSelection: true).value
-                    } else { document.finishPhotoImportWithoutFiles() }
-                    if skipped > 0 { document.postNotification(T("Skipped \(skipped) unsupported or unreadable photos", "已跳过 \(skipped) 张不支持或无法读取的照片", "已跳過 \(skipped) 張不支援或無法讀取的照片"), style: .warning) }
-                    if !errors.isEmpty { document.error = errors.joined(separator: "\n") }
+                    await document.importFiles(files.map(\.url), displayNames: Dictionary(uniqueKeysWithValues: files.map { ($0.url, $0.name) }),
+                                               removeSourcesAfterImport: true, continuingPhotoSelection: true,
+                                               pickerSkipped: skipped, pickerErrors: errors).value
                 }
             }
         }

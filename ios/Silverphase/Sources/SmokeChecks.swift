@@ -221,6 +221,144 @@ enum MobileSmokeChecks {
         }
     }
 
+    /// Optional public RAF controls are staged by the test driver in Documents,
+    /// not bundled or committed. The synthetic Bayer/flat and invalid inputs
+    /// exercise the actual library import entry point on every run.
+    @MainActor static func rawImportPreflightRegression() async {
+        let report = URL.documentsDirectory.appendingPathComponent("raw-import-preflight-report.json")
+        let fixtures = URL.documentsDirectory.appendingPathComponent("raw-import-preflight-fixtures", isDirectory: true)
+        let workspace = URL.temporaryDirectory.appendingPathComponent("RAW-Preflight-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        var checks: [String] = []
+        var realRAWControls = false
+        do {
+            func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {
+                guard condition() else { throw MobileFailure.message(message) }
+            }
+            try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+            let good = workspace.appendingPathComponent("Synthetic.dng")
+            let damaged = workspace.appendingPathComponent("Broken.dng")
+            let png = workspace.appendingPathComponent("Flat.png")
+            let rawBytes = MobileCameraLookChecks.syntheticBayerDNG()
+            try rawBytes.write(to: good)
+            try Data("this is not a RAW file".utf8).write(to: damaged)
+            let image = CIImage(color: .red).cropped(to: CGRect(x: 0, y: 0, width: 16, height: 12))
+            try CIContext().writePNGRepresentation(of: image, to: png, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+            let library = workspace.appendingPathComponent("library", isDirectory: true)
+            let document = MobileDocument(directory: library)
+            document.editorVisible = false
+            await document.importFiles([good]).value
+            try require(document.photos.count == 1 && document.current?.isRAWSource == true &&
+                        document.current!.sourceMegapixels > 0 && document.error == nil &&
+                        document.notification?.style == .success, "Valid Bayer DNG import did not succeed")
+            let first = document.photos[0]
+            let firstBytes = try Data(contentsOf: document.url(for: first))
+            try require(firstBytes == rawBytes, "Valid RAW bytes changed")
+            checks.append("valid Bayer DNG preserved original and native dimensions")
+
+            await document.importFiles([damaged]).value
+            try require(document.photos.map(\.id) == [first.id] && document.selection == first.id &&
+                        document.notification?.style == .failure && document.error != nil &&
+                        !document.isInteractionLocked, "Invalid RAW was enrolled or acknowledged as successful")
+            let remaining = try FileManager.default.contentsOfDirectory(atPath: library.path)
+            try require(remaining.filter { $0.hasSuffix(".dng") } == [first.filename],
+                        "Rejected import left an orphan RAW")
+            checks.append("corrupt RAW rejected, source/selection and lock preserved")
+
+            let supported = fixtures.appendingPathComponent("Uncompressed.raf")
+            let unsupported = fixtures.appendingPathComponent("Lossless.raf")
+            let haveSupported = FileManager.default.fileExists(atPath: supported.path)
+            let haveUnsupported = FileManager.default.fileExists(atPath: unsupported.path)
+            try require(haveSupported == haveUnsupported, "Stage both public RAF controls or neither")
+            if haveSupported, haveUnsupported {
+                try require(MobileImageMetadata.read(supported).isRaw && MobileImageMetadata.read(unsupported).isRaw,
+                            "Public controls were not identified as RAW")
+                let unsupportedSize = RAWDecoder.externalImportSize(unsupported)
+                if unsupportedSize == nil {
+                    let before = document.photos.map(\.id)
+                    await document.importFiles([unsupported]).value
+                    try require(document.photos.map(\.id) == before &&
+                                document.notification?.style == .failure && document.error?.contains("RAW") == true,
+                                "Thumbnail-only lossless RAW was enrolled")
+                    checks.append("real lossless RAF: recognised type but no native decoder; rejected")
+                } else {
+                    // The actual system capability is authoritative, not a
+                    // blacklist of a particular camera/compression mode.
+                    checks.append("real lossless RAF: this runtime has a working decoder; expect acceptance")
+                }
+
+                let provider = NSItemProvider()
+                provider.suggestedName = "Uncompressed.raf"
+                provider.registerFileRepresentation(forTypeIdentifier: MobileImageMetadata.read(supported).typeIdentifier!,
+                                                    fileOptions: [], visibility: .all) { completion in
+                    completion(supported, false, nil); return nil
+                }
+                guard let loaded = try await LibraryPhotoPicker.Coordinator.load(provider) else {
+                    throw MobileFailure.message("Valid public RAW was not loaded by the Photos provider")
+                }
+                try require(document.beginPhotoImport(total: 4), "Could not start mixed picker import")
+                await document.importFiles([loaded.url], displayNames: [loaded.url: loaded.name],
+                                           removeSourcesAfterImport: true, continuingPhotoSelection: true,
+                                           pickerSkipped: 1, pickerErrors: ["Synthetic picker error"]).value
+                try require(document.photos.count == 2 && document.current?.isRAWSource == true &&
+                            abs(document.current!.sourceMegapixels - 24) < 0.1 &&
+                            document.notification?.style == .warning &&
+                            document.notification?.detail.contains("Synthetic picker error") == true &&
+                            !document.isInteractionLocked, "Valid public RAF or combined picker result was lost")
+                let bytes = try Data(contentsOf: document.url(for: document.photos[1]))
+                let expectedBytes = try Data(contentsOf: supported)
+                try require(bytes == expectedBytes, "Public RAW bytes changed")
+                checks.append("real uncompressed RAF: Photos-provider path, 24 MP original, mixed picker warning")
+                realRAWControls = true
+                let before = document.photos.count
+                await document.importFiles([unsupported, png, damaged]).value
+                let expected = unsupportedSize == nil ? 1 : 2
+                try require(document.photos.count == before + expected &&
+                            document.notification?.style == .warning &&
+                            document.error?.contains("Broken.dng") == true && !document.isInteractionLocked,
+                            "Mixed public RAW/flat/error batch counts are wrong")
+                checks.append("real mixed RAW/flat batch admits only decodable sources")
+            } else {
+                await document.importFiles([good, png, damaged]).value
+                try require(document.photos.count == 3 &&
+                            document.notification?.style == .warning &&
+                            document.error?.contains("Broken.dng") == true && !document.isInteractionLocked,
+                            "Mixed synthetic RAW/flat/error batch counts are wrong")
+                checks.append("mixed synthetic RAW/flat/error batch; public RAF controls not staged")
+            }
+
+            try require(document.beginPhotoImport(total: 1), "Could not start all-skipped picker import")
+            let beforeSkipped = document.photos.count
+            await document.importFiles([], continuingPhotoSelection: true, pickerSkipped: 1).value
+            try require(document.photos.count == beforeSkipped && document.notification?.style == .warning &&
+                        !document.isInteractionLocked, "All-skipped picker import was not reported or unlocked")
+            checks.append("all-skipped picker batch unlocks and reports warning")
+            let recipe = MobileCameraRecipe(filmID: "kodak_portra_400", metering: .sourceBrightness)
+            let captured = try await document.importCameraPhoto(rawBytes, format: .bayer, film: nil, recipe: recipe)
+            let capturedBytes = try Data(contentsOf: document.url(for: captured))
+            try require(capturedBytes == rawBytes && captured.isRAWSource,
+                        "Camera capture persistence regressed")
+            await document.importFiles([good], capturedRecipes: [good: recipe],
+                                       announceSuccess: false, lockedCaptureHandoff: true).value
+            try require(document.current?.isRAWSource == true && document.error == nil &&
+                        !document.isInteractionLocked, "Locked-camera handoff regressed")
+            checks.append("camera persistence and locked-camera handoff still accept native RAW")
+            let onDisk = try MobileLibraryStore(directory: library).load()
+            try require(onDisk.photos.map(\.id) == document.photos.map(\.id) &&
+                        onDisk.photos.allSatisfy { FileManager.default.fileExists(atPath: document.url(for: $0).path) },
+                        "Durable library records and original files diverged")
+            try require(FileManager.default.fileExists(atPath: good.path) &&
+                        FileManager.default.fileExists(atPath: damaged.path), "External source removed")
+            checks.append("durable records and source files preserved")
+            try JSONSerialization.data(withJSONObject: ["passed": true, "realRAWControls": realRAWControls, "checks": checks],
+                                       options: [.prettyPrinted, .sortedKeys]).write(to: report, options: .atomic)
+        } catch {
+            try? JSONSerialization.data(withJSONObject: ["passed": false, "realRAWControls": realRAWControls,
+                                                         "checks": checks, "error": error.localizedDescription],
+                                        options: [.prettyPrinted, .sortedKeys]).write(to: report, options: .atomic)
+        }
+    }
+
     @MainActor static func clipboardRegression() {
         let report = URL.documentsDirectory.appendingPathComponent("clipboard-report.json")
         let directory = URL.temporaryDirectory.appendingPathComponent("Clipboard-Regression-" + UUID().uuidString)

@@ -1539,6 +1539,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         let recipe: MobileCameraRecipe?
         var cameraSettings: CameraSaveSettings? = nil
         var cameraPortrait = false
+        var validatesExternalRAW = false
 
         func store(at destination: URL) throws -> MobileImageMetadata {
             switch original {
@@ -1557,7 +1558,9 @@ final class MobileOriginalExport: Identifiable, Sendable {
                 }
                 if let error = coordinationError ?? copyError as NSError? { throw error }
             }
-            return MobileImageMetadata.read(destination)
+            return try validatesExternalRAW
+                ? MobileImageMetadata.readExternalImport(destination)
+                : MobileImageMetadata.read(destination)
         }
     }
 
@@ -1577,16 +1580,30 @@ final class MobileOriginalExport: Identifiable, Sendable {
     @discardableResult func importFiles(_ urls: [URL], displayNames: [URL: String] = [:], removeSourcesAfterImport: Bool = false,
                                         continuingPhotoSelection: Bool = false, capturedFilm: Stock? = nil,
                                         capturedRecipes: [URL: MobileCameraRecipe] = [:],
-                                        announceSuccess: Bool = true) -> Task<Void, Never> {
+                                        announceSuccess: Bool = true, lockedCaptureHandoff: Bool = false,
+                                        pickerSkipped: Int = 0, pickerErrors: [String] = []) -> Task<Void, Never> {
         let sources = urls.map { ImportSource(original: .file($0), name: displayNames[$0] ?? $0.lastPathComponent,
-                                               fileExtension: $0.pathExtension, recipe: capturedRecipes[$0]) }
+                                               fileExtension: $0.pathExtension, recipe: capturedRecipes[$0],
+                                               validatesExternalRAW: !lockedCaptureHandoff) }
         return importSources(sources, removeSourcesAfterImport: removeSourcesAfterImport,
                              continuingPhotoSelection: continuingPhotoSelection, capturedFilm: capturedFilm,
-                             announceSuccess: announceSuccess)
+                             announceSuccess: announceSuccess, pickerSkipped: pickerSkipped, pickerErrors: pickerErrors)
+    }
+
+    private func reportImportIssues(imported: Int, skipped: Int, failures: [String]) {
+        guard skipped > 0 || !failures.isEmpty else { return }
+        let detail = failures.joined(separator: "\n")
+        if !failures.isEmpty { error = detail }
+        var counts = [T("Imported \(imported) photos", "已导入 \(imported) 张照片", "已導入 \(imported) 張照片")]
+        if skipped > 0 { counts.append(T("Skipped \(skipped)", "已跳过 \(skipped) 张", "已跳過 \(skipped) 張")) }
+        if !failures.isEmpty { counts.append(T("Failed \(failures.count)", "失败 \(failures.count) 张", "失敗 \(failures.count) 張")) }
+        postNotification(counts.joined(separator: " · "), detail: detail,
+                         style: imported == 0 && !failures.isEmpty ? .failure : .warning, duration: .seconds(8))
     }
 
     private func importSources(_ sources: [ImportSource], removeSourcesAfterImport: Bool = false,
-                               continuingPhotoSelection: Bool = false, capturedFilm: Stock?, announceSuccess: Bool) -> Task<Void, Never> {
+                               continuingPhotoSelection: Bool = false, capturedFilm: Stock?, announceSuccess: Bool,
+                               pickerSkipped: Int = 0, pickerErrors: [String] = []) -> Task<Void, Never> {
         let adoptingPicker = continuingPhotoSelection && isImporting && operation?.stage == .receiving
         // A shutter admitted before or during recovery must be able to
         // persist its sensor bytes immediately, even if pressure changes.
@@ -1603,7 +1620,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
         operation?.stage = .copying; operation?.total = sources.count; operation?.index = 1
         return Task {
             var imported: [MobilePhoto] = []
-            var failures: [String] = []
+            var failures = pickerErrors
             for (index, source) in sources.enumerated() {
                 operation?.index = index + 1
                 operation?.filename = source.name
@@ -1682,7 +1699,7 @@ final class MobileOriginalExport: Identifiable, Sendable {
             // Persist the new rows and selection in a single library write.
             photos += imported
             queueThumbnails(imported.lazy.map(\.id))
-            if !failures.isEmpty { error = failures.joined(separator: "\n") }
+            reportImportIssues(imported: imported.count, skipped: pickerSkipped, failures: failures)
             if let first = imported.first {
                 // Keep the same operation through the first usable preview.
                 selection = first.id
