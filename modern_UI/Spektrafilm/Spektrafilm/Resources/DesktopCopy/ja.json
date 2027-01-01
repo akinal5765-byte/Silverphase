@@ -573,6 +573,7 @@
   "Session|{1}  ·  restored print": "{1} · プリントを復元済み",
   "Session|{1}  ·  showing its last print.": "{1} · 前回のプリントを表示中。",
   "Session|{1}  ·  the film, developed": "{1} · 現像済み",
+  "Session|{1} files": "{1}枚の写真",
   "Session|{1} frames · pick one in the filmstrip to develop.": "{1}枚 · フィルムストリップから選択して現像します。",
   "Session|{1} from the baked print LUT in {2} ms — no glare, and not your print grade; the real print is rendering.": "{1}を事前計算したプリント用LUTで表示（{2} ms）。グレアとプリント補正は反映されません。完全なプリントは処理中です。",
   "SettingsClipboard|Colour Mixer": "カラーミキサー",

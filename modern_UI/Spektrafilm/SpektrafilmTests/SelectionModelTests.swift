@@ -18,6 +18,7 @@
 
 import AppKit
 import XCTest
+import UniformTypeIdentifiers
 
 @MainActor
 final class SelectionModelTests: XCTestCase {
@@ -332,6 +333,160 @@ final class SelectionModelTests: XCTestCase {
         session.selectAllFrames()
         XCTAssertEqual(session.selectedFrames, [urls[3], urls[2], urls[0]])
         XCTAssertEqual(session.selectedFrameItems.map(\.id), session.selectedFrames)
+    }
+
+    // Exercise the same NSItemProvider entry point that EditorWindow.onDrop
+    // uses, rather than testing only a pure list merge.
+    private func dropProvider(_ url: URL) -> NSItemProvider {
+        NSItemProvider(item: url as NSURL, typeIdentifier: UTType.fileURL.identifier)
+    }
+
+    private func delayedDropProvider(_ url: URL, delay: TimeInterval) -> NSItemProvider {
+        let provider = NSItemProvider()
+        let data = url.dataRepresentation
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier, visibility: .all) { completion in
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay) { completion(data, nil) }
+            return nil
+        }
+        return provider
+    }
+
+    private func dropFixture(_ component: String, in directory: URL, real: Bool = false) throws -> URL {
+        let url = directory.appending(path: component)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if real { try PortTestFrame.write(to: url) }
+        else { try Data().write(to: url) }
+        return url
+    }
+
+    private func dropFixtureDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "spk-drop-\(UUID().uuidString)").resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        return directory
+    }
+
+    func testPhotoDropAppendsCrossFolderImagesPreservingDarkroomAndSelection() async throws {
+        let dir = try dropFixtureDirectory()
+        let original = try dropFixture("first/frame.tif", in: dir, real: true)
+        let existing = try dropFixture("first/second.tif", in: dir, real: true)
+        let sameName = try dropFixture("second/frame.tif", in: dir, real: true)
+        // Deliberately distinct content so a renamed sidecar cannot be
+        // incorrectly recovered via the content fingerprint.
+        let new = try dropFixture("third/edited.tif", in: dir)
+        try PortTestFrame.write(to: new, highContrast: true)
+        var saved = Sidecar()
+        saved.state = .processed
+        saved.geometry = Geometry.default.applyingClipboardCropRatio(1, in: CGSize(width: 256, height: 192))
+        try saved.save(for: new)
+        defer {
+            for url in [original, existing, sameName, new] {
+                try? FileManager.default.removeItem(at: Sidecar.url(for: url))
+            }
+        }
+        let session = Session()
+        session.open(urls: [original, existing])
+        session.click(existing, command: true)
+        // Wait for genuine native input and a settled print on the old frame.
+        let deadline = Date().addingTimeInterval(45)
+        while Date() < deadline && session.decoded?.sourceURL != original {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(session.decoded?.sourceURL, original)
+        var params = session.params
+        params.filmStock = "kodak_gold_200"
+        params.darkroomRoute = .digital
+        session.params = params
+        session.requestPrint()
+        while Date() < deadline && (session.serviceSessionIDForExport == nil || session.busy ||
+                                     session.scheduler.pending || session.frameStates[original] != .processed) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let nativeID = try XCTUnwrap(session.serviceSessionIDForExport)
+        XCTAssertEqual(session.params.filmStock, "kodak_gold_200")
+        XCTAssertEqual(session.params.darkroomRoute, .digital)
+        XCTAssertEqual(session.frameStates[original], .processed)
+        XCTAssertTrue(session.canUndo)
+        let previous = session.sidecar
+        let previousStates = session.frameStates
+        let previousPicked = session.selectedFrames
+        let alias = dir.appending(path: "first/alias.tif")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: original)
+
+        let drop = try XCTUnwrap(session.acceptPhotoDrop([dropProvider(sameName), dropProvider(alias),
+                                                         dropProvider(new), dropProvider(sameName),
+                                                         dropProvider(existing)]))
+        await drop.value
+
+        XCTAssertEqual(session.frameIDs, [original, existing, sameName, new])
+        XCTAssertEqual(session.selection, original)
+        XCTAssertEqual(session.selectedFrames, previousPicked)
+        XCTAssertEqual(session.sidecar, previous)
+        XCTAssertTrue(session.canUndo)
+        XCTAssertEqual(session.serviceSessionIDForExport, nativeID)
+        XCTAssertEqual(session.decoded?.sourceURL, original)
+        for (url, state) in previousStates { XCTAssertEqual(session.frameStates[url], state) }
+        XCTAssertEqual(session.frameStates[new], .processed)
+        XCTAssertEqual(session.savedGeometry[new], saved.geometry)
+        XCTAssertEqual(session.framing(of: new), .none)
+    }
+
+    func testRepeatedDropsIntoEmptySequenceRespectGestureOrderAndFolderSorting() async throws {
+        let dir = try dropFixtureDirectory()
+        let first = try dropFixture("first.tif", in: dir)
+        let z = try dropFixture("folder/image10.tif", in: dir)
+        let a = try dropFixture("folder/image2.tif", in: dir)
+        _ = try dropFixture("folder/note.txt", in: dir)
+        try FileManager.default.createDirectory(at: dir.appending(path: "folder/not-a-photo.tif"),
+                                                withIntermediateDirectories: true)
+        let session = Session()
+        let slow = try XCTUnwrap(session.acceptPhotoDrop([delayedDropProvider(first, delay: 0.2)]))
+        let fast = try XCTUnwrap(session.acceptPhotoDrop([dropProvider(a.deletingLastPathComponent())]))
+        await fast.value
+        await slow.value
+        // A Finder folder's enumerator may return /private/var while a
+        // directly dropped file uses /var; compare resolved physical paths
+        // for membership, then assert that the original IDs remain intact.
+        XCTAssertEqual(session.frameIDs.map { $0.resolvingSymlinksInPath() },
+                       [first, a, z].map { $0.resolvingSymlinksInPath() })
+        let originalIDs = session.frameIDs
+        XCTAssertEqual(session.selection, first)
+        XCTAssertEqual(session.selectedFrames, [first])
+        let repeatDrop = try XCTUnwrap(session.acceptPhotoDrop([dropProvider(first), dropProvider(a)]))
+        await repeatDrop.value
+        XCTAssertEqual(session.frameIDs, originalIDs)
+        XCTAssertEqual(session.selection, first)
+    }
+
+    func testExplicitOpenReplacesSequenceAndInvalidatesInFlightDrop() async throws {
+        let dir = try dropFixtureDirectory()
+        let first = try dropFixture("first.tif", in: dir)
+        let delayed = try dropFixture("delayed.tif", in: dir)
+        let replacement = try dropFixture("new-session.tif", in: dir)
+        let session = Session()
+        session.open(urls: [first])
+        let pending = try XCTUnwrap(session.acceptPhotoDrop([delayedDropProvider(delayed, delay: 0.2)]))
+        session.open(urls: [replacement])
+        await pending.value
+        XCTAssertEqual(session.frameIDs, [replacement])
+        XCTAssertEqual(session.selection, replacement)
+        XCTAssertEqual(session.selectedFrames, [replacement])
+    }
+
+    func testDropRejectsExportAndLightroomWithoutChangingTheirSequence() async throws {
+        let dir = try dropFixtureDirectory()
+        let original = try dropFixture("first.tif", in: dir)
+        let added = try dropFixture("added.tif", in: dir)
+        let session = Session()
+        session.open(urls: [original])
+        session.batchExporting = true
+        XCTAssertNil(session.acceptPhotoDrop([dropProvider(added)]))
+        session.batchExporting = false
+        session.lightroomDestination = original
+        session.lightroomInput = original
+        XCTAssertNil(session.acceptPhotoDrop([dropProvider(added)]))
+        XCTAssertEqual(session.frameIDs, [original])
+        XCTAssertEqual(session.selection, original)
     }
 
     func testTheSetFollowsTheLibrary() throws {
