@@ -57,7 +57,7 @@ def probe(image, sid, route, negative=False, neutral_tolerance=None):
 
 def run(resources, color_space):
     stocks = json.loads((resources / "StockCatalog.json").read_text())["stocks"]
-    selected = [s for s in stocks if s["id"].endswith("_negs")]
+    selected = [s for s in stocks if s["stage"] == "filming" and s["id"].endswith("_negs")]
     assert len(selected) == 23
     assert sum(s["type"] == "positive" for s in selected) == 7
     outputs = {name: set() for name in ("digital", "direct-negative", "cineon", "direct-positive")}

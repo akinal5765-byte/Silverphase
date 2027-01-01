@@ -924,12 +924,15 @@ enum MobileSmokeChecks {
             try require(cineStill.speedLabel == "ISO 800" && cineStill.isFilm && !cineStill.isCine,
                         "800T 的感光度或材料分类错误")
             let publicStocks = StockCatalog.shared.stocks.filter { !$0.isLocalExperimental }
-            try require(publicStocks.count == 86 && publicStocks.filter(\.isNegs).count == 23, "公开材料目录缺少条目")
+            try require(publicStocks.count == 91 && publicStocks.filter { $0.isFilm && $0.isNegs }.count == 23 &&
+                        StockCatalog.shared.papers.filter { MobileMaterialFilter.experimental.includes($0, favorites: [], recent: []) }.count == 5, "公开材料目录缺少条目")
             var stockCovers = Set<URL>()
             for stock in publicStocks {
                 if stock.isNegs {
                     try require(stock.sourceBadgeTitle == "Negs" && stock.isExperimental &&
-                                stock.speedUnit == (stock.isCine ? "EI" : "ISO") && stock.speedSource != nil, stock.id)
+                                (stock.isFilm
+                                    ? stock.speedUnit == (stock.isCine ? "EI" : "ISO") && stock.speedSource != nil
+                                    : stock.isPrintFilm && stock.isCine && stock.speedLabel == nil && stock.targetPrint == nil), stock.id)
                 }
                 guard let cover = stock.packagingArtworkURL,
                       let image = CGImageSourceCreateWithURL(cover as CFURL, nil),
@@ -940,8 +943,8 @@ enum MobileSmokeChecks {
                 else { throw MobileFailure.message("材料封面未打包或尺寸不是 16:9：\(stock.id)") }
                 stockCovers.insert(cover)
             }
-            try require(stockCovers.count == 80, "材料封面的公共别名不正确")
-            checks.append("86 stocks resolve to 80 exact 16:9 covers, including 23 Negs films")
+            try require(stockCovers.count == 85, "材料封面的公共别名不正确")
+            checks.append("91 stocks resolve to 85 exact 16:9 covers, including 23 Negs camera films and 5 cine prints")
             var cineRecipe = base
             cineRecipe["film_stock"] = .string("cinestill_800t")
             let cine = try await engine.render(url: source, recipe: cineRecipe)
@@ -962,6 +965,20 @@ enum MobileSmokeChecks {
                 try JSONSerialization.data(withJSONObject: ["passed": true, "checks": checks], options: [.prettyPrinted, .sortedKeys]).write(to: reportURL)
                 return source
             }
+            var printOutputs = Set<Data>()
+            for stock in StockCatalog.shared.papers.filter(\.isNegs) {
+                var recipe = base
+                recipe["film_stock"] = .string("kodak_vision3_250d")
+                recipe["print_stock"] = .string(stock.id)
+                recipe["extended_dynamic_range"] = .bool(true)
+                recipe["halation_active"] = .bool(false)
+                let result = try await engine.render(url: source, recipe: recipe)
+                try require(result.resolved["print_stock"]?.stringValue == stock.id &&
+                            result.resolved["extended_dynamic_range"]?.boolValue == false, stock.id)
+                printOutputs.insert(result.image.dataProvider!.data! as Data)
+            }
+            try require(printOutputs.count == 5, "电影印片输出重复")
+            checks.append("Five distinct Negs optical prints without uncalibrated highlight expansion")
             var menuRecipe = base
             menuRecipe["halation_amount"] = .double(4)
             menuRecipe["antihalation_mode"] = .string("profile")

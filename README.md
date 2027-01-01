@@ -130,7 +130,7 @@ CineStill 800T 搭配 Kodak Vision 2383。整张夜景以 **7008 × 4672 像素*
 
 普通成片可导出为 JPEG、8 位 PNG 或 16 位 TIFF。需要后期调色时，Cineon DI 提供 16 位对数 TIFF 和配套的 ProPhoto RGB／Rec.709 视图 LUT。[输出与 DI 说明](modern_UI/Spektrafilm/README.md#图像与输出边界)
 
-公开目录含 25 款常规胶片、9 款相纸和 52 款实验胶片（29 款 Fotufilm、23 款 Negs）。[材料目录](modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json) · [实验配置的来源与范围](license/DATA-SOURCES.md#experimental-fotufilm-profiles) · [封面提示词和出处](modern_UI/design/film-artwork/README.md)
+公开目录含 25 款常规胶片、52 款实验胶片（29 款 Fotufilm、23 款 Negs）和 14 款印相材料（7 款相纸、2 款柯达印片、5 款 Negs 实验电影印片）。在光学印放的「相纸」页选择「实验」即可使用新印片，原有默认搭配不变。[材料目录](modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json) · [实验配置的来源与范围](license/DATA-SOURCES.md#experimental-fotufilm-profiles) · [封面提示词和出处](modern_UI/design/film-artwork/README.md)
 
 ### 只加胶片质感，不套用胶片色彩
 

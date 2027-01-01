@@ -120,6 +120,7 @@ extension Stock {
         case .negative: kind = T("Negative", "负片", "負片")
         case .blackWhitePositive: kind = T("B&W positive", "黑白正片", "黑白正片")
         case .blackWhiteNegative: kind = T("B&W negative", "黑白负片", "黑白負片")
+        case .printFilm: kind = T("Print film", "印片", "印片")
         case .paper: kind = T("Paper", "相纸", "相紙")
         case .blackWhitePaper: kind = T("B&W paper", "黑白相纸", "黑白相紙")
         }

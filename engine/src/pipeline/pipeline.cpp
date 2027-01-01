@@ -287,9 +287,12 @@ bool Pipeline::build(const Params& params, std::string& error) {
             for (int c = 0; c < 3; ++c) a[c] = mean;
         }
     }
-    // Silver papers have no calibrated EDR map. Never borrow a
-    // colour paper's highlight mapping and present it as measured B&W data.
-    if (params_.print.info.is_monochrome()) params_.print_render.edr_enabled = false;
+    // Keep the recipe preference outside this graph. Silver papers and the
+    // imported cine prints have no calibrated map. Never borrow another stock's.
+    if (params_.print.info.is_monochrome() ||
+        (params_.print.info.stage == "printing" && params_.print.info.support == "film" &&
+         params_.print.info.stock.ends_with("_negs") && !params_.print.data.edr_tone_map.available()))
+        params_.print_render.edr_enabled = false;
     if (params_.film.info.channel_model == "bw") params_.film_render.grain.sublayers_active = false;
     const Profile& film = params_.film;
     const Profile& print = params_.print;

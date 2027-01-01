@@ -127,6 +127,10 @@ def verify_resources(resources, provenance):
                     name = name[len(prefix):]
                     break
             require(item['model_title'] == name, f'Incorrect exact model title: {sid}')
+            if stock['stage'] == 'printing':
+                require(item['speed_label'] is None and not any(stock[k] for k in ('nominalSpeed', 'speedUnit', 'speedSource')),
+                        f'Print materials cannot carry a camera rating: {sid}')
+                continue
             require(stock['speedSource'] and item['speed_label'] == f"{stock['speedUnit']} {stock['nominalSpeed']}",
                     f'Incorrect verified speed text: {sid}')
     return len(stock_ids), len(items)

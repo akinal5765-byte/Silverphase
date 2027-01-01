@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Import the pinned, new Negs datasheet camera films only; not its stock library.
-Run with Python 3.11+ and a clean checkout: python3 engine/tools/import_negs_stocks.py /path/to/negs
+"""Import pinned Negs datasheet camera films (REV) or cine prints (--prints, PRINT_REV).
+With Python 3.11+ and a clean checkout (also C++20 for --prints):
+    python3 engine/tools/import_negs_stocks.py [--prints] /path/to/negs
 After import regenerate StockCatalog.json with modern_UI/Spektrafilm/Tools/gen-catalog.py.
 """
 import argparse
@@ -9,6 +10,9 @@ import json
 from pathlib import Path
 import re
 import subprocess
+
+from cine_print_balance import calibrate
+
 try:
     import tomllib
 except ModuleNotFoundError:
@@ -28,10 +32,88 @@ def save(path, doc, indent):
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
-def main(source):
+PRINT_REV = "1eeef5410c3150cf0e1877e42bbb5588f04a8adc"
+PRINTS = ("agfa_print_cp30", "fujifilm_eterna_cp_3513di", "fujifilm_eterna_cp_3514di",
+          "fujifilm_eterna_cp_3521xd", "fujifilm_eterna_cp_3523xd")
+
+
+def negatives():
+    """Map public negative IDs to Negs. None means a local silver stock."""
+    base = PRODUCT.parent / "resources/profiles"
+    suffix = load(PRODUCT / "UPSTREAM.json")["experimental_film_adoption"]["id_suffix"]
+    for path in sorted([*base.glob("*.json"), *(PRODUCT / "profiles").glob("*.json")]):
+        doc = load(path)
+        info = doc["info"]
+        if "derived_from" in doc:
+            # CineStill 800T uses Silverphase's Vision3 500T measurements.
+            info = {**load(base / (doc["derived_from"] + ".json"))["info"], **info}
+        if info["stage"] == "filming" and info["type"] == "negative":
+            stock = doc.get("derived_from", path.stem).removesuffix("_negs").removesuffix(suffix)
+            yield path.stem, stock if info.get("channel_model", "color") == "color" else None
+
+
+def import_prints(source):
+    base = source / "data"
+    filters = base / "filters/neutral_print_filters.json"
+    database = load(filters)
+    neutral_file = PRODUCT / "neutral_print_filters.json"
+    neutral = load(neutral_file)
+    profiles, inputs = {}, {filters, base / "SPEKTRAFILM_LICENSE.txt", base / "CHANGELOG.txt"}
+    films = dict(negatives())
+    for sid in PRINTS:
+        agfa = sid.startswith("agfa_")
+        folder = base / "profile-sources" / ("agfa-print" if agfa else "fujifilm-print")
+        recipe = folder / "recipe.json"
+        report = folder / sid / "build_report.json"
+        checks = folder / "calibration" / ("cp30_runtime_checks.json" if agfa else "eterna_cp_runtime_checks.json")
+        inputs.update([recipe, report, checks, folder / "README.md", folder / sid / "extraction.json"])
+        src = base / "profiles" / (sid + ".json")
+        doc = load(src)
+        info, meta = doc["info"], doc["metadata"]
+        assert info["stock"] == sid and meta["version"] == "negs-datasheet-1"
+        assert (info["stage"], info["support"], info["use"], info["channel_model"]) == ("printing", "film", "cine", "color")
+        assert (info["reference_illuminant"], info["viewing_illuminant"], info["target_print"]) == ("TH-KG3", "K75P", None)
+        assert "CC BY-SA 4.0" in meta["license"] and meta["citation"]
+        assert load(recipe)["stocks"][sid]["print_reference_film"] == "kodak_vision3_250d"
+        assert load(report)["check5_pass"]
+        # CP30's shipped dye chart is divided by 3, not peak-normalized.
+        reference = load(checks)["prints"][sid + (" (build_div3)" if agfa else f" ({sid})")]
+        packs = database[sid]["TH-KG3"]
+        for film, result in reference.items():
+            assert len(packs[film]) == 3 and max(abs(a-b) for a, b in zip(result["filters"], packs[film])) < 0.03
+        key = sid + "_negs"
+        info.update(stock=key, name=info["name"] + " (Negs)")
+        meta["silverphase_source"] = URL + "/blob/" + PRINT_REV + "/" + str(src.relative_to(source))
+        meta["silverphase_adaptation"] = "Namespaced ID and display name. Original print spectra, normalization and curves retained."
+        out = PRODUCT / "profiles" / (key + ".json")
+        save(out, doc, None)
+        profiles["profiles/" + out.name] = digest(src)
+        # Double-X is just a starting estimate for spectrally flat silver negatives.
+        neutral[key] = {"TH-KG3": {film: packs[stock or "kodak_doublex"] for film, stock in films.items()}}
+    adjusted = calibrate(neutral, films)
+    save(neutral_file, neutral, 1)
+    upstream = load(PRODUCT / "UPSTREAM.json")
+    upstream["negs_datasheet_prints"] = {
+        "repository": URL, "commit": PRINT_REV, "license": "CC BY-SA 4.0",
+        "notice": "NEGS-PROFILES-NOTICE.md", "upstream_profile_sha256": profiles,
+        "calibration": {"illuminant": "TH-KG3", "reference": "kodak_vision3_250d", "reference_cmy": [0, 50, 50],
+                        "colour_pairs": len(PRINTS) * sum(v is not None for v in films.values()),
+                        "refined_colour_pairs": adjusted,
+                        "silver_pairs": len(PRINTS) * sum(v is None for v in films.values())},
+        "source_sha256": {str(p.relative_to(source)): digest(p) for p in sorted(inputs)},
+    }
+    for name in [*profiles, "neutral_print_filters.json", "NEGS-PROFILES-NOTICE.md"]:
+        upstream["sha256"][name] = digest(PRODUCT / name)
+    save(PRODUCT / "UPSTREAM.json", upstream, 2)
+
+
+def main(source, prints):
+    expected = PRINT_REV if prints else REV
     rev = subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"], text=True).strip()
-    if rev != REV or subprocess.check_output(["git", "-C", source, "status", "--porcelain", "--", "data"]):
-        raise SystemExit("Expected a clean pinned Negs data checkout: " + REV)
+    if rev != expected or subprocess.check_output(["git", "-C", source, "status", "--porcelain", "--", "data"]):
+        raise SystemExit("Expected a clean pinned Negs data checkout: " + expected)
+    if prints:
+        return import_prints(source)
     base = source / "data"
     couplers = tomllib.loads((base / "presets/couplers.toml").read_text())
     papers = load(base / "filters/neutral_print_filters.json")
@@ -71,8 +153,8 @@ def main(source):
         save(out, doc, None)
         profiles["profiles/" + out.name] = digest(src)
         for paper in neutral.keys() & papers.keys():
-            if paper == "ilford_multigrade_iv_rc":
-                continue  # fixed-grade monochrome paper, no source colour calibration
+            if paper == "ilford_multigrade_iv_rc" or paper.endswith("_negs"):
+                continue  # grade pack and independently pinned print calibration
             neutral[paper]["TH-KG3"][key] = papers[paper]["TH-KG3"][sid]
     assert len(profiles) == 23
     save(neutral_file, neutral, 1)
@@ -86,4 +168,6 @@ def main(source):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
-    main(parser.parse_args().source.resolve())
+    parser.add_argument("--prints", action="store_true")
+    args = parser.parse_args()
+    main(args.source.resolve(), args.prints)

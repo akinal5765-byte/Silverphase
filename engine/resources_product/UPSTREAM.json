@@ -23,7 +23,7 @@
   "sha256": {
     "NOTICE.md": "c66d8348372bc71b03270245baa8f9c5d2ab6dc83eb7d2da57b1c6b43523e750",
     "paper_grades.json": "a6a2f689c73b104880d965519586db7c0976027aad05b6103872537f81b76ce9",
-    "neutral_print_filters.json": "cd577741eb3eaa2da52abeacec58fda671a23b4df2ea013af6c1871ee4b5f24d",
+    "neutral_print_filters.json": "54ef2817f4a610b0d6c0459bb32d82f22d584554ac71978d4bf38d0b0eea3b3d",
     "profiles/fujifilm_neopan_acros_100_ii.json": "4429b45664a06c7ee8d16687bcc7adf656403e534fba584f83762e160abdc4f9",
     "profiles/ilford_hp5_plus_400.json": "a09ccdb57816f220ab598e534318a743ef79e16a300f8bd2de7453d451fe8ec5",
     "profiles/ilford_multigrade_iv_rc.json": "0f776f1f26f04aca4ec438ed377dc1acf4073dc1a8ae32c51607a6cb1a02521d",
@@ -84,7 +84,12 @@
     "profiles/kodak_portra_400nc_negs.json": "b2cacd623927263193ca565f92c739a52c0a7bb951a3efd0f7a9306e0a3dc7fc",
     "profiles/kodak_portra_400vc_negs.json": "32e272ee8cbd0ac52ffe1b0ba23370fc9808df06bc4508acc29393d20a2ffc4f",
     "profiles/konica_professional_160_negs.json": "9acf38f83ee01e460f9a4fd5c74bb66969a5f09d907649dba9bc9b4ae883c33c",
-    "NEGS-PROFILES-NOTICE.md": "dbdc78c09a3a26d0a8b58a0097a29864f9c72f60a1b5aaefbfe476a5a58353a6"
+    "NEGS-PROFILES-NOTICE.md": "00242c19cbfd0b7a4d0789c1d4a30611fe8c3e49e2c64b6a617371fddd64ae96",
+    "profiles/agfa_print_cp30_negs.json": "19d0ef0267a05c9a1ea03eb43984a22c10439fa14381cff020e48bd2d5ab283a",
+    "profiles/fujifilm_eterna_cp_3513di_negs.json": "761dc7138e4b363bcd5758cfb26894ccddec72c271f3ec8feb531722f2d8b61e",
+    "profiles/fujifilm_eterna_cp_3514di_negs.json": "cc81afac54a0422ff13c867ceea2015663fd93294dc77084d182e848d0c31d53",
+    "profiles/fujifilm_eterna_cp_3521xd_negs.json": "b4cf0e6214a3ecae7574c604c1dd6d2c8469815af06ac2a023ebc494cd3345fe",
+    "profiles/fujifilm_eterna_cp_3523xd_negs.json": "0b169ac20401d31d2a701918a1204df743020f038c63943bb64c89975c33b82e"
   },
   "code_sources": {
     "engine/src/core/camera_filters.hpp": {
@@ -345,6 +350,52 @@
       "profiles/kodak_portra_400nc_negs.json": "199b69979be701c4908e324d29d5cc39d659b8141c999ebccb6f2946ca35cce5",
       "profiles/kodak_portra_400vc_negs.json": "b66bdac6d3c811db5ee72119a1b69d2d7d4898477f03bc267028dd7a4e55e88b",
       "profiles/konica_professional_160_negs.json": "e1dc5c24afd562543d59023dae4da5fa2cebab1c46bf35612b6f6adb6cdea2d0"
+    }
+  },
+  "negs_datasheet_prints": {
+    "repository": "https://github.com/noahhaasis/negs",
+    "commit": "1eeef5410c3150cf0e1877e42bbb5588f04a8adc",
+    "license": "CC BY-SA 4.0",
+    "notice": "NEGS-PROFILES-NOTICE.md",
+    "upstream_profile_sha256": {
+      "profiles/agfa_print_cp30_negs.json": "9dc991c7d175e4c980a2df59f3ef8dbe1d8d6796255e5a6b3dc681376febd7b9",
+      "profiles/fujifilm_eterna_cp_3513di_negs.json": "0dad183c807211d47c82c208fb35b3c9b65550f040e806797a7f9003094146df",
+      "profiles/fujifilm_eterna_cp_3514di_negs.json": "7b867a53c92120763e9cf32a09dbcdf96d13785ec6e822a22cb9dc95acc720c2",
+      "profiles/fujifilm_eterna_cp_3521xd_negs.json": "a2786e53411c8eaa6c56bc5038a6279ee8f28a1bb55e7fcbeb89bcfe9ac9e0c8",
+      "profiles/fujifilm_eterna_cp_3523xd_negs.json": "5c161392a3ee0a7848dc0407484698938576702544fbb77c2edffe8bf6ee4e97"
+    },
+    "calibration": {
+      "illuminant": "TH-KG3",
+      "reference": "kodak_vision3_250d",
+      "reference_cmy": [
+        0,
+        50,
+        50
+      ],
+      "colour_pairs": 240,
+      "refined_colour_pairs": 58,
+      "silver_pairs": 45
+    },
+    "source_sha256": {
+      "data/CHANGELOG.txt": "7b6929156447d8bfd3c65e11aeaf57ffee4ee9d5981cd59432b47c80341cb346",
+      "data/SPEKTRAFILM_LICENSE.txt": "76d629501783ae52e8d63aee1e054c1e1a9713b9fe7d36fb306e25b1d14b24e9",
+      "data/filters/neutral_print_filters.json": "d681f7e78926cd1c5dc4a0cbb15826e623eaceac2fd31045d20882bc314c3dcc",
+      "data/profile-sources/agfa-print/README.md": "fbf8525ef2fdce19594c34a98b970d16904bf18ae756b439958dd2c7791794e8",
+      "data/profile-sources/agfa-print/agfa_print_cp30/build_report.json": "7e8536ce1fc61a1425a2c6c0136f851f82173889187eecff0ab4d40fdbfeb0a4",
+      "data/profile-sources/agfa-print/agfa_print_cp30/extraction.json": "1751da63a0952380d9d234eda9f9cf110c8f6e7a81824c6116dbb58c52a0ca5b",
+      "data/profile-sources/agfa-print/calibration/cp30_runtime_checks.json": "6976bd213e755aa353d631802286be0b11d06b642fb6d939ea2640c0164a187c",
+      "data/profile-sources/agfa-print/recipe.json": "71aef266813dbd008b4fc8f8b127e2bf3fa31fd83cbfcc73bfb64b80b3e8ad8f",
+      "data/profile-sources/fujifilm-print/README.md": "0206cacc781b9582f8e44e6a57299316f5acef5ec373bd9447d438b4017a250e",
+      "data/profile-sources/fujifilm-print/calibration/eterna_cp_runtime_checks.json": "43070818c517c8399d76790b2bfa5acaf329e7c65c7e9e0f870fa15286e3a81b",
+      "data/profile-sources/fujifilm-print/fujifilm_eterna_cp_3513di/build_report.json": "26adfe92f88fbecf9aed997db4d7a169b4d9c35ed44927568f080042100b1e34",
+      "data/profile-sources/fujifilm-print/fujifilm_eterna_cp_3513di/extraction.json": "634a1f628bcbbb12c0896fc673800dae029d5b229d982f3c6fb57ae744d5a083",
+      "data/profile-sources/fujifilm-print/fujifilm_eterna_cp_3514di/build_report.json": "55156d184e526199f720efc9fe2bbf0717756375121c99805fe9df86b7e268c3",
+      "data/profile-sources/fujifilm-print/fujifilm_eterna_cp_3514di/extraction.json": "bcf47ad41e3fe4cde19659a0636c48fb8ad546755963601b02ab51ec50e9e764",
+      "data/profile-sources/fujifilm-print/fujifilm_eterna_cp_3521xd/build_report.json": "a77317241bf380708ed5c2edef80f06bd23728d5ff3d671fcd7e4fe06bf92a1c",
+      "data/profile-sources/fujifilm-print/fujifilm_eterna_cp_3521xd/extraction.json": "91f1d856d2ad2fc23b80b7a186ec8892728e5b6676948e7bda9501825c1c9c11",
+      "data/profile-sources/fujifilm-print/fujifilm_eterna_cp_3523xd/build_report.json": "3dfd06e6b2e62ba6ad23be2686584ba1946ee44e0f2cba77c76ed27d58c86ff3",
+      "data/profile-sources/fujifilm-print/fujifilm_eterna_cp_3523xd/extraction.json": "e0c51b81ab81bca33fd1475d6bb8a1ffcdf0d7a7ed6fbfb041a8bda0e21abe25",
+      "data/profile-sources/fujifilm-print/recipe.json": "e4b5089e13920708a710da3d65f2115c19b6fd882fd510a34182b2f2f2c25c8f"
     }
   }
 }

@@ -130,7 +130,7 @@ Open a rendered image or an original RAW file supported by the Apple system deco
 
 Export a JPEG, 8-bit PNG or 16-bit TIFF. For grading elsewhere, a Cineon DI package contains a 16-bit log TIFF plus ProPhoto RGB and Rec.709 viewing LUTs. [Export and DI guide](modern_UI/Spektrafilm/README.en.md#images-and-output)
 
-The public catalog includes 25 standard film profiles, 9 papers and 52 experimental film profiles (29 Fotufilm, 23 Negs). [Material catalog](modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json) · [Experimental profile provenance and scope](license/DATA-SOURCES.md#experimental-fotufilm-profiles) · [Cover prompts and provenance](modern_UI/design/film-artwork/README.md)
+The public catalog includes 25 standard film profiles, 52 experimental camera films (29 Fotufilm, 23 Negs) and 14 print materials (7 papers, 2 Kodak print films and 5 experimental Negs print films). Find the new prints under Optical Print → Paper → Experimental. Default pairings are unchanged. [Material catalog](modern_UI/Spektrafilm/Spektrafilm/Resources/StockCatalog.json) · [Experimental profile provenance and scope](license/DATA-SOURCES.md#experimental-fotufilm-profiles) · [Cover prompts and provenance](modern_UI/design/film-artwork/README.md)
 
 ### Keep the film texture without the color
 
