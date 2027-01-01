@@ -34,6 +34,8 @@ iPad uses the same icon-only segmented process control in the native top row wit
 
 ## Library and batch operations
 
+On ordinary non-foldable iPhones, the Silverphase title and live date occupy a compact two-line item immediately to the right of the native import button, without a separate heading row. Selection keeps its count; Duo and iPad retain their existing layouts.
+
 The app launches into the local grid. Imported originals, edits, crop, ratings and flags survive relaunch; disposable previews, undo history and GPU state do not. Storage and memory are separate Settings sections. Confirm removal and delete only app-owned records/files; the Photos library and the import source remain untouched.
 
 In the normal grid, Import, Select, rating/flag filters and More have distinct controls; active filters use orange. The grid does not offer undo or redo and thumbnails carry no original/edit-preview label. Multi-select hides Import, filters and application menu. Keep selection controls distinct from batch Edit, Export and More. Select, Done, Select All and Clear have accessible names. Horizontal range selection can continue across rows, deselects if started on a selected item, and restores items outside a retracted range. Vertical scrolling continues; edge auto-scroll stops on termination/cancellation.

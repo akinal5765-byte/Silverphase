@@ -432,9 +432,11 @@ struct MobileLibrary: View {
     }
 
     @ViewBuilder private func libraryTopBar(hasPhotos: Bool) -> some View {
-        if !document.isSelectingPhotos {
+        if !document.isSelectingPhotos && (!usesInlineLibraryHeading || showingSearch) {
             VStack(alignment: .leading, spacing: EditorDesign.unit) {
-                LibraryHeaderTitle(hasPhoto: hasPhotos, live: liveHeading)
+                if !usesInlineLibraryHeading {
+                    LibraryHeaderTitle(hasPhoto: hasPhotos, live: liveHeading)
+                }
                 if showingSearch { searchBar }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -583,7 +585,8 @@ struct MobileLibrary: View {
             previewRendering: document.libraryPreviewRendering,
             selectionEnabled: document.isSelectingPhotos && !document.isInteractionLocked,
             selected: document.selectedPhotoIDs, displayScale: displayScale,
-            headerBottom: document.isSelectingPhotos ? nil : nativeHeaderBottom,
+            headerBottom: document.isSelectingPhotos || (usesInlineLibraryHeading && !showingSearch)
+                ? nil : nativeHeaderBottom,
             bottomControls: usesProminentCamera && !document.isSelectingPhotos && !searchFocused
                 ? 64 + 2 * EditorDesign.gutter : (document.isSelectingPhotos && !document.selectedPhotoIDs.isEmpty && !verticalToolbar ? 50 : 0),
             onVisibleDay: { photo in
@@ -682,6 +685,13 @@ struct MobileLibrary: View {
             phoneWindowSize.height >= phoneWindowSize.width
     }
 
+    // Ordinary iPhones have a horizontal navigation bar with room for a
+    // compact two-line heading. Preserve Duo's established shared-rail and
+    // expanded layouts, as well as iPad, using the actual hinge signal.
+    private var usesInlineLibraryHeading: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone && phoneHingeClosed == nil
+    }
+
     private var verticalToolbar: Bool {
         if #available(iOS 27.1, *) { UIDevice.current.userInterfaceIdiom == .phone && !usesProminentCamera }
         else { false }
@@ -714,6 +724,13 @@ struct MobileLibrary: View {
                 }
                 .accessibilityIdentifier("library.import")
                 .disabled(document.libraryReadError != nil)
+            }
+            if usesInlineLibraryHeading {
+                if #available(iOS 26.0, *) {
+                    inlineLibraryHeading.sharedBackgroundVisibility(.hidden)
+                } else {
+                    inlineLibraryHeading
+                }
             }
         }
         MobileLibraryToolbarItem(vertical: verticalToolbar) {
@@ -815,6 +832,13 @@ struct MobileLibrary: View {
                     ToolbarItem(placement: .bottomBar) { cameraButton() }
                 }
             }
+        }
+    }
+
+    private var inlineLibraryHeading: ToolbarItem<String, some View> {
+        ToolbarItem(id: "library.inline-heading", placement: .topBarLeading) {
+            LibraryHeaderTitle(hasPhoto: document.libraryReadError == nil && !filtered.isEmpty,
+                               live: liveHeading, compact: true)
         }
     }
 
@@ -2160,24 +2184,28 @@ private struct NativeLibraryGrid: UIViewControllerRepresentable {
 private struct LibraryHeaderTitle: View {
     let hasPhoto: Bool
     let live: LibraryLiveHeading
+    var compact = false
 
     var body: some View {
         let day = live.day
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: compact ? 1 : 2) {
             Text(verbatim: "Silverphase")
-                .font(.title2.bold())
+                .font(compact ? .headline : .title2.bold())
+                .lineLimit(1)
                 .accessibilityIdentifier("library.brand")
                 .accessibilityAddTraits(.isHeader)
             if hasPhoto {
                 Text(dateText(day))
-                    .font(.subheadline.weight(.semibold))
+                    .font(compact ? EditorDesign.caption : .subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
                     .modifier(AdjustmentNumberTransition(value: day.map(Double.init), fractionDigits: 0))
                     .accessibilityIdentifier("library.visible-date")
             }
         }
-        .padding(.horizontal, EditorDesign.contentInset)
-        .padding(.vertical, EditorDesign.unit)
+        .padding(.horizontal, compact ? 0 : EditorDesign.contentInset)
+        .padding(.vertical, compact ? 0 : EditorDesign.unit)
+        .fixedSize(horizontal: compact, vertical: false)
     }
 
     private func dateText(_ day: Int?) -> String {

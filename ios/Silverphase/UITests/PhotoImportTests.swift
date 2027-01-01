@@ -2727,6 +2727,44 @@ final class PhotoImportTests: XCTestCase {
         XCTAssertTrue(app.buttons["photo-detail.info"].waitForExistence(timeout: 10))
     }
 
+    @MainActor func testOrdinaryPhoneLibraryHeadingBesideImport() throws {
+        let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? ""
+        guard UIDevice.current.userInterfaceIdiom == .phone, !model.isEmpty, model != "iPhone19,4" else {
+            throw XCTSkip("Requires an ordinary non-foldable iPhone simulator.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
+                               "-mobile.library.newestFirst", "NO", "-mobile.language", "simplifiedChinese"]
+        app.launch()
+        defer { app.terminate() }
+        let grid = app.collectionViews["library.native-grid"]
+        let plus = app.buttons["library.import"]
+        let title = app.staticTexts["library.brand"]
+        let date = app.staticTexts["library.visible-date"]
+        let menu = app.buttons["library.menu"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 20))
+        XCTAssertTrue(title.waitForExistence(timeout: 5) && date.waitForExistence(timeout: 5))
+        XCTAssertTrue(plus.isHittable && menu.isHittable)
+        XCTAssertGreaterThanOrEqual(title.frame.minX, plus.frame.maxX - 1)
+        XCTAssertLessThan(title.frame.midY, date.frame.midY)
+        XCTAssertLessThanOrEqual(date.frame.maxY, plus.frame.maxY + 6)
+        XCTAssertLessThan(date.frame.maxX, menu.frame.minX)
+        XCTAssertGreaterThanOrEqual(app.buttons["library.photo.Frame 000"].frame.minY, date.frame.maxY)
+        let initial = date.label
+        grid.swipeUp(velocity: .fast)
+        grid.swipeUp(velocity: .fast)
+        XCTAssertNotEqual(date.label, initial)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Inline library title and date"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["library.select"].tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 4))
+        XCTAssertFalse(date.exists)
+        app.buttons["library.select"].tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 4) && date.exists)
+    }
+
     @MainActor func testOriginalRatioGalleryEdgesAndLiveDate() {
         let app = XCUIApplication()
         app.launchArguments = ["--library-ui-regression", "--reset-library-fixture", "--library-scroll-fixture",
