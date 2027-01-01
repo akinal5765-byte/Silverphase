@@ -105,8 +105,24 @@ enum CameraBrightnessFit {
         if let hint = previewSeed, hint.isFinite, hint != 0, abs(hint) <= limit,
            (hint > 0) == (initialError < 0) {
             let sample = try await trial(hint)
-            if abs(error(sample)) < 0.025, hint <= 0 || sample.nearWhite <= budget {
+            let residual = error(sample)
+            if abs(residual) < 0.025, hint <= 0 || sample.nearWhite <= budget {
                 return Fit(exposure: hint, highlightLimited: false)
+            }
+            // Estimate a neighbouring root from the two actual trials. This
+            // is only a candidate, not a new error tolerance or highlight rule.
+            // A nonlinear or clipped result simply falls back to the same
+            // bounded search, which the native path always uses.
+            let slope = (residual - initialError) / hint
+            if slope.isFinite, slope > 0.05 {
+                let candidate = hint - residual / slope
+                if candidate.isFinite, abs(candidate) <= limit, abs(candidate - hint) > 0.01,
+                   (candidate > 0) == (initialError < 0) {
+                    let corrected = try await trial(candidate)
+                    if abs(error(corrected)) < 0.025, candidate <= 0 || corrected.nearWhite <= budget {
+                        return Fit(exposure: candidate, highlightLimited: false)
+                    }
+                }
             }
         }
         let boundary = initialError < 0 ? limit : -limit

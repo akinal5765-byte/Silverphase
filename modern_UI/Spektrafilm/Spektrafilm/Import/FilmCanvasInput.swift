@@ -170,16 +170,20 @@ enum CameraBrightnessMatch {
     }
 
     nonisolated static func exposure(for decoded: DecodedImage, params: [String: ParamValue],
-                                     device: MTLDevice, previewSeed: Double? = nil) async throws -> Fit {
+                                     device: MTLDevice, previewSeed: Double? = nil, previewClient: EngineClient? = nil) async throws -> Fit {
+        try Task.checkCancellation()
         guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { throw Failure.render }
         let reference = try CameraBrightnessFit.reference(display: decoded.display,
             context: ImageDecoder.context, space: space)
+        try Task.checkCancellation()
         let frame = try ImageDecoder.engineFrame(from: decoded.linear, device: device, maxEdge: CameraBrightnessFit.edge)
-        let client = EngineClient(device: device)
+        try Task.checkCancellation()
+        let client = previewClient ?? EngineClient(device: device)
         let result: Fit
         do {
             let open = try await client.open(frame, paramsDelta: params)
             result = try await fit(reference, previewSeed: previewSeed) { ev in
+                try Task.checkCancellation()
                 let outcome = try await client.render(.previewRender, RenderRequest(
                     sessionID: open.sessionID, paramsDelta: ["camera_prep_exposure_ev": .double(ev)], tier: "live"
                 ))
@@ -190,7 +194,7 @@ enum CameraBrightnessMatch {
             await client.stop()
             throw error
         }
-        await client.stop()
+        if previewClient == nil { await client.stop() }
         return result
     }
 }

@@ -2056,6 +2056,7 @@ final class Session: CanvasHost {
         var setupMs: Double {
             let wanted = Set([
                 Self.fieldName("decode"),
+                Self.fieldName("camera-fit"),
                 Self.fieldName("frame"),
                 Self.fieldName("engine.open"),
                 Self.fieldName("solve"),
@@ -2834,6 +2835,7 @@ final class Session: CanvasHost {
         if let sessionID, sessionID == serviceSessionID, selection == requestedURL,
            !decodeIsStale, !cameraBrightnessNeedsMatch {
             scheduler.request(params)
+            if decoded?.rawPreviewEdge == nil, !parameterInteractionActive { scheduleWhiteBalanceWarmup() }
         }
     }
 
@@ -2887,7 +2889,9 @@ final class Session: CanvasHost {
         let clock = clock
         await awaitBoot(clock)
         if serviceBlocked != nil { status = serviceBlocked!; return nil }
+        let fittingCameraBrightness = cameraBrightnessNeedsMatch
         guard await prepareCameraBrightness(for: d, url: url) else { return nil }
+        if fittingCameraBrightness { clock.lap("camera-fit") }
         // §11.5, before the engine takes the frame on: what this is expected to
         // cost, measured against what is free. A forecast that does not fit is
         // recorded either way, without treating a predicted shortfall as an
@@ -3349,10 +3353,117 @@ final class Session: CanvasHost {
     // One bounded reusable RAW workspace per current drag. Never retained
     // across a selection, export settle, or the final native decode.
     @ObservationIgnored private var interactiveRAWDecoder: InteractiveRAWDecoder?
+    @ObservationIgnored private var interactiveCameraMatchClient: EngineClient?
+    @ObservationIgnored private var whiteBalanceWarmTask: Task<Void, Never>?
+    @ObservationIgnored private var whiteBalanceWarmExpiry: Task<Void, Never>?
+    @ObservationIgnored private var whiteBalanceWarmToken = UUID()
+    @ObservationIgnored private var whiteBalanceWarmStarted = false
+    @ObservationIgnored private var whiteBalanceHovering = false
+    private(set) var whiteBalancePreviewWarmed = false
+    @ObservationIgnored private var interactivePreviewInFlight = false
     private var forceFullInteractiveDecode = false
     private var interactiveDecodeWanted: DecodeSettings?
     private var interactiveDecodeTask: Task<Void, Never>?
     private var interactiveDecodeToken = UUID()
+
+    private func interactiveRAWKey(url: URL, edge: Int, settings: DecodeSettings) -> InteractiveRAWDecoder.Key? {
+        guard ImageDecoder.rawExtensions.contains(url.pathExtension.lowercased()),
+              FeatureFlags.framePipeline, url.pathExtension.lowercased() != "dng", !settings.lensCorrection else { return nil }
+        return InteractiveRAWDecoder.Key(url: url, edge: edge, lensCorrection: settings.lensCorrection,
+                                         sharpening: useSystemRAWSharpening, localContrast: useSystemRAWLocalContrast)
+    }
+
+    /// Hovering over the temperature/tint controls is an explicit signal that
+    /// the user may adjust WB next. Do not pre-decode every selected RAW.
+    /// A short delay avoids work just for crossing the rail, a time limit
+    /// bounds idle memory, and a frame switch cancels the serial pipeline job.
+    func setWhiteBalanceHover(_ hovering: Bool) {
+        guard hovering != whiteBalanceHovering else { return }
+        whiteBalanceHovering = hovering
+        if hovering { scheduleWhiteBalanceWarmup() }
+        else if !parameterInteractionActive { discardWhiteBalanceWorkspace() }
+    }
+
+    private func scheduleWhiteBalanceWarmup() {
+        guard whiteBalanceHovering, !parameterInteractionActive, whiteBalanceWarmTask == nil,
+              interactiveRAWDecoder == nil, interactiveDecodeTask == nil else { return }
+        let token = UUID()
+        whiteBalanceWarmToken = token
+        whiteBalanceWarmTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if whiteBalanceWarmToken == token {
+                    whiteBalanceWarmTask = nil
+                    whiteBalanceWarmStarted = false
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(180))
+            // A pending native/background render is more important than
+            // speculative work. Wait briefly only while still hovered; a
+            // real gesture cancels this queued (not-started) warmup.
+            for _ in 0..<20 {
+                if Task.isCancelled || !whiteBalanceHovering || parameterInteractionActive { return }
+                if !busy && !scheduler.pending && !decodeIsStale && !fullPending { break }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard !Task.isCancelled, whiteBalanceHovering, !parameterInteractionActive,
+                  !busy, !scheduler.pending, !decodeIsStale, !fullPending, !batchExportActive,
+                  let url = selection, let d = decoded, d.isRAW, d.rawPreviewEdge == nil,
+                  let key = interactiveRAWKey(url: url, edge: min(previewLongEdge, 1080), settings: sidecar.decode) else { return }
+            whiteBalanceWarmStarted = true
+            let decoder = InteractiveRAWDecoder(key: key, device: renderer.device)
+            interactiveRAWDecoder = decoder
+            let settings = sidecar.decode
+            let generation = decodedGeneration
+            if requiresCameraBrightnessMatch(params), interactiveCameraMatchClient == nil {
+                interactiveCameraMatchClient = EngineClient(device: renderer.device)
+            }
+            let fitter = interactiveCameraMatchClient
+            // Start the tiny independent matching engine in parallel with
+            // the serial RAW workspace. Neither touches the active canvas.
+            async let fitReady: Void = warmCameraMatchClient(fitter)
+            let prepared: Bool = (try? await pipeline.run(generation: generation) { checkpoint in
+                let image = try decoder.decode(settings: settings, checkpoint: checkpoint)
+                return image.rawPreviewEdge != nil
+            }) ?? false
+            _ = await fitReady
+            guard !Task.isCancelled, whiteBalanceWarmToken == token, selection == url,
+                  pipeline.isCurrent(generation), prepared else {
+                if whiteBalanceWarmToken == token { discardWhiteBalanceWorkspace() }
+                return
+            }
+            whiteBalancePreviewWarmed = true
+            whiteBalanceWarmExpiry?.cancel()
+            whiteBalanceWarmExpiry = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(8))
+                guard let self, !Task.isCancelled, whiteBalanceWarmToken == token,
+                      !parameterInteractionActive else { return }
+                discardWhiteBalanceWorkspace()
+            }
+        }
+    }
+
+    private nonisolated func warmCameraMatchClient(_ fitter: EngineClient?) async {
+        if let fitter { try? await fitter.start() }
+    }
+
+    private func discardWhiteBalanceWorkspace() {
+        whiteBalanceWarmToken = UUID()
+        whiteBalanceWarmTask?.cancel()
+        whiteBalanceWarmTask = nil
+        whiteBalanceWarmStarted = false
+        whiteBalanceWarmExpiry?.cancel()
+        whiteBalanceWarmExpiry = nil
+        whiteBalancePreviewWarmed = false
+        interactiveRAWDecoder = nil
+        interactiveCameraMatchClient = nil
+    }
+
+    private func cancelInFlightInteractivePreview() {
+        guard interactivePreviewInFlight else { return }
+        loadTask?.cancel()
+        developTask?.cancel()
+    }
 
     private var editSnapshot: Sidecar {
         var result = sidecar
@@ -3361,8 +3472,11 @@ final class Session: CanvasHost {
     }
 
     private func settleInteractiveDecode() async {
+        if batchExporting { discardWhiteBalanceWorkspace() }
         if decoded?.rawPreviewEdge != nil || interactiveDecodeTask != nil {
             forceFullInteractiveDecode = true
+            cancelInFlightInteractivePreview()
+            discardWhiteBalanceWorkspace()
             interactiveDecodeWanted = interactiveDecodeWanted ?? sidecar.decode
             startInteractiveDecode()
             await interactiveDecodeTask?.value
@@ -3375,7 +3489,8 @@ final class Session: CanvasHost {
             developTask?.cancel(); developTask = nil
         }
         interactiveDecodeTask?.cancel()
-        interactiveRAWDecoder = nil
+        discardWhiteBalanceWorkspace()
+        interactivePreviewInFlight = false
         interactiveDecodeTask = nil
         interactiveDecodeWanted = nil
         forceFullInteractiveDecode = false
@@ -3391,9 +3506,17 @@ final class Session: CanvasHost {
             guard let self else { return }
             defer {
                 if interactiveDecodeToken == token {
-                    if !parameterInteractionActive || forceFullInteractiveDecode { interactiveRAWDecoder = nil }
+                    if !parameterInteractionActive || forceFullInteractiveDecode { discardWhiteBalanceWorkspace() }
+                    interactivePreviewInFlight = false
                     interactiveDecodeTask = nil
+                    if !parameterInteractionActive { scheduleWhiteBalanceWarmup() }
                 }
+            }
+            // Join an already-running predictive warmup, but never delay
+            // real input to wait for the hover debounce.
+            if let warm = whiteBalanceWarmTask {
+                if whiteBalanceWarmStarted { await warm.value }
+                else { discardWhiteBalanceWorkspace() }
             }
             // One decode/develop at a time. Keep its decode settings pinned
             // until completion so buffers and cache keys describe the same
@@ -3405,18 +3528,27 @@ final class Session: CanvasHost {
                 // Dragging needs colour feedback, not a retina-sized source.
                 // The settled decode always reopens at native quality.
                 let previewEdge = parameterInteractionActive && !forceFullInteractiveDecode ? min(previewLongEdge, 1080) : nil
-                if let edge = previewEdge, ImageDecoder.rawExtensions.contains(url.pathExtension.lowercased()),
-                   FeatureFlags.framePipeline, url.pathExtension.lowercased() != "dng", !target.lensCorrection {
-                    let key = InteractiveRAWDecoder.Key(url: url, edge: edge, lensCorrection: target.lensCorrection,
-                                                        sharpening: useSystemRAWSharpening, localContrast: useSystemRAWLocalContrast)
+                if let edge = previewEdge, let key = interactiveRAWKey(url: url, edge: edge, settings: target) {
                     if interactiveRAWDecoder?.key != key {
                         interactiveRAWDecoder = InteractiveRAWDecoder(key: key, device: renderer.device)
                     }
-                } else {
-                    interactiveRAWDecoder = nil
-                }
+                } else { interactiveRAWDecoder = nil }
+                if previewEdge != nil, requiresCameraBrightnessMatch(params) {
+                    if interactiveCameraMatchClient == nil {
+                        let fitter = EngineClient(device: renderer.device)
+                        interactiveCameraMatchClient = fitter
+                        Task { try? await fitter.start() }
+                    }
+                } else { interactiveCameraMatchClient = nil }
+                interactivePreviewInFlight = previewEdge != nil
                 await reopenSelectedFrame(url, rawPreviewEdge: previewEdge)
                 guard !Task.isCancelled, interactiveDecodeToken == token, selection == url else { return }
+                interactivePreviewInFlight = false
+                if previewEdge != nil && (!parameterInteractionActive || forceFullInteractiveDecode) {
+                    // A released preview may have been cancelled before
+                    // adopting pixels. Always reopen the final RAW anyway.
+                    continue
+                }
                 if interactiveDecodeWanted == target {
                     if decoded?.rawPreviewEdge != nil && (!parameterInteractionActive || forceFullInteractiveDecode) { continue }
                     interactiveDecodeWanted = nil
@@ -4176,14 +4308,21 @@ final class Session: CanvasHost {
         let previewSeed = decoded.rawPreviewEdge != nil && parameterInteractionActive &&
             cameraBrightnessPreviewSeed?.generation == decodedGeneration ? cameraBrightnessPreviewSeed?.exposure : nil
         cameraBrightnessFailure = nil
-        let result = await Task.detached(priority: .userInitiated) {
+        let previewClient = decoded.rawPreviewEdge != nil && parameterInteractionActive ? interactiveCameraMatchClient : nil
+        let fitTask = Task.detached(priority: .userInitiated) {
             do {
                 return Result<CameraBrightnessMatch.Fit, Error>.success(
-                    try await CameraBrightnessMatch.exposure(for: decoded, params: delta, device: device, previewSeed: previewSeed))
+                    try await CameraBrightnessMatch.exposure(for: decoded, params: delta, device: device,
+                                                             previewSeed: previewSeed, previewClient: previewClient))
             } catch {
                 return .failure(error)
             }
-        }.value
+        }
+        let result = await withTaskCancellationHandler {
+            await fitTask.value
+        } onCancel: {
+            fitTask.cancel()
+        }
         guard currentDecode(decoded, for: url), cameraBrightnessNeedsMatch,
               cameraBrightnessRequest == request, !Task.isCancelled else { return }
         sidecar.params.cameraTone.matchedCameraDecode = stamp
@@ -4459,6 +4598,7 @@ final class Session: CanvasHost {
     private var batchExportActive = false
 
     func beginBatchExport() {
+        if batchExporting { discardWhiteBalanceWorkspace() }
         batchExportActive = true
         fullTask?.cancel()
         fullTask = nil
@@ -4650,7 +4790,8 @@ final class Session: CanvasHost {
         }
         parameterInteractionActive = active
         if !active {
-            interactiveRAWDecoder = nil
+            cancelInFlightInteractivePreview()
+            discardWhiteBalanceWorkspace()
             if decoded?.rawPreviewEdge != nil || interactiveDecodeTask != nil {
                 interactiveDecodeWanted = interactiveDecodeWanted ?? sidecar.decode
                 startInteractiveDecode()
