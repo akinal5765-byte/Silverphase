@@ -16,11 +16,21 @@ final class PhotoImportTests: XCTestCase {
         for _ in 0..<14 { if entry.exists && entry.isHittable { break }; app.swipeUp() }
         XCTAssertTrue(entry.isHittable); entry.tap()
         let start = app.buttons["outsideFrameStart"]
-        XCTAssertTrue(start.waitForExistence(timeout: 6)); start.tap()
+        XCTAssertTrue(start.waitForExistence(timeout: 6))
+        XCTAssertTrue(start.isEnabled)
+        XCTAssertTrue(start.isHittable)
+        start.tap()
         let status = app.staticTexts["outsideFrameStatus"]
         let message = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "模拟器没有后置双摄"), object: status)
         XCTAssertEqual(XCTWaiter.wait(for: [message], timeout: 4), .completed, status.debugDescription)
         XCTAssertFalse(app.images["outsideFrameLive"].exists)
+        XCTAssertFalse(app.images["outsideFramePrimary"].exists)
+        XCTAssertFalse(app.images["outsideFrameAuxiliary"].exists)
+        XCTAssertFalse(app.buttons["outsideFramePhotoGrade"].exists)
+        XCTAssertFalse(app.buttons["outsideFrameShutter"].exists)
+        // Refusal is visible and restartable (no silently disabled Start).
+        XCTAssertTrue(start.isEnabled); start.tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "模拟器没有后置双摄"), object: status)], timeout: 4), .completed)
         app.buttons["outsideFrameExit"].tap()
         XCTAssertTrue(entry.waitForExistence(timeout: 6))
 #else

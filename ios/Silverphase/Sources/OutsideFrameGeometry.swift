@@ -42,6 +42,21 @@ enum OutsideFrameGeometry {
         hardware.isFinite && pressure.isFinite && (0...1).contains(hardware) && (0...1).contains(pressure)
     }
 }
+/// Preview acceptance must not depend on still capabilities. These rules
+/// also keep a single stalled sensor or stale pair from masquerading as dual
+/// synchronized live preview.
+enum OutsideFrameProbePolicy {
+    static let candidateFrameRates: [Int32] = [15, 24, 30, 12, 25]
+
+    static func advanced(main: Int, auxiliary: Int, sinceMain: Int, sinceAuxiliary: Int) -> Bool {
+        main > sinceMain && auxiliary > sinceAuxiliary
+    }
+
+    static func alignedTimestamps(_ main: Double, _ auxiliary: Double) -> Bool {
+        main.isFinite && auxiliary.isFinite && abs(main - auxiliary) <= 1.0 / 24
+    }
+}
+
 /// Capabilities advertised by the main still output after running each graph.
 /// This is a veto against silent downgrade, not a claim of optical parity.
 struct OutsideFrameStillRequirements {

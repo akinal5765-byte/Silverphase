@@ -20,7 +20,10 @@ import UIKit
         return hasHinge == true ? .all : .portrait
     }
 #if DEBUG
-    static var isOrdinaryPhoneForOutsideFrameLab: Bool { UIDevice.current.userInterfaceIdiom == .phone && hasHinge == false }
+    // A normal non-hinged iPhone is not guaranteed to emit a hinge update
+    // before the diagnostic is opened. Reject known hinged hardware, not
+    // a missing callback. This does not change the normal orientation policy.
+    static var isOrdinaryPhoneForOutsideFrameLab: Bool { UIDevice.current.userInterfaceIdiom == .phone && hasHinge != true }
     static var cameraPresentationForChecks: Bool { cameraPresented }
 #endif
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
