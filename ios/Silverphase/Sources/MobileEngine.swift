@@ -1103,12 +1103,15 @@ actor MobileEngine {
             !MobileProcessContract.mixesFilm(recipe) && MobileProcessContract.rendersFilmColour(recipe) &&
             recipe["_interactivePreview"] == nil && recipe["_galleryPreview"] == nil && recipe["_exporting"] == nil
         let key = probe ? MobileRAWInput(url: url, recipe: recipe, knownVersion: RAWDecoder.knownVersion(for: url)) : nil
-        if let key, meter?.key == key, let linear = meter?.linear {
+        if let key, meter?.key == key, let linear = meter?.linear,
+           let original = Self.unusedComparison {
+            // Reuse only when the non-optional render payload is valid.
+            // A missing placeholder follows the normal decode/error path.
             decodeInfo = linear.info
 #if DEBUG
             meterLinearHits += 1
 #endif
-            return (linear.buffer, linear.width, linear.height, Self.unusedComparison, nil)
+            return (linear.buffer, linear.width, linear.height, original, nil)
         }
         let input = try decode(url: url, megapixels: megapixels, device: device, recipe: recipe,
                                geometry: geometry, metadata: metadata, purpose: purpose, galleryTrace: galleryTrace)
