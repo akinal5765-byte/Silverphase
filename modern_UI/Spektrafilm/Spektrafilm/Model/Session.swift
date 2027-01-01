@@ -1160,7 +1160,11 @@ final class Session: CanvasHost {
     /// Approximate engine session footprint for a 45 MP frame (PRD/IMPL-RFC-019-memory.md §3.2);
     /// this is an accounting estimate, not a live measurement.
     private static let engineArenaEstimateBytes = 1_200_000_000
-    var serviceSessionIDForExport: String? { interactiveDecodeWanted == nil && decoded?.rawPreviewEdge == nil ? serviceSessionID : nil }
+    var serviceSessionIDForExport: String? {
+        guard interactiveDecodeWanted == nil, !decodeIsStale, !cameraBrightnessNeedsMatch,
+              let d = decoded, d.rawPreviewEdge == nil else { return nil }
+        return serviceSessionID
+    }
     var inputReopenPending: Bool { reopenTask != nil }
     private var serviceGeneration = 0
 
@@ -1251,10 +1255,8 @@ final class Session: CanvasHost {
     private(set) var nativeOriginalInFlight = false
     private var nativeOriginalToken = 0
     private var decodedGeneration = 0
-    // While load materializes the lazy display preview, a matching request
-    // must not sample that same RAW on a second Core Image queue.
-    @ObservationIgnored private var cameraReferencePreparedGeneration: Int?
-    @ObservationIgnored private var parallelRAWPreparationGeneration: Int?
+    // Replaced on every adoption. A stale load finishes only its own barrier.
+    @ObservationIgnored private var rawPreparation: RAWPreparation?
     var displaySourceSize: CGSize?
     /// Testable counters for the two paths Q5 separates. A display-cache hit
     /// must leave `decodeCount` unchanged.
@@ -1661,6 +1663,7 @@ final class Session: CanvasHost {
     /// open frame is the one dropped.
     private func unloadSelection() {
         flushSave()
+        reopenTask?.cancel(); reopenTask = nil
         cancelInteractiveDecode()
         restoredPrintTask?.cancel(); restoredPrintTask = nil
         exifTask?.cancel(); exifTask = nil
@@ -1839,12 +1842,19 @@ final class Session: CanvasHost {
         let exifToken = exifGeneration
         restoredPrintTask?.cancel(); restoredPrintTask = nil
         flushSave()
+        reopenTask?.cancel(); reopenTask = nil
         cancelInteractiveDecode()
         renderer.store.dropIdleScratch()
         if let leaving = selection, leaving != url {
             enqueuePrintWriteback(for: leaving)
         }
         loadTask?.cancel()
+        // End the previous canvas before publishing any new selection
+        // state. The full-size slot belongs to one open only.
+        renderer.original = nil
+        renderer.dropFullRender()
+        renderer.store.dropFullRender()
+        renderer.setLive(nil)
         if selection != url { undoStack.removeAll(); undoPairs.removeAll(); undoBatchSidecars.removeAll(); lastUndoAt = .distantPast }
         selection = url
         invalidateCameraBrightnessRequest()
@@ -1868,7 +1878,6 @@ final class Session: CanvasHost {
         // the request for it. See `load`'s gate.
         wantsDevelop = true
         developTask?.cancel(); developTask = nil
-        renderer.dropFullRender()
         let sidecarStarted = Date()
         let saved = Sidecar.load(for: url)
         sidecar = saved ?? Sidecar()
@@ -1921,25 +1930,10 @@ final class Session: CanvasHost {
         // outgoing frame, not to the next one.
         refusal = nil
         warnedAboutProjection = false
-        // Show the last print of this frame instantly if it is resident. The
-        // viewport is expressed against the *native* frame (D4), which is not
-        // known until this frame decodes — so until then it is expressed
-        // against what is on screen, and `load` corrects it when the decode
-        // lands (`refreshLogicalSize` refits, because the view was fitted).
-        if let cached = renderer.store.print(for: url) {
-            renderer.setLive(cached, logical: filmCanvasLogicalSize(cached)); previewSoft = true
-        } else {
-            // **A decode is not the picture.** This branch used to put the
-            // frame's cached *source* — Apple's decode, with no film in it —
-            // on the canvas, so a frame switch showed an untouched photograph
-            // until the print landed. Since the product hands every frame a
-            // film and a paper, the first thing on screen has to be a *print*
-            // of them; until one exists the canvas says so (the badge and the
-            // status line) rather than showing something that is not it.
-            renderer.setLive(nil)
-            previewSoft = true
-        }
-        renderer.original = renderer.store.source(for: url)
+        // A URL only locates a candidate. In particular, switching away
+        // during the WB debounce saves the new edit before its pixels exist.
+        restoreResidentPreviews(for: url)
+        previewSoft = true
         cancelNativeOriginal()
         decodedGeneration = 0
         scheduler.invalidate()
@@ -1976,7 +1970,8 @@ final class Session: CanvasHost {
             // on `loadTask`: a load that asked for its own develop would wait
             // on itself. This closure is about to end, so the develop it
             // spawns finds a task that finishes.
-            if wantsDevelop, selection == url {
+            if wantsDevelop, selection == url, !Task.isCancelled, pipeline.isCurrent(gen),
+               decoded != nil || displaySourceSize != nil {
                 if renderer.store.print(for: url) == nil {
                     requestPrint()
                 } else if serviceSessionID == nil {
@@ -2254,6 +2249,13 @@ final class Session: CanvasHost {
                 }
             }
             guard let self, !Task.isCancelled else { return }
+            // An explicit Compare can preempt the idle delay, but must
+            // not start another native RAW evaluation beside the open.
+            if ImageDecoder.usesRAWDecoder(url) {
+                await self.loadTask?.value
+                guard !Task.isCancelled, self.nativeOriginalToken == token,
+                      pipeline.isCurrent(generation), self.currentDecode(d, for: url) else { return }
+            }
             let box: TextureBox
             if FeatureFlags.framePipeline {
                 box = (try? await pipeline.run(generation: generation) { checkpoint in
@@ -2324,10 +2326,11 @@ final class Session: CanvasHost {
     nonisolated static func displayCacheKey(url: URL, settings: DecodeSettings,
                                             previewLongEdge: Int,
                                             engineVersion: String, useSystemRAWSharpening: Bool = false,
-                                            useSystemRAWLocalContrast: Bool = false, decoderVersion: String? = nil) -> CacheKey {
+                                            useSystemRAWLocalContrast: Bool = false, decoderVersion: String? = nil,
+                                            sourceIdentity: String? = nil) -> CacheKey {
         CacheKey(
             kind: .decode,
-            sourceIdentity: CacheKey.sourceIdentity(for: url),
+            sourceIdentity: sourceIdentity ?? CacheKey.sourceIdentity(for: url),
             configuration: CacheKey.encodedConfiguration(settings)
                 + ImageDecoder.decoderStamp(for: url, useSystemRAWLocalContrast: useSystemRAWLocalContrast,
                                             sharpening: useSystemRAWSharpening, version: decoderVersion),
@@ -2340,10 +2343,11 @@ final class Session: CanvasHost {
                                           decode: DecodeSettings, tier: CacheTier,
                                           previewLongEdge: Int,
                                           engineVersion: String, useSystemRAWSharpening: Bool = false,
-                                          useSystemRAWLocalContrast: Bool = false, decoderVersion: String? = nil) -> CacheKey {
+                                          useSystemRAWLocalContrast: Bool = false, decoderVersion: String? = nil,
+                                          sourceIdentity: String? = nil) -> CacheKey {
         CacheKey(
             kind: tier == .live ? .printLive : .printFull,
-            sourceIdentity: CacheKey.sourceIdentity(for: url),
+            sourceIdentity: sourceIdentity ?? CacheKey.sourceIdentity(for: url),
             // The engine sees the linear decode. A white-balance or lens
             // correction edit changes that input even when film params do
             // not; omitting it restored an old print until zoom forced a
@@ -2357,6 +2361,64 @@ final class Session: CanvasHost {
         )
     }
 
+    /// The synchronous selection path never constructs a RAW filter to
+    /// validate a hit. A cold/unknown decoder falls through to normal load.
+    private func lookupDecodeKey(for url: URL, settings: DecodeSettings) -> DecodeKey? {
+        let version = ImageDecoder.expectedVersion(for: url, cachedOnly: true)
+        guard !ImageDecoder.usesRAWDecoder(url) || version != nil,
+              let source = CacheKey.verifiedSourceIdentity(for: url) else { return nil }
+        return DecodeKey(url: url, settings: settings, useSystemRAWSharpening: useSystemRAWSharpening,
+                         useSystemRAWLocalContrast: useSystemRAWLocalContrast, decoderVersion: version,
+                         sourceIdentity: source)
+    }
+
+    private func displayKey(_ decode: DecodeKey, edge: Int) -> CacheKey? {
+        guard let engine = diagnostics.engineVersion, let source = decode.sourceIdentity else { return nil }
+        return Self.displayCacheKey(url: decode.url, settings: decode.settings, previewLongEdge: edge,
+            engineVersion: engine, useSystemRAWSharpening: decode.useSystemRAWSharpening,
+            useSystemRAWLocalContrast: decode.useSystemRAWLocalContrast,
+            decoderVersion: decode.decoderVersion, sourceIdentity: source)
+    }
+
+    private func printKey(_ decode: DecodeKey, params: FilmParams, tier: CacheTier, edge: Int) -> CacheKey? {
+        guard let engine = diagnostics.engineVersion, let source = decode.sourceIdentity,
+              params.filmImageLongEdge == nil else { return nil }
+        if requiresCameraBrightnessMatch(params) {
+            guard !params.cameraTone.needsCameraBrightnessMatch,
+                  params.cameraTone.matchedCameraDecode == decode.cameraMatchStamp() else { return nil }
+        }
+        return Self.printCacheKey(url: decode.url, params: params, decode: decode.settings, tier: tier,
+            previewLongEdge: edge, engineVersion: engine, useSystemRAWSharpening: decode.useSystemRAWSharpening,
+            useSystemRAWLocalContrast: decode.useSystemRAWLocalContrast,
+            decoderVersion: decode.decoderVersion, sourceIdentity: source)
+    }
+
+    private func renderedPrintKey(tier: CacheTier) -> CacheKey? {
+        guard let decode = decodeResidency.key, decoded?.rawPreviewEdge == nil else { return nil }
+        return printKey(decode, params: scheduler.sent, tier: tier, edge: renderedPreviewEdge)
+    }
+
+    private func restoreResidentPreviews(for url: URL) {
+        let candidate = renderer.store.printEntry(for: url)
+        guard candidate != nil || renderer.store.source(for: url) != nil else { return }
+        guard let decode = lookupDecodeKey(for: url, settings: sidecar.decode) else {
+            renderer.store.invalidatePrint(for: url)
+            return
+        }
+        if let key = displayKey(decode, edge: previewLongEdge) {
+            renderer.original = renderer.store.source(for: url, matching: key)
+        }
+        guard let candidate, let stored = candidate.cacheKey,
+              stored == printKey(decode, params: sidecar.params, tier: .live, edge: previewLongEdge) else {
+            // Keep URL-only existence checks (first print, pending state)
+            // from mistaking a rejected print for the one on the canvas.
+            renderer.store.invalidatePrint(for: url)
+            return
+        }
+        displaySourceSize = CGSize(width: candidate.sourceWidth, height: candidate.sourceHeight)
+        renderer.setLive(candidate.texture, logical: filmCanvasLogicalSize(candidate.texture))
+    }
+
     /// Resolve a finished print from disk without decoding or opening the
     /// engine. Layer 2 and geometry are applied at draw time, so the stored
     /// bytes are the same live/full engine output the canvas would otherwise
@@ -2364,27 +2426,14 @@ final class Session: CanvasHost {
     private func cachedPrint(for url: URL) async -> (texture: MTLTexture, sourceSize: CGSize,
                                                       costMs: Double, key: CacheKey)? {
         guard sidecar.params.filmImageLongEdge == nil, let diskCache else { return nil }
-        let version = await ImageDecoder.cacheDecoderVersion(for: url)
-        if ImageDecoder.rawExtensions.contains(url.pathExtension.lowercased()),
-           sidecar.params.cameraTone.matchesCameraBrightness == true {
-            let key = DecodeKey(url: url, settings: sidecar.decode,
-                                useSystemRAWSharpening: useSystemRAWSharpening,
-                                useSystemRAWLocalContrast: useSystemRAWLocalContrast,
-                                decoderVersion: version)
-            guard sidecar.params.cameraTone.matchedCameraDecode == key.cameraMatchStamp(),
-                  !sidecar.params.cameraTone.needsCameraBrightnessMatch else { return nil }
-        }
-        let key = Self.printCacheKey(
-            url: url,
-            params: sidecar.params,
-            decode: sidecar.decode,
-            tier: .live,
-            previewLongEdge: previewLongEdge,
-            engineVersion: diagnostics.engineVersion ?? "unknown",
-            useSystemRAWSharpening: useSystemRAWSharpening, useSystemRAWLocalContrast: useSystemRAWLocalContrast,
-            decoderVersion: version
-        )
-        guard let payload = try? await diskCache.load(key),
+        _ = await ImageDecoder.cacheDecoderVersion(for: url)
+        guard !Task.isCancelled, selection == url,
+              let decode = lookupDecodeKey(for: url, settings: sidecar.decode),
+              let key = printKey(decode, params: sidecar.params, tier: .live, edge: previewLongEdge),
+              let payload = try? await diskCache.load(key),
+              !Task.isCancelled, selection == url, !decodeIsStale,
+              decode == lookupDecodeKey(for: url, settings: sidecar.decode),
+              key == printKey(decode, params: sidecar.params, tier: .live, edge: previewLongEdge),
               payload.kind == .printLive,
               payload.format == "rgba16Unorm",
               let texture = renderer.store.uploadRGBA16(
@@ -2402,29 +2451,22 @@ final class Session: CanvasHost {
     /// but it is not allowed to satisfy `decoded`, the engine input, or the
     /// white-balance sampler.
     func displayPicture(for url: URL, settings: DecodeSettings) async -> DisplayPicture? {
-        let version = await ImageDecoder.cacheDecoderVersion(for: url)
-        let key = DecodeKey(url: url, settings: settings, useSystemRAWSharpening: useSystemRAWSharpening,
-                            useSystemRAWLocalContrast: useSystemRAWLocalContrast, decoderVersion: version)
-        if decodeResidency.contains(key), let d = decoded,
-           let texture = renderer.store.source(for: url) {
-            return DisplayPicture(texture: texture, sourceSize: d.pixelSize, costMs: 0)
-        }
-        guard let diskCache else { return noteDisplayMiss(.noStore, url: url) }
-        guard let engineVersion = diagnostics.engineVersion else {
+        _ = await ImageDecoder.cacheDecoderVersion(for: url)
+        guard !Task.isCancelled, let key = lookupDecodeKey(for: url, settings: settings) else { return nil }
+        guard let cacheKey = displayKey(key, edge: previewLongEdge) else {
             return noteDisplayMiss(.engineUnknown, url: url)
         }
-        let cacheKey = Self.displayCacheKey(
-            url: url,
-            settings: settings,
-            previewLongEdge: previewLongEdge,
-            engineVersion: engineVersion,
-            useSystemRAWSharpening: useSystemRAWSharpening, useSystemRAWLocalContrast: useSystemRAWLocalContrast,
-            decoderVersion: version
-        )
+        if !decodeIsStale, decodeResidency.contains(key), let d = decoded, d.rawPreviewEdge == nil,
+           let texture = renderer.store.source(for: url, matching: cacheKey) {
+            return DisplayPicture(texture: texture, sourceSize: d.pixelSize, costMs: 0, key: cacheKey)
+        }
+        guard let diskCache else { return noteDisplayMiss(.noStore, url: url) }
         let started = Date()
         let payload: DiskCachePayload?
         do { payload = try await diskCache.load(cacheKey) }
         catch { return noteDisplayMiss(.lookupFailed, url: url, error: error) }
+        guard !Task.isCancelled, key == lookupDecodeKey(for: url, settings: settings),
+              cacheKey == displayKey(key, edge: previewLongEdge) else { return nil }
         guard let payload else { return noteDisplayMiss(.noEntry, url: url) }
         guard payload.kind == .decode else { return noteDisplayMiss(.wrongKind, url: url) }
         guard payload.format == "rgba16Unorm" else { return noteDisplayMiss(.wrongFormat, url: url) }
@@ -2435,7 +2477,7 @@ final class Session: CanvasHost {
         return DisplayPicture(
             texture: texture,
             sourceSize: CGSize(width: payload.sourceWidth, height: payload.sourceHeight),
-            costMs: Date().timeIntervalSince(started) * 1000
+            costMs: Date().timeIntervalSince(started) * 1000, key: cacheKey
         )
     }
 
@@ -2495,7 +2537,8 @@ final class Session: CanvasHost {
         // open — and every later open of a frame that has been through the
         // ceremony — still comes from the cache.
         if !requiresDecode, !ceremonyArmed, !wantsDevelop, let picture = await cachedPrint(for: url) {
-            guard !Task.isCancelled, selection == url else { return }
+            guard !Task.isCancelled, selection == url, pipeline.isCurrent(generation),
+                  !decodeIsStale, sidecar.decode == settings else { return }
             sourceLongEdge = max(picture.sourceSize.width, picture.sourceSize.height)
             displaySourceSize = picture.sourceSize
             renderer.store.setPrint(
@@ -2512,11 +2555,12 @@ final class Session: CanvasHost {
             return
         }
         if !requiresDecode, !wantsDevelop, let picture = await displayPicture(for: url, settings: settings) {
-            guard !Task.isCancelled, selection == url else { return }
+            guard !Task.isCancelled, selection == url, pipeline.isCurrent(generation),
+                  sidecar.decode == settings, !decodeIsStale else { return }
             displayCacheHitCount += 1
             sourceLongEdge = max(picture.sourceSize.width, picture.sourceSize.height)
             displaySourceSize = picture.sourceSize
-            renderer.store.setSource(picture.texture, for: url, costMs: picture.costMs)
+            renderer.store.setSource(picture.texture, for: url, costMs: picture.costMs, cacheKey: picture.key)
             renderer.original = picture.texture
             // The decode is kept for Original and for the full render; it is
             // not put on the canvas (see `select`). `previewSoft` stays true
@@ -2534,36 +2578,52 @@ final class Session: CanvasHost {
         // Decode and preview, and then the frame is *on the canvas* — that is
         // the whole of an open. The develop is `develop(_:_:clock:)`, below,
         // and it runs only if it has been asked for (`wantsDevelop`).
-        let decodedImage: DecodedImage?
+        let source = CacheKey.verifiedSourceIdentity(for: url)
+        let d: DecodedImage
+        let reserve = rawReserveBytes
         decodeCount += 1
-        if FeatureFlags.framePipeline {
-            let reusable = rawPreviewEdge == nil ? nil : interactiveRAWDecoder
-            decodedImage = try? await pipeline.run(generation: generation) { checkpoint in
-                if let reusable {
-                    return try reusable.decode(settings: settings, checkpoint: checkpoint)
+        do {
+            if FeatureFlags.framePipeline {
+                let reusable = rawPreviewEdge != nil && source != nil &&
+                    interactiveRAWDecoder?.key.sourceIdentity == source ? interactiveRAWDecoder : nil
+                d = try await pipeline.run(generation: generation) { checkpoint in
+                    if let reusable {
+                        return try reusable.decode(settings: settings, reserveBytes: reserve, checkpoint: checkpoint)
+                    }
+                    return try ImageDecoder.decode(url, settings: settings, rawPreviewEdge: rawPreviewEdge, useSystemRAWSharpening: sharpen, useSystemRAWLocalContrast: localContrast, checkpoint: checkpoint)
                 }
-                return try ImageDecoder.decode(url, settings: settings, rawPreviewEdge: rawPreviewEdge, useSystemRAWSharpening: sharpen, useSystemRAWLocalContrast: localContrast, checkpoint: checkpoint)
+            } else {
+                d = try ImageDecoder.decode(url, settings: settings, rawPreviewEdge: rawPreviewEdge, useSystemRAWSharpening: sharpen, useSystemRAWLocalContrast: localContrast)
             }
-        } else {
-            decodedImage = try? ImageDecoder.decode(url, settings: settings, rawPreviewEdge: rawPreviewEdge, useSystemRAWSharpening: sharpen, useSystemRAWLocalContrast: localContrast)
+            guard source == CacheKey.verifiedSourceIdentity(for: url) else {
+                throw CocoaError(.fileReadUnknown)
+            }
+        } catch {
+            guard !Task.isCancelled, selection == url, pipeline.isCurrent(generation),
+                  sidecar.decode == settings else {
+                noteOpen(clock, url: url, mode: "superseded", pixels: nil)
+                return
+            }
+            // Keep the last print on screen, but retire the old decode. It
+            // cannot satisfy a retry, a sample or an export of this request.
+            decodeResidency.clear()
+            decodedGeneration = 0
+            displaySourceSize = nil
+            decodeIsStale = false
+            if rawPreviewEdge == nil {
+                renderer.original = nil
+                noteFailure(error, operation: "decode", frame: url.lastPathComponent)
+            }
+            noteOpen(clock, url: url, mode: "decode-failed", pixels: nil)
+            return
         }
         clock.lap("decode")
         guard !Task.isCancelled, selection == url, pipeline.isCurrent(generation),
-              sidecar.decode == settings, let d = decodedImage else {
-            // A load that *failed* rather than being superseded must not leave
-            // `decodeIsStale` set: every later `ensureDeveloped` would refuse
-            // to develop this frame, and the frame would be undevelopable for
-            // the rest of the session. A superseded load was cancelled by the
-            // reopen that replaced it, and that one set the flag again for its
-            // own decode.
-            if !Task.isCancelled, selection == url, pipeline.isCurrent(generation),
-               sidecar.decode == settings { decodeIsStale = false }
-            // One record per click that did not land on the canvas: a
-            // superseded or cancelled decode used to drop silently, which is
-            // how the log showed frame switches and no decodes (IMP §3.6).
+              sidecar.decode == settings else {
             noteOpen(clock, url: url, mode: "superseded", pixels: nil)
             return
         }
+        clearMemoryRefusal(after: "decode")
         if sidecar.decode.whiteBalance == .asShot, let t = d.asShotTemperature,
            let tn = d.asShotTint,
            (sidecar.decode.temperature != t || sidecar.decode.tint != tn) {
@@ -2571,7 +2631,7 @@ final class Session: CanvasHost {
             sidecar.decode.tint = tn
         }
         let key = DecodeKey(url: url, settings: sidecar.decode, useSystemRAWSharpening: sharpen,
-                            useSystemRAWLocalContrast: localContrast, decoderVersion: d.decoderVersion)
+                            useSystemRAWLocalContrast: localContrast, decoderVersion: d.decoderVersion, sourceIdentity: source)
         // A preceding fit on this same photo may suggest the next trial while
         // dragging, but it never certifies a changed RAW. The candidate must
         // pass the new reference's midtone and highlight checks.
@@ -2579,13 +2639,13 @@ final class Session: CanvasHost {
         if d.isRAW {
             let tone = sidecar.params.cameraTone
             if d.rawPreviewEdge != nil, parameterInteractionActive,
-               let previousKey = decodeResidency.key, previousKey.url == url,
+               let previousKey = decodeResidency.key, previousKey.url == url, previousKey.sourceIdentity == source,
                let previous = decoded, tone.matchedCameraDecode == previousKey.cameraMatchStamp(rawPreviewEdge: previous.rawPreviewEdge),
                tone.cameraBrightnessMatchFailed != true, let exposure = tone.matchedCameraExposure {
                 cameraBrightnessPreviewSeed = (generation, exposure)
             }
-            if d.rawPreviewEdge != nil, tone.matchesCameraBrightness == true {
-                // Every materialized draft is verified on its own pixels,
+            if d.rawPreviewEdge != nil || source == nil, tone.matchesCameraBrightness == true {
+                // Every draft or unverifiable source needs its own fit,
                 // including fallback from the reusable decoder.
                 sidecar.params.cameraTone.clearCameraBrightnessMatch()
             } else {
@@ -2614,10 +2674,14 @@ final class Session: CanvasHost {
         let parallel = wantsDevelop && d.rawPreviewEdge == nil &&
             canShareUnframedRAWInput(d, params: params) &&
             allowIndependentRAWLooks(d.pixelSize)
-        parallelRAWPreparationGeneration = parallel ? generation : nil
-        if wantsDevelop, serviceSessionID == nil, developTask == nil,
-           !cameraBrightnessNeedsMatch || parallel {
-            Task { [weak self] in _ = await self?.ensureDeveloped(clock: clock, joiningInteractiveDecode: true) }
+        // A pair may contain RAWs even though its composite is tagged flat.
+        let preparation = ImageDecoder.usesRAWDecoder(url) ? RAWPreparation(admitted: parallel) : nil
+        rawPreparation = preparation
+        if wantsDevelop, serviceSessionID == nil, developTask == nil, preparation == nil || parallel {
+            Task { [weak self] in
+                guard let self, self.pipeline.isCurrent(generation), self.currentDecode(d, for: url) else { return }
+                _ = await self.ensureDeveloped(clock: clock, joiningInteractiveDecode: true)
+            }
         }
         if prepareMeter { canvasLog("raw materialization policy: " + (parallel ? "independent parallel looks" : "serial/reference cache")) }
         let displayStarted = Date()
@@ -2644,14 +2708,16 @@ final class Session: CanvasHost {
         clock.lap("preview-texture")
         if parallel { canvasLog("independent display materialization \(Int(Date().timeIntervalSince(displayStarted) * 1000)) ms") }
         guard !Task.isCancelled, pipeline.isCurrent(generation), currentDecode(d, for: url) else {
+            preparation?.finishDisplay(accepted: false)
             noteOpen(clock, url: url, mode: "superseded", pixels: nil)
             return
         }
-        cameraReferencePreparedGeneration = generation
+        preparation?.finishDisplay(accepted: true)
         var diskWrite: (key: CacheKey, data: Data, width: Int, height: Int,
                         sourceWidth: Int, sourceHeight: Int, costMs: Double)?
         if let tex = preview.texture, !Task.isCancelled, selection == url {
-            renderer.store.setSource(tex, for: url, costMs: clock.totalMs())
+            let cacheKey = d.rawPreviewEdge == nil ? displayKey(key, edge: edge) : nil
+            renderer.store.setSource(tex, for: url, costMs: clock.totalMs(), cacheKey: cacheKey)
             renderer.original = tex
             // Not onto the canvas: the decode is what Original shows and what
             // the full render is measured against, and the canvas waits for a
@@ -2659,15 +2725,8 @@ final class Session: CanvasHost {
             // print may already be up — `applyRender` has settled
             // `previewSoft` for it then, and this must not undo that.
             if renderer.store.print(for: url) == nil { previewSoft = true }
-            if diskCache != nil, d.rawPreviewEdge == nil {
+            if diskCache != nil, let cacheKey {
                 let readbackStarted = Date()
-                let cacheKey = Self.displayCacheKey(
-                    url: url,
-                    settings: sidecar.decode,
-                    previewLongEdge: edge,
-                    engineVersion: diagnostics.engineVersion ?? "unknown",
-                    useSystemRAWSharpening: sharpen, useSystemRAWLocalContrast: localContrast, decoderVersion: d.decoderVersion
-                )
                 diskWrite = (cacheKey, tex.rgba16Bytes(), tex.width, tex.height,
                              Int(d.pixelSize.width.rounded()),
                              Int(d.pixelSize.height.rounded()), clock.totalMs())
@@ -2692,6 +2751,7 @@ final class Session: CanvasHost {
             )
             canvasLog("display-cache store \(Int(Date().timeIntervalSince(storeStarted) * 1000)) ms")
         }
+        guard !Task.isCancelled, pipeline.isCurrent(generation), currentDecode(d, for: url) else { return }
         guard wantsDevelop else {
             clock.lap("decode-only")
             canvasLog(clock.summary()
@@ -2730,8 +2790,8 @@ final class Session: CanvasHost {
     /// preview-only landing into a real decode.
     func ensureDecoded(waitForInteractiveDecode: Bool = true) async -> DecodedImage? {
         guard let url = selection else { return nil }
-        if waitForInteractiveDecode { await settleInteractiveDecode() }
-        guard selection == url else { return nil }
+        if waitForInteractiveDecode, !(await settleInteractiveDecode()) { return nil }
+        guard selection == url, !Task.isCancelled else { return nil }
 
         while true {
             if !decodeIsStale, decodeResidency.key?.url == url,
@@ -2740,7 +2800,7 @@ final class Session: CanvasHost {
             }
             guard let load = loadTask else { break }
             await load.value
-            guard selection == url else { return nil }
+            guard selection == url, !Task.isCancelled else { return nil }
             if !decodeIsStale, decodeResidency.key?.url == url,
                decodeResidency.key?.settings == sidecar.decode, let image = decoded {
                 return image
@@ -2773,14 +2833,28 @@ final class Session: CanvasHost {
     func ensureDeveloped(clock: LoadClock = LoadClock(), joiningInteractiveDecode: Bool = false) async -> String? {
         let requestedURL = selection
         if !joiningInteractiveDecode {
-            await settleInteractiveDecode()
+            guard await settleInteractiveDecode() else { return nil }
             while let task = reopenTask {
                 await task.value
                 guard selection == requestedURL, !Task.isCancelled else { return nil }
                 if reopenTask == task { break }
             }
         }
-        guard selection == requestedURL else { return nil }
+        guard selection == requestedURL, !Task.isCancelled else { return nil }
+        // An external request can arrive after an in-place replacement,
+        // without a selection change to invalidate the old service handle.
+        if !joiningInteractiveDecode, let url = requestedURL, let key = decodeResidency.key,
+           key.url == url, let source = key.sourceIdentity,
+           source != CacheKey.verifiedSourceIdentity(for: url) {
+            guard await reopenSelectedFrame(url), selection == url else { return nil }
+        }
+        let result = await developCurrentFrame(clock: clock, requestedURL: requestedURL)
+        guard !Task.isCancelled, selection == requestedURL else { return nil }
+        if !joiningInteractiveDecode, result != serviceSessionIDForExport { return nil }
+        return result
+    }
+
+    private func developCurrentFrame(clock: LoadClock, requestedURL: URL?) async -> String? {
         // `load` is what produces a decodable frame, so waiting for it is what
         // makes Solve during an open mean the same thing as Solve a moment
         // later. It is a no-op once the frame is on the canvas, and `load`'s
@@ -2891,15 +2965,22 @@ final class Session: CanvasHost {
         await awaitBoot(clock)
         if serviceBlocked != nil { status = serviceBlocked!; return nil }
         guard currentDecode(d, for: url), !Task.isCancelled else { return nil }
+        // Every entry point, including Solve and Export during open, must
+        // obey the same barrier even with a cached fit or matching disabled.
+        let independent = rawPreparation?.mayOverlap(
+            independent: canShareUnframedRAWInput(d, params: params),
+            withinBudget: allowIndependentRAWLooks(d.pixelSize)) == true
+        if let preparation = rawPreparation, !independent {
+            guard await preparation.waitForDisplay(), currentDecode(d, for: url),
+                  !Task.isCancelled else { return nil }
+        }
         let fittingCameraBrightness = cameraBrightnessNeedsMatch
-        let independent = parallelRAWPreparationGeneration == decodedGeneration &&
-            canShareUnframedRAWInput(d, params: params)
         let sharePrimary = fittingCameraBrightness && canShareUnframedRAWInput(d, params: params) &&
             d.lifetime.meterLinear == nil &&
             (independent || d.rawPreviewEdge != nil || allowIndependentRAWLooks(d.pixelSize))
-        if !sharePrimary {
+        if fittingCameraBrightness && !sharePrimary {
             guard await prepareCameraBrightness(for: d, url: url) else { return nil }
-            if fittingCameraBrightness { clock.lap("camera-fit") }
+            clock.lap("camera-fit")
         }
         // §11.5, before the engine takes the frame on: what this is expected to
         // cost, measured against what is free. A forecast that does not fit is
@@ -3094,6 +3175,7 @@ final class Session: CanvasHost {
             if !cameraBrightnessNeedsMatch { scheduler.request(sidecar.params) }
             return r.sessionID
         } catch {
+            guard !Task.isCancelled, currentDecode(d, for: url) else { return nil }
             noteFailure(error, operation: "develop", frame: url.lastPathComponent,
                         pixels: Int(d.pixelSize.width * d.pixelSize.height))
             // Keep actionable memory guidance in the status line; the raw
@@ -3164,14 +3246,7 @@ final class Session: CanvasHost {
         // decides whether it is a memory boundary (§3).
         let firstPrint = renderer.store.print(for: url) == nil
         let sourceSize = decoded?.pixelSize
-        let printKey: CacheKey? = decoded?.rawPreviewEdge == nil && scheduler.sent.filmImageLongEdge == nil ? Self.printCacheKey(
-            url: url, params: scheduler.sent, decode: sidecar.decode, tier: .live,
-            previewLongEdge: renderedPreviewEdge,
-            engineVersion: diagnostics.engineVersion ?? "unknown",
-            useSystemRAWSharpening: decodeResidency.key?.useSystemRAWSharpening ?? useSystemRAWSharpening,
-            useSystemRAWLocalContrast: decodeResidency.key?.useSystemRAWLocalContrast ?? useSystemRAWLocalContrast,
-            decoderVersion: decodeResidency.key?.decoderVersion
-        ) : nil
+        let printKey = renderedPrintKey(tier: .live)
         renderer.store.setPrint(
             tex, stamp: Self.printStamp(scheduler.sent), for: url,
             costMs: r.elapsedMs + (openClock?.setupMs ?? 0),
@@ -3396,9 +3471,11 @@ final class Session: CanvasHost {
 
     private func interactiveRAWKey(url: URL, edge: Int, settings: DecodeSettings) -> InteractiveRAWDecoder.Key? {
         guard ImageDecoder.rawExtensions.contains(url.pathExtension.lowercased()),
-              FeatureFlags.framePipeline, url.pathExtension.lowercased() != "dng", !settings.lensCorrection else { return nil }
+              FeatureFlags.framePipeline, url.pathExtension.lowercased() != "dng", !settings.lensCorrection,
+              let source = CacheKey.verifiedSourceIdentity(for: url) else { return nil }
         return InteractiveRAWDecoder.Key(url: url, edge: edge, lensCorrection: settings.lensCorrection,
-                                         sharpening: useSystemRAWSharpening, localContrast: useSystemRAWLocalContrast)
+                                         sharpening: useSystemRAWSharpening, localContrast: useSystemRAWLocalContrast,
+                                         sourceIdentity: source)
     }
 
     /// Hovering over the temperature/tint controls is an explicit signal that
@@ -3439,7 +3516,8 @@ final class Session: CanvasHost {
                   let url = selection, let d = decoded, d.isRAW, d.rawPreviewEdge == nil,
                   let key = interactiveRAWKey(url: url, edge: min(previewLongEdge, 1080), settings: sidecar.decode) else { return }
             whiteBalanceWarmStarted = true
-            let decoder = InteractiveRAWDecoder(key: key, device: renderer.device, parallelPreparation: allowIndependentRAWLooks(d.pixelSize))
+            let reserve = rawReserveBytes
+            let decoder = InteractiveRAWDecoder(key: key, device: renderer.device, parallelPreparation: true)
             interactiveRAWDecoder = decoder
             let settings = sidecar.decode
             let generation = decodedGeneration
@@ -3451,7 +3529,7 @@ final class Session: CanvasHost {
             // the serial RAW workspace. Neither touches the active canvas.
             async let fitReady: Void = warmCameraMatchClient(fitter)
             let prepared: Bool = (try? await pipeline.run(generation: generation) { checkpoint in
-                let image = try decoder.decode(settings: settings, checkpoint: checkpoint)
+                let image = try decoder.decode(settings: settings, reserveBytes: reserve, checkpoint: checkpoint)
                 return image.rawPreviewEdge != nil
             }) ?? false
             _ = await fitReady
@@ -3499,16 +3577,24 @@ final class Session: CanvasHost {
         return result
     }
 
-    private func settleInteractiveDecode() async {
+    private var needsInteractiveSettlement: Bool {
+        interactiveDecodeWanted != nil || interactiveDecodeTask != nil || decoded?.rawPreviewEdge != nil
+    }
+
+    private func settleInteractiveDecode() async -> Bool {
         if batchExporting { discardWhiteBalanceWorkspace() }
-        if decoded?.rawPreviewEdge != nil || interactiveDecodeTask != nil {
-            forceFullInteractiveDecode = true
-            cancelInFlightInteractivePreview()
-            discardWhiteBalanceWorkspace()
-            interactiveDecodeWanted = interactiveDecodeWanted ?? sidecar.decode
-            startInteractiveDecode()
-            await interactiveDecodeTask?.value
-        }
+        guard needsInteractiveSettlement else { return true }
+        forceFullInteractiveDecode = true
+        cancelInFlightInteractivePreview()
+        discardWhiteBalanceWorkspace()
+        interactiveDecodeWanted = interactiveDecodeWanted ?? sidecar.decode
+        startInteractiveDecode()
+        let token = interactiveDecodeToken
+        await interactiveDecodeTask?.value
+        // A caller joining a failed final decode must see the failure,
+        // without launching another decode in ensureDecoded.
+        return token == interactiveDecodeToken && !needsInteractiveSettlement &&
+            decoded != nil && !decodeIsStale && !Task.isCancelled
     }
 
     private func cancelInteractiveDecode() {
@@ -3558,7 +3644,7 @@ final class Session: CanvasHost {
                 let previewEdge = parameterInteractionActive && !forceFullInteractiveDecode ? min(previewLongEdge, 1080) : nil
                 if let edge = previewEdge, let key = interactiveRAWKey(url: url, edge: edge, settings: target) {
                     if interactiveRAWDecoder?.key != key {
-                        interactiveRAWDecoder = InteractiveRAWDecoder(key: key, device: renderer.device, parallelPreparation: decoded.map { allowIndependentRAWLooks($0.pixelSize) } ?? false)
+                        interactiveRAWDecoder = InteractiveRAWDecoder(key: key, device: renderer.device, parallelPreparation: true)
                     }
                 } else { interactiveRAWDecoder = nil }
                 if previewEdge != nil, requiresCameraBrightnessMatch(params) {
@@ -3569,7 +3655,7 @@ final class Session: CanvasHost {
                     }
                 } else { interactiveCameraMatchClient = nil }
                 interactivePreviewInFlight = previewEdge != nil
-                await reopenSelectedFrame(url, rawPreviewEdge: previewEdge)
+                let adopted = await reopenSelectedFrame(url, rawPreviewEdge: previewEdge)
                 guard !Task.isCancelled, interactiveDecodeToken == token, selection == url else { return }
                 interactivePreviewInFlight = false
                 if previewEdge != nil && (!parameterInteractionActive || forceFullInteractiveDecode) {
@@ -3578,11 +3664,14 @@ final class Session: CanvasHost {
                     continue
                 }
                 if interactiveDecodeWanted == target {
-                    if decoded?.rawPreviewEdge != nil && (!parameterInteractionActive || forceFullInteractiveDecode) { continue }
+                    // A failed draft still owes one native attempt on
+                    // release. A failed native attempt is terminal. Never
+                    // infer the next tier from a previous resident image.
+                    if !adopted, previewEdge != nil { return }
                     interactiveDecodeWanted = nil
                     forceFullInteractiveDecode = false
                     flushSave()
-                    if !parameterInteractionActive { scheduleFullRender() }
+                    if adopted, !parameterInteractionActive { scheduleFullRender() }
                     return
                 }
             }
@@ -3607,8 +3696,9 @@ final class Session: CanvasHost {
         }
     }
 
-    private func reopenSelectedFrame(_ url: URL, rawPreviewEdge: Int? = nil) async {
-        guard !Task.isCancelled, selection == url else { return }
+    @discardableResult
+    private func reopenSelectedFrame(_ url: URL, rawPreviewEdge: Int? = nil) async -> Bool {
+        guard !Task.isCancelled, selection == url else { return false }
         loadTask?.cancel()
         // A develop of the *previous* decode is not the develop of this
         // one: it would open the engine on a TIFF that is already
@@ -3660,8 +3750,12 @@ final class Session: CanvasHost {
         // tail would then keep that session as if it were the new one.
         decodeIsStale = true
         let gen = pipeline.supersede()
-        loadTask = Task { await load(url, generation: gen, rawPreviewEdge: rawPreviewEdge) }
-        await loadTask?.value
+        let task = Task { await load(url, generation: gen, requiresDecode: true, rawPreviewEdge: rawPreviewEdge) }
+        loadTask = task
+        await task.value
+        return !task.isCancelled && pipeline.isCurrent(gen) && decodedGeneration == gen &&
+            selection == url && !decodeIsStale && decoded != nil &&
+            (rawPreviewEdge != nil || decoded?.rawPreviewEdge == nil)
     }
 
     // MARK: - sidecar
@@ -4239,9 +4333,12 @@ final class Session: CanvasHost {
             !p.filmPresentationActive && p.filmImageLongEdge == nil
     }
 
+    private var rawReserveBytes: UInt64 {
+        UInt64(diagnostics.memoryReserveMegabytes) * 1_000_000
+    }
+
     private func allowIndependentRAWLooks(_ size: CGSize) -> Bool {
-        ImageDecoder.allowsParallelRAWPreparation(size: size, freeBytes: MemorySampler.freeBytes(),
-            reserveBytes: UInt64(diagnostics.memoryReserveMegabytes) * 1_000_000)
+        RAWPreparation.allowsParallel(size: size, freeBytes: MemorySampler.freeBytes(), reserveBytes: rawReserveBytes)
     }
 
     private func requiresCameraBrightnessMatch(_ p: FilmParams) -> Bool {
@@ -4302,14 +4399,10 @@ final class Session: CanvasHost {
 
     private func prepareCameraBrightness(for d: DecodedImage, url: URL) async -> Bool {
         while currentDecode(d, for: url), !Task.isCancelled, cameraBrightnessNeedsMatch {
-            if cameraReferencePreparedGeneration != decodedGeneration {
-                // A previously fitted frame can begin the overlapped fast
-                // path, then change film/meter while the display is loading.
-                // Wait for preview preparation, not the load task's tail
-                // (which joins this develop).
-                try? await Task.sleep(for: .milliseconds(15))
-                continue
-            }
+            // A fit always consumes the display reference, including
+            // when the film or meter changed during a parallel open.
+            guard let preparation = rawPreparation, await preparation.waitForDisplay(),
+                  currentDecode(d, for: url), !Task.isCancelled else { return false }
             // A replaced fit request is not a failed fit. Retry the latest
             // metering context on these pixels; a replaced decode exits.
             await resolveCameraBrightness(for: d, url: url)
@@ -4569,7 +4662,10 @@ final class Session: CanvasHost {
     /// still the truth is a question about *data* rather than about which
     /// callback happened to run last.
     nonisolated static func printStamp(_ p: FilmParams) -> String {
-        let wire = p.wire.map { "\($0.name)=\($0.value)" }.joined(separator: ";")
+        // ParamValue.description is formatted for display (four significant
+        // digits). Distinct exposure/grade values must never share a stamp.
+        var wire = CacheKey.encodedConfiguration(p.fullDelta)
+        if let framing = p.engineFramingKey { wire += "|framing=" + framing }
         guard let edge = p.filmImageLongEdge else { return wire }
         return "\(wire);filmImageLongEdge=\(edge)"
     }
@@ -4657,17 +4753,10 @@ final class Session: CanvasHost {
     /// output colour conversion so the canvas keeps its native-resolution
     /// behaviour without asking the engine to produce it twice.
     func adoptBatchExportRender(_ outcome: RenderOutcome, sessionID sid: String) {
-        guard batchExportActive, serviceSessionID == sid, !scheduler.pending,
+        guard batchExportActive, serviceSessionIDForExport == sid, !scheduler.pending,
               let url = selection, let tex = outcome.texture else { return }
         let sourceSize = decoded?.pixelSize
-        let key = scheduler.sent.filmImageLongEdge == nil ? Self.printCacheKey(
-            url: url, params: scheduler.sent, decode: sidecar.decode, tier: .full,
-            previewLongEdge: previewLongEdge,
-            engineVersion: diagnostics.engineVersion ?? "unknown",
-            useSystemRAWSharpening: decodeResidency.key?.useSystemRAWSharpening ?? useSystemRAWSharpening,
-            useSystemRAWLocalContrast: decodeResidency.key?.useSystemRAWLocalContrast ?? useSystemRAWLocalContrast,
-            decoderVersion: decodeResidency.key?.decoderVersion
-        ) : nil
+        let key = renderedPrintKey(tier: .full)
         renderer.store.setFullRender(
             tex, stamp: printStamp,
             costMs: outcome.response.elapsedMs + (openClock?.setupMs ?? 0),
@@ -4769,14 +4858,7 @@ final class Session: CanvasHost {
                   !decodeIsStale, !cameraBrightnessNeedsMatch, cameraBrightnessReady(for: scheduler.sent),
                   let tex = outcome.texture, let w = r.width, let h = r.height else { return }
             let sourceSize = decoded?.pixelSize
-            let key = scheduler.sent.filmImageLongEdge == nil ? Self.printCacheKey(
-                url: url, params: scheduler.sent, decode: sidecar.decode, tier: .full,
-                previewLongEdge: previewLongEdge,
-                engineVersion: diagnostics.engineVersion ?? "unknown",
-                useSystemRAWSharpening: decodeResidency.key?.useSystemRAWSharpening ?? useSystemRAWSharpening,
-                useSystemRAWLocalContrast: decodeResidency.key?.useSystemRAWLocalContrast ?? useSystemRAWLocalContrast,
-                decoderVersion: decodeResidency.key?.decoderVersion
-            ) : nil
+            let key = renderedPrintKey(tier: .full)
             renderer.store.setFullRender(
                 tex, stamp: stamp, costMs: r.elapsedMs + (openClock?.setupMs ?? 0),
                 cacheKey: key,
@@ -4832,11 +4914,12 @@ final class Session: CanvasHost {
         if !active {
             cancelInFlightInteractivePreview()
             discardWhiteBalanceWorkspace()
-            if decoded?.rawPreviewEdge != nil || interactiveDecodeTask != nil {
+            lastUndoAt = .distantPast
+            if needsInteractiveSettlement {
                 interactiveDecodeWanted = interactiveDecodeWanted ?? sidecar.decode
                 startInteractiveDecode()
+                return // This reopen owns the final fit, print and detail render.
             }
-            lastUndoAt = .distantPast
             if cameraBrightnessNeedsMatch { requestPrint() }
             else if !scheduler.pending { scheduleFullRender() }
         }
@@ -5221,6 +5304,7 @@ final class Session: CanvasHost {
     /// restart is a stop and a reload from the sidecar (HANDOFF §5).
     func restartService() {
         flushSave()
+        reopenTask?.cancel(); reopenTask = nil
         cancelInteractiveDecode()
         loadTask?.cancel()
         // A develop in flight belongs to the engine that is being stopped.
@@ -5409,6 +5493,7 @@ struct DisplayPicture: @unchecked Sendable {
     let texture: MTLTexture
     let sourceSize: CGSize
     let costMs: Double
+    let key: CacheKey
 }
 
 /// Why a disk-cache lookup did not produce a picture.

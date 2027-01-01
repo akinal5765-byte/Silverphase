@@ -89,7 +89,7 @@ final class TextureStore: @unchecked Sendable {
     }
 
     let device: MTLDevice
-    private var sources: [URL: MTLTexture] = [:]
+    private var sources: [URL: (texture: MTLTexture, key: CacheKey?)] = [:]
     private var prints: [URL: PrintRenderEntry] = [:]
     /// The frame's print at its **own** resolution — what the canvas settles
     /// on once an edit stops moving. One slot, current frame only: a 45 MP
@@ -120,7 +120,13 @@ final class TextureStore: @unchecked Sendable {
         self.arena = arena
     }
 
-    func source(for url: URL) -> MTLTexture? { lock.withLock { sources[url] } }
+    func source(for url: URL) -> MTLTexture? { lock.withLock { sources[url]?.texture } }
+    func source(for url: URL, matching key: CacheKey) -> MTLTexture? {
+        lock.withLock {
+            guard let entry = sources[url], entry.key == key else { return nil }
+            return entry.texture
+        }
+    }
     func print(for url: URL) -> MTLTexture? { lock.withLock { prints[url]?.texture } }
     func printEntry(for url: URL) -> (texture: MTLTexture, stamp: String, costMs: Double,
                                       cacheKey: CacheKey?, sourceWidth: Int,
@@ -150,7 +156,7 @@ final class TextureStore: @unchecked Sendable {
     /// canvas still holds the texture. `evicted_mb` counts the dropped cache
     /// references; `MemorySampler`'s fresh free reading is what decides whether
     /// another batch is needed.
-    func setSource(_ t: MTLTexture, for url: URL, costMs: Double = 0) {
+    func setSource(_ t: MTLTexture, for url: URL, costMs: Double = 0, cacheKey: CacheKey? = nil) {
         lock.withLock {
             if let h = sourceHandles.removeValue(forKey: url) { arena.release(h) }
             let slot = HandleSlot()
@@ -164,7 +170,7 @@ final class TextureStore: @unchecked Sendable {
                 return
             }
             slot.handle = admitted
-            sources[url] = t
+            sources[url] = (t, cacheKey)
             sourceHandles[url] = admitted
             touch(url)
         }
