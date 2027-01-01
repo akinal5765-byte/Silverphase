@@ -195,6 +195,214 @@ final class RealPhotoValidationTests: XCTestCase {
 
     /// Exercise the real editor's open and camera-meter selection, not a
     /// synthetic fit oracle. The release-case manifest supplies two RAWs.
+    func testReusableRAWPreviewMatchesFreshDecodeAndFreezesPriorSamples() async throws {
+        let (_, frame, _) = try fixture("roof-sky-portrait")
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let key = InteractiveRAWDecoder.Key(url: frame, edge: 1080, lensCorrection: false,
+                                             sharpening: false, localContrast: false)
+        let decoder = InteractiveRAWDecoder(key: key, device: device)
+        func sample(_ d: DecodedImage) throws -> [Float] {
+            let f = try ImageDecoder.engineFrame(from: d, device: device)
+            let values = f.buffer.contents().bindMemory(to: Float.self, capacity: f.width * f.height * 4)
+            return stride(from: 0, to: f.width * f.height * 4, by: 4 * 97)
+                .flatMap { [values[$0], values[$0+1], values[$0+2]] }
+        }
+        func error(_ a: [Float], _ b: [Float]) -> Double {
+            let sum = zip(a, b).reduce(0.0) { $0 + Double(abs($1.0 - $1.1)) }
+            let signal = b.reduce(0.0) { $0 + Double(abs($1)) }
+            return sum / max(1e-6, signal)
+        }
+        var first: DecodedImage?
+        var firstSample: [Float] = []
+        var last: [Float] = []
+        for (temperature, tint) in [(4500.0, 0.0), (6500, 20), (3500, -20)] {
+            var settings = DecodeSettings()
+            settings.whiteBalance = .custom
+            settings.temperature = temperature
+            settings.tint = tint
+            let t0 = ProcessInfo.processInfo.systemUptime
+            let reused = try decoder.decode(settings: settings, checkpoint: {})
+            let reuseMs = Int((ProcessInfo.processInfo.systemUptime - t0)*1000)
+            let fresh = try ImageDecoder.decode(frame, settings: settings, rawPreviewEdge: 1080)
+            XCTAssertEqual(reused.pixelSize, fresh.pixelSize)
+            XCTAssertEqual(reused.linear.extent, fresh.linear.extent)
+            XCTAssertEqual(reused.display.extent, fresh.display.extent)
+            XCTAssertEqual(reused.decoderVersion, fresh.decoderVersion)
+            XCTAssertEqual(reused.asShotTemperature, fresh.asShotTemperature)
+            XCTAssertEqual(reused.asShotTint, fresh.asShotTint)
+            let current = try sample(reused)
+            let expected = try sample(fresh)
+            let linearError = error(current, expected)
+            let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+            let refA = try CameraBrightnessFit.reference(display: reused.display, context: ImageDecoder.context, space: space)
+            let refB = try CameraBrightnessFit.reference(display: fresh.display, context: ImageDecoder.context, space: space)
+            let lumaDiff = zip(refA.quantiles, refB.quantiles).map { abs($0-$1) }.max() ?? 0
+            print("WB-REUSABLE temp=\(temperature) tint=\(tint) reuseMs=\(reuseMs) linearRelativeError=\(linearError) referenceMaxDelta=\(lumaDiff)")
+            // The eager preview uses CI's existing half-float working format;
+            // any added quantization must be far below a visible WB change.
+            XCTAssertLessThan(linearError, 0.005)
+            XCTAssertLessThan(lumaDiff, 0.01)
+            if let first {
+                XCTAssertEqual(try sample(first), firstSample, "a subsequent filter mutation changed the previous published snapshot")
+                XCTAssertGreaterThan(error(current, last), 0.02, "the WB tick did not change actual pixels")
+            } else {
+                first = reused
+                firstSample = current
+            }
+            last = current
+        }
+    }
+
+    func testWBLatencyProbe() async throws {
+        try isolateCameraMatchSidecars()
+        let (_, frame, _) = try fixture("train-clouds-portrait")
+        let session = Session()
+        session.renderer.reduceMotion = { true }
+        session.beginBatchExport()
+        defer { session.renderer.needsDraw = nil; session.flushSave(); session.endBatchExport() }
+        session.open(urls: [frame])
+        try await wait("initial print") {
+            session.renderer.live != nil && !session.busy && !session.scheduler.pending &&
+            session.frameStates[frame] == .processed
+        }
+        for mode in ["regular", "match-wb-single", "match-wb-sweep", "match-tint-sweep", "balanced-wb-single", "balanced-wb-sweep", "balanced-tint-sweep"] {
+            if mode == "balanced-wb-single" {
+                session.setEditorMeter("balanced")
+                _ = await session.ensureDeveloped()
+                try await wait("balanced settled") { !session.busy && !session.scheduler.pending }
+            }
+            var last = session.renderer.live
+            var events: [String] = []
+            let t0 = ProcessInfo.processInfo.systemUptime
+            var releaseAt: Double? = nil
+            let count = session.decodeCount
+            session.renderer.needsDraw = { [weak session] in
+                guard let session, let tex = session.renderer.live, tex !== last else { return }
+                last = tex
+                let dt = Int((ProcessInfo.processInfo.systemUptime - t0)*1000)
+                events.append("\(dt)ms temp=\(Int(session.sidecar.decode.temperature)) tint=\(Int(session.sidecar.decode.tint)) edge=\(String(describing: session.decoded?.rawPreviewEdge)) match=\(String(describing: session.scheduler.sent.cameraTone.matchedCameraExposure)) released=\(releaseAt != nil)")
+            }
+            session.parameterInteraction(true)
+            if mode == "regular" {
+                for i in 0..<30 {
+                    var p = session.params
+                    p.printBrightnessStops = Double(i+1)/30
+                    session.params = p
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+            } else if mode.hasSuffix("-single") {
+                session.setTemperature(mode.hasPrefix("match") ? 3400 : 4200)
+                try await Task.sleep(for: .milliseconds(2200))
+            } else {
+                for i in 0..<30 {
+                    if mode.contains("tint") { session.setTint(Double(-30 + i * 2)) }
+                    else { session.setTemperature(Double(4400 + i*100)) }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+            }
+            releaseAt = ProcessInfo.processInfo.systemUptime - t0
+            session.parameterInteraction(false)
+            _ = await session.ensureDeveloped()
+            try await wait("settled \(mode)") {
+                !session.busy && !session.scheduler.pending &&
+                session.decoded?.rawPreviewEdge == nil &&
+                session.serviceSessionIDForExport != nil
+            }
+            let done = ProcessInfo.processInfo.systemUptime - t0
+            XCTAssertEqual(session.sidecar.decode, session.decode)
+            if mode.hasPrefix("match") {
+                XCTAssertNotNil(session.params.cameraTone.matchedCameraExposure)
+                XCTAssertEqual(session.params.cameraTone.matchedCameraDecode, session.scheduler.sent.cameraTone.matchedCameraDecode)
+                XCTAssertFalse(events.contains { $0.contains("match=nil") }, "Never publish an unresolved camera fit")
+            }
+            if mode != "regular" {
+                for event in events where event.hasSuffix("released=true") {
+                    XCTAssertTrue(event.contains("edge=nil"), "Never publish a draft-tier frame after release")
+                    XCTAssertTrue(event.contains("temp=\(Int(session.decode.temperature)) tint=\(Int(session.decode.tint))"))
+                }
+            }
+            print("WB-LATENCY mode=\(mode) releaseMs=\(Int(releaseAt!*1000)) settleMs=\(Int(done*1000)) decodes=\(session.decodeCount-count) events=\(events)")
+        }
+    }
+
+    /// Force a new WB tick at the handoff to the engine, instead of relying
+    /// on mouse speed or a fixed GPU timing threshold. Both matching modes
+    /// must present a completed in-order draft while dragging and settle at
+    /// the exact current value afterwards.
+    func testProgressiveWBPreviewWithNewerTickQueued() async throws {
+        try isolateCameraMatchSidecars()
+        let (_, frame, _) = try fixture("train-clouds-portrait")
+        let session = Session()
+        session.renderer.reduceMotion = { true }
+        session.beginBatchExport()
+        defer { session.renderer.needsDraw = nil; session.afterOpenDeltaForTesting = nil; session.flushSave(); session.endBatchExport() }
+        session.open(urls: [frame])
+        try await wait("initial native RAW") {
+            session.renderer.live != nil && !session.busy && !session.scheduler.pending &&
+            session.frameStates[frame] == .processed
+        }
+        for meter in [EditorMeter.original, "balanced"] {
+            session.setEditorMeter(meter)
+            _ = await session.ensureDeveloped()
+            try await wait("meter settles") { !session.busy && !session.scheduler.pending }
+            let firstTemp = meter == EditorMeter.original ? 4500.0 : 5100.0
+            let latestTemp = meter == EditorMeter.original ? 6500.0 : 7100.0
+            let firstTint = meter == EditorMeter.original ? -15.0 : -25.0
+            let latestTint = meter == EditorMeter.original ? 20.0 : 30.0
+            let firstPixels = try pixels(XCTUnwrap(session.renderer.live), session: session)
+            var last = session.renderer.live
+            var updated = false
+            var released = false
+            var intermediates: [Double] = []
+            var afterRelease: [(Double, Double, Int?)] = []
+            session.afterOpenDeltaForTesting = { [weak session] in
+                guard let session, session.decoded?.rawPreviewEdge != nil, !updated else { return }
+                updated = true
+                session.setTemperature(latestTemp)
+                session.setTint(latestTint)
+            }
+            session.renderer.needsDraw = { [weak session] in
+                guard let session, let tex = session.renderer.live, tex !== last else { return }
+                last = tex
+                if meter == EditorMeter.original {
+                    XCTAssertNotNil(session.scheduler.sent.cameraTone.matchedCameraExposure)
+                    XCTAssertEqual(session.scheduler.sent.cameraTone.matchedCameraDecode, session.params.cameraTone.matchedCameraDecode)
+                }
+                if released {
+                    afterRelease.append((session.sidecar.decode.temperature, session.sidecar.decode.tint, session.decoded?.rawPreviewEdge))
+                } else if session.decoded?.rawPreviewEdge != nil {
+                    intermediates.append(session.sidecar.decode.temperature)
+                }
+            }
+            session.parameterInteraction(true)
+            session.setTemperature(firstTemp)
+            session.setTint(firstTint)
+            try await wait("progressive WB preview with a queued tick") { updated && intermediates.contains(firstTemp) }
+            XCTAssertEqual(session.decode.temperature, latestTemp)
+            XCTAssertFalse(firstPixels.elementsEqual(try pixels(XCTUnwrap(session.renderer.live), session: session)))
+            released = true
+            session.parameterInteraction(false)
+            _ = await session.ensureDeveloped()
+            try await wait("final native WB") {
+                !session.busy && !session.scheduler.pending && session.decoded?.rawPreviewEdge == nil &&
+                session.serviceSessionIDForExport != nil && !afterRelease.isEmpty
+            }
+            XCTAssertTrue(afterRelease.allSatisfy { $0.0 == latestTemp && $0.1 == latestTint && $0.2 == nil })
+            XCTAssertEqual(session.sidecar.decode.temperature, latestTemp)
+            XCTAssertEqual(session.sidecar.decode.tint, latestTint)
+            session.renderer.needsDraw = nil
+            session.afterOpenDeltaForTesting = nil
+            if meter == EditorMeter.original {
+                let match = try XCTUnwrap(session.params.cameraTone.matchedCameraExposure)
+                let settled = try brightnessCode(XCTUnwrap(session.renderer.live), session: session)
+                session.setEditorMeter(meter)
+                _ = await session.ensureDeveloped()
+                XCTAssertEqual(try XCTUnwrap(session.params.cameraTone.matchedCameraExposure), match, accuracy: 0.03)
+                XCTAssertEqual(try brightnessCode(XCTUnwrap(session.renderer.live), session: session), settled, accuracy: 0.025)
+            }
+        }
+    }
+
     func testCameraMatchFreshOpenAndManualReselect() async throws {
         try isolateCameraMatchSidecars()
         let (_, copy, _) = try fixture("roof-sky-portrait")

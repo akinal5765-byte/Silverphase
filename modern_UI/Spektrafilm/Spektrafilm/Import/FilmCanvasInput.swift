@@ -139,8 +139,8 @@ enum CameraBrightnessMatch {
     typealias Fit = CameraBrightnessFit.Fit
     typealias Sample = CameraBrightnessFit.Sample
 
-    nonisolated static func fit(_ reference: Sample, trial: (Double) async throws -> Sample) async throws -> Fit {
-        try await CameraBrightnessFit.fit(reference, trial: trial)
+    nonisolated static func fit(_ reference: Sample, previewSeed: Double? = nil, trial: (Double) async throws -> Sample) async throws -> Fit {
+        try await CameraBrightnessFit.fit(reference, previewSeed: previewSeed, trial: trial)
     }
 
     nonisolated static func renderInputs(for params: FilmParams) -> [String: ParamValue] {
@@ -170,7 +170,7 @@ enum CameraBrightnessMatch {
     }
 
     nonisolated static func exposure(for decoded: DecodedImage, params: [String: ParamValue],
-                                     device: MTLDevice) async throws -> Fit {
+                                     device: MTLDevice, previewSeed: Double? = nil) async throws -> Fit {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { throw Failure.render }
         let reference = try CameraBrightnessFit.reference(display: decoded.display,
             context: ImageDecoder.context, space: space)
@@ -179,7 +179,7 @@ enum CameraBrightnessMatch {
         let result: Fit
         do {
             let open = try await client.open(frame, paramsDelta: params)
-            result = try await fit(reference) { ev in
+            result = try await fit(reference, previewSeed: previewSeed) { ev in
                 let outcome = try await client.render(.previewRender, RenderRequest(
                     sessionID: open.sessionID, paramsDelta: ["camera_prep_exposure_ev": .double(ev)], tier: "live"
                 ))

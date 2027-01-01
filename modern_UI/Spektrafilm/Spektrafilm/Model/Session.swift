@@ -2476,7 +2476,7 @@ final class Session: CanvasHost {
         let sharpen = useSystemRAWSharpening
         let localContrast = useSystemRAWLocalContrast
         let device = renderer.device
-        let edge = previewLongEdge
+        let edge = min(previewLongEdge, rawPreviewEdge ?? previewLongEdge)
         // **The ceremony's frame does not take the print cache.**
         //
         // The negative is the engine's own `scan_film` render of *this* frame
@@ -2535,8 +2535,12 @@ final class Session: CanvasHost {
         let decodedImage: DecodedImage?
         decodeCount += 1
         if FeatureFlags.framePipeline {
+            let reusable = rawPreviewEdge == nil ? nil : interactiveRAWDecoder
             decodedImage = try? await pipeline.run(generation: generation) { checkpoint in
-                try ImageDecoder.decode(url, settings: settings, rawPreviewEdge: rawPreviewEdge, useSystemRAWSharpening: sharpen, useSystemRAWLocalContrast: localContrast, checkpoint: checkpoint)
+                if let reusable {
+                    return try reusable.decode(settings: settings, checkpoint: checkpoint)
+                }
+                return try ImageDecoder.decode(url, settings: settings, rawPreviewEdge: rawPreviewEdge, useSystemRAWSharpening: sharpen, useSystemRAWLocalContrast: localContrast, checkpoint: checkpoint)
             }
         } else {
             decodedImage = try? ImageDecoder.decode(url, settings: settings, rawPreviewEdge: rawPreviewEdge, useSystemRAWSharpening: sharpen, useSystemRAWLocalContrast: localContrast)
@@ -2566,8 +2570,25 @@ final class Session: CanvasHost {
         }
         let key = DecodeKey(url: url, settings: sidecar.decode, useSystemRAWSharpening: sharpen,
                             useSystemRAWLocalContrast: localContrast, decoderVersion: d.decoderVersion)
+        // A preceding fit on this same photo may suggest the next trial while
+        // dragging, but it never certifies a changed RAW. The candidate must
+        // pass the new reference's midtone and highlight checks.
+        cameraBrightnessPreviewSeed = nil
         if d.isRAW {
-            sidecar.params.cameraTone.invalidateCameraMatch(for: key.cameraMatchStamp(rawPreviewEdge: d.rawPreviewEdge))
+            let tone = sidecar.params.cameraTone
+            if d.rawPreviewEdge != nil, parameterInteractionActive,
+               let previousKey = decodeResidency.key, previousKey.url == url,
+               let previous = decoded, tone.matchedCameraDecode == previousKey.cameraMatchStamp(rawPreviewEdge: previous.rawPreviewEdge),
+               tone.cameraBrightnessMatchFailed != true, let exposure = tone.matchedCameraExposure {
+                cameraBrightnessPreviewSeed = (generation, exposure)
+            }
+            if d.rawPreviewEdge != nil, tone.matchesCameraBrightness == true {
+                // Every materialized draft is verified on its own pixels,
+                // including fallback from the reusable decoder.
+                sidecar.params.cameraTone.clearCameraBrightnessMatch()
+            } else {
+                sidecar.params.cameraTone.invalidateCameraMatch(for: key.cameraMatchStamp(rawPreviewEdge: d.rawPreviewEdge))
+            }
         }
         decodeResidency.adopt(d, for: key)
         decodedGeneration = generation
@@ -2948,7 +2969,7 @@ final class Session: CanvasHost {
                 guard await prepareCameraBrightness(for: d, url: url) else { return nil }
                 if pair != nil { sidecar.params.sceneLatitude = frame.params.sceneLatitude; sidecar.params.pairSceneLatitude = frame.params.pairSceneLatitude }
                 opened = sidecar.params
-                openedPreviewEdge = previewLongEdge
+                openedPreviewEdge = min(previewLongEdge, d.rawPreviewEdge ?? previewLongEdge)
                 let delta = Self.openDelta(sidecar: sidecar, previewLongEdge: openedPreviewEdge)
                 afterOpenDeltaForTesting?()
                 r = try await client.open(frame.frame, paramsDelta: delta)
@@ -3014,7 +3035,7 @@ final class Session: CanvasHost {
             } else {
                 noteRenderOutcome(rr.response, generation: openedGeneration, outcome: "superseded")
             }
-            if !cameraBrightnessNeedsMatch, previewLongEdge != openedPreviewEdge { scheduler.setPreviewEdge(previewLongEdge) }
+            if d.rawPreviewEdge == nil, !cameraBrightnessNeedsMatch, previewLongEdge != openedPreviewEdge { scheduler.setPreviewEdge(previewLongEdge) }
             if !cameraBrightnessNeedsMatch, parameterInteractionActive {
                 let viewport = renderer.viewport
                 let fit = max(viewport.image.width, viewport.image.height) * viewport.fitScale * viewport.backingScale
@@ -3325,6 +3346,9 @@ final class Session: CanvasHost {
 
     func reloadFilmPresentation() { scheduleReopen() }
 
+    // One bounded reusable RAW workspace per current drag. Never retained
+    // across a selection, export settle, or the final native decode.
+    @ObservationIgnored private var interactiveRAWDecoder: InteractiveRAWDecoder?
     private var forceFullInteractiveDecode = false
     private var interactiveDecodeWanted: DecodeSettings?
     private var interactiveDecodeTask: Task<Void, Never>?
@@ -3351,6 +3375,7 @@ final class Session: CanvasHost {
             developTask?.cancel(); developTask = nil
         }
         interactiveDecodeTask?.cancel()
+        interactiveRAWDecoder = nil
         interactiveDecodeTask = nil
         interactiveDecodeWanted = nil
         forceFullInteractiveDecode = false
@@ -3364,7 +3389,12 @@ final class Session: CanvasHost {
         interactiveDecodeToken = token
         interactiveDecodeTask = Task { [weak self] in
             guard let self else { return }
-            defer { if interactiveDecodeToken == token { interactiveDecodeTask = nil } }
+            defer {
+                if interactiveDecodeToken == token {
+                    if !parameterInteractionActive || forceFullInteractiveDecode { interactiveRAWDecoder = nil }
+                    interactiveDecodeTask = nil
+                }
+            }
             // One decode/develop at a time. Keep its decode settings pinned
             // until completion so buffers and cache keys describe the same
             // image; the numeric UI and persistence expose the newest request.
@@ -3372,7 +3402,19 @@ final class Session: CanvasHost {
                   let target = interactiveDecodeWanted {
                 if sidecar.decode != target { invalidateCameraBrightnessRequest() }
                 sidecar.decode = target
-                let previewEdge = parameterInteractionActive && !forceFullInteractiveDecode ? previewLongEdge : nil
+                // Dragging needs colour feedback, not a retina-sized source.
+                // The settled decode always reopens at native quality.
+                let previewEdge = parameterInteractionActive && !forceFullInteractiveDecode ? min(previewLongEdge, 1080) : nil
+                if let edge = previewEdge, ImageDecoder.rawExtensions.contains(url.pathExtension.lowercased()),
+                   FeatureFlags.framePipeline, url.pathExtension.lowercased() != "dng", !target.lensCorrection {
+                    let key = InteractiveRAWDecoder.Key(url: url, edge: edge, lensCorrection: target.lensCorrection,
+                                                        sharpening: useSystemRAWSharpening, localContrast: useSystemRAWLocalContrast)
+                    if interactiveRAWDecoder?.key != key {
+                        interactiveRAWDecoder = InteractiveRAWDecoder(key: key, device: renderer.device)
+                    }
+                } else {
+                    interactiveRAWDecoder = nil
+                }
                 await reopenSelectedFrame(url, rawPreviewEdge: previewEdge)
                 guard !Task.isCancelled, interactiveDecodeToken == token, selection == url else { return }
                 if interactiveDecodeWanted == target {
@@ -4046,6 +4088,7 @@ final class Session: CanvasHost {
 
     private var cameraBrightnessNeedsMatch: Bool { !cameraBrightnessReady(for: params) }
 
+    @ObservationIgnored private var cameraBrightnessPreviewSeed: (generation: Int, exposure: Double)?
     private var cameraBrightnessRequest = UUID()
     private var cameraBrightnessFailure: (url: URL, reason: String)?
 
@@ -4068,12 +4111,21 @@ final class Session: CanvasHost {
               decoded?.lifetime === d.lifetime else { return false }
         if let wanted = interactiveDecodeWanted {
             let requested = DecodeKey(url: url, settings: wanted).cameraMatchSettings
-            guard key.cameraMatchSettings == requested else { return false }
+            if key.cameraMatchSettings != requested {
+                // The serial loop already coalesces pending WB ticks. A
+                // completed preview of the current in-flight decode is useful
+                // during the drag, even when another tick is queued. It must
+                // still carry that exact decode's own valid camera fit.
+                // A lens change is not a WB tick; release/export is strict.
+                guard parameterInteractionActive, !forceFullInteractiveDecode,
+                      d.rawPreviewEdge != nil,
+                      key.cameraMatchSettings.lensCorrection == requested.lensCorrection else { return false }
+            }
         }
         // After release the preview-tier RAW no longer represents the
         // requested settled frame. Holding the last valid print until the
         // full-tier fit prevents a late low-quality brightness flash.
-        return d.rawPreviewEdge == nil || parameterInteractionActive
+        return d.rawPreviewEdge == nil || (parameterInteractionActive && !forceFullInteractiveDecode)
     }
 
     private func prepareCameraBrightness(for d: DecodedImage, url: URL) async -> Bool {
@@ -4121,11 +4173,13 @@ final class Session: CanvasHost {
         let request = cameraBrightnessRequest
         let delta = CameraBrightnessMatch.renderInputs(for: params)
         let device = renderer.device
+        let previewSeed = decoded.rawPreviewEdge != nil && parameterInteractionActive &&
+            cameraBrightnessPreviewSeed?.generation == decodedGeneration ? cameraBrightnessPreviewSeed?.exposure : nil
         cameraBrightnessFailure = nil
         let result = await Task.detached(priority: .userInitiated) {
             do {
                 return Result<CameraBrightnessMatch.Fit, Error>.success(
-                    try await CameraBrightnessMatch.exposure(for: decoded, params: delta, device: device))
+                    try await CameraBrightnessMatch.exposure(for: decoded, params: delta, device: device, previewSeed: previewSeed))
             } catch {
                 return .failure(error)
             }
@@ -4596,6 +4650,7 @@ final class Session: CanvasHost {
         }
         parameterInteractionActive = active
         if !active {
+            interactiveRAWDecoder = nil
             if decoded?.rawPreviewEdge != nil || interactiveDecodeTask != nil {
                 interactiveDecodeWanted = interactiveDecodeWanted ?? sidecar.decode
                 startInteractiveDecode()
