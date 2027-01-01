@@ -195,12 +195,162 @@ final class RealPhotoValidationTests: XCTestCase {
 
     /// Exercise the real editor's open and camera-meter selection, not a
     /// synthetic fit oracle. The release-case manifest supplies two RAWs.
+    /// Compare the old independent camera samples and the shared native
+    /// materialization with the exact same Apple RAW settings, on two real
+    /// orientations/scenes. The primary frame remains native Float32.
+    func testSharedNativeRAWMeterSamplesAndFinalPrintMatchLegacy() async throws {
+        let session = Session()
+        let device = session.renderer.device
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        func relative(_ a: EngineFrame, _ b: EngineFrame) -> Double {
+            XCTAssertEqual(a.width, b.width); XCTAssertEqual(a.height, b.height)
+            let count = min(a.width*a.height*4, b.width*b.height*4)
+            let x = a.buffer.contents().bindMemory(to: Float.self, capacity: count)
+            let y = b.buffer.contents().bindMemory(to: Float.self, capacity: count)
+            var error = 0.0, signal = 0.0
+            for i in stride(from: 0, to: count, by: 4*29) {
+                for k in 0..<3 { error += Double(abs(x[i+k] - y[i+k])); signal += Double(abs(y[i+k])) }
+            }
+            return error / max(1e-6, signal)
+        }
+        func textureError(_ a: MTLTexture, _ b: MTLTexture) throws -> (mean: Double, p99: Double) {
+            XCTAssertEqual(a.width, b.width); XCTAssertEqual(a.height, b.height)
+            let x = try pixels(a, session: session), y = try pixels(b, session: session)
+            let diffs = stride(from: 0, to: min(x.count,y.count), by: 4*29).flatMap { i in
+                (0..<3).map { Double(abs(Int(x[i+$0]) - Int(y[i+$0]))) / 65535.0 }
+            }.sorted()
+            return (diffs.reduce(0,+)/Double(diffs.count), diffs[diffs.count*99/100])
+        }
+        let cases = [("roof-sky-portrait", 3400.0, -12.0), ("train-clouds-portrait", 7300.0, 28.0), ("white-bird", 5600.0, 0.0)]
+        for (role,temp,tint) in cases {
+            let (original, copy, record) = try fixture(role)
+            var settings = DecodeSettings()
+            settings.whiteBalance = .custom
+            settings.temperature = temp
+            settings.tint = tint
+            let old = try ImageDecoder.decode(copy, settings: settings)
+            let oldOriginal = try XCTUnwrap(ImageDecoder.makePreviewTexture(old, device: device, maxEdge: 1080, storageMode: .shared))
+            let oldReference = try CameraBrightnessFit.reference(display: old.display, context: ImageDecoder.context, space: space)
+            let oldMeter = try ImageDecoder.engineFrame(from: old.linear, device: device, maxEdge: CameraBrightnessFit.edge)
+            let oldNativeHash: String = try autoreleasepool {
+                let frame = try ImageDecoder.engineFrame(from: old, device: device)
+                let bytes = Data(bytesNoCopy: frame.buffer.contents(), count: frame.width*frame.height*16, deallocator: .none)
+                return withExtendedLifetime(frame.buffer) { SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined() }
+            }
+            let fresh = try ImageDecoder.decode(copy, settings: settings)
+            XCTAssertFalse(old.lifetime === fresh.lifetime)
+            XCTAssertNil(fresh.lifetime.meterReference); XCTAssertNil(fresh.lifetime.meterLinear)
+            XCTAssertEqual(old.pixelSize, fresh.pixelSize)
+            let newOriginal = try XCTUnwrap(ImageDecoder.makePreparedPreviewTexture(fresh, device: device, maxEdge: 1080,
+                prepareMeter: true, storageMode: .shared))
+            let newReference = try XCTUnwrap(fresh.lifetime.meterReference)
+            let native = try ImageDecoder.engineFrame(from: fresh, device: device)
+            let newNativeHash: String = autoreleasepool {
+                let bytes = Data(bytesNoCopy: native.buffer.contents(), count: native.width*native.height*16, deallocator: .none)
+                return withExtendedLifetime(native.buffer) { SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined() }
+            }
+            XCTAssertEqual(newNativeHash, oldNativeHash, "The shared meter path must not modify native float pixels or geometry")
+            let newMeter = try ImageDecoder.meterFrame(from: native, device: device)
+            fresh.lifetime.keepMeterLinear(newMeter)
+            XCTAssertTrue(fresh.lifetime.meterLinear?.buffer === newMeter.buffer)
+            let refDelta = zip(oldReference.quantiles,newReference.quantiles).map { abs($0-$1) }.max() ?? 0
+            let nearWhiteDelta = abs(oldReference.nearWhite-newReference.nearWhite)
+            let meterDiff = relative(newMeter, oldMeter)
+            let originalDiff = try textureError(oldOriginal,newOriginal)
+            XCTAssertLessThan(refDelta, 0.006)
+            XCTAssertLessThan(nearWhiteDelta, 0.005)
+            XCTAssertLessThan(meterDiff, 0.025)
+            XCTAssertLessThan(originalDiff.mean, 0.003)
+            XCTAssertLessThan(originalDiff.p99, 0.02)
+            var p = FilmParams.initial(for: copy)
+            p.grainActive = false; p.glareActive = false
+            let delta = CameraBrightnessMatch.renderInputs(for: p)
+            func fit(_ reference: CameraBrightnessFit.Sample, _ frame: EngineFrame) async -> Result<CameraBrightnessMatch.Fit, Error> {
+                do { return .success(try await CameraBrightnessMatch.exposure(reference: reference, frame: frame, params: delta, device: device)) }
+                catch { return .failure(error) }
+            }
+            let oldFit = await fit(oldReference,oldMeter)
+            let newFit = await fit(newReference,newMeter)
+            switch (oldFit,newFit) {
+            case (.success(let a),.success(let b)):
+                XCTAssertEqual(a.highlightLimited,b.highlightLimited)
+                XCTAssertEqual(a.exposure,b.exposure,accuracy: 0.03)
+                func printAt(_ ev: Double) async throws -> MTLTexture {
+                    var sidecar = Sidecar()
+                    var printParams = p
+                    printParams.cameraTone.matchedCameraExposure = ev
+                    sidecar.params = printParams
+                    let opened = try await session.client.open(native, paramsDelta: Session.openDelta(sidecar: sidecar, previewLongEdge: 1080))
+                    let result = try await session.client.render(.reprint, RenderRequest(sessionID: opened.sessionID))
+                    return try XCTUnwrap(result.texture)
+                }
+                let aPrint = try await printAt(a.exposure), bPrint = try await printAt(b.exposure)
+                let finalDiff = try textureError(aPrint,bPrint)
+                print("WB-SHARED role=\(role) rawBytesEqual=\(newNativeHash == oldNativeHash) referenceDelta=\(refDelta) nearWhiteDelta=\(nearWhiteDelta) meterRelative=\(meterDiff) originalMean=\(originalDiff.mean) oldEV=\(a.exposure) newEV=\(b.exposure) finalMean=\(finalDiff.mean) finalP99=\(finalDiff.p99) highlightLimited=\(b.highlightLimited)")
+                XCTAssertLessThan(finalDiff.mean,0.015)
+                XCTAssertLessThan(finalDiff.p99,0.04)
+            case (.failure(let a),.failure(let b)):
+                XCTAssertEqual(String(describing:a),String(describing:b))
+                print("WB-SHARED role=\(role) both fits refused \(a), referenceDelta=\(refDelta), meterRelative=\(meterDiff)")
+            default:
+                XCTFail("The shared meter path changed whether the original can be matched: \(role)")
+            }
+            await session.client.stop()
+            XCTAssertEqual(try digest(original), record.sha256)
+        }
+    }
+
+    func testSharedRawMeterLifetimeWithResizeDigitalScanAndExport() async throws {
+        try isolateCameraMatchSidecars()
+        let (original, copy, record) = try fixture("train-clouds-portrait")
+        let session = Session()
+        session.renderer.reduceMotion = { true }
+        session.beginBatchExport()
+        defer { session.flushSave(); session.endBatchExport() }
+        session.open(urls: [copy])
+        try await wait("initial match") { session.renderer.live != nil && !session.busy && !session.scheduler.pending }
+        let old = try XCTUnwrap(session.decoded)
+        let originalFit = try XCTUnwrap(session.params.cameraTone.matchedCameraExposure)
+        XCTAssertNotNil(old.lifetime.meterReference); XCTAssertNotNil(old.lifetime.meterLinear)
+        session.selectDigitalScan()
+        _ = await session.ensureDeveloped()
+        var p = session.params
+        p.filmStrength = 50
+        // Resized/partial-strength input cannot share its geometry with
+        // the unclipped RAW meter. A replaced decode must not inherit the
+        // old identity's sample; it may defer metering until it is needed.
+        p.filmImageLongEdge = 1600
+        session.params = p
+        _ = await session.ensureDeveloped()
+        try await wait("digital/mixed resized render") {
+            session.serviceSessionIDForExport != nil && !session.busy && !session.scheduler.pending
+        }
+        let current = try XCTUnwrap(session.decoded)
+        if current.lifetime === old.lifetime {
+            XCTAssertNotNil(current.lifetime.meterLinear)
+        } else {
+            XCTAssertNil(current.lifetime.meterLinear, "a digital/mixed decode without a new fit must not inherit the old sample")
+        }
+        let file = try await export(session, source: copy, format: .jpeg)
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(file as CFURL, nil))
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        XCTAssertNotNil((CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])?[kCGImagePropertyProfileName])
+        XCTAssertEqual(max(image.width,image.height),1600)
+        XCTAssertEqual(try digest(original), record.sha256)
+        XCTAssertNotNil(session.params.cameraTone.matchedCameraExposure)
+        session.setEditorMeter(EditorMeter.original)
+        _ = await session.ensureDeveloped()
+        XCTAssertNotNil(session.params.cameraTone.matchedCameraExposure)
+        XCTAssertNotNil(session.decoded?.lifetime.meterLinear)
+        print("WB-SHARED export digital mixed 1600px; initial EV \(originalFit), final \(String(describing:session.params.cameraTone.matchedCameraExposure))")
+    }
+
     func testReusableRAWPreviewMatchesFreshDecodeAndFreezesPriorSamples() async throws {
         let (_, frame, _) = try fixture("roof-sky-portrait")
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let key = InteractiveRAWDecoder.Key(url: frame, edge: 1080, lensCorrection: false,
                                              sharpening: false, localContrast: false)
-        let decoder = InteractiveRAWDecoder(key: key, device: device)
+        let decoder = InteractiveRAWDecoder(key: key, device: device, parallelPreparation: true)
         func sample(_ d: DecodedImage) throws -> [Float] {
             let f = try ImageDecoder.engineFrame(from: d, device: device)
             let values = f.buffer.contents().bindMemory(to: Float.self, capacity: f.width * f.height * 4)

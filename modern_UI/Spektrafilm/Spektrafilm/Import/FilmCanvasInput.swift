@@ -173,11 +173,31 @@ enum CameraBrightnessMatch {
                                      device: MTLDevice, previewSeed: Double? = nil, previewClient: EngineClient? = nil) async throws -> Fit {
         try Task.checkCancellation()
         guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { throw Failure.render }
-        let reference = try CameraBrightnessFit.reference(display: decoded.display,
-            context: ImageDecoder.context, space: space)
+        let reference: Sample
+        if let prepared = decoded.lifetime.meterReference {
+            reference = prepared
+        } else {
+            reference = try CameraBrightnessFit.reference(display: decoded.display,
+                context: ImageDecoder.context, space: space)
+            decoded.lifetime.keepMeterReference(reference)
+        }
         try Task.checkCancellation()
-        let frame = try ImageDecoder.engineFrame(from: decoded.linear, device: device, maxEdge: CameraBrightnessFit.edge)
+        let frame: EngineFrame
+        if let prepared = decoded.lifetime.meterLinear {
+            frame = prepared
+        } else {
+            frame = try ImageDecoder.engineFrame(from: decoded.linear, device: device, maxEdge: CameraBrightnessFit.edge)
+            decoded.lifetime.keepMeterLinear(frame)
+        }
+        return try await exposure(reference: reference, frame: frame, params: params, device: device,
+                                  previewSeed: previewSeed, previewClient: previewClient)
+    }
+
+    nonisolated static func exposure(reference: Sample, frame: EngineFrame, params: [String: ParamValue],
+                                     device: MTLDevice, previewSeed: Double? = nil,
+                                     previewClient: EngineClient? = nil) async throws -> Fit {
         try Task.checkCancellation()
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { throw Failure.render }
         let client = previewClient ?? EngineClient(device: device)
         let result: Fit
         do {
