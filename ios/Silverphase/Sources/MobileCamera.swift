@@ -1727,7 +1727,7 @@ struct MobileCameraView: View {
             effectButton(.exposure, id: "camera.exposure", icon: "plusminus", title: T("Film EV", "胶片曝光", "膠片曝光"),
                          value: exposure.formatted(.number.precision(.fractionLength(1))), active: exposure != 0)
             AnyView(compositionMenu)
-            effectButton(.filmSize, id: "camera.filmSize", icon: "film", title: filmSizeTitle,
+            effectButton(.filmSize, id: "camera.filmSize", icon: "ruler", title: filmSizeTitle,
                          value: filmFrameTitle(selectedFilmFrame), active: selectedFilmFrame.id != "135" || filmSide != .short)
             effectButton(.halation, id: "camera.halation", icon: "", title: halationTitle,
                          value: selectedHalation.title, active: halationEnabled)

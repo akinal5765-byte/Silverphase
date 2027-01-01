@@ -106,13 +106,23 @@ enum MobilePhotoPan {
     }
 }
 
-struct ToolbarGlyph: View {
+/// Shared optical symbol box, independent of a control's touch target.
+struct EditorSymbolGlyph: View {
     let symbol: String
     var size: CGFloat = EditorDesign.glyphSize
+
     var body: some View {
         Image(systemName: symbol).resizable().font(.system(size: size, weight: .regular)).scaledToFit()
             .symbolRenderingMode(.monochrome)
             .frame(width: size, height: size)
+    }
+}
+
+struct ToolbarGlyph: View {
+    let symbol: String
+    var size: CGFloat = EditorDesign.glyphSize
+    var body: some View {
+        EditorSymbolGlyph(symbol: symbol, size: size)
             // The arrow raises the export glyph's bounds above its square body.
             // Align the visual mass with the comparison rectangle, not its bounds.
             .offset(y: symbol == "square.and.arrow.up" ? -2 : 0)

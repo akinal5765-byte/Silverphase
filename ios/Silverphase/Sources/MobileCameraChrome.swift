@@ -177,9 +177,8 @@ struct CameraStatusStrip: View {
                     VStack(spacing: 2) {
                         switch item.glyph {
                         case let .symbol(name, slash):
-                            Image(systemName: name)
+                            EditorSymbolGlyph(symbol: name, size: EditorDesign.filmstripGlyphSize)
                                 .symbolVariant(slash ? .slash : .none)
-                                .font(.system(size: 17, weight: .semibold))
                         case let .text(text):
                             Text(text).font(.caption.monospaced().weight(.semibold))
                         case let .halation(enabled):
@@ -242,7 +241,7 @@ struct CameraQuickTile: View {
         VStack(spacing: 8) {
             Group {
                 if let halation {
-                    CameraHalationGlyph(size: 26, enabled: halation)
+                    CameraHalationGlyph(size: EditorDesign.glyphSize + EditorDesign.unit, enabled: halation)
                 } else if let glyphText {
                     Text(glyphText)
                         .font(.system(size: 17, weight: .semibold, design: .monospaced))
@@ -250,8 +249,7 @@ struct CameraQuickTile: View {
                         .minimumScaleFactor(0.62)
                         .padding(.horizontal, 5)
                 } else {
-                    Image(systemName: icon)
-                        .font(.system(size: 25, weight: .medium))
+                    EditorSymbolGlyph(symbol: icon, size: EditorDesign.glyphSize + EditorDesign.unit)
                 }
             }
             .frame(width: 62, height: 62)
